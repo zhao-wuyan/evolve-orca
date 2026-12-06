@@ -1,0 +1,804 @@
+.evolve/agents/cli-explore-agent.md
+  h_7f727d5a3fe0e5 1-31
+.evolve/agents/impeccable-agent.md
+  h_7f727d5a3fe0e5 1-44
+.evolve/agents/impeccable-documenter.md
+  h_7f727d5a3fe0e5 1-30
+.evolve/agents/impeccable-finish-reviewer.md
+  h_7f727d5a3fe0e5 1-49
+.evolve/agents/impeccable-manual-edit-applier.md
+  h_7f727d5a3fe0e5 1-104
+.evolve/agents/impeccable-motion-reviewer.md
+  h_7f727d5a3fe0e5 1-38
+.evolve/agents/team-worker.md
+  h_7f727d5a3fe0e5 1-34
+.evolve/agents/workflow-analyzer.md
+  h_7f727d5a3fe0e5 1-33
+.evolve/agents/workflow-codebase-mapper.md
+  h_7f727d5a3fe0e5 1-32
+.evolve/agents/workflow-collab-planner.md
+  h_7f727d5a3fe0e5 1-30
+.evolve/agents/workflow-debugger.md
+  h_7f727d5a3fe0e5 1-33
+.evolve/agents/workflow-executor.md
+  h_7f727d5a3fe0e5 1-37
+.evolve/agents/workflow-external-researcher.md
+  h_7f727d5a3fe0e5 1-25
+.evolve/agents/workflow-integration-checker.md
+  h_7f727d5a3fe0e5 1-27
+.evolve/agents/workflow-nyquist-auditor.md
+  h_7f727d5a3fe0e5 1-28
+.evolve/agents/workflow-plan-checker.md
+  h_7f727d5a3fe0e5 1-33
+.evolve/agents/workflow-planner.md
+  h_7f727d5a3fe0e5 1-38
+.evolve/agents/workflow-research-synthesizer.md
+  h_7f727d5a3fe0e5 1-26
+.evolve/agents/workflow-reviewer.md
+  h_7f727d5a3fe0e5 1-32
+.evolve/agents/workflow-roadmapper.md
+  h_7f727d5a3fe0e5 1-28
+.evolve/agents/workflow-verifier.md
+  h_7f727d5a3fe0e5 1-32
+.evolve/skills/ew-impeccable/LICENSE
+  h_7f727d5a3fe0e5 1-191
+.evolve/skills/ew-impeccable/NOTICE.md
+  h_7f727d5a3fe0e5 1-19
+.evolve/skills/ew-impeccable/SKILL.md
+  h_7f727d5a3fe0e5 1-119
+.evolve/skills/ew-impeccable/UPSTREAM.md
+  h_7f727d5a3fe0e5 1-23
+.evolve/skills/ew-impeccable/reference/adapt.md
+  h_7f727d5a3fe0e5 1-320
+.evolve/skills/ew-impeccable/reference/adapt.native.md
+  h_7f727d5a3fe0e5 1-60
+.evolve/skills/ew-impeccable/reference/android.md
+  h_7f727d5a3fe0e5 1-46
+.evolve/skills/ew-impeccable/reference/animate.md
+  h_7f727d5a3fe0e5 1-108
+.evolve/skills/ew-impeccable/reference/audit.md
+  h_7f727d5a3fe0e5 1-152
+.evolve/skills/ew-impeccable/reference/audit.native.md
+  h_7f727d5a3fe0e5 1-145
+.evolve/skills/ew-impeccable/reference/bolder.md
+  h_7f727d5a3fe0e5 1-35
+.evolve/skills/ew-impeccable/reference/clarify.md
+  h_7f727d5a3fe0e5 1-96
+.evolve/skills/ew-impeccable/reference/colorize.md
+  h_7f727d5a3fe0e5 1-88
+.evolve/skills/ew-impeccable/reference/craft-floor.md
+  h_7f727d5a3fe0e5 1-44
+.evolve/skills/ew-impeccable/reference/craft.md
+  h_7f727d5a3fe0e5 1-5
+.evolve/skills/ew-impeccable/reference/critique-rubric.md
+  h_7f727d5a3fe0e5 1-496
+.evolve/skills/ew-impeccable/reference/critique.md
+  h_7f727d5a3fe0e5 1-329
+.evolve/skills/ew-impeccable/reference/degraded/documenter.md
+  h_7f727d5a3fe0e5 1-17
+.evolve/skills/ew-impeccable/reference/degraded/finish-reviewer.md
+  h_7f727d5a3fe0e5 1-20
+.evolve/skills/ew-impeccable/reference/degraded/manual-edit-applier.md
+  h_7f727d5a3fe0e5 1-94
+.evolve/skills/ew-impeccable/reference/degraded/motion-reviewer.md
+  h_7f727d5a3fe0e5 1-30
+.evolve/skills/ew-impeccable/reference/delight.md
+  h_7f727d5a3fe0e5 1-72
+.evolve/skills/ew-impeccable/reference/distill.md
+  h_7f727d5a3fe0e5 1-113
+.evolve/skills/ew-impeccable/reference/doctor.md
+  h_7f727d5a3fe0e5 1-55
+.evolve/skills/ew-impeccable/reference/document.md
+  h_7f727d5a3fe0e5 1-372
+.evolve/skills/ew-impeccable/reference/extract.md
+  h_7f727d5a3fe0e5 1-71
+.evolve/skills/ew-impeccable/reference/foundations.md
+  h_7f727d5a3fe0e5 1-46
+.evolve/skills/ew-impeccable/reference/generate.md
+  h_7f727d5a3fe0e5 1-103
+.evolve/skills/ew-impeccable/reference/harden.md
+  h_7f727d5a3fe0e5 1-364
+.evolve/skills/ew-impeccable/reference/hooks.md
+  h_7f727d5a3fe0e5 1-122
+.evolve/skills/ew-impeccable/reference/init.md
+  h_7f727d5a3fe0e5 1-92
+.evolve/skills/ew-impeccable/reference/ios.md
+  h_7f727d5a3fe0e5 1-51
+.evolve/skills/ew-impeccable/reference/layout.md
+  h_7f727d5a3fe0e5 1-86
+.evolve/skills/ew-impeccable/reference/live-setup.md
+  h_7f727d5a3fe0e5 1-106
+.evolve/skills/ew-impeccable/reference/live.md
+  h_7f727d5a3fe0e5 1-344
+.evolve/skills/ew-impeccable/reference/mode-operate.md
+  h_7f727d5a3fe0e5 1-7
+.evolve/skills/ew-impeccable/reference/mode-persuade.md
+  h_7f727d5a3fe0e5 1-7
+.evolve/skills/ew-impeccable/reference/mode-read.md
+  h_7f727d5a3fe0e5 1-7
+.evolve/skills/ew-impeccable/reference/new-work.md
+  h_7f727d5a3fe0e5 1-40
+.evolve/skills/ew-impeccable/reference/onboard.md
+  h_7f727d5a3fe0e5 1-237
+.evolve/skills/ew-impeccable/reference/operate.md
+  h_7f727d5a3fe0e5 1-61
+.evolve/skills/ew-impeccable/reference/optimize.md
+  h_7f727d5a3fe0e5 1-259
+.evolve/skills/ew-impeccable/reference/overdrive.md
+  h_7f727d5a3fe0e5 1-129
+.evolve/skills/ew-impeccable/reference/polish.md
+  h_7f727d5a3fe0e5 1-107
+.evolve/skills/ew-impeccable/reference/quieter.md
+  h_7f727d5a3fe0e5 1-101
+.evolve/skills/ew-impeccable/reference/routing.md
+  h_7f727d5a3fe0e5 1-50
+.evolve/skills/ew-impeccable/reference/shape.md
+  h_7f727d5a3fe0e5 1-49
+.evolve/skills/ew-impeccable/reference/typeset.md
+  h_7f727d5a3fe0e5 1-98
+.evolve/skills/ew-impeccable/scripts/VERSION
+  h_7f727d5a3fe0e5 1
+.evolve/skills/ew-impeccable/scripts/command-metadata.json
+  h_7f727d5a3fe0e5 1-114
+.evolve/skills/ew-impeccable/scripts/data/font-index-failures.json
+  h_7f727d5a3fe0e5 1-121
+.evolve/skills/ew-impeccable/scripts/data/font-index.json
+  h_7f727d5a3fe0e5 1
+.evolve/skills/ew-impeccable/scripts/engine-checksums.txt
+  h_7f727d5a3fe0e5 1-9
+.evolve/skills/ew-impeccable/scripts/impeccable
+  h_7f727d5a3fe0e5 1-332
+.evolve/skills/ew-impeccable/scripts/impeccable.cmd
+  h_7f727d5a3fe0e5 1-372
+.evolve/skills/ew-impeccable/scripts/impeccable.mjs
+  h_7f727d5a3fe0e5 1-811
+.evolve/skills/ew-impeccable/scripts/live-browser-dom.js
+  h_7f727d5a3fe0e5 1-320
+.evolve/skills/ew-impeccable/scripts/live-browser-ignores.js
+  h_7f727d5a3fe0e5 1-246
+.evolve/skills/ew-impeccable/scripts/live-browser-session.js
+  h_7f727d5a3fe0e5 1-183
+.evolve/skills/ew-impeccable/scripts/live-browser.js
+  h_7f727d5a3fe0e5 1-13901
+.evolve/skills/ew-impeccable/scripts/modern-screenshot.umd.js
+  h_7f727d5a3fe0e5 1-14
+.evolve/skills/ew-knowledge-curate/SKILL.md
+  h_7f727d5a3fe0e5 1-33
+.evolve/skills/ew-knowledge-curate/references/curation-playbook.md
+  h_7f727d5a3fe0e5 1-58
+.evolve/skills/ew-knowledge-curate/references/export-adapters.md
+  h_7f727d5a3fe0e5 1-40
+.evolve/skills/ew-knowledge-curate/references/notion-adapter.md
+  h_7f727d5a3fe0e5 1-57
+.evolve/skills/ew-knowledge-curate/scripts/custom-exporter-template.mjs
+  h_7f727d5a3fe0e5 1-66
+.evolve/skills/ew-knowledge/SKILL.md
+  h_7f727d5a3fe0e5 1-39
+.evolve/skills/ew-knowledge/references/closeout-protocol.md
+  h_7f727d5a3fe0e5 1-90
+.evolve/skills/ew-knowledge/references/knowledge-route.md
+  h_7f727d5a3fe0e5 1-91
+.evolve/skills/ew-knowledge/references/wiki-maintenance.md
+  h_7f727d5a3fe0e5 1-45
+.evolve/skills/ew-odyssey/SKILL.md
+  h_7f727d5a3fe0e5 1-108
+.evolve/skills/ew-odyssey/references/audit-artifacts.md
+  h_7f727d5a3fe0e5 1-7
+.evolve/skills/ew-odyssey/references/odyssey-arch.md
+  h_7f727d5a3fe0e5 1-253
+.evolve/skills/ew-odyssey/references/odyssey-base.md
+  h_7f727d5a3fe0e5 1-145
+.evolve/skills/ew-odyssey/references/odyssey-debug.md
+  h_7f727d5a3fe0e5 1-253
+.evolve/skills/ew-odyssey/references/odyssey-defensive.md
+  h_7f727d5a3fe0e5 1-333
+.evolve/skills/ew-odyssey/references/odyssey-improve.md
+  h_7f727d5a3fe0e5 1-216
+.evolve/skills/ew-odyssey/references/odyssey-planex.md
+  h_7f727d5a3fe0e5 1-296
+.evolve/skills/ew-odyssey/references/odyssey-review.md
+  h_7f727d5a3fe0e5 1-216
+.evolve/skills/ew-odyssey/references/odyssey-security.md
+  h_7f727d5a3fe0e5 1-226
+.evolve/skills/ew-odyssey/references/odyssey-ui.md
+  h_7f727d5a3fe0e5 1-219
+.evolve/skills/ew-odyssey/references/prepare/odyssey-arch.md
+  h_7f727d5a3fe0e5 1-92
+.evolve/skills/ew-odyssey/references/prepare/odyssey-debug.md
+  h_7f727d5a3fe0e5 1-109
+.evolve/skills/ew-odyssey/references/prepare/odyssey-defensive.md
+  h_7f727d5a3fe0e5 1-120
+.evolve/skills/ew-odyssey/references/prepare/odyssey-improve.md
+  h_7f727d5a3fe0e5 1-97
+.evolve/skills/ew-odyssey/references/prepare/odyssey-planex.md
+  h_7f727d5a3fe0e5 1-107
+.evolve/skills/ew-odyssey/references/prepare/odyssey-review.md
+  h_7f727d5a3fe0e5 1-100
+.evolve/skills/ew-odyssey/references/prepare/odyssey-security.md
+  h_7f727d5a3fe0e5 1-93
+.evolve/skills/ew-odyssey/references/prepare/odyssey-ui.md
+  h_7f727d5a3fe0e5 1-93
+.evolve/skills/ew-odyssey/references/runtime-adapters.md
+  h_7f727d5a3fe0e5 1-50
+.evolve/skills/ew-openviking/SKILL.md
+  h_7f727d5a3fe0e5 1-42
+.evolve/skills/ew-openviking/references/experience.md
+  h_7f727d5a3fe0e5 1-72
+.evolve/skills/ew-openviking/references/operations.md
+  h_7f727d5a3fe0e5 1-78
+.evolve/skills/ew-orchestrate/SKILL.md
+  h_7f727d5a3fe0e5 1-131
+.evolve/skills/ew-orchestrate/references/agent-usage.md
+  h_7f727d5a3fe0e5 1-132
+.evolve/skills/ew-orchestrate/references/auto-policy.md
+  h_7f727d5a3fe0e5 1-80
+.evolve/skills/ew-orchestrate/references/boundary-grill.md
+  h_7f727d5a3fe0e5 1-51
+.evolve/skills/ew-orchestrate/references/companion-route.md
+  h_7f727d5a3fe0e5 1-45
+.evolve/skills/ew-orchestrate/references/ew-orchestrate.md
+  h_7f727d5a3fe0e5 1-60
+.evolve/skills/ew-orchestrate/references/goal.md
+  h_7f727d5a3fe0e5 1-55
+.evolve/skills/ew-orchestrate/references/orchestrator-run-loop.md
+  h_7f727d5a3fe0e5 1-82
+.evolve/skills/ew-orchestrate/references/planning.md
+  h_7f727d5a3fe0e5 1-48
+.evolve/skills/ew-orchestrate/references/visual-report.md
+  h_7f727d5a3fe0e5 1-71
+.evolve/skills/ew-orchestrate/steps/ew-analyze/SKILL.md
+  h_7f727d5a3fe0e5 1-88
+.evolve/skills/ew-orchestrate/steps/ew-analyze/references/issue-gaps-analyze.md
+  h_7f727d5a3fe0e5 1-31
+.evolve/skills/ew-orchestrate/steps/ew-analyze/references/prepare.md
+  h_7f727d5a3fe0e5 1-8
+.evolve/skills/ew-orchestrate/steps/ew-analyze/references/workflow.md
+  h_7f727d5a3fe0e5 1-139
+.evolve/skills/ew-orchestrate/steps/ew-auto-test/SKILL.md
+  h_7f727d5a3fe0e5 1-80
+.evolve/skills/ew-orchestrate/steps/ew-auto-test/references/prepare.md
+  h_7f727d5a3fe0e5 1-23
+.evolve/skills/ew-orchestrate/steps/ew-auto-test/references/workflow.md
+  h_7f727d5a3fe0e5 1-31
+.evolve/skills/ew-orchestrate/steps/ew-blueprint/SKILL.md
+  h_7f727d5a3fe0e5 1-134
+.evolve/skills/ew-orchestrate/steps/ew-blueprint/references/prepare.md
+  h_7f727d5a3fe0e5 1-21
+.evolve/skills/ew-orchestrate/steps/ew-blueprint/references/workflow.md
+  h_7f727d5a3fe0e5 1-33
+.evolve/skills/ew-orchestrate/steps/ew-brainstorm/SKILL.md
+  h_7f727d5a3fe0e5 1-54
+.evolve/skills/ew-orchestrate/steps/ew-companion/SKILL.md
+  h_7f727d5a3fe0e5 1-50
+.evolve/skills/ew-orchestrate/steps/ew-debug/SKILL.md
+  h_7f727d5a3fe0e5 1-85
+.evolve/skills/ew-orchestrate/steps/ew-debug/references/prepare.md
+  h_7f727d5a3fe0e5 1-34
+.evolve/skills/ew-orchestrate/steps/ew-debug/references/workflow.md
+  h_7f727d5a3fe0e5 1-43
+.evolve/skills/ew-orchestrate/steps/ew-execute/SKILL.md
+  h_7f727d5a3fe0e5 1-78
+.evolve/skills/ew-orchestrate/steps/ew-execute/references/prepare.md
+  h_7f727d5a3fe0e5 1-30
+.evolve/skills/ew-orchestrate/steps/ew-execute/references/workflow.md
+  h_7f727d5a3fe0e5 1-97
+.evolve/skills/ew-orchestrate/steps/ew-grill/SKILL.md
+  h_7f727d5a3fe0e5 1-68
+.evolve/skills/ew-orchestrate/steps/ew-grill/references/prepare.md
+  h_7f727d5a3fe0e5 1-29
+.evolve/skills/ew-orchestrate/steps/ew-grill/references/workflow.md
+  h_7f727d5a3fe0e5 1-35
+.evolve/skills/ew-orchestrate/steps/ew-init/SKILL.md
+  h_7f727d5a3fe0e5 1-61
+.evolve/skills/ew-orchestrate/steps/ew-init/references/prepare.md
+  h_7f727d5a3fe0e5 1-27
+.evolve/skills/ew-orchestrate/steps/ew-init/references/workflow.md
+  h_7f727d5a3fe0e5 1-30
+.evolve/skills/ew-orchestrate/steps/ew-plan/SKILL.md
+  h_7f727d5a3fe0e5 1-143
+.evolve/skills/ew-orchestrate/steps/ew-plan/references/prepare.md
+  h_7f727d5a3fe0e5 1-8
+.evolve/skills/ew-orchestrate/steps/ew-plan/references/tdd.md
+  h_7f727d5a3fe0e5 1-63
+.evolve/skills/ew-orchestrate/steps/ew-plan/references/workflow.md
+  h_7f727d5a3fe0e5 1-113
+.evolve/skills/ew-orchestrate/steps/ew-retrospective/SKILL.md
+  h_7f727d5a3fe0e5 1-74
+.evolve/skills/ew-orchestrate/steps/ew-retrospective/references/prepare.md
+  h_7f727d5a3fe0e5 1-24
+.evolve/skills/ew-orchestrate/steps/ew-retrospective/references/workflow.md
+  h_7f727d5a3fe0e5 1-44
+.evolve/skills/ew-orchestrate/steps/ew-review/SKILL.md
+  h_7f727d5a3fe0e5 1-56
+.evolve/skills/ew-orchestrate/steps/ew-review/references/prepare.md
+  h_7f727d5a3fe0e5 1-21
+.evolve/skills/ew-orchestrate/steps/ew-review/references/workflow.md
+  h_7f727d5a3fe0e5 1-146
+.evolve/skills/ew-orchestrate/steps/ew-roadmap/SKILL.md
+  h_7f727d5a3fe0e5 1-74
+.evolve/skills/ew-orchestrate/steps/ew-roadmap/references/prepare.md
+  h_7f727d5a3fe0e5 1-28
+.evolve/skills/ew-orchestrate/steps/ew-roadmap/references/workflow.md
+  h_7f727d5a3fe0e5 1-28
+.evolve/skills/ew-orchestrate/steps/ew-test/SKILL.md
+  h_7f727d5a3fe0e5 1-100
+.evolve/skills/ew-orchestrate/steps/ew-test/references/prepare.md
+  h_7f727d5a3fe0e5 1-24
+.evolve/skills/ew-orchestrate/steps/ew-test/references/workflow.md
+  h_7f727d5a3fe0e5 1-24
+.evolve/skills/ew-orchestrate/steps/ew-verify/SKILL.md
+  h_7f727d5a3fe0e5 1-73
+.evolve/skills/ew-orchestrate/steps/ew-verify/references/prepare.md
+  h_7f727d5a3fe0e5 1-21
+.evolve/skills/ew-orchestrate/steps/ew-verify/references/workflow.md
+  h_7f727d5a3fe0e5 1-32
+.evolve/skills/ew-prototype/NOTICE.md
+  h_7f727d5a3fe0e5 1-44
+.evolve/skills/ew-prototype/SKILL.md
+  h_7f727d5a3fe0e5 1-75
+.evolve/skills/ew-prototype/data/arch/decision-trees.json
+  h_7f727d5a3fe0e5 1-129
+.evolve/skills/ew-prototype/data/arch/tech-matrices.json
+  h_7f727d5a3fe0e5 1-229
+.evolve/skills/ew-prototype/data/atlas-index.json
+  h_7f727d5a3fe0e5 1
+.evolve/skills/ew-prototype/data/design-md/1win/DESIGN.md
+  h_7f727d5a3fe0e5 1-463
+.evolve/skills/ew-prototype/data/design-md/airbnb/DESIGN.md
+  h_7f727d5a3fe0e5 1-545
+.evolve/skills/ew-prototype/data/design-md/airtable/DESIGN.md
+  h_7f727d5a3fe0e5 1-554
+.evolve/skills/ew-prototype/data/design-md/algolia/DESIGN.md
+  h_7f727d5a3fe0e5 1-756
+.evolve/skills/ew-prototype/data/design-md/aljazeera/DESIGN.md
+  h_7f727d5a3fe0e5 1-594
+.evolve/skills/ew-prototype/data/design-md/anthropic/DESIGN.md
+  h_7f727d5a3fe0e5 1-667
+.evolve/skills/ew-prototype/data/design-md/apple/DESIGN.md
+  h_7f727d5a3fe0e5 1-562
+.evolve/skills/ew-prototype/data/design-md/arc/DESIGN.md
+  h_7f727d5a3fe0e5 1-555
+.evolve/skills/ew-prototype/data/design-md/basecamp/DESIGN.md
+  h_7f727d5a3fe0e5 1-737
+.evolve/skills/ew-prototype/data/design-md/binance/DESIGN.md
+  h_7f727d5a3fe0e5 1-634
+.evolve/skills/ew-prototype/data/design-md/bitbucket/DESIGN.md
+  h_7f727d5a3fe0e5 1-716
+.evolve/skills/ew-prototype/data/design-md/bmw-m/DESIGN.md
+  h_7f727d5a3fe0e5 1-503
+.evolve/skills/ew-prototype/data/design-md/bmw/DESIGN.md
+  h_7f727d5a3fe0e5 1-544
+.evolve/skills/ew-prototype/data/design-md/bugatti/DESIGN.md
+  h_7f727d5a3fe0e5 1-454
+.evolve/skills/ew-prototype/data/design-md/cal/DESIGN.md
+  h_7f727d5a3fe0e5 1-542
+.evolve/skills/ew-prototype/data/design-md/character/DESIGN.md
+  h_7f727d5a3fe0e5 1-543
+.evolve/skills/ew-prototype/data/design-md/chase/DESIGN.md
+  h_7f727d5a3fe0e5 1-730
+.evolve/skills/ew-prototype/data/design-md/circleci/DESIGN.md
+  h_7f727d5a3fe0e5 1-707
+.evolve/skills/ew-prototype/data/design-md/claude/DESIGN.md
+  h_7f727d5a3fe0e5 1-589
+.evolve/skills/ew-prototype/data/design-md/clay/DESIGN.md
+  h_7f727d5a3fe0e5 1-541
+.evolve/skills/ew-prototype/data/design-md/clickhouse/DESIGN.md
+  h_7f727d5a3fe0e5 1-544
+.evolve/skills/ew-prototype/data/design-md/cohere/DESIGN.md
+  h_7f727d5a3fe0e5 1-451
+.evolve/skills/ew-prototype/data/design-md/coinbase/DESIGN.md
+  h_7f727d5a3fe0e5 1-570
+.evolve/skills/ew-prototype/data/design-md/composio/DESIGN.md
+  h_7f727d5a3fe0e5 1-506
+.evolve/skills/ew-prototype/data/design-md/cursor/DESIGN.md
+  h_7f727d5a3fe0e5 1-537
+.evolve/skills/ew-prototype/data/design-md/databricks/DESIGN.md
+  h_7f727d5a3fe0e5 1-766
+.evolve/skills/ew-prototype/data/design-md/deepseek/DESIGN.md
+  h_7f727d5a3fe0e5 1-618
+.evolve/skills/ew-prototype/data/design-md/dell-1996/DESIGN.md
+  h_7f727d5a3fe0e5 1-632
+.evolve/skills/ew-prototype/data/design-md/deloitte/DESIGN.md
+  h_7f727d5a3fe0e5 1-514
+.evolve/skills/ew-prototype/data/design-md/dji/DESIGN.md
+  h_7f727d5a3fe0e5 1-882
+.evolve/skills/ew-prototype/data/design-md/docker/DESIGN.md
+  h_7f727d5a3fe0e5 1-812
+.evolve/skills/ew-prototype/data/design-md/dribbble/DESIGN.md
+  h_7f727d5a3fe0e5 1-769
+.evolve/skills/ew-prototype/data/design-md/elevenlabs/DESIGN.md
+  h_7f727d5a3fe0e5 1-504
+.evolve/skills/ew-prototype/data/design-md/expo/DESIGN.md
+  h_7f727d5a3fe0e5 1-526
+.evolve/skills/ew-prototype/data/design-md/ferrari/DESIGN.md
+  h_7f727d5a3fe0e5 1-531
+.evolve/skills/ew-prototype/data/design-md/figma/DESIGN.md
+  h_7f727d5a3fe0e5 1-578
+.evolve/skills/ew-prototype/data/design-md/framer/DESIGN.md
+  h_7f727d5a3fe0e5 1-544
+.evolve/skills/ew-prototype/data/design-md/gamma/DESIGN.md
+  h_7f727d5a3fe0e5 1-735
+.evolve/skills/ew-prototype/data/design-md/gemini/DESIGN.md
+  h_7f727d5a3fe0e5 1-487
+.evolve/skills/ew-prototype/data/design-md/ghost/DESIGN.md
+  h_7f727d5a3fe0e5 1-738
+.evolve/skills/ew-prototype/data/design-md/gitbook/DESIGN.md
+  h_7f727d5a3fe0e5 1-623
+.evolve/skills/ew-prototype/data/design-md/github/DESIGN.md
+  h_7f727d5a3fe0e5 1-834
+.evolve/skills/ew-prototype/data/design-md/gitlab/DESIGN.md
+  h_7f727d5a3fe0e5 1-806
+.evolve/skills/ew-prototype/data/design-md/hashicorp/DESIGN.md
+  h_7f727d5a3fe0e5 1-575
+.evolve/skills/ew-prototype/data/design-md/hp/DESIGN.md
+  h_7f727d5a3fe0e5 1-670
+.evolve/skills/ew-prototype/data/design-md/huggingface/DESIGN.md
+  h_7f727d5a3fe0e5 1-942
+.evolve/skills/ew-prototype/data/design-md/ibm/DESIGN.md
+  h_7f727d5a3fe0e5 1-550
+.evolve/skills/ew-prototype/data/design-md/index.json
+  h_7f727d5a3fe0e5 1-9669
+.evolve/skills/ew-prototype/data/design-md/intercom/DESIGN.md
+  h_7f727d5a3fe0e5 1-546
+.evolve/skills/ew-prototype/data/design-md/jenkins/DESIGN.md
+  h_7f727d5a3fe0e5 1-609
+.evolve/skills/ew-prototype/data/design-md/jobright/DESIGN.md
+  h_7f727d5a3fe0e5 1-525
+.evolve/skills/ew-prototype/data/design-md/kraken/DESIGN.md
+  h_7f727d5a3fe0e5 1-125
+.evolve/skills/ew-prototype/data/design-md/lamborghini/DESIGN.md
+  h_7f727d5a3fe0e5 1-288
+.evolve/skills/ew-prototype/data/design-md/langchain/DESIGN.md
+  h_7f727d5a3fe0e5 1-713
+.evolve/skills/ew-prototype/data/design-md/linear.app/DESIGN.md
+  h_7f727d5a3fe0e5 1-548
+.evolve/skills/ew-prototype/data/design-md/loom/DESIGN.md
+  h_7f727d5a3fe0e5 1-600
+.evolve/skills/ew-prototype/data/design-md/lovable/DESIGN.md
+  h_7f727d5a3fe0e5 1-298
+.evolve/skills/ew-prototype/data/design-md/mastercard/DESIGN.md
+  h_7f727d5a3fe0e5 1-365
+.evolve/skills/ew-prototype/data/design-md/mckinsey/DESIGN.md
+  h_7f727d5a3fe0e5 1-596
+.evolve/skills/ew-prototype/data/design-md/mercury/DESIGN.md
+  h_7f727d5a3fe0e5 1-568
+.evolve/skills/ew-prototype/data/design-md/meta/DESIGN.md
+  h_7f727d5a3fe0e5 1-683
+.evolve/skills/ew-prototype/data/design-md/midjourney/DESIGN.md
+  h_7f727d5a3fe0e5 1-672
+.evolve/skills/ew-prototype/data/design-md/minimax/DESIGN.md
+  h_7f727d5a3fe0e5 1-746
+.evolve/skills/ew-prototype/data/design-md/mintlify/DESIGN.md
+  h_7f727d5a3fe0e5 1-852
+.evolve/skills/ew-prototype/data/design-md/miro/DESIGN.md
+  h_7f727d5a3fe0e5 1-825
+.evolve/skills/ew-prototype/data/design-md/mistral.ai/DESIGN.md
+  h_7f727d5a3fe0e5 1-773
+.evolve/skills/ew-prototype/data/design-md/mixpanel/DESIGN.md
+  h_7f727d5a3fe0e5 1-664
+.evolve/skills/ew-prototype/data/design-md/monday/DESIGN.md
+  h_7f727d5a3fe0e5 1-645
+.evolve/skills/ew-prototype/data/design-md/mongodb/DESIGN.md
+  h_7f727d5a3fe0e5 1-767
+.evolve/skills/ew-prototype/data/design-md/mydealz/DESIGN.md
+  h_7f727d5a3fe0e5 1-551
+.evolve/skills/ew-prototype/data/design-md/nerdwallet/DESIGN.md
+  h_7f727d5a3fe0e5 1-722
+.evolve/skills/ew-prototype/data/design-md/netlify/DESIGN.md
+  h_7f727d5a3fe0e5 1-712
+.evolve/skills/ew-prototype/data/design-md/nike/DESIGN.md
+  h_7f727d5a3fe0e5 1-575
+.evolve/skills/ew-prototype/data/design-md/nintendo-2001/DESIGN.md
+  h_7f727d5a3fe0e5 1-649
+.evolve/skills/ew-prototype/data/design-md/notion/DESIGN.md
+  h_7f727d5a3fe0e5 1-821
+.evolve/skills/ew-prototype/data/design-md/nuxt/DESIGN.md
+  h_7f727d5a3fe0e5 1-916
+.evolve/skills/ew-prototype/data/design-md/nvidia/DESIGN.md
+  h_7f727d5a3fe0e5 1-640
+.evolve/skills/ew-prototype/data/design-md/ollama/DESIGN.md
+  h_7f727d5a3fe0e5 1-539
+.evolve/skills/ew-prototype/data/design-md/openai/DESIGN.md
+  h_7f727d5a3fe0e5 1-508
+.evolve/skills/ew-prototype/data/design-md/opencode.ai/DESIGN.md
+  h_7f727d5a3fe0e5 1-521
+.evolve/skills/ew-prototype/data/design-md/oracle/DESIGN.md
+  h_7f727d5a3fe0e5 1-778
+.evolve/skills/ew-prototype/data/design-md/oura/DESIGN.md
+  h_7f727d5a3fe0e5 1-616
+.evolve/skills/ew-prototype/data/design-md/palantir/DESIGN.md
+  h_7f727d5a3fe0e5 1-703
+.evolve/skills/ew-prototype/data/design-md/paypal/DESIGN.md
+  h_7f727d5a3fe0e5 1-578
+.evolve/skills/ew-prototype/data/design-md/perplexity/DESIGN.md
+  h_7f727d5a3fe0e5 1-812
+.evolve/skills/ew-prototype/data/design-md/pinterest/DESIGN.md
+  h_7f727d5a3fe0e5 1-597
+.evolve/skills/ew-prototype/data/design-md/planetscale/DESIGN.md
+  h_7f727d5a3fe0e5 1-671
+.evolve/skills/ew-prototype/data/design-md/playstation/DESIGN.md
+  h_7f727d5a3fe0e5 1-661
+.evolve/skills/ew-prototype/data/design-md/posthog/DESIGN.md
+  h_7f727d5a3fe0e5 1-690
+.evolve/skills/ew-prototype/data/design-md/prisma/DESIGN.md
+  h_7f727d5a3fe0e5 1-827
+.evolve/skills/ew-prototype/data/design-md/ramp/DESIGN.md
+  h_7f727d5a3fe0e5 1-527
+.evolve/skills/ew-prototype/data/design-md/raycast/DESIGN.md
+  h_7f727d5a3fe0e5 1-669
+.evolve/skills/ew-prototype/data/design-md/renault/DESIGN.md
+  h_7f727d5a3fe0e5 1-589
+.evolve/skills/ew-prototype/data/design-md/replicate/DESIGN.md
+  h_7f727d5a3fe0e5 1-616
+.evolve/skills/ew-prototype/data/design-md/replit/DESIGN.md
+  h_7f727d5a3fe0e5 1-800
+.evolve/skills/ew-prototype/data/design-md/resend/DESIGN.md
+  h_7f727d5a3fe0e5 1-585
+.evolve/skills/ew-prototype/data/design-md/retool/DESIGN.md
+  h_7f727d5a3fe0e5 1-793
+.evolve/skills/ew-prototype/data/design-md/revolut/DESIGN.md
+  h_7f727d5a3fe0e5 1-636
+.evolve/skills/ew-prototype/data/design-md/runwayml/DESIGN.md
+  h_7f727d5a3fe0e5 1-244
+.evolve/skills/ew-prototype/data/design-md/sanity/DESIGN.md
+  h_7f727d5a3fe0e5 1-357
+.evolve/skills/ew-prototype/data/design-md/sap/DESIGN.md
+  h_7f727d5a3fe0e5 1-639
+.evolve/skills/ew-prototype/data/design-md/sentry/DESIGN.md
+  h_7f727d5a3fe0e5 1-551
+.evolve/skills/ew-prototype/data/design-md/shopify/DESIGN.md
+  h_7f727d5a3fe0e5 1-516
+.evolve/skills/ew-prototype/data/design-md/sketch/DESIGN.md
+  h_7f727d5a3fe0e5 1-784
+.evolve/skills/ew-prototype/data/design-md/slack/DESIGN.md
+  h_7f727d5a3fe0e5 1-482
+.evolve/skills/ew-prototype/data/design-md/snowflake/DESIGN.md
+  h_7f727d5a3fe0e5 1-851
+.evolve/skills/ew-prototype/data/design-md/spacex/DESIGN.md
+  h_7f727d5a3fe0e5 1-363
+.evolve/skills/ew-prototype/data/design-md/spotify/DESIGN.md
+  h_7f727d5a3fe0e5 1-246
+.evolve/skills/ew-prototype/data/design-md/squareup/DESIGN.md
+  h_7f727d5a3fe0e5 1-690
+.evolve/skills/ew-prototype/data/design-md/starbucks/DESIGN.md
+  h_7f727d5a3fe0e5 1-580
+.evolve/skills/ew-prototype/data/design-md/storybook/DESIGN.md
+  h_7f727d5a3fe0e5 1-777
+.evolve/skills/ew-prototype/data/design-md/stripe/DESIGN.md
+  h_7f727d5a3fe0e5 1-487
+.evolve/skills/ew-prototype/data/design-md/suno/DESIGN.md
+  h_7f727d5a3fe0e5 1-826
+.evolve/skills/ew-prototype/data/design-md/supabase/DESIGN.md
+  h_7f727d5a3fe0e5 1-462
+.evolve/skills/ew-prototype/data/design-md/superhuman/DESIGN.md
+  h_7f727d5a3fe0e5 1-448
+.evolve/skills/ew-prototype/data/design-md/svelte/DESIGN.md
+  h_7f727d5a3fe0e5 1-597
+.evolve/skills/ew-prototype/data/design-md/tailwindcss/DESIGN.md
+  h_7f727d5a3fe0e5 1-849
+.evolve/skills/ew-prototype/data/design-md/tesla/DESIGN.md
+  h_7f727d5a3fe0e5 1-286
+.evolve/skills/ew-prototype/data/design-md/theverge/DESIGN.md
+  h_7f727d5a3fe0e5 1-339
+.evolve/skills/ew-prototype/data/design-md/threads/DESIGN.md
+  h_7f727d5a3fe0e5 1-452
+.evolve/skills/ew-prototype/data/design-md/todoist/DESIGN.md
+  h_7f727d5a3fe0e5 1-677
+.evolve/skills/ew-prototype/data/design-md/together.ai/DESIGN.md
+  h_7f727d5a3fe0e5 1-633
+.evolve/skills/ew-prototype/data/design-md/uber/DESIGN.md
+  h_7f727d5a3fe0e5 1-636
+.evolve/skills/ew-prototype/data/design-md/v0/DESIGN.md
+  h_7f727d5a3fe0e5 1-672
+.evolve/skills/ew-prototype/data/design-md/vercel/DESIGN.md
+  h_7f727d5a3fe0e5 1-736
+.evolve/skills/ew-prototype/data/design-md/vite/DESIGN.md
+  h_7f727d5a3fe0e5 1-665
+.evolve/skills/ew-prototype/data/design-md/vodafone/DESIGN.md
+  h_7f727d5a3fe0e5 1-538
+.evolve/skills/ew-prototype/data/design-md/voltagent/DESIGN.md
+  h_7f727d5a3fe0e5 1-521
+.evolve/skills/ew-prototype/data/design-md/warp/DESIGN.md
+  h_7f727d5a3fe0e5 1-526
+.evolve/skills/ew-prototype/data/design-md/webflow/DESIGN.md
+  h_7f727d5a3fe0e5 1-588
+.evolve/skills/ew-prototype/data/design-md/wired/DESIGN.md
+  h_7f727d5a3fe0e5 1-497
+.evolve/skills/ew-prototype/data/design-md/wise/DESIGN.md
+  h_7f727d5a3fe0e5 1-544
+.evolve/skills/ew-prototype/data/design-md/x.ai/DESIGN.md
+  h_7f727d5a3fe0e5 1-465
+.evolve/skills/ew-prototype/data/design-md/ysl/DESIGN.md
+  h_7f727d5a3fe0e5 1-393
+.evolve/skills/ew-prototype/data/design-md/zapier/DESIGN.md
+  h_7f727d5a3fe0e5 1-537
+.evolve/skills/ew-prototype/data/style-presets.json
+  h_7f727d5a3fe0e5 1-3484
+.evolve/skills/ew-prototype/data/uipro/app-interface.csv
+  h_7f727d5a3fe0e5 1-33
+.evolve/skills/ew-prototype/data/uipro/catalog-summary.json
+  h_7f727d5a3fe0e5 1-78
+.evolve/skills/ew-prototype/data/uipro/charts.csv
+  h_7f727d5a3fe0e5 1-26
+.evolve/skills/ew-prototype/data/uipro/colors.csv
+  h_7f727d5a3fe0e5 1-195
+.evolve/skills/ew-prototype/data/uipro/data-provenance.json
+  h_7f727d5a3fe0e5 1-1664
+.evolve/skills/ew-prototype/data/uipro/google-fonts.csv
+  h_7f727d5a3fe0e5 1-1935
+.evolve/skills/ew-prototype/data/uipro/icons.csv
+  h_7f727d5a3fe0e5 1-106
+.evolve/skills/ew-prototype/data/uipro/landing.csv
+  h_7f727d5a3fe0e5 1-35
+.evolve/skills/ew-prototype/data/uipro/motion.csv
+  h_7f727d5a3fe0e5 1-21
+.evolve/skills/ew-prototype/data/uipro/products.csv
+  h_7f727d5a3fe0e5 1-195
+.evolve/skills/ew-prototype/data/uipro/react-performance.csv
+  h_7f727d5a3fe0e5 1-45
+.evolve/skills/ew-prototype/data/uipro/stacks/angular.csv
+  h_7f727d5a3fe0e5 1-51
+.evolve/skills/ew-prototype/data/uipro/stacks/astro.csv
+  h_7f727d5a3fe0e5 1-54
+.evolve/skills/ew-prototype/data/uipro/stacks/avalonia.csv
+  h_7f727d5a3fe0e5 1-57
+.evolve/skills/ew-prototype/data/uipro/stacks/flutter.csv
+  h_7f727d5a3fe0e5 1-53
+.evolve/skills/ew-prototype/data/uipro/stacks/html-tailwind.csv
+  h_7f727d5a3fe0e5 1-60
+.evolve/skills/ew-prototype/data/uipro/stacks/javafx.csv
+  h_7f727d5a3fe0e5 1-76
+.evolve/skills/ew-prototype/data/uipro/stacks/jetpack-compose.csv
+  h_7f727d5a3fe0e5 1-53
+.evolve/skills/ew-prototype/data/uipro/stacks/laravel.csv
+  h_7f727d5a3fe0e5 1-51
+.evolve/skills/ew-prototype/data/uipro/stacks/nextjs.csv
+  h_7f727d5a3fe0e5 1-62
+.evolve/skills/ew-prototype/data/uipro/stacks/nuxt-ui.csv
+  h_7f727d5a3fe0e5 1-84
+.evolve/skills/ew-prototype/data/uipro/stacks/nuxtjs.csv
+  h_7f727d5a3fe0e5 1-68
+.evolve/skills/ew-prototype/data/uipro/stacks/pyside6-qss.csv
+  h_7f727d5a3fe0e5 1-103
+.evolve/skills/ew-prototype/data/uipro/stacks/react-native.csv
+  h_7f727d5a3fe0e5 1-52
+.evolve/skills/ew-prototype/data/uipro/stacks/react.csv
+  h_7f727d5a3fe0e5 1-67
+.evolve/skills/ew-prototype/data/uipro/stacks/shadcn.csv
+  h_7f727d5a3fe0e5 1-69
+.evolve/skills/ew-prototype/data/uipro/stacks/svelte.csv
+  h_7f727d5a3fe0e5 1-56
+.evolve/skills/ew-prototype/data/uipro/stacks/swiftui.csv
+  h_7f727d5a3fe0e5 1-51
+.evolve/skills/ew-prototype/data/uipro/stacks/threejs.csv
+  h_7f727d5a3fe0e5 1-54
+.evolve/skills/ew-prototype/data/uipro/stacks/uno.csv
+  h_7f727d5a3fe0e5 1-60
+.evolve/skills/ew-prototype/data/uipro/stacks/uwp.csv
+  h_7f727d5a3fe0e5 1-56
+.evolve/skills/ew-prototype/data/uipro/stacks/vue.csv
+  h_7f727d5a3fe0e5 1-50
+.evolve/skills/ew-prototype/data/uipro/stacks/winui.csv
+  h_7f727d5a3fe0e5 1-60
+.evolve/skills/ew-prototype/data/uipro/stacks/wpf.csv
+  h_7f727d5a3fe0e5 1-57
+.evolve/skills/ew-prototype/data/uipro/styles.csv
+  h_7f727d5a3fe0e5 1-90
+.evolve/skills/ew-prototype/data/uipro/typography.csv
+  h_7f727d5a3fe0e5 1-75
+.evolve/skills/ew-prototype/data/uipro/ui-reasoning.csv
+  h_7f727d5a3fe0e5 1-195
+.evolve/skills/ew-prototype/data/uipro/ux-guidelines.csv
+  h_7f727d5a3fe0e5 1-142
+.evolve/skills/ew-prototype/playbooks/architecture.md
+  h_7f727d5a3fe0e5 1-60
+.evolve/skills/ew-prototype/playbooks/frontend.md
+  h_7f727d5a3fe0e5 1-47
+.evolve/skills/ew-prototype/references/arch/agent-workflow.md
+  h_7f727d5a3fe0e5 1-34
+.evolve/skills/ew-prototype/references/arch/desktop-architecture.md
+  h_7f727d5a3fe0e5 1-31
+.evolve/skills/ew-prototype/references/arch/patterns.md
+  h_7f727d5a3fe0e5 1-38
+.evolve/skills/ew-prototype/references/arch/scientific-mdo.md
+  h_7f727d5a3fe0e5 1-28
+.evolve/skills/ew-prototype/references/contracts.md
+  h_7f727d5a3fe0e5 1-73
+.evolve/skills/ew-prototype/references/logic.md
+  h_7f727d5a3fe0e5 1-58
+.evolve/skills/ew-prototype/references/ui.md
+  h_7f727d5a3fe0e5 1-68
+.evolve/skills/ew-prototype/references/ui/preset-rubric.md
+  h_7f727d5a3fe0e5 1-28
+.evolve/skills/ew-prototype/scripts/arch-scan.mjs
+  h_7f727d5a3fe0e5 1-305
+.evolve/skills/ew-prototype/scripts/lib/uipro-engine.mjs
+  h_7f727d5a3fe0e5 1-1003
+.evolve/skills/ew-prototype/scripts/proto-commit.mjs
+  h_7f727d5a3fe0e5 1-702
+.evolve/skills/ew-prototype/scripts/proto-preview.mjs
+  h_7f727d5a3fe0e5 1-221
+.evolve/skills/ew-prototype/scripts/stack-eval.mjs
+  h_7f727d5a3fe0e5 1-299
+.evolve/skills/ew-prototype/scripts/ui-search.mjs
+  h_7f727d5a3fe0e5 1-169
+.evolve/skills/ew-prototype/scripts/validate-tokens.cjs
+  h_7f727d5a3fe0e5 1-184
+.evolve/skills/ew-skill-design/SKILL.md
+  h_7f727d5a3fe0e5 1-45
+.evolve/skills/ew-skill-design/references/package-contract.md
+  h_7f727d5a3fe0e5 1-52
+.evolve/skills/ew-skill-design/references/self-evolving-loop.md
+  h_7f727d5a3fe0e5 1-78
+.evolve/skills/ew-skill-design/references/validation.md
+  h_7f727d5a3fe0e5 1-35
+.evolve/skills/ew-swarm/SKILL.md
+  h_7f727d5a3fe0e5 1-72
+.evolve/skills/ew-swarm/references/host-adapters.md
+  h_7f727d5a3fe0e5 1-42
+.evolve/skills/ew-swarm/references/team-coordination.md
+  h_7f727d5a3fe0e5 1-14
+.evolve/skills/ew-swarm/roles/analyst/role.md
+  h_7f727d5a3fe0e5 1-184
+.evolve/skills/ew-swarm/roles/ant/role.md
+  h_7f727d5a3fe0e5 1-157
+.evolve/skills/ew-swarm/roles/coordinator/commands/converge.md
+  h_7f727d5a3fe0e5 1-134
+.evolve/skills/ew-swarm/roles/coordinator/commands/init-swarm.md
+  h_7f727d5a3fe0e5 1-144
+.evolve/skills/ew-swarm/roles/coordinator/commands/iterate.md
+  h_7f727d5a3fe0e5 1-219
+.evolve/skills/ew-swarm/roles/coordinator/role.md
+  h_7f727d5a3fe0e5 1-174
+.evolve/skills/ew-swarm/roles/scorer/role.md
+  h_7f727d5a3fe0e5 1-158
+.evolve/skills/ew-swarm/scripts/aco.py
+  h_7f727d5a3fe0e5 1-673
+.evolve/skills/ew-swarm/scripts/pheromone.py
+  h_7f727d5a3fe0e5 1-163
+.evolve/skills/ew-swarm/scripts/scoring.py
+  h_7f727d5a3fe0e5 1-120
+.evolve/skills/ew-swarm/scripts/test_aco.py
+  h_7f727d5a3fe0e5 1-632
+.evolve/skills/ew-swarm/specs/ant-output-schema.md
+  h_7f727d5a3fe0e5 1-128
+.evolve/skills/ew-swarm/specs/convergence-criteria.md
+  h_7f727d5a3fe0e5 1-115
+.evolve/skills/ew-swarm/specs/pheromone-schema.md
+  h_7f727d5a3fe0e5 1-126
+.evolve/skills/ew-swarm/specs/swarm-config-template.json
+  h_7f727d5a3fe0e5 1-66
+.evolve/skills/ew-swarm/specs/swarm-protocol.md
+  h_7f727d5a3fe0e5 1-126
+.evolve/skills/workflow-evolve/SKILL.md
+  h_7f727d5a3fe0e5 1-79
+.evolve/skills/workflow-evolve/references/agy-gate.md
+  h_7f727d5a3fe0e5 1-57
+.evolve/skills/workflow-evolve/references/auto-loop.md
+  h_7f727d5a3fe0e5 1-33
+.evolve/skills/workflow-evolve/references/history-review.md
+  h_7f727d5a3fe0e5 1-16
+.evolve/skills/workflow-evolve/scripts/codex-memory-replay.mjs
+  h_7f727d5a3fe0e5 1-152
+.evolve/skills/workflow-evolve/scripts/codex-replay.mjs
+  h_7f727d5a3fe0e5 1
+.evolve/skills/workflow-evolve/scripts/evolve-loop.mjs
+  h_7f727d5a3fe0e5 1-443
+.evolve/skills/workflow-evolve/scripts/memory-codex-cli.mjs
+  h_7f727d5a3fe0e5 1-164
+.gitignore
+  h_7f727d5a3fe0e5 3-12
+AGENTS.md
+  h_7f727d5a3fe0e5 1-22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e9233a0b3f42ad38739e50cfe5bbf74a18d1bd23",
+  "prompts": {},
+  "humans": {
+    "h_7f727d5a3fe0e5": {
+      "author": "诏无言 <59789646+zhao-wuyan@users.noreply.github.com>"
+    }
+  }
+}
