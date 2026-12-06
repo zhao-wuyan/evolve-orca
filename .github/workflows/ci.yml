@@ -17,7 +17,7 @@ jobs:
         with:
           node-version: 22
 
-      - name: Verify panel.html is in sync with panel/ sources
+      - name: Verify panel.html is in sync with src/panel/ sources
         run: node scripts/build-panel.mjs --check
 
       - name: Validate orca-plugin.json & inline panel contracts

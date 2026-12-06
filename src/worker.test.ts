@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
@@ -142,7 +143,7 @@ test('panel.html stays self-contained inline and honors Orca isolated-frame and 
   const kbStart = html.indexOf('function renderKbTab(')
   assert.ok(triageStart !== -1 && kbStart > triageStart, 'panel.html must have triage and kb render blocks')
   const triageBlock = html.slice(triageStart, kbStart)
-  assert.match(triageBlock, /panel\.runAction/, 'workflow unharvested/closeout harvest must invoke panel.runAction')
+  assert.match(triageBlock, /panel\.(?:runAction|startAction)/, 'workflow unharvested/closeout harvest must invoke panel.runAction or panel.startAction')
   assert.doesNotMatch(
     triageBlock,
     /\/api\/v1\/sessions\/host\/harvest/,
@@ -567,9 +568,123 @@ test('i18n supports auto/zh-CN/en locale resolution, manifest setting, and panel
   }
 })
 
-test('panel.html stays strictly in sync with modular panel/ sources via build-panel.mjs --check', () => {
+test('panel.html stays strictly in sync with modular src/panel/ sources via build-panel.mjs --check', () => {
   const buildScript = resolve(repoRoot, 'scripts/build-panel.mjs')
   if (!existsSync(buildScript)) return
   const out = execFileSync(process.execPath, [buildScript, '--check'], { cwd: repoRoot, encoding: 'utf8' })
   assert.match(out, /panel\.html is up to date/)
+})
+
+test('activity drawer detects live/stale external worker locks and registers panel task handlers', async () => {
+  const tmpRoot = mkdtempSync(resolve(tmpdir(), 'evolve-orca-locks-'))
+  try {
+    mkdirSync(resolve(tmpRoot, '.evolve'), { recursive: true })
+    writeFileSync(resolve(tmpRoot, '.evolve/closeout-worker.lock'), JSON.stringify({ pid: process.pid, token: 't1' }), 'utf8')
+    writeFileSync(resolve(tmpRoot, '.evolve/memory-hook-worker.lock'), JSON.stringify({ pid: 99999999, token: 't2' }), 'utf8')
+    writeFileSync(
+      resolve(tmpRoot, '.evolve/config.json'),
+      JSON.stringify({ model: 'test-model', baseUrl: 'http://127.0.0.1:9999/v1', reasoningEffort: 'none', apiKey: 'sk-secret-must-not-leak' }),
+      'utf8',
+    )
+
+    const locks = main.inspectExternalWorkerLocks(tmpRoot)
+    assert.equal(locks.length, 2)
+    const closeoutLock = locks.find((l) => l.id === 'closeout-worker')
+    const hookLock = locks.find((l) => l.id === 'memory-hook-worker')
+    assert.equal(closeoutLock?.pid, process.pid)
+    assert.equal(closeoutLock?.alive, true)
+    assert.equal(hookLock?.pid, 99999999)
+    assert.equal(hookLock?.alive, false)
+
+    const modelSummary = main.readActiveModelSummary(tmpRoot)
+    assert.equal(modelSummary?.model, 'test-model')
+    assert.equal(modelSummary?.reasoningEffort, 'none')
+    assert.equal('apiKey' in (modelSummary ?? {}), false, 'readActiveModelSummary must never include apiKey')
+  } finally {
+    rmSync(tmpRoot, { recursive: true, force: true })
+  }
+
+  main.resetTrackedTasksForTest()
+  const host = mockHost({
+    results: {
+      'workspace.readContext': null,
+    },
+  })
+  const worker = await mountWorker(main, { host })
+  const snap = await worker.request('panel.tasks', {})
+  assert.deepEqual(snap.tasks, [])
+  assert.deepEqual(snap.externalLocks, [])
+  const cancelRes = await worker.request('panel.cancelTask', { taskId: 'missing-id' })
+  assert.equal(cancelRes.cancelled, false)
+  const clearRes = await worker.request('panel.clearTasks', {})
+  assert.equal(clearRes.ok, true)
+  await assert.rejects(
+    () => worker.request('panel.startAction', { action: 'harvest-pending' }),
+    /No active local Orca workspace/i,
+  )
+  await worker.deactivate()
+
+  const html = readFileSync(resolve(repoRoot, 'panel.html'), 'utf8')
+  for (const needle of [
+    'id="btn-activity"',
+    'id="activity-backdrop"',
+    'function openActivityDrawer(',
+    'function applyActivitySnapshot(',
+    "plugin.request('panel.startAction'",
+    "plugin.request('panel.tasks'",
+    "plugin.request('panel.cancelTask'",
+    "plugin.request('panel.clearTasks'",
+  ]) {
+    assert.ok(html.includes(needle), `panel.html missing activity drawer hook: ${needle}`)
+  }
+})
+
+test('check-upstream-sync.mjs detects breaking routes, new routes, and missing enums accurately', () => {
+  const scriptPath = resolve(repoRoot, 'scripts/check-upstream-sync.mjs')
+  const skillPath = resolve(repoRoot, '.evolve/skills/orca-upstream-sync/SKILL.md')
+  const matrixPath = resolve(repoRoot, '.evolve/skills/orca-upstream-sync/references/boundary-matrix.md')
+  if (!existsSync(scriptPath)) return
+
+  assert.ok(existsSync(skillPath), 'orca-upstream-sync SKILL.md must exist')
+  assert.ok(existsSync(matrixPath), 'orca-upstream-sync boundary-matrix.md must exist')
+  const skillSrc = readFileSync(skillPath, 'utf8')
+  assert.match(skillSrc, /^---\r?\nname:\s*orca-upstream-sync\r?\n/)
+  assert.match(skillSrc, /disable-model-invocation:\s*true/)
+  assert.match(skillSrc, /session-mode:\s*none/)
+  assert.ok(skillSrc.includes('references/boundary-matrix.md'))
+
+  const mockUpstream = mkdtempSync(resolve(tmpdir(), 'evolve-mock-upstream-'))
+  try {
+    mkdirSync(resolve(mockUpstream, 'src/panel'), { recursive: true })
+    mkdirSync(resolve(mockUpstream, 'src/cli'), { recursive: true })
+    writeFileSync(resolve(mockUpstream, 'package.json'), JSON.stringify({ version: '9.9.9' }), 'utf8')
+    writeFileSync(
+      resolve(mockUpstream, 'src/panel/http-server.ts'),
+      `const getRoutes = new Map([['/api/v1/health', () => {}], ['/api/v1/new-upstream-feature', () => {}]]);\nconst postRoutes = new Map([]);\n`,
+      'utf8',
+    )
+    writeFileSync(
+      resolve(mockUpstream, 'src/memory-reminders.ts'),
+      `export type ReminderKind = 'evolve_signal' | 'brand_new_reminder_kind';\n`,
+      'utf8',
+    )
+    writeFileSync(resolve(mockUpstream, 'src/cli/kb-ops.ts'), `export const ops = ['pending', 'session', 'config'];\n`, 'utf8')
+
+    const rawOut = execFileSync(process.execPath, [scriptPath, '--upstream', mockUpstream, '--json'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    })
+    const report = JSON.parse(rawOut) as {
+      status: string
+      brokenPluginRoutes: string[]
+      unintegratedUpstreamRoutes: string[]
+      missingEnums: Array<{ source: string; value: string }>
+    }
+    assert.equal(report.status, 'BREAKING_DRIFT')
+    assert.ok(report.brokenPluginRoutes.includes('GET /api/v1/triage'))
+    assert.ok(report.unintegratedUpstreamRoutes.includes('GET /api/v1/new-upstream-feature'))
+    assert.ok(report.missingEnums.some((e) => e.source === 'ReminderKind' && e.value === 'brand_new_reminder_kind'))
+  } finally {
+    rmSync(mockUpstream, { recursive: true, force: true })
+  }
 })

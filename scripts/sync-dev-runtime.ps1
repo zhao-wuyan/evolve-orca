@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 
-# Rebuild self-contained panel.html from modular panel/ sources before syncing.
+# Rebuild self-contained panel.html from modular src/panel/ sources before syncing.
 $BuildScript = Join-Path $RepoRoot "scripts\build-panel.mjs"
 if (Test-Path $BuildScript) {
   node $BuildScript

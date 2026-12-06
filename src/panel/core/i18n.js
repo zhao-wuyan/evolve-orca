@@ -69,6 +69,10 @@ const ENUM_MAP = {
     candidate: ['候选', 'Candidate'],
     reminder: ['提醒', 'Reminder'],
     signal: ['信号', 'Signal'],
+    evolve_signal: ['演进信号', 'Evolve Signal'],
+    closeout_candidate: ['待提炼会话', 'Closeout Candidate'],
+    workflow_issue: ['流程问题', 'Workflow Issue'],
+    deterministic_check: ['确定性检查', 'Deterministic Check'],
   },
   op: {
     create: ['新建', 'Create'],

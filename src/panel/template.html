@@ -17,6 +17,7 @@
         <span id="ws-branch" class="pill" hidden></span>
       </div>
       <div style="display:flex;gap:6px;align-items:center;flex-shrink:0;">
+        <button id="btn-activity" class="btn sm activity-btn" type="button" data-tip="查看后台任务执行进度、命令上下文与实时输出日志">任务</button>
         <button id="btn-cmdk" class="btn sm" type="button" title="跨源统一检索（Cmd/Ctrl+K）"><span class="kb-shortcut-label">⌘K</span><span class="touch-search-label">搜索</span></button>
         <button id="btn-refresh" class="btn sm" type="button">刷新</button>
       </div>
@@ -35,6 +36,19 @@
         <div id="cmd-list" class="cmd-list">
           <div class="muted" style="padding:12px;text-align:center;">输入关键词即时检索知识库与代码图谱</div>
         </div>
+      </div>
+    </div>
+    <div id="activity-backdrop" class="modal-backdrop" hidden>
+      <div class="activity-modal" role="dialog" aria-modal="true" aria-label="后台任务与执行日志">
+        <div class="cmd-head" style="justify-content:space-between;">
+          <span id="activity-title" class="card-title">后台任务与执行日志</span>
+          <div style="display:flex;gap:4px;align-items:center;flex-shrink:0;">
+            <button id="activity-refresh" class="btn sm ghost" type="button">刷新</button>
+            <button id="activity-clear" class="btn sm ghost" type="button">清空历史</button>
+            <button id="activity-close" class="btn sm" type="button">Esc</button>
+          </div>
+        </div>
+        <div id="activity-list" class="activity-list"></div>
       </div>
     </div>
     <div id="floating-tooltip" class="floating-tooltip" role="tooltip" hidden></div>

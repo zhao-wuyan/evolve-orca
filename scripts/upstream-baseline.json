@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "upstreamRepo": "self-evolving-workflow",
+  "branch": "feat/orca-plugin",
+  "version": "0.10.0",
+  "commit": "105ff063457ca6aae694bd0df753507e84ecb461",
+  "auditedAt": "2026-12-06",
+  "watchedPaths": [
+    "src/panel/",
+    "src/cli/",
+    "src/closeout.ts",
+    "src/native-closeout.ts",
+    "src/memory-config.ts",
+    "src/memory-reminders.ts",
+    "src/runtime/session-queries.ts",
+    "src/upstream/llm.ts"
+  ],
+  "excludedRoutes": {
+    "GET /api/v1/workspaces": "Orca host natively owns workspace listing and switching.",
+    "POST /api/v1/workspaces/select": "Orca host natively owns workspace switching.",
+    "POST /api/v1/sessions/managed": "Orca host natively owns agent and worktree launching.",
+    "POST /api/v1/sessions/managed/turn": "Orca host natively owns interactive agent terminals."
+  },
+  "excludedRoutePrefixes": [
+    "/api/v1/openviking",
+    "/api/v1/ov/"
+  ]
+}

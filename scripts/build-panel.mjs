@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Zero-dependency builder that assembles modular sources under `panel/`
+ * Zero-dependency builder that assembles modular sources under `src/panel/`
  * into the single self-contained `panel.html` required by Orca's srcdoc sandbox.
  *
  * Usage:
@@ -17,25 +17,26 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 const DEFAULT_ROOT = resolve(__dirname, '..')
 
 export const STYLE_FILES = [
-  'panel/styles/base.css',
-  'panel/styles/components.css',
-  'panel/styles/widgets.css',
+  'src/panel/styles/base.css',
+  'src/panel/styles/components.css',
+  'src/panel/styles/widgets.css',
 ]
 
 export const SCRIPT_FILES = [
-  'panel/core/i18n.js',
-  'panel/core/state.js',
-  'panel/core/api.js',
-  'panel/core/navigation.js',
-  'panel/core/charts.js',
-  'panel/core/command-bar.js',
-  'panel/tabs/triage.js',
-  'panel/tabs/kb.js',
-  'panel/tabs/telemetry.js',
-  'panel/tabs/sessions.js',
-  'panel/tabs/codegraph.js',
-  'panel/tabs/doctor.js',
-  'panel/main.js',
+  'src/panel/core/i18n.js',
+  'src/panel/core/state.js',
+  'src/panel/core/api.js',
+  'src/panel/core/navigation.js',
+  'src/panel/core/charts.js',
+  'src/panel/core/command-bar.js',
+  'src/panel/core/activity.js',
+  'src/panel/tabs/triage.js',
+  'src/panel/tabs/kb.js',
+  'src/panel/tabs/telemetry.js',
+  'src/panel/tabs/sessions.js',
+  'src/panel/tabs/codegraph.js',
+  'src/panel/tabs/doctor.js',
+  'src/panel/main.js',
 ]
 
 const MAX_BYTES = 10 * 1024 * 1024
@@ -53,11 +54,11 @@ function indentBlock(text, spaces) {
 }
 
 export function buildPanelHtml(repoRoot = DEFAULT_ROOT) {
-  const templatePath = resolve(repoRoot, 'panel/template.html')
+  const templatePath = resolve(repoRoot, 'src/panel/template.html')
   const template = readNormalized(templatePath)
 
   if (!template.includes('/* @STYLES */') || !template.includes('/* @SCRIPTS */')) {
-    throw new Error('panel/template.html must contain /* @STYLES */ and /* @SCRIPTS */ markers')
+    throw new Error('src/panel/template.html must contain /* @STYLES */ and /* @SCRIPTS */ markers')
   }
 
   const styles = STYLE_FILES.map((rel) => {
@@ -75,7 +76,7 @@ export function buildPanelHtml(repoRoot = DEFAULT_ROOT) {
   // Validate compiled JS syntax before emitting panel.html
   new vm.Script(wrappedScript, { filename: 'panel.html' })
 
-  const banner = '<!-- GENERATED FILE: edit sources under panel/ and run `node scripts/build-panel.mjs` -->'
+  const banner = '<!-- GENERATED FILE: edit sources under src/panel/ and run `node scripts/build-panel.mjs` -->'
   const withBanner = template.replace(/^<!DOCTYPE html>\n/, `<!DOCTYPE html>\n${banner}\n`)
   const html =
     withBanner.replace('/* @STYLES */', () => styles).replace('/* @SCRIPTS */', () => wrappedScript) + '\n'
@@ -98,7 +99,7 @@ if (isCli) {
   if (checkOnly) {
     const current = readFileSync(outPath, 'utf8').replace(/\r\n/g, '\n')
     if (current !== html) {
-      console.error('panel.html is out of date with panel/ sources. Run: node scripts/build-panel.mjs')
+      console.error('panel.html is out of date with src/panel/ sources. Run: node scripts/build-panel.mjs')
       process.exit(1)
     }
     console.log(`panel.html is up to date (${(bytes / 1024).toFixed(1)} KB, ${STYLE_FILES.length} CSS + ${SCRIPT_FILES.length} JS modules).`)

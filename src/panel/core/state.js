@@ -59,11 +59,13 @@ const state = {
   kbWikiDraft: null,
   kbStagedChange: null,
   cmdBar: { open: false, query: '', loading: false, activeIndex: 0, kbHits: [], codeHits: [], error: null },
+  activity: { open: false, tasks: [], externalLocks: [], modelContext: null, expandedId: null, watched: {} },
   loading: false,
   error: null,
   notice: null,
   runningKey: null,
   triageOpen: { diffId: null, publishKey: null, routeKey: null, conflictId: null },
+  triageCollapsed: {},
   sseRefreshPending: false,
 };
 
@@ -156,6 +158,14 @@ function applyStaticI18n() {
   }
   const btnRefresh = $('btn-refresh');
   if (btnRefresh) btnRefresh.textContent = tr('刷新', 'Refresh');
+  const actTitle = $('activity-title');
+  if (actTitle) actTitle.textContent = tr('后台任务与执行日志', 'Background Tasks & Logs');
+  const actRefresh = $('activity-refresh');
+  if (actRefresh) actRefresh.textContent = tr('刷新', 'Refresh');
+  const actClear = $('activity-clear');
+  if (actClear) actClear.textContent = tr('清空历史', 'Clear');
+  if (typeof renderActivityButton === 'function') renderActivityButton();
+  if (state.activity && state.activity.open && typeof renderActivityDrawer === 'function') renderActivityDrawer();
   const cmdInput = $('cmd-input');
   if (cmdInput) {
     cmdInput.placeholder = tr(

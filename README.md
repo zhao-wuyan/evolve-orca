@@ -6,13 +6,13 @@ An Orca-native sidebar workbench for [`self-evolving-workflow`](https://github.c
 
 - **Zero upstream vendoring**: Does not bundle `self-evolving-workflow` source code or native binaries (`@colbymchenry/codegraph`, `@node-rs/jieba`).
 - **Transparent Worker Proxy (`src/worker.ts`)**: Spawns the user's installed `evolve` CLI with a random `EVOLVE_PANEL_TOKEN`, proxies `/api/v1/*` and SSE events over Orca's `plugin.request` / `panels.post` bridge, follows `workspace.changed`, and opens files via `editor.open`.
-- **Modular UI (`panel/` -> `panel.html`)**: Authored as small CSS/JS modules under `panel/` and compiled via zero-dependency `node scripts/build-panel.mjs` into the single self-contained `panel.html` required by Orca's `srcdoc` sandbox. Styled exclusively with Orca's `--orca-*` theme tokens and inline SVG visualizations.
+- **Modular UI (`src/panel/` -> `panel.html`)**: Authored as small CSS/JS modules under `src/panel/` and compiled via zero-dependency `node scripts/build-panel.mjs` into the single self-contained `panel.html` required by Orca's `srcdoc` sandbox. Styled exclusively with Orca's `--orca-*` theme tokens and inline SVG visualizations.
 
 ## Development
 
 ```sh
 git config core.hooksPath .githooks   # auto-rebuild & stage panel.html on commit
-node scripts/build-panel.mjs          # assemble panel.html from panel/ sources
+node scripts/build-panel.mjs          # assemble panel.html from src/panel/ sources
 orca plugin validate .
 orca plugin test .
 ```

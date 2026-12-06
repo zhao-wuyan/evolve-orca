@@ -244,6 +244,7 @@ async function refreshAll(force = false) {
     state.overview = null;
   }
   renderTabs();
+  void loadActivityTasks();
   await loadActiveTab();
 }
 
@@ -254,6 +255,21 @@ async function reconnect() {
 }
 
 $('btn-refresh').addEventListener('click', () => void refreshAll(true));
+$('btn-activity').addEventListener('click', () => {
+  if (state.activity.open) closeActivityDrawer();
+  else openActivityDrawer();
+});
+$('activity-close').addEventListener('click', () => closeActivityDrawer());
+$('activity-backdrop').addEventListener('click', (e) => {
+  if (e.target === $('activity-backdrop')) closeActivityDrawer();
+});
+$('activity-refresh').addEventListener('click', () => void loadActivityTasks());
+$('activity-clear').addEventListener('click', async () => {
+  try {
+    await window.orca.plugin.request('panel.clearTasks', {});
+    await loadActivityTasks();
+  } catch {}
+});
 $('btn-cmdk').addEventListener('click', () => openCommandBar());
 $('cmd-close').addEventListener('click', () => closeCommandBar());
 $('cmd-backdrop').addEventListener('click', (e) => {
@@ -291,6 +307,8 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     if (state.cmdBar.open) closeCommandBar();
     else openCommandBar();
+  } else if (e.key === 'Escape' && state.activity.open) {
+    closeActivityDrawer();
   } else if (e.key === 'Escape' && state.cmdBar.open) {
     closeCommandBar();
   }
@@ -336,6 +354,10 @@ window.orca.plugin.on('workspace.switched', () => {
   void refreshAll(true);
 });
 window.orca.plugin.on('panel.event', (payload) => {
+  if (payload && payload.event === 'task') {
+    applyActivitySnapshot(payload.data);
+    return;
+  }
   if (payload && payload.event === 'agent') {
     const line = typeof payload.data === 'object' && payload.data
       ? JSON.stringify(payload.data)
@@ -402,6 +424,15 @@ applyStaticI18n();
         }
         state.codeLayout = { order, collapsed };
         if (state.tab === 'codegraph') renderBody();
+      }
+      const savedTriageCollapsed = await window.orca.storage.get('triageCollapsed');
+      if (savedTriageCollapsed && typeof savedTriageCollapsed === 'object' && !Array.isArray(savedTriageCollapsed)) {
+        const nextCollapsed = {};
+        for (const [k, v] of Object.entries(savedTriageCollapsed)) {
+          if (v) nextCollapsed[k] = true;
+        }
+        state.triageCollapsed = nextCollapsed;
+        if (state.tab === 'triage') renderBody();
       }
     }
   } catch {}

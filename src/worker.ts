@@ -4,13 +4,24 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { homedir } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
-import type { BackendStatus, PanelActionResult, PanelCliAction, PanelProxyRequest, WorkspaceSnapshot } from './protocol'
+import type {
+  BackendStatus,
+  ExternalLockSnapshot,
+  ModelContextSummary,
+  PanelActionResult,
+  PanelCliAction,
+  PanelProxyRequest,
+  PanelTasksSnapshot,
+  TaskSnapshot,
+  WorkspaceSnapshot,
+} from './protocol'
 
 const PANEL_TOKEN_ENV = 'EVOLVE_PANEL_TOKEN'
 const STARTUP_TIMEOUT_MS = 15_000
 const REQUEST_TIMEOUT_MS = 30_000
 const LONG_REQUEST_TIMEOUT_MS = 110_000
 const ACTION_TIMEOUT_MS = 110_000
+const BACKGROUND_ACTION_TIMEOUT_MS = 300_000
 const MAX_ACTION_OUTPUT = 512 * 1024
 const SAFE_ID_RE = /^[A-Za-z0-9._:@/-]{1,128}$/
 const SAFE_SKILL_ENTRY_RE = /^[A-Za-z0-9._/-]{1,200}SKILL\.md$/
@@ -29,6 +40,145 @@ interface CachedActionEntry {
 
 const cliActionCache = new Map<string, CachedActionEntry>()
 const inFlightCliActions = new Map<string, Promise<PanelActionResult>>()
+
+const MAX_TRACKED_TASKS = 15
+const MAX_TASK_LOG_LINES = 80
+const TASK_STREAM_THROTTLE_MS = 250
+const TRACKED_HTTP_PATHS = new Set([
+  '/api/v1/code/rebuild',
+  '/api/v1/sessions/host/sync',
+  '/api/v1/sessions/host/harvest',
+  '/api/v1/export',
+])
+let taskSeq = 0
+const trackedTasks: TaskSnapshot[] = []
+const runningTaskCancels = new Map<string, () => void>()
+const runningActionTaskIds = new Map<string, string>()
+
+export function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code
+    return code === 'EPERM'
+  }
+}
+
+export function inspectExternalWorkerLocks(root: string | null | undefined): ExternalLockSnapshot[] {
+  if (!root) return []
+  const defs: Array<{ id: ExternalLockSnapshot['id']; rel: string }> = [
+    { id: 'closeout-worker', rel: '.evolve/closeout-worker.lock' },
+    { id: 'memory-hook-worker', rel: '.evolve/memory-hook-worker.lock' },
+  ]
+  const out: ExternalLockSnapshot[] = []
+  for (const def of defs) {
+    const full = resolve(root, def.rel)
+    let st: ReturnType<typeof statSync>
+    try {
+      st = statSync(full)
+    } catch {
+      continue
+    }
+    let pid: number | null = null
+    try {
+      const parsed = JSON.parse(readFileSync(full, 'utf8')) as { pid?: unknown }
+      if (typeof parsed.pid === 'number' && Number.isInteger(parsed.pid)) {
+        pid = parsed.pid
+      }
+    } catch {
+      pid = null
+    }
+    out.push({
+      id: def.id,
+      file: def.rel,
+      pid,
+      alive: pid !== null ? isPidAlive(pid) : false,
+      startedAt: Math.round(st.mtimeMs),
+    })
+  }
+  return out
+}
+
+export function readActiveModelSummary(root: string | null | undefined): ModelContextSummary | null {
+  const candidates = [
+    resolve(homedir(), '.evolve', 'config.json'),
+    ...(root ? [resolve(root, '.evolve', 'config.json')] : []),
+  ]
+  const merged: ModelContextSummary = {}
+  for (const file of candidates) {
+    if (!existsSync(file)) continue
+    try {
+      const parsed = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+      const src = (parsed.llm && typeof parsed.llm === 'object' ? parsed.llm : parsed) as Record<string, unknown>
+      if (typeof src.model === 'string' && src.model.trim()) merged.model = src.model.trim()
+      if (typeof src.baseUrl === 'string' && src.baseUrl.trim()) merged.baseUrl = src.baseUrl.trim()
+      if (typeof src.reasoningEffort === 'string' && src.reasoningEffort.trim()) merged.reasoningEffort = src.reasoningEffort.trim()
+      if (typeof src.timeoutMs === 'number' && Number.isFinite(src.timeoutMs)) merged.timeoutMs = src.timeoutMs
+    } catch {
+      // ignore malformed config
+    }
+  }
+  return Object.keys(merged).length > 0 ? merged : null
+}
+
+function getTasksSnapshot(root: string | null | undefined): PanelTasksSnapshot {
+  return {
+    tasks: trackedTasks.map((t) => ({ ...t, logs: [...t.logs] })),
+    externalLocks: inspectExternalWorkerLocks(root),
+    modelContext: readActiveModelSummary(root),
+  }
+}
+
+function appendTaskLog(task: TaskSnapshot, prefix: string, chunkText: string): void {
+  const lines = chunkText
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((l) => l.trimEnd())
+    .filter((l) => l.length > 0)
+  if (!lines.length) return
+  for (const line of lines) {
+    const entry = prefix ? `${prefix}${line.slice(0, 400)}` : line.slice(0, 400)
+    task.logs.push(entry)
+  }
+  if (task.logs.length > MAX_TASK_LOG_LINES) {
+    task.logs.splice(0, task.logs.length - MAX_TASK_LOG_LINES)
+  }
+}
+
+function recordTaskStart(init: Omit<TaskSnapshot, 'id' | 'status' | 'startedAt' | 'logs'>): TaskSnapshot {
+  taskSeq += 1
+  const task: TaskSnapshot = {
+    id: `task-${Date.now().toString(36)}-${taskSeq}`,
+    status: 'running',
+    startedAt: Date.now(),
+    logs: [],
+    ...init,
+  }
+  trackedTasks.unshift(task)
+  if (trackedTasks.length > MAX_TRACKED_TASKS) {
+    trackedTasks.length = MAX_TRACKED_TASKS
+  }
+  return task
+}
+
+function emitTaskSnapshot(orca: OrcaWorkerApi, root?: string | null): void {
+  try {
+    orca.panels.post('panel.event', {
+      event: 'task',
+      data: getTasksSnapshot(root ?? activeWorkspace.path),
+    })
+  } catch {
+    // ignore panel post failures during shutdown
+  }
+}
+
+export function resetTrackedTasksForTest(): void {
+  trackedTasks.length = 0
+  runningTaskCancels.clear()
+  runningActionTaskIds.clear()
+}
 
 function statFingerprint(targetPath: string): string {
   try {
@@ -731,15 +881,58 @@ async function proxyHttpRequest(
     path === '/api/v1/code/rebuild'
       ? LONG_REQUEST_TIMEOUT_MS
       : REQUEST_TIMEOUT_MS
-  const res = await fetch(`${backend.url}${path}${qs}`, {
-    method,
-    headers: {
-      'X-Evolve-Token': backend.token,
-      ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
-    },
-    ...(method === 'POST' ? { body: JSON.stringify(input.body ?? {}) } : {}),
-    signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
-  })
+  const isTrackedHttp = method === 'POST' && TRACKED_HTTP_PATHS.has(path)
+  const cancelController = isTrackedHttp ? new AbortController() : null
+  let httpTask: TaskSnapshot | null = null
+  if (isTrackedHttp) {
+    const bodyObj = input.body && typeof input.body === 'object' ? input.body : {}
+    const ctxParts = [
+      typeof bodyObj.mode === 'string' ? `mode=${bodyObj.mode}` : '',
+      typeof bodyObj.host === 'string' ? `host=${bodyObj.host}` : '',
+      typeof bodyObj.sessionId === 'string' ? `session=${bodyObj.sessionId}` : '',
+      typeof bodyObj.target === 'string' ? `target=${bodyObj.target}` : '',
+    ].filter(Boolean)
+    httpTask = recordTaskStart({
+      kind: 'http',
+      action: path.replace(/^\/api\/v1\//, ''),
+      command: `${method} ${path}`,
+      cwd: backend.root,
+      ...(ctxParts.length ? { context: ctxParts.join(' · ') } : {}),
+      cancellable: true,
+    })
+    runningTaskCancels.set(httpTask.id, () => {
+      cancelController?.abort()
+    })
+    emitTaskSnapshot(orca, backend.root)
+  }
+
+  const signals: AbortSignal[] = [signal, AbortSignal.timeout(timeoutMs)]
+  if (cancelController) signals.push(cancelController.signal)
+
+  let res: Response
+  try {
+    res = await fetch(`${backend.url}${path}${qs}`, {
+      method,
+      headers: {
+        'X-Evolve-Token': backend.token,
+        ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
+      },
+      ...(method === 'POST' ? { body: JSON.stringify(input.body ?? {}) } : {}),
+      signal: AbortSignal.any(signals),
+    })
+  } catch (err) {
+    if (httpTask) {
+      runningTaskCancels.delete(httpTask.id)
+      const wasCancelled = Boolean(cancelController?.signal.aborted)
+      httpTask.status = wasCancelled ? 'cancelled' : 'error'
+      httpTask.finishedAt = Date.now()
+      httpTask.cancellable = false
+      httpTask.error = wasCancelled ? 'Cancelled by user' : (err instanceof Error ? err.message : String(err))
+      appendTaskLog(httpTask, '[err] ', httpTask.error)
+      emitTaskSnapshot(orca, backend.root)
+    }
+    throw err
+  }
   const raw = await res.text()
   let data: unknown = null
   if (raw) {
@@ -748,6 +941,20 @@ async function proxyHttpRequest(
     } catch {
       data = { raw }
     }
+  }
+  if (httpTask) {
+    runningTaskCancels.delete(httpTask.id)
+    httpTask.status = res.ok ? 'ok' : 'error'
+    httpTask.finishedAt = Date.now()
+    httpTask.cancellable = false
+    if (!res.ok) {
+      const errField = data && typeof data === 'object' && 'error' in data ? String((data as { error?: unknown }).error) : `HTTP ${res.status}`
+      httpTask.error = errField
+      appendTaskLog(httpTask, '[err] ', errField)
+    } else if (raw) {
+      appendTaskLog(httpTask, '', raw.slice(0, 320))
+    }
+    emitTaskSnapshot(orca, backend.root)
   }
   if (res.ok && method === 'GET' && path === '/api/v1/overview' && data && typeof data === 'object') {
     void syncStatusBar(orca, data as { counts?: TriageCountsSnapshot })
@@ -759,6 +966,7 @@ async function runEvolveCliAction(
   orca: OrcaWorkerApi,
   input: PanelCliAction,
   signal: AbortSignal,
+  options?: { timeoutMs?: number; preCreatedTask?: TaskSnapshot; dedupKey?: string },
 ): Promise<PanelActionResult> {
   if (!activeWorkspace.path) {
     activeWorkspace = await resolveFocusedWorkspace(orca)
@@ -768,6 +976,7 @@ async function runEvolveCliAction(
     throw new Error(activeWorkspace.remoteReason ?? 'No active local Orca workspace detected.')
   }
   const cliArgs = buildCliActionArgs(input, root)
+  const effectiveTimeoutMs = options?.timeoutMs ?? ACTION_TIMEOUT_MS
   const cacheable = CACHEABLE_CLI_ACTIONS.has(input.action)
   const force = Boolean('force' in input && input.force)
   const cacheKey = cacheable ? cacheKeyForAction(root, input) : ''
@@ -791,6 +1000,28 @@ async function runEvolveCliAction(
   const spawnBin = isWinBatch ? (process.env.ComSpec || 'cmd.exe') : command
   const spawnArgs = isWinBatch ? ['/d', '/s', '/c', command, ...fullArgs] : fullArgs
 
+  const cliContext =
+    input.action === 'harvest-session'
+      ? `session=${input.sessionId}`
+      : input.action === 'skill-learnings'
+        ? `entry=${input.entry}`
+        : input.action === 'kb-config'
+          ? `scope=${input.scope ?? 'project'}${input.model ? ` · model=${input.model}` : ''}`
+          : undefined
+  const cliTask =
+    options?.preCreatedTask ??
+    recordTaskStart({
+      kind: 'cli',
+      action: input.action,
+      command: `evolve ${cliArgs.join(' ')}`,
+      cwd: root,
+      ...(cliContext ? { context: cliContext } : {}),
+      cancellable: true,
+    })
+  if (!options?.preCreatedTask) {
+    emitTaskSnapshot(orca, root)
+  }
+
   const runPromise = new Promise<PanelActionResult>((resolveRun, rejectRun) => {
     const child = spawn(spawnBin, spawnArgs, {
       cwd: root,
@@ -798,14 +1029,34 @@ async function runEvolveCliAction(
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     })
+    if (typeof child.pid === 'number') {
+      cliTask.pid = child.pid
+    }
 
     let stdout = ''
     let stderr = ''
     let finished = false
+    let streamTimer: ReturnType<typeof setTimeout> | null = null
+
+    const scheduleStreamEmit = () => {
+      if (streamTimer || finished) return
+      streamTimer = setTimeout(() => {
+        streamTimer = null
+        if (!finished) emitTaskSnapshot(orca, root)
+      }, TASK_STREAM_THROTTLE_MS)
+    }
 
     const cleanup = () => {
       clearTimeout(timer)
+      if (streamTimer) {
+        clearTimeout(streamTimer)
+        streamTimer = null
+      }
       signal.removeEventListener('abort', onAbort)
+      runningTaskCancels.delete(cliTask.id)
+      if (options?.dedupKey && runningActionTaskIds.get(options.dedupKey) === cliTask.id) {
+        runningActionTaskIds.delete(options.dedupKey)
+      }
     }
 
     const terminate = () => {
@@ -818,42 +1069,71 @@ async function runEvolveCliAction(
       }
     }
 
-    const onAbort = () => {
+    const cancelRun = (reason: string) => {
       if (finished) return
       finished = true
       cleanup()
       terminate()
-      const err = new Error('Action cancelled') as Error & { code?: string }
+      cliTask.status = 'cancelled'
+      cliTask.finishedAt = Date.now()
+      cliTask.cancellable = false
+      cliTask.error = reason
+      appendTaskLog(cliTask, '[cancelled] ', reason)
+      emitTaskSnapshot(orca, root)
+      const err = new Error(reason) as Error & { code?: string }
       err.code = 'cancelled'
       rejectRun(err)
     }
+
+    const onAbort = () => cancelRun('Action cancelled')
     signal.addEventListener('abort', onAbort, { once: true })
+    runningTaskCancels.set(cliTask.id, () => cancelRun('Cancelled by user'))
 
     const timer = setTimeout(() => {
       if (finished) return
       finished = true
       cleanup()
       terminate()
-      const err = new Error(`Timed out running evolve ${cliArgs.slice(0, 3).join(' ')} (${ACTION_TIMEOUT_MS / 1000}s)`) as Error & { code?: string }
+      const msg = `Timed out running evolve ${cliArgs.slice(0, 3).join(' ')} (${Math.round(effectiveTimeoutMs / 1000)}s)`
+      cliTask.status = 'error'
+      cliTask.finishedAt = Date.now()
+      cliTask.cancellable = false
+      cliTask.error = msg
+      appendTaskLog(cliTask, '[timeout] ', msg)
+      emitTaskSnapshot(orca, root)
+      const err = new Error(msg) as Error & { code?: string }
       err.code = 'timeout'
       rejectRun(err)
-    }, ACTION_TIMEOUT_MS)
+    }, effectiveTimeoutMs)
 
     child.stdout?.on('data', (chunk: Buffer) => {
+      const text = chunk.toString('utf8')
       if (stdout.length < MAX_ACTION_OUTPUT) {
-        stdout += chunk.toString('utf8').slice(0, MAX_ACTION_OUTPUT - stdout.length)
+        stdout += text.slice(0, MAX_ACTION_OUTPUT - stdout.length)
       }
+      appendTaskLog(cliTask, '', text)
+      scheduleStreamEmit()
     })
     child.stderr?.on('data', (chunk: Buffer) => {
+      const text = chunk.toString('utf8')
       if (stderr.length < MAX_ACTION_OUTPUT) {
-        stderr += chunk.toString('utf8').slice(0, MAX_ACTION_OUTPUT - stderr.length)
+        stderr += text.slice(0, MAX_ACTION_OUTPUT - stderr.length)
       }
+      appendTaskLog(cliTask, '[stderr] ', text)
+      scheduleStreamEmit()
     })
     child.once('error', (err) => {
       if (finished) return
       finished = true
       cleanup()
-      rejectRun(new Error(`Failed to launch "${command}": ${err.message}`))
+      const msg = `Failed to launch "${command}": ${err.message}`
+      cliTask.status = 'error'
+      cliTask.finishedAt = Date.now()
+      cliTask.cancellable = false
+      cliTask.error = msg
+      appendTaskLog(cliTask, '[err] ', msg)
+      emitTaskSnapshot(orca, root)
+      rejectRun(new Error(msg))
     })
     child.once('exit', (code) => {
       if (finished) return
@@ -863,6 +1143,14 @@ async function runEvolveCliAction(
       const finalOut = code === 0 && input.action === 'skill-validate'
         ? slimSkillValidateOutput(trimmedOut)
         : trimmedOut
+      cliTask.status = code === 0 ? 'ok' : 'error'
+      cliTask.finishedAt = Date.now()
+      cliTask.exitCode = code
+      cliTask.cancellable = false
+      if (code !== 0) {
+        cliTask.error = (stderr.trim() || trimmedOut || `Exit code ${code}`).slice(0, 300)
+      }
+      emitTaskSnapshot(orca, root)
       resolveRun({
         ok: code === 0,
         exitCode: code,
@@ -907,6 +1195,56 @@ async function runEvolveCliAction(
     void syncStatusBar(orca)
   }
   return result
+}
+
+async function startBackgroundCliAction(
+  orca: OrcaWorkerApi,
+  input: PanelCliAction,
+): Promise<{ taskId: string; started: boolean }> {
+  if (!activeWorkspace.path) {
+    activeWorkspace = await resolveFocusedWorkspace(orca)
+  }
+  const root = activeWorkspace.path
+  if (!root || activeWorkspace.remoteReason) {
+    throw new Error(activeWorkspace.remoteReason ?? 'No active local Orca workspace detected.')
+  }
+  const cliArgs = buildCliActionArgs(input, root)
+  const dedupKey = `${root}|${input.action}|${input.action === 'harvest-session' ? input.sessionId : ''}`
+  const existingId = runningActionTaskIds.get(dedupKey)
+  if (existingId && runningTaskCancels.has(existingId)) {
+    return { taskId: existingId, started: false }
+  }
+
+  const cliContext =
+    input.action === 'harvest-session'
+      ? `session=${input.sessionId}`
+      : input.action === 'skill-learnings'
+        ? `entry=${input.entry}`
+        : undefined
+  const cliTask = recordTaskStart({
+    kind: 'cli',
+    action: input.action,
+    command: `evolve ${cliArgs.join(' ')}`,
+    cwd: root,
+    ...(cliContext ? { context: cliContext } : {}),
+    cancellable: true,
+  })
+  runningActionTaskIds.set(dedupKey, cliTask.id)
+  emitTaskSnapshot(orca, root)
+
+  const controller = new AbortController()
+  void runEvolveCliAction(orca, input, controller.signal, {
+    timeoutMs: BACKGROUND_ACTION_TIMEOUT_MS,
+    preCreatedTask: cliTask,
+    dedupKey,
+  }).catch(() => {
+    // Error details are recorded onto cliTask and streamed via emitTaskSnapshot
+    if (runningActionTaskIds.get(dedupKey) === cliTask.id) {
+      runningActionTaskIds.delete(dedupKey)
+    }
+  })
+
+  return { taskId: cliTask.id, started: true }
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
@@ -954,6 +1292,34 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('panel.runAction', async (input, { signal }) => {
     return runEvolveCliAction(orca, input, signal)
+  })
+
+  orca.panels.handle('panel.startAction', async (input) => {
+    return startBackgroundCliAction(orca, input)
+  })
+
+  orca.panels.handle('panel.tasks', async () => {
+    if (!activeWorkspace.path) {
+      activeWorkspace = await resolveFocusedWorkspace(orca)
+    }
+    return getTasksSnapshot(activeWorkspace.path)
+  })
+
+  orca.panels.handle('panel.cancelTask', async ({ taskId }) => {
+    const cancel = runningTaskCancels.get(taskId)
+    if (!cancel) return { cancelled: false }
+    cancel()
+    return { cancelled: true }
+  })
+
+  orca.panels.handle('panel.clearTasks', async () => {
+    for (let i = trackedTasks.length - 1; i >= 0; i -= 1) {
+      if (trackedTasks[i].status !== 'running') {
+        trackedTasks.splice(i, 1)
+      }
+    }
+    emitTaskSnapshot(orca, activeWorkspace.path)
+    return { ok: true as const }
   })
 
   orca.panels.handle('panel.openFile', async ({ path, workspaceId }) => {
@@ -1020,5 +1386,13 @@ export default function activate(orca: OrcaWorkerApi): void {
 }
 
 export async function deactivate(): Promise<void> {
+  for (const cancel of Array.from(runningTaskCancels.values())) {
+    try {
+      cancel()
+    } catch {
+      // ignore
+    }
+  }
+  runningTaskCancels.clear()
   await stopBackend()
 }

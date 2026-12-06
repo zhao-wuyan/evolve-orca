@@ -8,9 +8,12 @@
   background: transparent;
   transition: background 120ms ease;
 }
-.card > .row-item:first-of-type { border-top: 1px solid var(--border); }
-.card > .row-item + .row-item { margin-top: -8px; }
-.card > .row-item:not(.clickable):not(.accordion):last-child { padding-bottom: 0; }
+.card > .row-item:first-of-type,
+.cg-mod-body > .row-item:first-of-type { border-top: 1px solid var(--border); }
+.card > .row-item + .row-item,
+.cg-mod-body > .row-item + .row-item { margin-top: -8px; }
+.card > .row-item:not(.clickable):not(.accordion):last-child,
+.cg-mod-body > .row-item:not(.clickable):not(.accordion):last-child { padding-bottom: 0; }
 .card:has(> .row-item.clickable:last-child),
 .card:has(> .row-item.accordion:last-child) { padding-bottom: 4px; }
 .metrics > .row-item {

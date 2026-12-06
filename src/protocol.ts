@@ -64,11 +64,54 @@ export interface PanelCommandPayload {
   command: 'quick-search' | 'focus-triage' | 'refresh'
 }
 
+export interface TaskSnapshot {
+  id: string
+  kind: 'cli' | 'http'
+  action: string
+  command: string
+  cwd: string
+  pid?: number
+  context?: string
+  status: 'running' | 'ok' | 'error' | 'cancelled'
+  startedAt: number
+  finishedAt?: number
+  exitCode?: number | null
+  cached?: boolean
+  error?: string
+  logs: string[]
+  cancellable: boolean
+}
+
+export interface ExternalLockSnapshot {
+  id: 'closeout-worker' | 'memory-hook-worker'
+  file: string
+  pid: number | null
+  alive: boolean
+  startedAt: number
+}
+
+export interface ModelContextSummary {
+  model?: string
+  baseUrl?: string
+  reasoningEffort?: string
+  timeoutMs?: number
+}
+
+export interface PanelTasksSnapshot {
+  tasks: TaskSnapshot[]
+  externalLocks: ExternalLockSnapshot[]
+  modelContext?: ModelContextSummary | null
+}
+
 declare module 'orca' {
   interface PluginRequests {
     'panel.status': { output: BackendStatus }
     'panel.request': { input: PanelProxyRequest; output: PanelProxyResponse }
     'panel.runAction': { input: PanelCliAction; output: PanelActionResult }
+    'panel.startAction': { input: PanelCliAction; output: { taskId: string; started: boolean } }
+    'panel.tasks': { output: PanelTasksSnapshot }
+    'panel.cancelTask': { input: { taskId: string }; output: { cancelled: boolean } }
+    'panel.clearTasks': { output: { ok: true } }
     'panel.reconnect': { input?: { root?: string }; output: BackendStatus }
     'panel.openFile': { input: { path: string; workspaceId?: string }; output: { opened: boolean; reason?: string } }
   }

@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<!-- GENERATED FILE: edit sources under panel/ and run `node scripts/build-panel.mjs` -->
+<!-- GENERATED FILE: edit sources under src/panel/ and run `node scripts/build-panel.mjs` -->
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Evolve Studio</title>
   <style>
-    /* === panel/styles/base.css === */
+    /* === src/panel/styles/base.css === */
     :root {
       --bg: var(--orca-background, #0f1115);
       --fg: var(--orca-foreground, #e5e7eb);
@@ -359,7 +359,7 @@
       margin-top: 2px;
     }
 
-    /* === panel/styles/components.css === */
+    /* === src/panel/styles/components.css === */
     .row-item {
       display: flex;
       flex-direction: column;
@@ -370,9 +370,12 @@
       background: transparent;
       transition: background 120ms ease;
     }
-    .card > .row-item:first-of-type { border-top: 1px solid var(--border); }
-    .card > .row-item + .row-item { margin-top: -8px; }
-    .card > .row-item:not(.clickable):not(.accordion):last-child { padding-bottom: 0; }
+    .card > .row-item:first-of-type,
+    .cg-mod-body > .row-item:first-of-type { border-top: 1px solid var(--border); }
+    .card > .row-item + .row-item,
+    .cg-mod-body > .row-item + .row-item { margin-top: -8px; }
+    .card > .row-item:not(.clickable):not(.accordion):last-child,
+    .cg-mod-body > .row-item:not(.clickable):not(.accordion):last-child { padding-bottom: 0; }
     .card:has(> .row-item.clickable:last-child),
     .card:has(> .row-item.accordion:last-child) { padding-bottom: 4px; }
     .metrics > .row-item {
@@ -746,7 +749,7 @@
     }
     .link-chip:hover { background: var(--accent); }
 
-    /* === panel/styles/widgets.css === */
+    /* === src/panel/styles/widgets.css === */
     .drawer-card {
       background: var(--card);
       border: 1px solid var(--border);
@@ -1040,6 +1043,139 @@
       flex-direction: column;
       gap: 6px;
     }
+    .activity-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .activity-btn.running {
+      border-color: rgba(245, 158, 11, 0.5);
+      background: rgba(245, 158, 11, 0.12);
+      color: var(--warn);
+    }
+    .activity-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--muted-fg);
+      flex-shrink: 0;
+    }
+    .activity-dot.running {
+      background: var(--warn);
+      box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.55);
+      animation: activityPulse 1.4s ease-out infinite;
+    }
+    .activity-dot.err {
+      background: var(--danger);
+    }
+    .activity-count {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      padding: 0 4px;
+      border-radius: var(--r-badge);
+      background: var(--muted);
+      color: var(--muted-fg);
+    }
+    @keyframes activityPulse {
+      0% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.55); }
+      70% { box-shadow: 0 0 0 6px rgba(245, 158, 11, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .activity-dot.running { animation: none; }
+    }
+    .activity-modal {
+      width: 100%;
+      max-width: 520px;
+      background: var(--popover);
+      color: var(--popover-fg);
+      border: 1px solid var(--border);
+      border-radius: var(--r-panel);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      max-height: 82vh;
+    }
+    .activity-list {
+      overflow-y: auto;
+      padding: 8px 10px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .activity-section {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .task-card {
+      border: 1px solid var(--border);
+      border-radius: var(--r-ctrl);
+      background: var(--card);
+      overflow: hidden;
+    }
+    .task-card.running {
+      border-color: rgba(245, 158, 11, 0.45);
+    }
+    .task-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 9px;
+      cursor: pointer;
+      user-select: none;
+      transition: background 120ms ease;
+    }
+    .task-head:hover { background: var(--muted); }
+    .task-head-main {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+      flex: 1;
+    }
+    .task-head-title {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .task-subline {
+      font-size: 10.5px;
+      color: var(--muted-fg);
+      font-family: var(--font-mono);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .task-card.expanded .row-chevron {
+      transform: rotate(180deg);
+      color: var(--fg);
+    }
+    .task-detail {
+      padding: 8px 9px;
+      border-top: 1px dashed var(--border);
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .task-ctx-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 11px;
+      min-width: 0;
+    }
+    .task-log {
+      max-height: 120px;
+      font-size: 10.5px;
+      line-height: 1.45;
+      margin: 0;
+    }
   </style>
 </head>
 <body>
@@ -1051,6 +1187,7 @@
         <span id="ws-branch" class="pill" hidden></span>
       </div>
       <div style="display:flex;gap:6px;align-items:center;flex-shrink:0;">
+        <button id="btn-activity" class="btn sm activity-btn" type="button" data-tip="查看后台任务执行进度、命令上下文与实时输出日志">任务</button>
         <button id="btn-cmdk" class="btn sm" type="button" title="跨源统一检索（Cmd/Ctrl+K）"><span class="kb-shortcut-label">⌘K</span><span class="touch-search-label">搜索</span></button>
         <button id="btn-refresh" class="btn sm" type="button">刷新</button>
       </div>
@@ -1071,6 +1208,19 @@
         </div>
       </div>
     </div>
+    <div id="activity-backdrop" class="modal-backdrop" hidden>
+      <div class="activity-modal" role="dialog" aria-modal="true" aria-label="后台任务与执行日志">
+        <div class="cmd-head" style="justify-content:space-between;">
+          <span id="activity-title" class="card-title">后台任务与执行日志</span>
+          <div style="display:flex;gap:4px;align-items:center;flex-shrink:0;">
+            <button id="activity-refresh" class="btn sm ghost" type="button">刷新</button>
+            <button id="activity-clear" class="btn sm ghost" type="button">清空历史</button>
+            <button id="activity-close" class="btn sm" type="button">Esc</button>
+          </div>
+        </div>
+        <div id="activity-list" class="activity-list"></div>
+      </div>
+    </div>
     <div id="floating-tooltip" class="floating-tooltip" role="tooltip" hidden></div>
   </div>
 
@@ -1078,7 +1228,7 @@
     (() => {
       'use strict';
 
-      // === panel/core/i18n.js ===
+      // === src/panel/core/i18n.js ===
       const TABS = [
         { id: 'triage', zh: '待处理', en: 'Inbox' },
         { id: 'kb', zh: '知识库', en: 'Knowledge' },
@@ -1150,6 +1300,10 @@
           candidate: ['候选', 'Candidate'],
           reminder: ['提醒', 'Reminder'],
           signal: ['信号', 'Signal'],
+          evolve_signal: ['演进信号', 'Evolve Signal'],
+          closeout_candidate: ['待提炼会话', 'Closeout Candidate'],
+          workflow_issue: ['流程问题', 'Workflow Issue'],
+          deterministic_check: ['确定性检查', 'Deterministic Check'],
         },
         op: {
           create: ['新建', 'Create'],
@@ -1221,7 +1375,7 @@
       const tVerdict = (v) => tEnum('verdict', v);
       const tMode = (v) => tEnum('mode', v);
 
-      // === panel/core/state.js ===
+      // === src/panel/core/state.js ===
       const state = {
         langPref: 'auto',
         lang: resolveUiLang('auto'),
@@ -1283,11 +1437,13 @@
         kbWikiDraft: null,
         kbStagedChange: null,
         cmdBar: { open: false, query: '', loading: false, activeIndex: 0, kbHits: [], codeHits: [], error: null },
+        activity: { open: false, tasks: [], externalLocks: [], modelContext: null, expandedId: null, watched: {} },
         loading: false,
         error: null,
         notice: null,
         runningKey: null,
         triageOpen: { diffId: null, publishKey: null, routeKey: null, conflictId: null },
+        triageCollapsed: {},
         sseRefreshPending: false,
       };
 
@@ -1380,6 +1536,14 @@
         }
         const btnRefresh = $('btn-refresh');
         if (btnRefresh) btnRefresh.textContent = tr('刷新', 'Refresh');
+        const actTitle = $('activity-title');
+        if (actTitle) actTitle.textContent = tr('后台任务与执行日志', 'Background Tasks & Logs');
+        const actRefresh = $('activity-refresh');
+        if (actRefresh) actRefresh.textContent = tr('刷新', 'Refresh');
+        const actClear = $('activity-clear');
+        if (actClear) actClear.textContent = tr('清空历史', 'Clear');
+        if (typeof renderActivityButton === 'function') renderActivityButton();
+        if (state.activity && state.activity.open && typeof renderActivityDrawer === 'function') renderActivityDrawer();
         const cmdInput = $('cmd-input');
         if (cmdInput) {
           cmdInput.placeholder = tr(
@@ -1409,7 +1573,7 @@
         } catch {}
       }
 
-      // === panel/core/api.js ===
+      // === src/panel/core/api.js ===
       async function openFileInOrca(filePath) {
         if (!filePath) return;
         try {
@@ -1572,7 +1736,7 @@
         state.tabDirty = { triage: true, kb: true, telemetry: true, sessions: true, codegraph: true, doctor: true };
       }
 
-      // === panel/core/navigation.js ===
+      // === src/panel/core/navigation.js ===
       async function loadSkillGovernance(force = false) {
         if (state.skillLoading) return;
         if (!force && state.skillStatus && state.skillLinks) return;
@@ -1795,7 +1959,7 @@
         }
       }
 
-      // === panel/core/charts.js ===
+      // === src/panel/core/charts.js ===
       function renderKnowledgeLineageSvg(lineage, conflicts, filterMode = 'all') {
         const edges = [];
         if (filterMode !== 'conflicts' && Array.isArray(lineage)) {
@@ -2113,7 +2277,7 @@
         </div>`;
       }
 
-      // === panel/core/command-bar.js ===
+      // === src/panel/core/command-bar.js ===
       let cmdDebounceTimer = null;
       function getCmdFlatItems() {
         const items = [];
@@ -2273,7 +2437,400 @@
         }
       }
 
-      // === panel/tabs/triage.js ===
+      // === src/panel/core/activity.js ===
+      let activityTickTimer = null;
+      let activityLockPollTimer = null;
+
+      function formatDurationMs(ms) {
+        const sec = Math.max(0, Math.floor((ms || 0) / 1000));
+        if (sec < 60) return `${sec}s`;
+        const min = Math.floor(sec / 60);
+        const rem = sec % 60;
+        return `${min}m ${rem}s`;
+      }
+
+      function taskActionLabel(action) {
+        const map = {
+          'harvest-pending': ['批量提炼收尾队列', 'Batch Harvest Closeouts'],
+          'harvest-session': ['提炼会话知识', 'Harvest Session'],
+          'kb-doctor-llm': ['外部模型连通探测', 'LLM Connectivity Probe'],
+          'kb-config': ['保存模型配置', 'Save Model Config'],
+          'skill-status': ['检查 Skill 状态', 'Check Skill Status'],
+          'skill-link-status': ['检查 Skill 宿主链接', 'Check Skill Links'],
+          'skill-link-apply': ['同步修复 Skill 链接', 'Apply Skill Links'],
+          'skill-validate': ['校验 Skill 契约', 'Validate Skills'],
+          'skill-learnings': ['加载 Skill 沉淀经验', 'Load Skill Learnings'],
+          'code/rebuild': ['更新代码图谱', 'Rebuild CodeGraph'],
+          'sessions/host/sync': ['同步宿主对话历史', 'Sync Host History'],
+          'sessions/host/harvest': ['提炼宿主会话', 'Harvest Host Session'],
+          export: ['导出知识包', 'Export Knowledge'],
+        };
+        const pair = map[action];
+        if (pair) return tr(pair[0], pair[1]);
+        return String(action || tr('后台任务', 'Background Task'));
+      }
+
+      function externalLockLabel(id) {
+        if (id === 'closeout-worker') {
+          return tr('后台知识收尾提炼进程', 'Background Closeout Worker');
+        }
+        if (id === 'memory-hook-worker') {
+          return tr('宿主 Hook 记忆提取进程', 'Host Hook Memory Worker');
+        }
+        return String(id || 'worker');
+      }
+
+      function isLlmTask(action) {
+        return action === 'harvest-pending' || action === 'harvest-session' || action === 'kb-doctor-llm' || action === 'sessions/host/harvest';
+      }
+
+      function getActiveCloseoutJobs() {
+        const triage = state.data && state.data.triage;
+        return (triage && Array.isArray(triage.closeoutJobs)) ? triage.closeoutJobs : [];
+      }
+
+      function getActiveTaskSummary() {
+        const tasks = Array.isArray(state.activity.tasks) ? state.activity.tasks : [];
+        const rawLocks = Array.isArray(state.activity.externalLocks) ? state.activity.externalLocks : [];
+        const runningTasks = tasks.filter((t) => t.status === 'running');
+        const runningHarvestTask = runningTasks.find((t) => t.action === 'harvest-pending' || t.action === 'harvest-session');
+        const runningPids = new Set(runningTasks.map((t) => t.pid).filter((p) => typeof p === 'number'));
+
+        // Deduplicate locks owned by a currently running panel-triggered task
+        const attachedLockByTaskId = new Map();
+        const locks = [];
+        for (const lk of rawLocks) {
+          const ownedByPid = typeof lk.pid === 'number' && runningPids.has(lk.pid);
+          const ownedByHarvest = lk.id === 'closeout-worker' && Boolean(runningHarvestTask);
+          if (ownedByPid) {
+            const owner = runningTasks.find((t) => t.pid === lk.pid);
+            if (owner) attachedLockByTaskId.set(owner.id, lk);
+            continue;
+          }
+          if (ownedByHarvest && runningHarvestTask) {
+            attachedLockByTaskId.set(runningHarvestTask.id, lk);
+            continue;
+          }
+          locks.push(lk);
+        }
+
+        const aliveLocks = locks.filter((l) => l.alive);
+        const failedRecent = tasks.filter((t) => t.status === 'error').length;
+        let earliestStart = null;
+        for (const t of runningTasks) {
+          if (earliestStart === null || t.startedAt < earliestStart) earliestStart = t.startedAt;
+        }
+        for (const l of aliveLocks) {
+          if (earliestStart === null || l.startedAt < earliestStart) earliestStart = l.startedAt;
+        }
+        return {
+          tasks,
+          locks,
+          attachedLockByTaskId,
+          runningCount: runningTasks.length + aliveLocks.length,
+          runningTasks,
+          aliveLocks,
+          failedRecent,
+          earliestStart,
+        };
+      }
+
+      function syncActivityTimers() {
+        const { runningCount, aliveLocks } = getActiveTaskSummary();
+        if (runningCount > 0) {
+          if (!activityTickTimer) {
+            activityTickTimer = setInterval(() => {
+              renderActivityButton();
+              if (state.activity.open) renderActivityDrawer();
+            }, 1000);
+          }
+        } else if (activityTickTimer) {
+          clearInterval(activityTickTimer);
+          activityTickTimer = null;
+        }
+
+        if (state.activity.open && (aliveLocks.length > 0 || runningCount > 0)) {
+          if (!activityLockPollTimer) {
+            activityLockPollTimer = setInterval(() => {
+              if (!state.activity.open) {
+                clearInterval(activityLockPollTimer);
+                activityLockPollTimer = null;
+                return;
+              }
+              void loadActivityTasks();
+            }, 4000);
+          }
+        } else if (activityLockPollTimer) {
+          clearInterval(activityLockPollTimer);
+          activityLockPollTimer = null;
+        }
+      }
+
+      function renderActivityButton() {
+        const btn = $('btn-activity');
+        if (!btn) return;
+        const { runningCount, earliestStart, failedRecent, tasks } = getActiveTaskSummary();
+        btn.classList.toggle('running', runningCount > 0);
+        if (runningCount > 0) {
+          const elapsed = earliestStart ? formatDurationMs(Date.now() - earliestStart) : '0s';
+          btn.innerHTML = `<span class="activity-dot running"></span><span>${tr('运行中', 'Running')} · ${elapsed}</span>`;
+          btn.dataset.tip = tr(
+            `当前有 ${runningCount} 个后台任务正在运行，点击展开查看执行上下文与实时日志`,
+            `${runningCount} background task(s) running — click to view context & live logs`,
+          );
+        } else {
+          const dotCls = failedRecent > 0 ? 'err' : '';
+          const countBadge = tasks.length > 0 ? `<span class="activity-count">${tasks.length}</span>` : '';
+          btn.innerHTML = `${dotCls ? `<span class="activity-dot ${dotCls}"></span>` : ''}<span>${tr('任务', 'Tasks')}</span>${countBadge}`;
+          btn.dataset.tip = tr(
+            '查看后台任务执行进度、模型上下文、外部锁状态与输出日志',
+            'Inspect background task progress, model context, locks & logs',
+          );
+        }
+      }
+
+      function renderActivityDrawer() {
+        const list = $('activity-list');
+        if (!list) return;
+        const { tasks, locks, attachedLockByTaskId } = getActiveTaskSummary();
+        const modelCtx = state.activity.modelContext || (state.data && state.data.doctor && state.data.doctor.model) || null;
+        const closeoutJobs = getActiveCloseoutJobs();
+        const now = Date.now();
+        const CHEVRON_SVG = '<svg class="row-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"/></svg>';
+
+        const modelBrief = modelCtx && modelCtx.model
+          ? `${modelCtx.model}${modelCtx.reasoningEffort ? ` (${modelCtx.reasoningEffort})` : ''}`
+          : '';
+        const runningJobs = closeoutJobs.filter((j) => j.state === 'running');
+        const activeJobs = runningJobs.length ? runningJobs : closeoutJobs;
+
+        const renderContextRows = (action, attachedLock, task) => {
+          const rows = [];
+          if (isLlmTask(action) && modelCtx && (modelCtx.model || modelCtx.baseUrl)) {
+            const mParts = [
+              modelCtx.model || '',
+              modelCtx.reasoningEffort ? `effort:${modelCtx.reasoningEffort}` : '',
+              modelCtx.timeoutMs ? `timeout:${Math.round(modelCtx.timeoutMs / 1000)}s` : '',
+            ].filter(Boolean).join(' · ');
+            rows.push(`<div class="task-ctx-row">
+              <span class="muted">${tr('模型', 'Model')}</span>
+              <span class="mono" style="text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(mParts)}${modelCtx.baseUrl ? ` @ ${escapeHtml(modelCtx.baseUrl)}` : ''}</span>
+            </div>`);
+          }
+          if ((action === 'harvest-pending' || action === 'harvest-session' || action === 'closeout-worker') && activeJobs.length) {
+            const matched = task && task.action === 'harvest-session' && task.context
+              ? activeJobs.filter((j) => `session=${j.session_id}` === task.context)
+              : activeJobs;
+            const targetList = matched.length ? matched : activeJobs;
+            for (const j of targetList.slice(0, 3)) {
+              rows.push(`<div class="task-ctx-row">
+                <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(j.session_id || j.receipt_id)} · ${j.evidence_count ?? '?'} ${tr('条证据', 'msgs')} · ${tr('尝试', 'try')} ${j.attempts ?? 1}</span>
+                ${j.session_id ? `<button class="btn sm ghost" type="button" data-act-jump-wf="${escapeHtml(j.session_id)}" data-tip="${tr('关闭抽屉并跳到该工作流会话，查看送审的步骤与产物上下文', 'Close drawer and inspect source workflow session context')}">${tr('看源会话', 'Source')}</button>` : ''}
+              </div>`);
+            }
+          }
+          if (attachedLock) {
+            rows.push(`<div class="task-ctx-row">
+              <span class="muted">${tr('进程锁', 'Lock')}</span>
+              <span class="mono">PID ${attachedLock.pid ?? '?'} · ${escapeHtml(attachedLock.file)}</span>
+            </div>`);
+          }
+          if (task && task.command) {
+            rows.push(`<div class="mono muted" style="font-size:10.5px;word-break:break-all;">$ ${escapeHtml(task.command)}</div>`);
+          }
+          return rows.join('');
+        };
+
+        const locksHtml = locks.length
+          ? `<div class="activity-section">
+              <div class="cmd-group">${tr('外部后台进程', 'External Workers')}</div>
+              ${locks.map((lk) => {
+                const cardId = `lock:${lk.id}`;
+                const expanded = state.activity.expandedId === cardId;
+                const elapsed = formatDurationMs(now - lk.startedAt);
+                const sub = [
+                  `PID ${lk.pid ?? '?'}`,
+                  lk.id === 'closeout-worker' && modelBrief ? modelBrief : '',
+                  lk.id === 'closeout-worker' && activeJobs[0] ? `${activeJobs[0].session_id} (${activeJobs[0].evidence_count ?? '?'} ${tr('条', 'msgs')})` : '',
+                ].filter(Boolean).join(' · ');
+                return `<div class="task-card ${lk.alive ? 'running' : ''} ${expanded ? 'expanded' : ''}">
+                  <div class="task-head" data-act-toggle="${cardId}">
+                    <div class="task-head-main">
+                      <div class="task-head-title">
+                        <span class="activity-dot ${lk.alive ? 'running' : 'err'}"></span>
+                        <span class="card-title">${escapeHtml(externalLockLabel(lk.id))}</span>
+                      </div>
+                      <div class="task-subline">${escapeHtml(sub)}</div>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+                      <span class="pill ${lk.alive ? 'warn' : 'err'}">${lk.alive ? elapsed : tr('锁残留', 'Stale')}</span>
+                      ${CHEVRON_SVG}
+                    </div>
+                  </div>
+                  ${expanded ? `<div class="task-detail">
+                    ${renderContextRows(lk.id, lk, null)}
+                    <div class="muted" style="font-size:11px;">${lk.alive
+                      ? tr('由外部 Hook 或终端进程持有，完成后队列会自动刷新。', 'Held by an external Hook or CLI process; refreshes when done.')
+                      : tr('锁文件残留但对应 PID 已退出，下次执行时会自动清理。', 'Stale lock file; Evolve will clean it up on next run.')}</div>
+                  </div>` : ''}
+                </div>`;
+              }).join('')}
+            </div>`
+          : '';
+
+        const tasksHtml = tasks.length
+          ? `<div class="activity-section">
+              <div class="cmd-group">${tr('任务记录', 'Tasks')} (${tasks.length})</div>
+              ${tasks.map((t) => {
+                const expanded = state.activity.expandedId === t.id;
+                const elapsed = formatDurationMs((t.finishedAt || now) - t.startedAt);
+                const attachedLock = attachedLockByTaskId && attachedLockByTaskId.get(t.id);
+                const statusCls = t.status === 'ok' ? 'ok' : t.status === 'running' ? 'warn' : t.status === 'error' ? 'err' : '';
+                const statusTxt = t.status === 'ok'
+                  ? tr('完成', 'Done')
+                  : t.status === 'running'
+                    ? tr('运行中', 'Running')
+                    : t.status === 'cancelled'
+                      ? tr('已取消', 'Cancelled')
+                      : tr('失败', 'Failed');
+                const subParts = [];
+                if (t.context) subParts.push(t.context);
+                else if ((t.action === 'harvest-pending') && activeJobs[0]) subParts.push(`${activeJobs[0].session_id} (${activeJobs[0].evidence_count ?? '?'}${tr('条', 'm')})`);
+                if (isLlmTask(t.action) && modelBrief) subParts.push(modelBrief);
+                if (attachedLock && attachedLock.pid) subParts.push(`PID ${attachedLock.pid}`);
+                if (!subParts.length && t.command) subParts.push(t.command.replace(/\s+--root\s+\S+/, ''));
+                const logText = Array.isArray(t.logs) && t.logs.length ? t.logs.slice(-30).join('\n') : '';
+                return `<div class="task-card ${t.status === 'running' ? 'running' : ''} ${expanded ? 'expanded' : ''}">
+                  <div class="task-head" data-act-toggle="${escapeHtml(t.id)}">
+                    <div class="task-head-main">
+                      <div class="task-head-title">
+                        ${t.status === 'running' ? '<span class="activity-dot running"></span>' : ''}
+                        <span class="card-title">${escapeHtml(taskActionLabel(t.action))}</span>
+                      </div>
+                      <div class="task-subline">${escapeHtml(subParts.join(' · '))}</div>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+                      <span class="muted mono" style="font-size:10.5px;">${elapsed}</span>
+                      <span class="pill ${statusCls}">${statusTxt}</span>
+                      ${t.status === 'running' && t.cancellable ? `<button class="btn sm danger" type="button" data-cancel-task="${escapeHtml(t.id)}" data-tip="${tr('中止该正在运行的后台任务', 'Cancel this running task')}">${tr('中止', 'Cancel')}</button>` : ''}
+                      ${CHEVRON_SVG}
+                    </div>
+                  </div>
+                  ${expanded ? `<div class="task-detail">
+                    ${renderContextRows(t.action, attachedLock, t)}
+                    ${t.error ? `<div class="err-box">${escapeHtml(t.error)}</div>` : ''}
+                    ${logText
+                      ? `<pre class="code-preview task-log">${escapeHtml(logText)}</pre>`
+                      : (t.status === 'running' ? `<div class="muted" style="font-size:10.5px;">${tr('CLI 为单次 JSON 输出，等待模型返回完整结果前无中间日志。', 'CLI emits JSON once finished; waiting for model response.')}</div>` : '')}
+                  </div>` : ''}
+                </div>`;
+              }).join('')}
+            </div>`
+          : '';
+
+        if (!locksHtml && !tasksHtml) {
+          list.innerHTML = `<div class="empty" style="margin:8px;">${tr('当前暂无后台任务。点「全部提炼」「测试连通」「重建代码图」后会在这里紧凑展示进度与上下文。', 'No background tasks yet. Trigger Harvest, Probe, Sync, or Rebuild to view progress & context here.')}</div>`;
+          return;
+        }
+
+        list.innerHTML = `${locksHtml}${tasksHtml}`;
+        list.querySelectorAll('[data-act-toggle]').forEach((el) => {
+          el.addEventListener('click', (e) => {
+            if (e.target && e.target.closest && e.target.closest('button')) return;
+            const id = el.dataset.actToggle;
+            state.activity.expandedId = state.activity.expandedId === id ? null : id;
+            renderActivityDrawer();
+          });
+        });
+        list.querySelectorAll('[data-act-jump-wf]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const sid = btn.dataset.actJumpWf;
+            if (!sid) return;
+            closeActivityDrawer();
+            void openSessionTarget(sid, 'workflow');
+          });
+        });
+        list.querySelectorAll('[data-cancel-task]').forEach((btn) => {
+          btn.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            const taskId = btn.dataset.cancelTask;
+            if (!taskId) return;
+            btn.disabled = true;
+            try {
+              await window.orca.plugin.request('panel.cancelTask', { taskId });
+            } catch {}
+          });
+        });
+        list.querySelectorAll('.task-log').forEach((pre) => {
+          pre.scrollTop = pre.scrollHeight;
+        });
+      }
+
+      function applyActivitySnapshot(snap) {
+        if (!snap || typeof snap !== 'object') return;
+        const prevRunningHarvest = (state.activity.tasks || []).some(
+          (t) => t.status === 'running' && (t.action === 'harvest-pending' || t.action === 'harvest-session'),
+        );
+        if (Array.isArray(snap.tasks)) state.activity.tasks = snap.tasks;
+        if (Array.isArray(snap.externalLocks)) state.activity.externalLocks = snap.externalLocks;
+        if ('modelContext' in snap) state.activity.modelContext = snap.modelContext || null;
+
+        const watched = state.activity.watched || {};
+        let finishedWatched = false;
+        for (const t of state.activity.tasks || []) {
+          const label = watched[t.id];
+          if (!label || t.status === 'running') continue;
+          delete watched[t.id];
+          finishedWatched = true;
+          if (t.status === 'ok') {
+            const tail = Array.isArray(t.logs) && t.logs.length ? t.logs.slice(-3).join('\n').slice(0, 300) : tr('已完成提炼并刷新队列。', 'Harvest completed and queue refreshed.');
+            state.notice = { tone: 'ok', title: tr(`${label} 完成`, `${label} succeeded`), detail: tail };
+          } else if (t.status === 'cancelled') {
+            state.notice = { tone: 'err', title: tr(`${label} 已中止`, `${label} cancelled`), detail: t.error || '' };
+          } else {
+            state.notice = { tone: 'err', title: tr(`${label} 失败`, `${label} failed`), detail: (t.error || tr(`退出码 ${t.exitCode ?? '?'}`, `Exit code ${t.exitCode ?? '?'}`)).slice(0, 500) };
+          }
+        }
+
+        const nowRunningHarvest = (state.activity.tasks || []).some(
+          (t) => t.status === 'running' && (t.action === 'harvest-pending' || t.action === 'harvest-session'),
+        );
+        renderActivityButton();
+        if (state.activity.open) renderActivityDrawer();
+        syncActivityTimers();
+        if (finishedWatched) {
+          void refreshAll(true);
+        } else if (prevRunningHarvest !== nowRunningHarvest && state.tab === 'triage' && !isInteractiveFormActive()) {
+          renderBody();
+        }
+      }
+
+      async function loadActivityTasks() {
+        try {
+          const snap = await window.orca.plugin.request('panel.tasks', {});
+          applyActivitySnapshot(snap);
+        } catch {
+          // ignore if worker is temporarily disconnected
+        }
+      }
+
+      function openActivityDrawer() {
+        state.activity.open = true;
+        const backdrop = $('activity-backdrop');
+        if (backdrop) backdrop.hidden = false;
+        renderActivityDrawer();
+        void loadActivityTasks();
+        syncActivityTimers();
+      }
+
+      function closeActivityDrawer() {
+        state.activity.open = false;
+        const backdrop = $('activity-backdrop');
+        if (backdrop) backdrop.hidden = true;
+        syncActivityTimers();
+      }
+
+      // === src/panel/tabs/triage.js ===
       function renderTriageTab(body, d, counts) {
         const changes = (d && d.pendingChanges) || [];
         const allWikiChanges = Array.isArray(state.wikiChanges) && state.wikiChanges.length ? state.wikiChanges : changes;
@@ -2299,6 +2856,32 @@
           + (showConflicts ? conflicts.length : 0)
           + (showOps ? opsCount : 0);
 
+        const wsPath = (state.status && state.status.workspace && state.status.workspace.path) || '';
+        const pathBase = wsPath ? wsPath.replace(/[\\/]+$/, '').split(/[\\/]/).pop() : '';
+        const projectId = (state.overview && state.overview.projectId) || pathBase || (state.status && state.status.workspace && state.status.workspace.name) || '';
+        const formatRecommendedCmd = (cmd) => (projectId ? String(cmd || '').replace(/<project-id>/g, projectId) : String(cmd || ''));
+        const tipJumpWorkflow = tr('跳转到「会话 → 工作流」，查看该会话的步骤时间线、Run 证据与产物', 'Jump to Sessions → Workflow to inspect steps, runs, and artifacts');
+        const tipJumpHost = tr('跳转到「会话 → 宿主历史」，查看对话正文并可直接一键提炼知识候选', 'Jump to Sessions → Host to read this transcript and harvest candidates');
+        const TRIAGE_CHEVRON_SVG = '<svg class="row-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"/></svg>';
+        const visibleSectionIds = [];
+        const renderTriageSection = (secId, titleHtml, controlsHtml, innerHtml) => {
+          visibleSectionIds.push(secId);
+          const collapsed = Boolean(state.triageCollapsed && state.triageCollapsed[secId]);
+          const tip = collapsed ? tr('展开此模块', 'Expand section') : tr('收起此模块', 'Collapse section');
+          return `<div class="card cg-mod ${collapsed ? 'collapsed' : ''}" data-triage-sec="${secId}">
+            <div class="cg-mod-head">
+              <div class="cg-mod-trigger" data-triage-toggle-sec="${secId}" aria-expanded="${collapsed ? 'false' : 'true'}">
+                <span class="card-title">${titleHtml}</span>
+              </div>
+              <div class="cg-mod-controls">
+                ${controlsHtml}
+                <button class="icon-btn" type="button" data-triage-toggle-sec="${secId}" data-tip="${tip}" aria-label="${tip}">${TRIAGE_CHEVRON_SVG}</button>
+              </div>
+            </div>
+            ${collapsed ? '' : `<div class="cg-mod-body">${innerHtml}</div>`}
+          </div>`;
+        };
+
         const renderWikiChangeRow = (ch) => {
           const showDiff = state.triageOpen.diffId === ch.id;
           const busyCh = state.runningKey === `apply:${ch.id}`;
@@ -2322,31 +2905,19 @@
           </div>`;
         };
 
-        body.innerHTML = `
-          ${renderNoticeBanner()}
-          ${counts ? `<div class="metrics">
-            <div class="metric"><div class="metric-label">${tr('Wiki 草案', 'Wiki Proposals')} ${helpIcon(tr('通过 kb propose 生成、等待人工核对 Diff 后再 apply 写入 wiki/ 的受治理变更。', 'Governed Wiki proposals created via kb propose awaiting Diff review before apply.'))}</div><div class="metric-val">${counts.pendingChanges}</div></div>
-            <div class="metric"><div class="metric-label">${tr('待提炼 / 收尾', 'Harvest / Closeout')} ${helpIcon(tr('已完成但尚未提炼出知识候选的会话，以及等待后台执行的收尾任务总数。', 'Completed sessions awaiting harvest plus pending closeout jobs.'))}</div><div class="metric-val">${counts.unharvestedSessions + counts.pendingCloseouts}</div></div>
-            <div class="metric"><div class="metric-label">${tr('开放冲突', 'Open Conflicts')} ${helpIcon(tr('检测到的相互矛盾的知识条目，需人工裁决取代、合并或忽略。', 'Detected conflicting knowledge items requiring resolution.'))}</div><div class="metric-val">${counts.openConflicts}</div></div>
-            <div class="metric"><div class="metric-label">${tr('待处理提醒', 'Reminders')} ${helpIcon(tr('记忆与知识治理过程中产生的待处理提醒，确认后即归档。', 'Pending reminders from hooks or closeout; acknowledge to archive.'))}</div><div class="metric-val">${counts.openReminders}</div></div>
-          </div>` : ''}
-          <div class="chip-bar" role="group" aria-label="${tr('待处理分类过滤', 'Inbox category filter')}">
-            ${[
-              { id: 'all', label: `${tr('全部', 'All')} (${totalPending})` },
-              { id: 'changes', label: `${tr('Wiki 草案', 'Wiki Proposals')} (${changes.length}${appliedChanges.length ? `/${allWikiChanges.length}` : ''})` },
-              { id: 'harvests', label: `${tr('收尾候选', 'Candidates')} (${harvestCandidates.length})` },
-              { id: 'conflicts', label: `${tr('冲突', 'Conflicts')} (${conflicts.length})` },
-              { id: 'ops', label: `${tr('提醒/作业', 'Ops & Jobs')} (${opsCount})` },
-            ].map((f) => `<button type="button" class="chip ${tf === f.id ? 'active' : ''}" data-triage-filter="${f.id}">${escapeHtml(f.label)}</button>`).join('')}
-          </div>
-          ${showOps && unharvested.length ? `<div class="card">
-            <div class="card-head">
-              <span class="card-title">${tr('未提炼会话', 'Unharvested Sessions')} ${helpIcon(tr('已完结但尚未提炼经验教训的工作流会话。点击「提炼」会运行 evolve kb harvest session 生成待审知识候选，不会直接改代码或 Wiki。', 'Completed workflow sessions not yet harvested. Click Harvest to extract knowledge candidates.'))}</span>
-              <span class="pill warn">${unharvested.length}</span>
-            </div>
-            ${unharvested.map((u) => {
+        const activeTasks = (state.activity && Array.isArray(state.activity.tasks)) ? state.activity.tasks : [];
+        const bgHarvestPendingRunning = activeTasks.some((t) => t.status === 'running' && t.action === 'harvest-pending');
+        const isBgSessionHarvestRunning = (sid) =>
+          bgHarvestPendingRunning || activeTasks.some((t) => t.status === 'running' && t.action === 'harvest-session' && t.context === `session=${sid}`);
+
+        const sectionsHtml = [
+          showOps && unharvested.length ? renderTriageSection(
+            'unharvested',
+            `${tr('未提炼会话', 'Unharvested Sessions')} ${helpIcon(tr('已完结但尚未提炼经验教训的工作流会话。点击「提炼」会在后台运行 evolve kb harvest session 生成待审知识候选，不会直接改代码或 Wiki。', 'Completed workflow sessions not yet harvested. Click Harvest to extract knowledge candidates in background.'))}`,
+            `<span class="pill warn">${unharvested.length}</span>`,
+            unharvested.map((u) => {
               const queued = queuedSessionIds.has(u.id);
-              const busyOne = state.runningKey === `session:${u.id}` || state.runningKey === 'pending';
+              const busyOne = state.runningKey === `session:${u.id}` || state.runningKey === 'pending' || isBgSessionHarvestRunning(u.id);
               return `<div class="row-item">
                 <div class="row-main">
                   <div class="row-body">
@@ -2356,41 +2927,37 @@
                   </div>
                   <div class="row-aside">
                     ${queued ? `<span class="pill">${tr('已入队', 'Queued')}</span>` : ''}
-                    <button class="btn sm ghost" type="button" data-jump-session="${escapeHtml(u.id)}" data-jump-tier="workflow">${tr('会话', 'Session')}</button>
-                    <button class="btn sm" type="button" data-harvest-session="${escapeHtml(u.id)}" ${busyOne ? 'disabled' : ''} data-tip="${tr(`直接执行 evolve kb harvest session ${u.id}，生成待审知识候选。`, `Run evolve kb harvest session ${u.id} to extract candidates.`)}">${state.runningKey === `session:${u.id}` ? tr('提炼中…', 'Harvesting…') : tr('提炼', 'Harvest')}</button>
+                    <button class="btn sm ghost" type="button" data-jump-session="${escapeHtml(u.id)}" data-jump-tier="workflow" data-tip="${escapeHtml(tipJumpWorkflow)}">${tr('会话', 'Session')}</button>
+                    <button class="btn sm" type="button" data-harvest-session="${escapeHtml(u.id)}" ${busyOne ? 'disabled' : ''} data-tip="${tr(`在后台执行 evolve kb harvest session ${u.id}（最长 5 分钟，点击顶栏「任务」查看实时日志）。`, `Run evolve kb harvest session ${u.id} in background (up to 5m; see Tasks drawer for live logs).`)}">${busyOne ? tr('后台提炼中…', 'Harvesting…') : tr('提炼', 'Harvest')}</button>
                   </div>
                 </div>
               </div>`;
-            }).join('')}
-          </div>` : ''}
-          ${showOps && closeoutJobs.length ? `<div class="card">
-            <div class="card-head">
-              <span class="card-title">${tr('收尾任务队列', 'Closeout Queue')} ${helpIcon(tr('执行 session complete 后自动生成的后台知识收尾任务队列。点击「全部提炼」会运行 evolve kb harvest pending。', 'Background closeout queue created by session complete. Click Harvest All to process pending jobs.'))}</span>
-              <div style="display:flex;align-items:center;gap:6px;">
-                <button class="btn primary sm" type="button" id="btn-harvest-pending" ${state.runningKey ? 'disabled' : ''} data-tip="${tr('执行 evolve kb harvest pending，批量提炼所有待处理收尾任务。', 'Run evolve kb harvest pending for all queued closeout jobs.')}">${state.runningKey === 'pending' ? tr('执行中…', 'Running…') : tr('全部提炼', 'Harvest All')}</button>
-                <span class="pill warn">${closeoutJobs.length}</span>
-              </div>
-            </div>
-            ${closeoutJobs.map((cl) => `<div class="row-item">
+            }).join(''),
+          ) : '',
+          showOps && closeoutJobs.length ? renderTriageSection(
+            'closeouts',
+            `${tr('收尾任务队列', 'Closeout Queue')} ${helpIcon(tr('执行 session complete 后自动生成的后台知识收尾任务队列。点击「全部提炼」会在后台运行 evolve kb harvest pending（不受 2 分钟 RPC 超时限制）。', 'Background closeout queue created by session complete. Click Harvest All to run evolve kb harvest pending in background.'))}`,
+            `<button class="btn primary sm" type="button" id="btn-harvest-pending" ${state.runningKey || bgHarvestPendingRunning ? 'disabled' : ''} data-tip="${tr('在后台执行 evolve kb harvest pending（最长 5 分钟），点击顶栏「运行中」可查看实时日志与中止。', 'Run evolve kb harvest pending in background (up to 5m); open Tasks drawer for live logs or cancel.')}">${state.runningKey === 'pending' || bgHarvestPendingRunning ? tr('后台执行中…', 'Running…') : tr('全部提炼', 'Harvest All')}</button>
+            <span class="pill warn">${closeoutJobs.length}</span>`,
+            closeoutJobs.map((cl) => `<div class="row-item">
               <div class="row-main">
                 <div class="row-body">
                   <span class="row-title mono">${escapeHtml(cl.session_id || cl.receipt_id)}</span>
                   <div class="muted mono">${tr('回执', 'receipt')}:${escapeHtml((cl.receipt_id || '').slice(0, 12))} · ${tr('尝试', 'attempts')}:${cl.attempts ?? 0}</div>
                 </div>
                 <div class="row-aside">
-                  ${cl.session_id ? `<button class="btn sm ghost" type="button" data-jump-session="${escapeHtml(cl.session_id)}" data-jump-tier="workflow">${tr('会话', 'Session')}</button>` : ''}
+                  ${cl.session_id ? `<button class="btn sm ghost" type="button" data-jump-session="${escapeHtml(cl.session_id)}" data-jump-tier="workflow" data-tip="${escapeHtml(tipJumpWorkflow)}">${tr('会话', 'Session')}</button>` : ''}
                   <span class="pill ${cl.state === 'failed' ? 'err' : cl.state === 'done' ? 'ok' : 'warn'}">${escapeHtml(tStatus(cl.state))}</span>
                 </div>
               </div>
               ${cl.last_error ? `<div class="err-box">${escapeHtml(cl.last_error)}</div>` : ''}
-            </div>`).join('')}
-          </div>` : ''}
-          ${showHarvests && harvestCandidates.length ? `<div class="card">
-            <div class="card-head">
-              <span class="card-title">${tr('提炼候选', 'Harvest Candidates')} ${helpIcon(tr('从已完成会话中提炼出的经验、规则或 Wiki 建议草案，经审核决定发布到 Wiki 或路由至 Skill 改进。', 'Candidates extracted from completed sessions ready to publish or route.'))}</span>
-              <span class="pill">${harvestCandidates.length}</span>
-            </div>
-            ${harvestCandidates.map((cand, idx) => {
+            </div>`).join(''),
+          ) : '',
+          showHarvests && harvestCandidates.length ? renderTriageSection(
+            'candidates',
+            `${tr('提炼候选', 'Harvest Candidates')} ${helpIcon(tr('从已完成会话中提炼出的经验、规则或 Wiki 建议草案，经审核决定发布到 Wiki 或路由至 Skill 改进。', 'Candidates extracted from completed sessions ready to publish or route.'))}`,
+            `<span class="pill">${harvestCandidates.length}</span>`,
+            harvestCandidates.map((cand, idx) => {
               const cid = String(cand.id || cand.candidate_id || idx);
               const cKey = `${cand.closeoutId}:${cid}`;
               const defaultTitle = String(cand.title || cand.content || cid).slice(0, 80);
@@ -2408,9 +2975,9 @@
                   </div>
                   <div class="row-aside">
                     <span class="pill ${rs && rs.status === 'applied' ? 'ok' : ''}">${escapeHtml(routeBadge)}</span>
-                    ${cand.sessionId ? `<button class="btn sm ghost" type="button" data-jump-session="${escapeHtml(cand.sessionId)}" data-jump-tier="host">${tr('会话', 'Session')}</button>` : ''}
-                    <button class="btn sm ok" type="button" data-toggle-publish="${escapeHtml(cKey)}" ${busyCand ? 'disabled' : ''}>${openPub ? tr('收起', 'Close') : tr('发布', 'Publish')}</button>
-                    <button class="btn sm" type="button" data-toggle-route="${escapeHtml(cKey)}" ${busyCand ? 'disabled' : ''}>${openRoute ? tr('收起', 'Close') : tr('路由', 'Route')}</button>
+                    ${cand.sessionId ? `<button class="btn sm ghost" type="button" data-jump-session="${escapeHtml(cand.sessionId)}" data-jump-tier="host" data-tip="${escapeHtml(tipJumpHost)}">${tr('会话', 'Session')}</button>` : ''}
+                    <button class="btn sm ok" type="button" data-toggle-publish="${escapeHtml(cKey)}" ${busyCand ? 'disabled' : ''} data-tip="${tr('展开表单将该候选发布为正式 Wiki 条目', 'Open form to publish this candidate to Wiki')}">${openPub ? tr('收起', 'Close') : tr('发布', 'Publish')}</button>
+                    <button class="btn sm" type="button" data-toggle-route="${escapeHtml(cKey)}" ${busyCand ? 'disabled' : ''} data-tip="${tr('将该候选分流至 Wiki、Skill 设计或确定性检查并记录状态', 'Route this candidate to Wiki, Skill design, or deterministic check')}">${openRoute ? tr('收起', 'Close') : tr('路由', 'Route')}</button>
                   </div>
                 </div>
                 ${openPub ? `<form class="inline-form" data-publish-form="${escapeHtml(cKey)}" data-closeout-id="${escapeHtml(cand.closeoutId || '')}" data-candidate-id="${escapeHtml(cid)}">
@@ -2454,28 +3021,25 @@
                   </div>
                 </form>` : ''}
               </div>`;
-            }).join('')}
-          </div>` : ''}
-          ${showChanges && changes.length ? `<div class="card">
-            <div class="card-head">
-              <span class="card-title">${tr('待应用 Wiki 变更', 'Pending Wiki Changes')} ${helpIcon(tr('由 kb propose 生成的 Wiki 文件变更提案，带 SHA-256 基线校验，核对红绿 Diff 后点击「应用变更」正式写入。', 'Governed Wiki proposals with SHA-256 baseline check. Review diff before applying.'))}</span>
-              <span class="pill warn">${changes.length}</span>
-            </div>
-            ${changes.map(renderWikiChangeRow).join('')}
-          </div>` : ''}
-          ${tf === 'changes' && appliedChanges.length ? `<div class="card">
-            <div class="card-head">
-              <span class="card-title">${tr('已应用 Wiki 变更历史', 'Applied Wiki Changes')}</span>
-              <span class="pill ok">${appliedChanges.length}</span>
-            </div>
-            ${appliedChanges.slice(0, 20).map(renderWikiChangeRow).join('')}
-          </div>` : ''}
-          ${showConflicts && conflicts.length ? `<div class="card">
-            <div class="card-head">
-              <span class="card-title">${tr('知识冲突', 'Knowledge Conflicts')} ${helpIcon(tr('检测到内容矛盾的两条知识记录，需要人工决定取代、合并或忽略。', 'Conflicting knowledge records awaiting supersede, merge, or dismiss.'))}</span>
-              <span class="pill err">${conflicts.length}</span>
-            </div>
-            ${conflicts.map((c) => {
+            }).join(''),
+          ) : '',
+          showChanges && changes.length ? renderTriageSection(
+            'changes',
+            `${tr('待应用 Wiki 变更', 'Pending Wiki Changes')} ${helpIcon(tr('由 kb propose 生成的 Wiki 文件变更提案，带 SHA-256 基线校验，核对红绿 Diff 后点击「应用变更」正式写入。', 'Governed Wiki proposals with SHA-256 baseline check. Review diff before applying.'))}`,
+            `<span class="pill warn">${changes.length}</span>`,
+            changes.map(renderWikiChangeRow).join(''),
+          ) : '',
+          tf === 'changes' && appliedChanges.length ? renderTriageSection(
+            'appliedChanges',
+            tr('已应用 Wiki 变更历史', 'Applied Wiki Changes'),
+            `<span class="pill ok">${appliedChanges.length}</span>`,
+            appliedChanges.slice(0, 20).map(renderWikiChangeRow).join(''),
+          ) : '',
+          showConflicts && conflicts.length ? renderTriageSection(
+            'conflicts',
+            `${tr('知识冲突', 'Knowledge Conflicts')} ${helpIcon(tr('检测到内容矛盾的两条知识记录，需要人工决定取代、合并或忽略。', 'Conflicting knowledge records awaiting supersede, merge, or dismiss.'))}`,
+            `<span class="pill err">${conflicts.length}</span>`,
+            conflicts.map((c) => {
               const conflictId = c.conflict_id || c.id || '';
               const openConf = Boolean(conflictId) && state.triageOpen.conflictId === conflictId;
               const busyConf = state.runningKey === `conflict:${conflictId}`;
@@ -2515,37 +3079,34 @@
                   </div>
                 </form>` : ''}
               </div>`;
-            }).join('')}
-          </div>` : ''}
-          ${showOps && reminders.length ? `<div class="card">
-            <div class="card-head">
-              <span class="card-title">${tr('待处理提醒', 'Reminders')} ${helpIcon(tr('由宿主 Hook 或会话收尾触发的轻量提醒，点击「确认」即可标记已读。', 'Reminders triggered by host hooks or closeout. Click Ack to dismiss.'))}</span>
-              <div style="display:flex;align-items:center;gap:6px;">
-                ${reminders.length > 1 ? `<button class="btn sm" type="button" id="btn-ack-all-reminders">${tr('全部确认', 'Ack All')}</button>` : ''}
-                <span class="pill warn">${reminders.length}</span>
-              </div>
-            </div>
-            ${reminders.map((r) => `<div class="row-item">
+            }).join(''),
+          ) : '',
+          showOps && reminders.length ? renderTriageSection(
+            'reminders',
+            `${tr('待处理提醒', 'Reminders')} ${helpIcon(tr('由宿主 Hook 或会话收尾触发的轻量提醒，点击「确认」即可标记已读。', 'Reminders triggered by host hooks or closeout. Click Ack to dismiss.'))}`,
+            `${reminders.length > 1 ? `<button class="btn sm" type="button" id="btn-ack-all-reminders" data-tip="${tr('将当前所有待处理提醒一键标记为已读并从列表移除', 'Acknowledge and dismiss all open reminders')}">${tr('全部确认', 'Ack All')}</button>` : ''}
+            <span class="pill warn">${reminders.length}</span>`,
+            reminders.map((r) => `<div class="row-item">
               <div class="row-main">
                 <div class="row-body">
                   <div class="row-title">${escapeHtml(r.summary || r.message || r.id)}</div>
                   <div class="muted mono">${escapeHtml(r.host || 'workflow')} · ${escapeHtml(r.session_id || '')}</div>
-                  ${r.recommended_command ? `<div class="muted mono" style="font-size:10.5px;">${tr('推荐', 'Recommended')}: ${escapeHtml(r.recommended_command)}</div>` : ''}
+                  ${r.recommended_command ? `<div class="muted mono" style="font-size:10.5px;">${tr('推荐', 'Recommended')}: ${escapeHtml(formatRecommendedCmd(r.recommended_command))}</div>` : ''}
                 </div>
                 <div class="row-aside">
                   <span class="pill warn">${escapeHtml(tKind(r.kind || 'reminder'))}</span>
-                  ${r.session_id ? `<button class="btn sm ghost" type="button" data-jump-session="${escapeHtml(r.session_id)}" data-jump-tier="${r.host ? 'host' : 'workflow'}" data-jump-host="${escapeHtml(r.host || '')}">${tr('会话', 'Session')}</button>` : ''}
-                  <button class="btn sm" type="button" data-ack-id="${escapeHtml(r.id)}">${tr('确认', 'Ack')}</button>
+                  ${r.session_id ? `<button class="btn sm ghost" type="button" data-jump-session="${escapeHtml(r.session_id)}" data-jump-tier="${r.host ? 'host' : 'workflow'}" data-jump-host="${escapeHtml(r.host || '')}" data-tip="${escapeHtml(r.host ? tipJumpHost : tipJumpWorkflow)}">${tr('会话', 'Session')}</button>` : ''}
+                  <button class="btn sm" type="button" data-ack-id="${escapeHtml(r.id)}" data-tip="${tr('标记这条提醒已处理并从列表移除（不会删除会话记录）', 'Acknowledge and dismiss this reminder')}">${tr('确认', 'Ack')}</button>
                 </div>
               </div>
-            </div>`).join('')}
-          </div>` : ''}
-          ${showOps && hookJobs.length ? `<div class="card">
-            <div class="card-head">
-              <span class="card-title">${tr('Hook 后台作业', 'Hook Jobs')} ${helpIcon(tr('各 AI 宿主会话结束 Hook 排队的异步提取任务；失败时可单项或一键重试。', 'Async extraction jobs queued by host Stop hooks.'))}</span>
-              <button class="btn sm" type="button" id="btn-retry-hooks">${tr('重试全部失败', 'Retry Failed')}</button>
-            </div>
-            ${hookJobs.map((j) => `<div class="row-item">
+            </div>`).join(''),
+          ) : '',
+          showOps && hookJobs.length ? renderTriageSection(
+            'hookJobs',
+            `${tr('Hook 后台作业', 'Hook Jobs')} ${helpIcon(tr('各 AI 宿主会话结束 Hook 排队的异步提取任务；失败时可单项或一键重试。', 'Async extraction jobs queued by host Stop hooks.'))}`,
+            `<button class="btn sm" type="button" id="btn-retry-hooks" data-tip="${tr('将所有失败的 Hook 后台提取任务重新入队执行', 'Re-queue all failed Hook background jobs')}">${tr('重试全部失败', 'Retry Failed')}</button>
+            <span class="pill">${hookJobs.length}</span>`,
+            hookJobs.map((j) => `<div class="row-item">
               <div class="row-main">
                 <div class="row-body">
                   <span class="row-title mono">${escapeHtml(j.host)} · ${escapeHtml(j.session)}</span>
@@ -2553,17 +3114,76 @@
                   ${j.transcript_path ? `<div class="muted mono" style="font-size:10.5px;word-break:break-all;">${escapeHtml(j.transcript_path)}</div>` : ''}
                 </div>
                 <div class="row-aside">
-                  ${j.session ? `<button class="btn sm ghost" type="button" data-jump-session="${escapeHtml(j.session)}" data-jump-tier="host" data-jump-host="${escapeHtml(j.host || '')}">${tr('会话', 'Session')}</button>` : ''}
-                  ${j.state === 'failed' ? `<button class="btn sm" type="button" data-retry-hook-id="${escapeHtml(j.id)}">${tr('重试', 'Retry')}</button>` : ''}
+                  ${j.session ? `<button class="btn sm ghost" type="button" data-jump-session="${escapeHtml(j.session)}" data-jump-tier="host" data-jump-host="${escapeHtml(j.host || '')}" data-tip="${escapeHtml(tipJumpHost)}">${tr('会话', 'Session')}</button>` : ''}
+                  ${j.state === 'failed' ? `<button class="btn sm" type="button" data-retry-hook-id="${escapeHtml(j.id)}" data-tip="${tr('重新入队执行这条失败的 Hook 提取作业', 'Retry this failed hook job')}">${tr('重试', 'Retry')}</button>` : ''}
                   <span class="pill ${j.state === 'failed' ? 'err' : j.state === 'done' ? 'ok' : ''}">${escapeHtml(tStatus(j.state))}</span>
                 </div>
               </div>
               ${j.last_error ? `<div class="err-box">${escapeHtml(j.last_error)}</div>` : ''}
-            </div>`).join('')}
+            </div>`).join(''),
+          ) : '',
+        ].filter(Boolean).join('');
+
+        const allVisibleCollapsed = visibleSectionIds.length > 0
+          && visibleSectionIds.every((id) => Boolean(state.triageCollapsed && state.triageCollapsed[id]));
+
+        body.innerHTML = `
+          ${renderNoticeBanner()}
+          ${counts ? `<div class="metrics">
+            <div class="metric"><div class="metric-label">${tr('Wiki 草案', 'Wiki Proposals')} ${helpIcon(tr('通过 kb propose 生成、等待人工核对 Diff 后再 apply 写入 wiki/ 的受治理变更。', 'Governed Wiki proposals created via kb propose awaiting Diff review before apply.'))}</div><div class="metric-val">${counts.pendingChanges}</div></div>
+            <div class="metric"><div class="metric-label">${tr('待提炼 / 收尾', 'Harvest / Closeout')} ${helpIcon(tr('已完成但尚未提炼出知识候选的会话，以及等待后台执行的收尾任务总数。', 'Completed sessions awaiting harvest plus pending closeout jobs.'))}</div><div class="metric-val">${counts.unharvestedSessions + counts.pendingCloseouts}</div></div>
+            <div class="metric"><div class="metric-label">${tr('开放冲突', 'Open Conflicts')} ${helpIcon(tr('检测到的相互矛盾的知识条目，需人工裁决取代、合并或忽略。', 'Detected conflicting knowledge items requiring resolution.'))}</div><div class="metric-val">${counts.openConflicts}</div></div>
+            <div class="metric"><div class="metric-label">${tr('待处理提醒', 'Reminders')} ${helpIcon(tr('记忆与知识治理过程中产生的待处理提醒，确认后即归档。', 'Pending reminders from hooks or closeout; acknowledge to archive.'))}</div><div class="metric-val">${counts.openReminders}</div></div>
           </div>` : ''}
+          <div class="toolbar-row">
+            <div class="chip-bar" role="group" aria-label="${tr('待处理分类过滤', 'Inbox category filter')}">
+              ${[
+                { id: 'all', label: `${tr('全部', 'All')} (${totalPending})` },
+                { id: 'changes', label: `${tr('Wiki 草案', 'Wiki Proposals')} (${changes.length}${appliedChanges.length ? `/${allWikiChanges.length}` : ''})` },
+                { id: 'harvests', label: `${tr('收尾候选', 'Candidates')} (${harvestCandidates.length})` },
+                { id: 'conflicts', label: `${tr('冲突', 'Conflicts')} (${conflicts.length})` },
+                { id: 'ops', label: `${tr('提醒/作业', 'Ops & Jobs')} (${opsCount})` },
+              ].map((f) => `<button type="button" class="chip ${tf === f.id ? 'active' : ''}" data-triage-filter="${f.id}">${escapeHtml(f.label)}</button>`).join('')}
+            </div>
+            ${visibleSectionIds.length >= 2 ? `<button class="btn sm ghost" type="button" id="btn-triage-toggle-all" data-tip="${allVisibleCollapsed ? tr('展开当前显示的所有卡片模块', 'Expand all visible cards') : tr('收起当前显示的所有卡片模块，方便浏览下方内容', 'Collapse all visible cards')}">${allVisibleCollapsed ? tr('全部展开', 'Expand All') : tr('全部收起', 'Collapse All')}</button>` : ''}
+          </div>
+          ${sectionsHtml}
           ${visibleCount === 0 ? `<div class="empty">${tf === 'all' ? tr('当前工作区一切整洁，暂无待处理条目', 'Workspace is all clear — no pending items') : tr('当前分类下暂无条目', 'No items in this category')}</div>` : ''}`;
 
         bindNoticeClose();
+        const saveTriageCollapsed = () => {
+          try {
+            if (window.orca && window.orca.storage && typeof window.orca.storage.set === 'function') {
+              void window.orca.storage.set('triageCollapsed', state.triageCollapsed).catch(() => {});
+            }
+          } catch {}
+        };
+        body.querySelectorAll('[data-triage-toggle-sec]').forEach((el) => {
+          el.addEventListener('click', (e) => {
+            if (e.target && e.target.closest && e.target.closest('.help-tip')) return;
+            const secId = el.dataset.triageToggleSec;
+            if (!secId) return;
+            const next = { ...(state.triageCollapsed || {}) };
+            if (next[secId]) delete next[secId];
+            else next[secId] = true;
+            state.triageCollapsed = next;
+            saveTriageCollapsed();
+            renderBody();
+          });
+        });
+        const toggleAllBtn = $('btn-triage-toggle-all');
+        if (toggleAllBtn) {
+          toggleAllBtn.addEventListener('click', () => {
+            const next = { ...(state.triageCollapsed || {}) };
+            for (const secId of visibleSectionIds) {
+              if (allVisibleCollapsed) delete next[secId];
+              else next[secId] = true;
+            }
+            state.triageCollapsed = next;
+            saveTriageCollapsed();
+            renderBody();
+          });
+        }
         body.querySelectorAll('[data-triage-filter]').forEach((btn) => {
           btn.addEventListener('click', () => {
             state.triageFilter = btn.dataset.triageFilter || 'all';
@@ -2585,19 +3205,16 @@
           state.notice = null;
           renderBody();
           try {
-            const res = await window.orca.plugin.request('panel.runAction', payload, { timeoutMs: 115000 });
-            if (res.ok) {
-              const summary = res.stdout ? res.stdout.slice(0, 300) : tr('已完成提炼并刷新队列。', 'Harvest completed and queue refreshed.');
-              state.notice = { tone: 'ok', title: tr(`${label} 完成`, `${label} succeeded`), detail: summary };
-            } else {
-              const msg = res.stderr || res.stdout || tr(`退出码 ${res.exitCode}`, `Exit code ${res.exitCode}`);
-              state.notice = { tone: 'err', title: tr(`${label} 失败`, `${label} failed`), detail: msg.slice(0, 500) };
+            const res = await window.orca.plugin.request('panel.startAction', payload, { timeoutMs: 15000 });
+            if (res && res.taskId) {
+              state.activity.watched[res.taskId] = label;
             }
+            void loadActivityTasks();
           } catch (err) {
-            state.notice = { tone: 'err', title: tr(`${label} 失败`, `${label} failed`), detail: err instanceof Error ? err.message : String(err) };
+            state.notice = { tone: 'err', title: tr(`${label} 启动失败`, `Failed to start ${label}`), detail: err instanceof Error ? err.message : String(err) };
           } finally {
             state.runningKey = null;
-            await refreshAll();
+            renderBody();
           }
         };
         body.querySelectorAll('[data-harvest-session]').forEach((btn) => {
@@ -2826,7 +3443,7 @@
         return;
       }
 
-      // === panel/tabs/kb.js ===
+      // === src/panel/tabs/kb.js ===
       function renderKbTab(body, d, counts) {
         const items = (d && d.results) || [];
         const detail = state.kbDetail;
@@ -3484,7 +4101,7 @@
         return;
       }
 
-      // === panel/tabs/telemetry.js ===
+      // === src/panel/tabs/telemetry.js ===
       function renderTelemetryTab(body, d, counts) {
         const lint = d && d.lint;
         const analytics = d && d.analytics;
@@ -3696,7 +4313,7 @@
         return;
       }
 
-      // === panel/tabs/sessions.js ===
+      // === src/panel/tabs/sessions.js ===
       function renderSessionsTab(body, d, counts) {
         const wf = (d && d.workflow && d.workflow.sessions) || [];
         const managedSessions = (d && d.managed && Array.isArray(d.managed.sessions)) ? d.managed.sessions : [];
@@ -4490,7 +5107,7 @@
         return;
       }
 
-      // === panel/tabs/codegraph.js ===
+      // === src/panel/tabs/codegraph.js ===
       function renderCodeGraphTab(body, d, counts) {
         const hits = Array.isArray(d) ? d : [];
         const ov = state.codeOverview;
@@ -4900,7 +5517,7 @@
         return;
       }
 
-      // === panel/tabs/doctor.js ===
+      // === src/panel/tabs/doctor.js ===
       function renderDoctorTab(body, d, counts) {
         const st = state.status;
         const storage = (d && d.storage) || null;
@@ -5435,7 +6052,7 @@
         });
       }
 
-      // === panel/main.js ===
+      // === src/panel/main.js ===
       function tabBadge(id) {
         const c = state.overview && state.overview.counts;
         if (!c) return 0;
@@ -5682,6 +6299,7 @@
           state.overview = null;
         }
         renderTabs();
+        void loadActivityTasks();
         await loadActiveTab();
       }
 
@@ -5692,6 +6310,21 @@
       }
 
       $('btn-refresh').addEventListener('click', () => void refreshAll(true));
+      $('btn-activity').addEventListener('click', () => {
+        if (state.activity.open) closeActivityDrawer();
+        else openActivityDrawer();
+      });
+      $('activity-close').addEventListener('click', () => closeActivityDrawer());
+      $('activity-backdrop').addEventListener('click', (e) => {
+        if (e.target === $('activity-backdrop')) closeActivityDrawer();
+      });
+      $('activity-refresh').addEventListener('click', () => void loadActivityTasks());
+      $('activity-clear').addEventListener('click', async () => {
+        try {
+          await window.orca.plugin.request('panel.clearTasks', {});
+          await loadActivityTasks();
+        } catch {}
+      });
       $('btn-cmdk').addEventListener('click', () => openCommandBar());
       $('cmd-close').addEventListener('click', () => closeCommandBar());
       $('cmd-backdrop').addEventListener('click', (e) => {
@@ -5729,6 +6362,8 @@
           e.preventDefault();
           if (state.cmdBar.open) closeCommandBar();
           else openCommandBar();
+        } else if (e.key === 'Escape' && state.activity.open) {
+          closeActivityDrawer();
         } else if (e.key === 'Escape' && state.cmdBar.open) {
           closeCommandBar();
         }
@@ -5774,6 +6409,10 @@
         void refreshAll(true);
       });
       window.orca.plugin.on('panel.event', (payload) => {
+        if (payload && payload.event === 'task') {
+          applyActivitySnapshot(payload.data);
+          return;
+        }
         if (payload && payload.event === 'agent') {
           const line = typeof payload.data === 'object' && payload.data
             ? JSON.stringify(payload.data)
@@ -5840,6 +6479,15 @@
               }
               state.codeLayout = { order, collapsed };
               if (state.tab === 'codegraph') renderBody();
+            }
+            const savedTriageCollapsed = await window.orca.storage.get('triageCollapsed');
+            if (savedTriageCollapsed && typeof savedTriageCollapsed === 'object' && !Array.isArray(savedTriageCollapsed)) {
+              const nextCollapsed = {};
+              for (const [k, v] of Object.entries(savedTriageCollapsed)) {
+                if (v) nextCollapsed[k] = true;
+              }
+              state.triageCollapsed = nextCollapsed;
+              if (state.tab === 'triage') renderBody();
             }
           }
         } catch {}
