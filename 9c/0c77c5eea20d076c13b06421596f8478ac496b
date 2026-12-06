@@ -1,0 +1,30 @@
+src/protocol.ts
+  h_b23cf7c6b3692f 1-44
+orca-plugin.json
+  h_b23cf7c6b3692f 1-66
+src/worker.ts
+  h_b23cf7c6b3692f 1-448
+.gitignore
+  h_b23cf7c6b3692f 1-2
+src/worker.test.ts
+  h_b23cf7c6b3692f 1-91
+README.md
+  h_b23cf7c6b3692f 1-23
+panel.html
+  h_b23cf7c6b3692f 1-654
+.gitattributes
+  h_b23cf7c6b3692f 1
+tsconfig.json
+  h_b23cf7c6b3692f 1-6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "9c0c77c5eea20d076c13b06421596f8478ac496b",
+  "prompts": {},
+  "humans": {
+    "h_b23cf7c6b3692f": {
+      "author": "诏无言 <zhao-wuyan@foxmail.com>"
+    }
+  }
+}
