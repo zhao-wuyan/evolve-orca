@@ -1,0 +1,44 @@
+// Shared panel <-> worker protocol contract.
+export interface WorkspaceSnapshot {
+  workspaceId: string | null
+  name: string | null
+  branch: string | null
+  path: string | null
+  hostId: string | null
+  remoteReason: string | null
+}
+
+export interface BackendStatus {
+  state: 'connected' | 'disconnected' | 'error'
+  version: string | null
+  apiVersion: number | null
+  capabilities: string[]
+  workspace: WorkspaceSnapshot
+  error: string | null
+}
+
+export interface PanelProxyRequest {
+  method: 'GET' | 'POST'
+  path: string
+  query?: Record<string, string | number | boolean | string[] | undefined>
+  body?: Record<string, unknown>
+}
+
+export interface PanelProxyResponse {
+  status: number
+  data: unknown
+}
+
+declare module 'orca' {
+  interface PluginRequests {
+    'panel.status': { output: BackendStatus }
+    'panel.request': { input: PanelProxyRequest; output: PanelProxyResponse }
+    'panel.reconnect': { input?: { root?: string }; output: BackendStatus }
+    'panel.openFile': { input: { path: string; workspaceId?: string }; output: { opened: boolean } }
+  }
+  interface PluginPanelEvents {
+    'backend.status': BackendStatus
+    'panel.event': { event: string; data: unknown }
+    'workspace.switched': WorkspaceSnapshot
+  }
+}

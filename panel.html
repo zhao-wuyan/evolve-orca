@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Evolve Studio</title>
+  <style>
+    :root {
+      --bg: var(--orca-background, #0f1115);
+      --fg: var(--orca-foreground, #e5e7eb);
+      --card: var(--orca-card, #161920);
+      --muted: var(--orca-muted, #1f2430);
+      --muted-fg: var(--orca-muted-foreground, #9ca3af);
+      --accent: var(--orca-accent, #262c3a);
+      --primary: var(--orca-primary, #f3f4f6);
+      --primary-fg: var(--orca-primary-foreground, #111827);
+      --danger: var(--orca-destructive, #ef4444);
+      --border: var(--orca-border, rgba(255, 255, 255, 0.1));
+      --radius: var(--orca-radius, 6px);
+      --font-sans: var(--orca-font-sans, system-ui, -apple-system, sans-serif);
+      --font-mono: var(--orca-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+      --ok: #22c55e;
+      --warn: #f59e0b;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      min-height: 0;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg);
+      flex-shrink: 0;
+    }
+
+    .ws-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--muted-fg);
+      flex-shrink: 0;
+    }
+    .dot.ok { background: var(--ok); }
+    .dot.err { background: var(--danger); }
+
+    .ws-name {
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--muted);
+      color: var(--muted-fg);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      flex-shrink: 0;
+    }
+    .pill.warn { color: var(--warn); }
+    .pill.err { color: var(--danger); }
+
+    .btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--fg);
+      border-radius: var(--radius);
+      padding: 4px 8px;
+      font: inherit;
+      font-size: 11.5px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn:hover { background: var(--accent); }
+    .btn.primary {
+      background: var(--primary);
+      color: var(--primary-fg);
+      border-color: transparent;
+      font-weight: 500;
+    }
+    .btn:disabled { opacity: 0.5; cursor: default; }
+
+    .tabs {
+      display: flex;
+      gap: 2px;
+      padding: 6px 8px;
+      border-bottom: 1px solid var(--border);
+      overflow-x: auto;
+      scrollbar-width: none;
+      flex-shrink: 0;
+    }
+    .tabs::-webkit-scrollbar { display: none; }
+
+    .tab {
+      appearance: none;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted-fg);
+      border-radius: var(--radius);
+      padding: 4px 8px;
+      font: inherit;
+      font-size: 11.5px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+    .tab:hover { color: var(--fg); background: var(--muted); }
+    .tab.active {
+      color: var(--fg);
+      background: var(--accent);
+      border-color: var(--border);
+      font-weight: 500;
+    }
+
+    .body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .card-title {
+      font-weight: 600;
+      font-size: 12px;
+    }
+
+    .muted { color: var(--muted-fg); }
+    .mono { font-family: var(--font-mono); font-size: 11.5px; }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+    }
+
+    .metric {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 8px;
+    }
+    .metric-label { font-size: 10.5px; color: var(--muted-fg); }
+    .metric-val { font-size: 15px; font-weight: 600; font-family: var(--font-mono); margin-top: 2px; }
+
+    .row-item {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      padding: 7px 8px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--bg);
+    }
+    .row-item.clickable { cursor: pointer; }
+    .row-item.clickable:hover { background: var(--accent); }
+
+    .search-row {
+      display: flex;
+      gap: 6px;
+    }
+
+    .input {
+      flex: 1;
+      min-width: 0;
+      background: var(--bg);
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 5px 8px;
+      font: inherit;
+    }
+    .input:focus { outline: 1px solid var(--primary); outline-offset: -1px; }
+
+    .chart-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    .empty {
+      padding: 18px 12px;
+      text-align: center;
+      color: var(--muted-fg);
+      border: 1px dashed var(--border);
+      border-radius: var(--radius);
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="ws-meta">
+        <span id="status-dot" class="dot"></span>
+        <span id="ws-name" class="ws-name">Evolve Studio</span>
+        <span id="ws-branch" class="pill" hidden></span>
+      </div>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <button id="btn-refresh" class="btn" type="button">刷新</button>
+      </div>
+    </header>
+
+    <nav class="tabs" id="tabs"></nav>
+    <main class="body" id="body">
+      <div class="empty">正在连接本机 Evolve 服务…</div>
+    </main>
+  </div>
+
+  <script>
+    const TABS = [
+      { id: 'triage', label: '待审' },
+      { id: 'kb', label: '知识库' },
+      { id: 'telemetry', label: '遥测' },
+      { id: 'sessions', label: '会话' },
+      { id: 'codegraph', label: '代码图' },
+      { id: 'doctor', label: '诊断' },
+    ];
+
+    const state = {
+      status: null,
+      overview: null,
+      tab: 'triage',
+      data: {},
+      codeQuery: '',
+      kbQuery: '',
+      loading: false,
+      error: null,
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    async function api(method, path, options = {}) {
+      const res = await window.orca.plugin.request('panel.request', {
+        method,
+        path,
+        query: options.query,
+        body: options.body,
+      });
+      if (res.status >= 400) {
+        const msg = res.data && typeof res.data === 'object' && 'error' in res.data
+          ? res.data.error
+          : `HTTP ${res.status}`;
+        throw new Error(String(msg));
+      }
+      return res.data;
+    }
+
+    function tabBadge(id) {
+      const c = state.overview && state.overview.counts;
+      if (!c) return 0;
+      if (id === 'triage') return c.pendingChanges + c.openConflicts + c.openReminders + c.pendingCloseouts + c.unharvestedSessions;
+      if (id === 'kb') return c.constraints + c.references + c.episodic;
+      if (id === 'telemetry') return c.lintP0 + c.lintP1 + c.lintP2;
+      if (id === 'sessions') return c.workflowSessionsOpen + c.managedAgentsActive + c.hostSessions;
+      if (id === 'codegraph') return c.codeIndexed ? 1 : 0;
+      return 0;
+    }
+
+    function renderHeader() {
+      const st = state.status;
+      const dot = $('status-dot');
+      dot.className = 'dot ' + (st && st.state === 'connected' ? 'ok' : st && st.state === 'error' ? 'err' : '');
+      const ws = st && st.workspace;
+      $('ws-name').textContent = (ws && ws.name) || 'Evolve Studio';
+      const br = $('ws-branch');
+      if (ws && ws.branch) {
+        br.textContent = ws.branch;
+        br.hidden = false;
+      } else {
+        br.hidden = true;
+      }
+    }
+
+    function renderTabs() {
+      const nav = $('tabs');
+      nav.innerHTML = TABS.map((t) => {
+        const n = tabBadge(t.id);
+        return `<button type="button" class="tab ${state.tab === t.id ? 'active' : ''}" data-tab="${t.id}">
+          <span>${t.label}</span>
+          ${n > 0 ? `<span class="pill">${n}</span>` : ''}
+        </button>`;
+      }).join('');
+      nav.querySelectorAll('.tab').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.tab = btn.dataset.tab;
+          renderTabs();
+          void loadActiveTab();
+        });
+      });
+    }
+
+    function renderFreshnessChart(wikiAvg, episodicAvg, queriesTotal, zeroHits) {
+      const wPct = Math.max(0, Math.min(100, Math.round((wikiAvg || 0) * 100)));
+      const ePct = Math.max(0, Math.min(100, Math.round((episodicAvg || 0) * 100)));
+      const hitPct = queriesTotal > 0 ? Math.max(0, Math.min(100, Math.round(((queriesTotal - zeroHits) / queriesTotal) * 100))) : 100;
+      const bars = [
+        { label: 'Wiki 新鲜度', pct: wPct, color: 'var(--ok)' },
+        { label: '记忆新鲜度', pct: ePct, color: 'var(--primary)' },
+        { label: '检索命中率', pct: hitPct, color: hitPct < 70 ? 'var(--warn)' : 'var(--ok)' },
+      ];
+      return `<svg class="chart-svg" viewBox="0 0 320 96" role="img" aria-label="知识健康度分布">
+        ${bars.map((b, idx) => {
+          const y = 10 + idx * 30;
+          const w = Math.round((b.pct / 100) * 190);
+          return `<g transform="translate(0, ${y})">
+            <text x="0" y="12" fill="var(--muted-fg)" font-size="11">${b.label}</text>
+            <rect x="82" y="2" width="190" height="12" rx="4" fill="var(--muted)"></rect>
+            <rect x="82" y="2" width="${w}" height="12" rx="4" fill="${b.color}"></rect>
+            <text x="280" y="12" fill="var(--fg)" font-size="11" font-family="var(--font-mono)">${b.pct}%</text>
+          </g>`;
+        }).join('')}
+      </svg>`;
+    }
+
+    function renderDisconnected() {
+      const st = state.status;
+      const body = $('body');
+      body.innerHTML = `<div class="card">
+        <div class="card-title">${st && st.state === 'error' ? '无法连接本机 Evolve 服务' : '未连接到本地工作区'}</div>
+        <div class="muted">${escapeHtml((st && st.error) || '请先在 Orca 左侧选择一个本地工作区，并确保本机已安装 self-evolving-workflow（evolve CLI）。')}</div>
+        <div style="display:flex;gap:6px;">
+          <button id="btn-retry" class="btn primary" type="button">重新连接</button>
+        </div>
+      </div>`;
+      $('btn-retry').addEventListener('click', () => void reconnect());
+    }
+
+    function renderBody() {
+      const body = $('body');
+      if (!state.status || state.status.state !== 'connected') {
+        renderDisconnected();
+        return;
+      }
+      if (state.error) {
+        body.innerHTML = `<div class="card">
+          <div class="card-title">加载失败</div>
+          <div class="muted">${escapeHtml(state.error)}</div>
+        </div>`;
+        return;
+      }
+      if (state.loading && !state.data[state.tab]) {
+        body.innerHTML = `<div class="empty">加载中…</div>`;
+        return;
+      }
+
+      const d = state.data[state.tab];
+      const counts = state.overview && state.overview.counts;
+
+      if (state.tab === 'triage') {
+        const changes = (d && d.pendingChanges) || [];
+        const conflicts = (d && d.openConflicts) || [];
+        const reminders = (d && d.reminders) || [];
+        body.innerHTML = `
+          ${counts ? `<div class="metrics">
+            <div class="metric"><div class="metric-label">Wiki 草案</div><div class="metric-val">${counts.pendingChanges}</div></div>
+            <div class="metric"><div class="metric-label">开放冲突</div><div class="metric-val">${counts.openConflicts}</div></div>
+            <div class="metric"><div class="metric-label">待审提醒</div><div class="metric-val">${counts.openReminders}</div></div>
+          </div>` : ''}
+          <div class="card">
+            <div class="card-head"><span class="card-title">待应用 Wiki 变更</span><span class="pill">${changes.length}</span></div>
+            ${changes.length ? changes.map((ch) => `<div class="row-item">
+              <div style="display:flex;justify-content:space-between;gap:6px;">
+                <span class="mono">${escapeHtml(ch.entry)}</span>
+                <span class="pill">${escapeHtml(ch.operation)}</span>
+              </div>
+              <div class="muted">${escapeHtml(ch.title || ch.id)}</div>
+            </div>`).join('') : '<div class="muted">暂无待审 Wiki 变更</div>'}
+          </div>
+          <div class="card">
+            <div class="card-head"><span class="card-title">知识冲突与提醒</span><span class="pill">${conflicts.length + reminders.length}</span></div>
+            ${conflicts.map((c) => `<div class="row-item"><span class="pill warn">冲突</span><div>${escapeHtml(c.summary || c.id)}</div></div>`).join('')}
+            ${reminders.map((r) => `<div class="row-item"><span class="pill">提醒</span><div>${escapeHtml(r.message || r.id)}</div></div>`).join('')}
+            ${conflicts.length + reminders.length === 0 ? '<div class="muted">当前工作区一切整洁</div>' : ''}
+          </div>`;
+        return;
+      }
+
+      if (state.tab === 'kb') {
+        const items = (d && d.results) || [];
+        body.innerHTML = `
+          <form id="kb-form" class="search-row">
+            <input id="kb-input" class="input" type="search" placeholder="检索 Wiki 与工作记忆…" value="${escapeHtml(state.kbQuery)}" />
+            <button class="btn primary" type="submit">搜索</button>
+          </form>
+          <div class="card">
+            <div class="card-head"><span class="card-title">知识条目</span><span class="pill">${items.length}</span></div>
+            ${items.length ? items.slice(0, 30).map((item) => `<div class="row-item">
+              <div style="display:flex;justify-content:space-between;gap:6px;">
+                <strong>${escapeHtml(item.title || item.id)}</strong>
+                <span class="pill">${escapeHtml(item.kind || item.storageKind || 'kb')}</span>
+              </div>
+              <div class="muted">${escapeHtml((item.snippet || item.content || '').slice(0, 140))}</div>
+            </div>`).join('') : '<div class="muted">暂无匹配的知识条目</div>'}
+          </div>`;
+        $('kb-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          state.kbQuery = $('kb-input').value.trim();
+          void loadActiveTab();
+        });
+        return;
+      }
+
+      if (state.tab === 'telemetry') {
+        const lint = d && d.lint;
+        const analytics = d && d.analytics;
+        const topQ = (analytics && analytics.queries && analytics.queries.top_queries) || [];
+        const findings = (lint && lint.findings) || [];
+        body.innerHTML = `
+          <div class="card">
+            <div class="card-head"><span class="card-title">健康度可视化</span><span class="pill">SVG</span></div>
+            ${lint && analytics
+              ? renderFreshnessChart(lint.freshness.wiki_avg, lint.freshness.episodic_avg, analytics.queries.total, analytics.queries.zero_hit_total)
+              : '<div class="muted">暂无遥测数据</div>'}
+          </div>
+          <div class="card">
+            <div class="card-head"><span class="card-title">查询热点</span><span class="pill">${topQ.length}</span></div>
+            ${topQ.length ? topQ.slice(0, 8).map((q) => `<div class="row-item">
+              <div style="display:flex;justify-content:space-between;gap:6px;">
+                <span class="mono">${escapeHtml(q.query)}</span>
+                <span class="pill">${q.count} hits · ${q.zero_hits} miss</span>
+              </div>
+            </div>`).join('') : '<div class="muted">暂无检索记录</div>'}
+          </div>
+          <div class="card">
+            <div class="card-head"><span class="card-title">Lint 告警</span><span class="pill">${findings.length}</span></div>
+            ${findings.length ? findings.slice(0, 10).map((f) => `<div class="row-item">
+              <div style="display:flex;justify-content:space-between;gap:6px;">
+                <span class="pill ${f.severity === 'P0' ? 'err' : 'warn'}">${escapeHtml(f.severity)}</span>
+                <span class="mono muted">${escapeHtml(f.category)}</span>
+              </div>
+              <div>${escapeHtml(f.message || (f.targets || []).join(', '))}</div>
+            </div>`).join('') : '<div class="muted">无 Lint 异常</div>'}
+          </div>`;
+        return;
+      }
+
+      if (state.tab === 'sessions') {
+        const wf = (d && d.workflow && d.workflow.sessions) || [];
+        const host = (d && d.host && d.host.sessions) || [];
+        body.innerHTML = `
+          <div class="card">
+            <div class="card-head"><span class="card-title">Workflow 会话</span><span class="pill">${wf.length}</span></div>
+            ${wf.length ? wf.slice(0, 15).map((s) => `<div class="row-item">
+              <div style="display:flex;justify-content:space-between;gap:6px;">
+                <strong>${escapeHtml(s.title || s.id)}</strong>
+                <span class="pill">${escapeHtml(s.status)}</span>
+              </div>
+              <div class="mono muted">${escapeHtml(s.id)}</div>
+            </div>`).join('') : '<div class="muted">暂无 Workflow 会话</div>'}
+          </div>
+          <div class="card">
+            <div class="card-head"><span class="card-title">宿主历史会话</span><span class="pill">${host.length}</span></div>
+            ${host.length ? host.slice(0, 15).map((s) => `<div class="row-item">
+              <div style="display:flex;justify-content:space-between;gap:6px;">
+                <strong>${escapeHtml(s.title || s.sessionId || s.id)}</strong>
+                <span class="pill">${escapeHtml(s.host || 'host')}</span>
+              </div>
+            </div>`).join('') : '<div class="muted">暂无宿主历史会话</div>'}
+          </div>`;
+        return;
+      }
+
+      if (state.tab === 'codegraph') {
+        const hits = Array.isArray(d) ? d : [];
+        body.innerHTML = `
+          <form id="cg-form" class="search-row">
+            <input id="cg-input" class="input" type="search" placeholder="搜索符号名或文件路径…" value="${escapeHtml(state.codeQuery)}" />
+            <button class="btn primary" type="submit">查找</button>
+          </form>
+          <div class="card">
+            <div class="card-head">
+              <span class="card-title">代码图谱符号</span>
+              <button id="btn-cg-sync" class="btn" type="button">增量同步</button>
+            </div>
+            ${hits.length ? hits.map((h) => `<div class="row-item clickable" data-file="${escapeHtml(h.filePath)}">
+              <div style="display:flex;justify-content:space-between;gap:6px;">
+                <span class="mono">${escapeHtml(h.qualifiedName)}</span>
+                <span class="pill">${escapeHtml(h.kind)}</span>
+              </div>
+              <div class="mono muted">${escapeHtml(h.filePath)}:L${h.startLine}-${h.endLine}</div>
+            </div>`).join('') : '<div class="muted">输入符号关键词后点击查找；点击结果可直接在 Orca 编辑器打开文件。</div>'}
+          </div>`;
+        $('cg-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          state.codeQuery = $('cg-input').value.trim();
+          void loadActiveTab();
+        });
+        $('btn-cg-sync').addEventListener('click', async () => {
+          await api('POST', '/api/v1/code/rebuild', { body: { mode: 'sync' } });
+          await refreshAll();
+        });
+        body.querySelectorAll('[data-file]').forEach((el) => {
+          el.addEventListener('click', () => {
+            void window.orca.plugin.request('panel.openFile', { path: el.dataset.file });
+          });
+        });
+        return;
+      }
+
+      if (state.tab === 'doctor') {
+        const st = state.status;
+        body.innerHTML = `
+          <div class="card">
+            <div class="card-title">连接与契约状态</div>
+            <div class="row-item"><span class="muted">Evolve 版本</span><span class="mono">${escapeHtml(st.version || '-')} (API v${st.apiVersion ?? '?'})</span></div>
+            <div class="row-item"><span class="muted">工作区路径</span><span class="mono">${escapeHtml(st.workspace.path || '-')}</span></div>
+            <div class="row-item"><span class="muted">能力集</span><span class="mono">${escapeHtml((st.capabilities || []).join(', '))}</span></div>
+          </div>
+          ${d ? `<div class="card">
+            <div class="card-title">本机诊断详情</div>
+            <pre class="mono" style="margin:0;white-space:pre-wrap;word-break:break-word;">${escapeHtml(JSON.stringify(d, null, 2))}</pre>
+          </div>` : ''}`;
+      }
+    }
+
+    async function loadActiveTab() {
+      if (!state.status || state.status.state !== 'connected') {
+        renderBody();
+        return;
+      }
+      state.loading = true;
+      state.error = null;
+      renderBody();
+      try {
+        if (state.tab === 'triage') {
+          state.data.triage = await api('GET', '/api/v1/triage');
+        } else if (state.tab === 'kb') {
+          if (state.kbQuery) {
+            const res = await api('GET', '/api/v1/kb/search', { query: { q: state.kbQuery, mode: 'merged' } });
+            state.data.kb = { results: res.results || [] };
+          } else {
+            state.data.kb = await api('GET', '/api/v1/kb/list', { query: { limit: 30 } });
+          }
+        } else if (state.tab === 'telemetry') {
+          state.data.telemetry = await api('GET', '/api/v1/telemetry');
+        } else if (state.tab === 'sessions') {
+          state.data.sessions = await api('GET', '/api/v1/sessions');
+        } else if (state.tab === 'codegraph') {
+          state.data.codegraph = state.codeQuery
+            ? await api('GET', '/api/v1/code/search', { query: { q: state.codeQuery, limit: 30 } })
+            : [];
+        } else if (state.tab === 'doctor') {
+          state.data.doctor = await api('GET', '/api/v1/doctor');
+        }
+      } catch (err) {
+        state.error = err instanceof Error ? err.message : String(err);
+      } finally {
+        state.loading = false;
+        renderBody();
+      }
+    }
+
+    async function refreshAll() {
+      state.status = await window.orca.plugin.request('panel.status');
+      renderHeader();
+      if (state.status.state === 'connected') {
+        try {
+          state.overview = await api('GET', '/api/v1/overview');
+        } catch {
+          state.overview = null;
+        }
+      } else {
+        state.overview = null;
+      }
+      renderTabs();
+      await loadActiveTab();
+    }
+
+    async function reconnect() {
+      state.status = await window.orca.plugin.request('panel.reconnect', {});
+      await refreshAll();
+    }
+
+    $('btn-refresh').addEventListener('click', () => void refreshAll());
+
+    window.orca.plugin.on('backend.status', (next) => {
+      state.status = next;
+      renderHeader();
+      renderBody();
+    });
+    window.orca.plugin.on('workspace.switched', () => {
+      state.data = {};
+      void refreshAll();
+    });
+    window.orca.plugin.on('panel.event', () => {
+      void refreshAll();
+    });
+
+    void refreshAll();
+  </script>
+</body>
+</html>

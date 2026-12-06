@@ -1,0 +1,66 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "id": "evolve",
+  "name": "Evolve Studio",
+  "version": "0.1.0",
+  "description": "Orca-native visual workbench for Self-Evolving Workflow (Triage, Knowledge Base, Telemetry, Sessions, CodeGraph, and Doctor).",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.274"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "evolve",
+        "title": "Evolve Studio",
+        "icon": {
+          "path": "M12 3a9 9 0 1 0 6.36 15.36M12 3v4m0 14v-4m9-5h-4M7 12H3m13.95-4.95-2.83 2.83M9.88 14.12l-2.83 2.83",
+          "viewBox": "0 0 24 24",
+          "mode": "stroke"
+        },
+        "entry": "panel.html",
+        "ui": "html"
+      }
+    ],
+    "events": [
+      {
+        "on": "workspace.changed"
+      }
+    ],
+    "settings": [
+      {
+        "key": "evolveBin",
+        "title": "Evolve CLI command",
+        "description": "Optional override for launching Evolve (defaults to `evolve` on PATH; e.g. `node C:/path/to/dist/workflow-cli.js`).",
+        "type": "string",
+        "default": "",
+        "placeholder": "evolve"
+      },
+      {
+        "key": "autoFollowWorkspace",
+        "title": "Auto-follow focused Orca workspace",
+        "description": "Automatically switch the Evolve workspace when focus changes in Orca.",
+        "type": "boolean",
+        "default": true
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "storage:own"
+    }
+  ]
+}

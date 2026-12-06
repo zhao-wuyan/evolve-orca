@@ -1,0 +1,448 @@
+import { spawn, type ChildProcess } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import type { OrcaWorkerApi } from 'orca/worker'
+import type { BackendStatus, PanelProxyRequest, WorkspaceSnapshot } from './protocol'
+
+const PANEL_TOKEN_ENV = 'EVOLVE_PANEL_TOKEN'
+const STARTUP_TIMEOUT_MS = 15_000
+const REQUEST_TIMEOUT_MS = 30_000
+
+interface RunningBackend {
+  child: ChildProcess
+  url: string
+  token: string
+  root: string
+  version: string | null
+  apiVersion: number | null
+  capabilities: string[]
+  sseAbort: AbortController | null
+}
+
+interface WorkspaceRow {
+  id: string
+  name: string
+  path: string
+  branch: string | null
+  hostId: string | null
+}
+
+let activeBackend: RunningBackend | null = null
+let startPromise: Promise<RunningBackend> | null = null
+let activeWorkspace: WorkspaceSnapshot = emptyWorkspace()
+
+function emptyWorkspace(): WorkspaceSnapshot {
+  return {
+    workspaceId: null,
+    name: null,
+    branch: null,
+    path: null,
+    hostId: null,
+    remoteReason: null,
+  }
+}
+
+export function isUnsupportedRemotePath(hostId: string | null, workspacePath: string | null): string | null {
+  if (hostId && hostId !== 'local') {
+    return `Current workspace runs on remote host (${hostId}). Install this plugin on that Orca server to connect directly.`
+  }
+  if (workspacePath && /^(?:\\\\wsl(?:\.localhost|\$)\\|\/\/wsl\.localhost\/)/i.test(workspacePath)) {
+    return 'Current workspace is inside WSL. Install this plugin inside the WSL Orca runtime or open a local workspace.'
+  }
+  return null
+}
+
+export function parseCommandSpec(raw: string | undefined | null): { command: string; prefixArgs: string[] } {
+  const trimmed = (raw ?? '').trim()
+  if (!trimmed) {
+    return { command: process.platform === 'win32' ? 'evolve.cmd' : 'evolve', prefixArgs: [] }
+  }
+  const tokens: string[] = []
+  let current = ''
+  let quote: '"' | "'" | null = null
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i]
+    if (quote) {
+      if (ch === quote) quote = null
+      else current += ch
+    } else if (ch === '"' || ch === "'") {
+      quote = ch
+    } else if (/\s/.test(ch)) {
+      if (current) {
+        tokens.push(current)
+        current = ''
+      }
+    } else {
+      current += ch
+    }
+  }
+  if (current) tokens.push(current)
+  if (tokens.length === 0) {
+    return { command: process.platform === 'win32' ? 'evolve.cmd' : 'evolve', prefixArgs: [] }
+  }
+  return { command: tokens[0], prefixArgs: tokens.slice(1) }
+}
+
+function buildQueryString(query?: Record<string, string | number | boolean | string[] | undefined>): string {
+  if (!query) return ''
+  const qs = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) {
+    if (value === undefined || value === '') continue
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (item !== undefined && item !== '') qs.append(key, item)
+      }
+    } else {
+      qs.set(key, String(value))
+    }
+  }
+  const encoded = qs.toString()
+  return encoded ? `?${encoded}` : ''
+}
+
+function validateApiPath(path: string): string {
+  if (typeof path !== 'string' || !path.startsWith('/api/v1/') || path.includes('..') || path.includes('://')) {
+    const err = new Error(`Unsupported panel API path: ${String(path)}`) as Error & { code?: string }
+    err.code = 'invalid_params'
+    throw err
+  }
+  return path
+}
+
+async function resolveFocusedWorkspace(orca: OrcaWorkerApi): Promise<WorkspaceSnapshot> {
+  try {
+    const context = await orca.host.call('workspace.readContext', {})
+    if (!context) return emptyWorkspace()
+    let matched: WorkspaceRow | undefined
+    if (context.workspaceId) {
+      const listed = await orca.host.call('workspace.list', {})
+      matched = listed.workspaces.find((ws) => ws.id === context.workspaceId)
+    }
+    const wsPath = matched?.path ?? null
+    const hostId = matched?.hostId ?? null
+    return {
+      workspaceId: context.workspaceId ?? null,
+      name: matched?.name ?? context.displayName ?? null,
+      branch: matched?.branch ?? context.branch ?? null,
+      path: wsPath,
+      hostId,
+      remoteReason: isUnsupportedRemotePath(hostId, wsPath),
+    }
+  } catch (error) {
+    orca.log(`workspace.readContext failed: ${error instanceof Error ? error.message : String(error)}`)
+    return emptyWorkspace()
+  }
+}
+
+async function stopBackend(): Promise<void> {
+  const backend = activeBackend
+  activeBackend = null
+  startPromise = null
+  if (!backend) return
+  backend.sseAbort?.abort()
+  backend.sseAbort = null
+  if (!backend.child.killed && backend.child.exitCode === null) {
+    try {
+      backend.child.kill()
+    } catch {
+      // ignore termination races
+    }
+  }
+}
+
+function buildStatus(state: BackendStatus['state'], error: string | null = null): BackendStatus {
+  return {
+    state,
+    version: activeBackend?.version ?? null,
+    apiVersion: activeBackend?.apiVersion ?? null,
+    capabilities: activeBackend?.capabilities ?? [],
+    workspace: activeWorkspace,
+    error,
+  }
+}
+
+async function subscribeSse(orca: OrcaWorkerApi, backend: RunningBackend): Promise<void> {
+  const controller = new AbortController()
+  backend.sseAbort = controller
+  try {
+    const res = await fetch(`${backend.url}/api/v1/events?token=${encodeURIComponent(backend.token)}`, {
+      signal: controller.signal,
+    })
+    if (!res.ok || !res.body) return
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let eventName = 'message'
+    let dataLines: string[] = []
+
+    const flushEvent = () => {
+      if (dataLines.length === 0) return
+      const raw = dataLines.join('\n')
+      dataLines = []
+      if (eventName === 'agent' || eventName === 'mutation') {
+        let parsed: unknown = raw
+        try {
+          parsed = JSON.parse(raw)
+        } catch {
+          // keep raw text
+        }
+        orca.panels.post('panel.event', { event: eventName, data: parsed })
+      }
+      eventName = 'message'
+    }
+
+    while (!controller.signal.aborted) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      let idx = buffer.indexOf('\n')
+      while (idx !== -1) {
+        const line = buffer.slice(0, idx).replace(/\r$/, '')
+        buffer = buffer.slice(idx + 1)
+        if (line === '') {
+          flushEvent()
+        } else if (line.startsWith('event:')) {
+          eventName = line.slice(6).trim()
+        } else if (line.startsWith('data:')) {
+          dataLines.push(line.slice(5).trim())
+        }
+        idx = buffer.indexOf('\n')
+      }
+    }
+  } catch {
+    // Expected on abort or backend restart
+  }
+}
+
+async function spawnBackend(orca: OrcaWorkerApi, root: string): Promise<RunningBackend> {
+  const rawBin = await orca.settings.get('evolveBin')
+  const { command, prefixArgs } = parseCommandSpec(typeof rawBin === 'string' ? rawBin : '')
+  const token = randomBytes(24).toString('hex')
+  const args = [...prefixArgs, 'kb', 'ui', '--root', root, '--port', '0', '--format', 'json']
+  const useShell = process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(command)
+
+  const child = spawn(command, args, {
+    cwd: root,
+    env: { ...process.env, [PANEL_TOKEN_ENV]: token },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    shell: useShell,
+    windowsHide: true,
+  })
+
+  const startup = await new Promise<{ url: string; root: string; apiVersion?: number }>((resolveStart, rejectStart) => {
+    let stdoutBuf = ''
+    let stderrBuf = ''
+    const timer = setTimeout(() => {
+      try {
+        child.kill()
+      } catch {
+        // ignore
+      }
+      rejectStart(new Error(`Timed out starting "${command}" (${STARTUP_TIMEOUT_MS}ms). ${stderrBuf.trim()}`))
+    }, STARTUP_TIMEOUT_MS)
+
+    const finishErr = (err: Error) => {
+      clearTimeout(timer)
+      rejectStart(err)
+    }
+
+    child.once('error', (err) => {
+      finishErr(new Error(`Failed to launch "${command}": ${err.message}. Install self-evolving-workflow or set "Evolve CLI command" in plugin settings.`))
+    })
+
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderrBuf += chunk.toString('utf8')
+    })
+
+    child.stdout?.on('data', (chunk: Buffer) => {
+      stdoutBuf += chunk.toString('utf8')
+      const trimmed = stdoutBuf.trim()
+      if (!trimmed.startsWith('{')) return
+      try {
+        const parsed = JSON.parse(trimmed) as { url?: string; root?: string; apiVersion?: number }
+        if (typeof parsed.url === 'string' && parsed.url) {
+          clearTimeout(timer)
+          resolveStart({ url: parsed.url, root: parsed.root ?? root, apiVersion: parsed.apiVersion })
+        }
+      } catch {
+        // wait for full JSON payload
+      }
+    })
+
+    child.once('exit', (code) => {
+      finishErr(new Error(`"${command}" exited before ready (code ${code ?? 'null'}). ${stderrBuf.trim()}`))
+    })
+  })
+
+  const healthRes = await fetch(`${startup.url}/api/v1/health`, {
+    headers: { 'X-Evolve-Token': token },
+    signal: AbortSignal.timeout(5_000),
+  })
+  if (!healthRes.ok) {
+    try {
+      child.kill()
+    } catch {
+      // ignore
+    }
+    throw new Error(`Evolve panel health check failed (HTTP ${healthRes.status}). Make sure your installed self-evolving-workflow supports EVOLVE_PANEL_TOKEN.`)
+  }
+  const health = (await healthRes.json()) as {
+    version?: string
+    apiVersion?: number
+    capabilities?: string[]
+  }
+
+  const backend: RunningBackend = {
+    child,
+    url: startup.url,
+    token,
+    root: startup.root,
+    version: typeof health.version === 'string' ? health.version : null,
+    apiVersion: typeof health.apiVersion === 'number' ? health.apiVersion : (startup.apiVersion ?? null),
+    capabilities: Array.isArray(health.capabilities) ? health.capabilities : [],
+    sseAbort: null,
+  }
+
+  child.once('exit', () => {
+    if (activeBackend === backend) {
+      activeBackend = null
+      orca.panels.post('backend.status', buildStatus('disconnected', 'Evolve backend process exited.'))
+    }
+  })
+
+  activeBackend = backend
+  void subscribeSse(orca, backend)
+  orca.log(`Evolve panel backend ready (${backend.version ?? 'unknown'}, api v${backend.apiVersion ?? '?'}) for ${backend.root}`)
+  return backend
+}
+
+async function ensureBackend(orca: OrcaWorkerApi, explicitRoot?: string): Promise<RunningBackend> {
+  const targetRoot = explicitRoot ?? activeWorkspace.path
+  if (!targetRoot) {
+    throw new Error(activeWorkspace.remoteReason ?? 'No active local Orca workspace detected.')
+  }
+  if (activeBackend && activeBackend.child.exitCode === null) {
+    if (activeBackend.root !== targetRoot) {
+      await fetch(`${activeBackend.url}/api/v1/workspaces/select`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Evolve-Token': activeBackend.token,
+        },
+        body: JSON.stringify({ root: targetRoot }),
+        signal: AbortSignal.timeout(5_000),
+      }).catch(() => undefined)
+      activeBackend.root = targetRoot
+    }
+    return activeBackend
+  }
+  if (!startPromise) {
+    startPromise = spawnBackend(orca, targetRoot).finally(() => {
+      startPromise = null
+    })
+  }
+  return startPromise
+}
+
+async function proxyHttpRequest(
+  orca: OrcaWorkerApi,
+  input: PanelProxyRequest,
+  signal: AbortSignal,
+): Promise<{ status: number; data: unknown }> {
+  const path = validateApiPath(input.path)
+  const method = input.method === 'POST' ? 'POST' : 'GET'
+  const backend = await ensureBackend(orca)
+  const qs = buildQueryString(input.query)
+  const res = await fetch(`${backend.url}${path}${qs}`, {
+    method,
+    headers: {
+      'X-Evolve-Token': backend.token,
+      ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
+    },
+    ...(method === 'POST' ? { body: JSON.stringify(input.body ?? {}) } : {}),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
+  })
+  const raw = await res.text()
+  let data: unknown = null
+  if (raw) {
+    try {
+      data = JSON.parse(raw)
+    } catch {
+      data = { raw }
+    }
+  }
+  return { status: res.status, data }
+}
+
+export default function activate(orca: OrcaWorkerApi): void {
+  orca.panels.handle('panel.status', async () => {
+    activeWorkspace = await resolveFocusedWorkspace(orca)
+    if (activeWorkspace.remoteReason || !activeWorkspace.path) {
+      return buildStatus('disconnected', activeWorkspace.remoteReason)
+    }
+    try {
+      await ensureBackend(orca)
+      return buildStatus('connected')
+    } catch (error) {
+      return buildStatus('error', error instanceof Error ? error.message : String(error))
+    }
+  })
+
+  orca.panels.handle('panel.reconnect', async (input) => {
+    await stopBackend()
+    activeWorkspace = await resolveFocusedWorkspace(orca)
+    const root = input?.root ?? activeWorkspace.path ?? undefined
+    if (activeWorkspace.remoteReason && !input?.root) {
+      return buildStatus('disconnected', activeWorkspace.remoteReason)
+    }
+    if (!root) {
+      return buildStatus('disconnected', 'No active local Orca workspace detected.')
+    }
+    try {
+      await ensureBackend(orca, root)
+      const status = buildStatus('connected')
+      orca.panels.post('backend.status', status)
+      return status
+    } catch (error) {
+      const status = buildStatus('error', error instanceof Error ? error.message : String(error))
+      orca.panels.post('backend.status', status)
+      return status
+    }
+  })
+
+  orca.panels.handle('panel.request', async (input, { signal }) => {
+    if (!activeWorkspace.path) {
+      activeWorkspace = await resolveFocusedWorkspace(orca)
+    }
+    return proxyHttpRequest(orca, input, signal)
+  })
+
+  orca.panels.handle('panel.openFile', async ({ path, workspaceId }) => {
+    const targetWorkspaceId = workspaceId ?? activeWorkspace.workspaceId
+    if (!targetWorkspaceId) {
+      return { opened: false }
+    }
+    const res = await orca.host.call('editor.open', { workspaceId: targetWorkspaceId, path })
+    return { opened: Boolean(res.opened) }
+  })
+
+  orca.events.on('workspace.changed', async () => {
+    const autoFollow = await orca.settings.get('autoFollowWorkspace')
+    if (autoFollow === false) return
+    const next = await resolveFocusedWorkspace(orca)
+    const changed = next.workspaceId !== activeWorkspace.workspaceId || next.path !== activeWorkspace.path
+    activeWorkspace = next
+    if (!changed) return
+    if (next.path && !next.remoteReason && activeBackend) {
+      try {
+        await ensureBackend(orca, next.path)
+      } catch {
+        // Panel will display latest status on refresh
+      }
+    }
+    orca.panels.post('workspace.switched', next)
+  })
+}
+
+export async function deactivate(): Promise<void> {
+  await stopBackend()
+}
