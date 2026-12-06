@@ -6,9 +6,101 @@ import type { BackendStatus, PanelActionResult, PanelCliAction, PanelProxyReques
 const PANEL_TOKEN_ENV = 'EVOLVE_PANEL_TOKEN'
 const STARTUP_TIMEOUT_MS = 15_000
 const REQUEST_TIMEOUT_MS = 30_000
+const LONG_REQUEST_TIMEOUT_MS = 110_000
 const ACTION_TIMEOUT_MS = 110_000
 const MAX_ACTION_OUTPUT = 64 * 1024
 const SAFE_ID_RE = /^[A-Za-z0-9._:@/-]{1,128}$/
+const STATUS_BAR_ITEM_ID = 'triage-badge'
+
+export interface TriageCountsSnapshot {
+  pendingChanges?: number
+  openConflicts?: number
+  openReminders?: number
+  pendingCloseouts?: number
+  unharvestedSessions?: number
+}
+
+export interface StatusBarPayload {
+  id: string
+  text: string
+  icon: 'layers' | 'bell' | 'warning'
+  tone: 'neutral' | 'success' | 'warning'
+  tooltip: string
+  visible: boolean
+}
+
+export function formatTriageStatusBar(
+  counts: TriageCountsSnapshot | null | undefined,
+  connected: boolean,
+  workspaceName?: string | null,
+): StatusBarPayload {
+  const wsLabel = workspaceName ? ` (${workspaceName})` : ''
+  if (!connected) {
+    return {
+      id: STATUS_BAR_ITEM_ID,
+      text: 'Evolve',
+      icon: 'layers',
+      tone: 'neutral',
+      tooltip: `Evolve Studio 未连接${wsLabel}`,
+      visible: true,
+    }
+  }
+  const pending =
+    (counts?.pendingChanges ?? 0) +
+    (counts?.openConflicts ?? 0) +
+    (counts?.openReminders ?? 0) +
+    (counts?.pendingCloseouts ?? 0) +
+    (counts?.unharvestedSessions ?? 0)
+  if (pending > 0) {
+    return {
+      id: STATUS_BAR_ITEM_ID,
+      text: `Evolve ${pending}`,
+      icon: 'bell',
+      tone: 'warning',
+      tooltip: `Evolve Studio${wsLabel}：${pending} 项待审`,
+      visible: true,
+    }
+  }
+  return {
+    id: STATUS_BAR_ITEM_ID,
+    text: 'Evolve',
+    icon: 'layers',
+    tone: 'success',
+    tooltip: `Evolve Studio${wsLabel}：暂无待审条目`,
+    visible: true,
+  }
+}
+
+async function syncStatusBar(
+  orca: OrcaWorkerApi,
+  overviewData?: { counts?: TriageCountsSnapshot } | null,
+): Promise<StatusBarPayload> {
+  let counts = overviewData?.counts ?? null
+  const connected = Boolean(activeBackend && activeBackend.child.exitCode === null)
+  if (connected && !counts && activeBackend) {
+    try {
+      const res = await fetch(`${activeBackend.url}/api/v1/overview`, {
+        headers: { 'X-Evolve-Token': activeBackend.token },
+        signal: AbortSignal.timeout(5_000),
+      })
+      if (res.ok) {
+        const parsed = (await res.json()) as { counts?: TriageCountsSnapshot }
+        counts = parsed?.counts ?? null
+      }
+    } catch {
+      // Ignore transient overview fetch failure when updating status bar
+    }
+  }
+  const payload = formatTriageStatusBar(counts, connected, activeWorkspace.name)
+  try {
+    if (orca.host.has('statusBar.update')) {
+      await orca.host.call('statusBar.update', payload)
+    }
+  } catch {
+    // Non-desktop hosts (e.g. orca serve) do not render statusBar items
+  }
+  return payload
+}
 
 interface RunningBackend {
   child: ChildProcess
@@ -210,6 +302,9 @@ async function subscribeSse(orca: OrcaWorkerApi, backend: RunningBackend): Promi
           // keep raw text
         }
         orca.panels.post('panel.event', { event: eventName, data: parsed })
+        if (eventName === 'mutation') {
+          void syncStatusBar(orca)
+        }
       }
       eventName = 'message'
     }
@@ -331,11 +426,13 @@ async function spawnBackend(orca: OrcaWorkerApi, root: string): Promise<RunningB
     if (activeBackend === backend) {
       activeBackend = null
       orca.panels.post('backend.status', buildStatus('disconnected', 'Evolve backend process exited.'))
+      void syncStatusBar(orca, null)
     }
   })
 
   activeBackend = backend
   void subscribeSse(orca, backend)
+  void syncStatusBar(orca)
   orca.log(`Evolve panel backend ready (${backend.version ?? 'unknown'}, api v${backend.apiVersion ?? '?'}) for ${backend.root}`)
   return backend
 }
@@ -377,6 +474,10 @@ async function proxyHttpRequest(
   const method = input.method === 'POST' ? 'POST' : 'GET'
   const backend = await ensureBackend(orca)
   const qs = buildQueryString(input.query)
+  const timeoutMs =
+    path === '/api/v1/sessions/host/harvest' || path === '/api/v1/sessions/host/sync'
+      ? LONG_REQUEST_TIMEOUT_MS
+      : REQUEST_TIMEOUT_MS
   const res = await fetch(`${backend.url}${path}${qs}`, {
     method,
     headers: {
@@ -384,7 +485,7 @@ async function proxyHttpRequest(
       ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
     },
     ...(method === 'POST' ? { body: JSON.stringify(input.body ?? {}) } : {}),
-    signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
   })
   const raw = await res.text()
   let data: unknown = null
@@ -394,6 +495,9 @@ async function proxyHttpRequest(
     } catch {
       data = { raw }
     }
+  }
+  if (res.ok && method === 'GET' && path === '/api/v1/overview' && data && typeof data === 'object') {
+    void syncStatusBar(orca, data as { counts?: TriageCountsSnapshot })
   }
   return { status: res.status, data }
 }
@@ -497,6 +601,7 @@ async function runEvolveCliAction(
 
   if (result.ok) {
     orca.panels.post('panel.event', { event: 'mutation', data: { action: input.action } })
+    void syncStatusBar(orca)
   }
   return result
 }
@@ -551,10 +656,17 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('panel.openFile', async ({ path, workspaceId }) => {
     const targetWorkspaceId = workspaceId ?? activeWorkspace.workspaceId
     if (!targetWorkspaceId) {
-      return { opened: false }
+      return { opened: false, reason: '当前未检测到关联的本地工作区。' }
     }
-    const res = await orca.host.call('editor.open', { workspaceId: targetWorkspaceId, path })
-    return { opened: Boolean(res.opened) }
+    if (!orca.host.has('editor.open')) {
+      return { opened: false, reason: '桌面端 Orca 才支持直接打开编辑器标签页。' }
+    }
+    try {
+      const res = await orca.host.call('editor.open', { workspaceId: targetWorkspaceId, path })
+      return { opened: Boolean(res.opened) }
+    } catch {
+      return { opened: false, reason: '当前客户端（如手机/网页端）不支持直接打开编辑器标签页。' }
+    }
   })
 
   orca.events.on('workspace.changed', async () => {
@@ -564,7 +676,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     const changed = next.workspaceId !== activeWorkspace.workspaceId || next.path !== activeWorkspace.path
     activeWorkspace = next
     if (!changed) return
-    if (next.path && !next.remoteReason && activeBackend) {
+    if (next.remoteReason || !next.path) {
+      await stopBackend()
+    } else if (activeBackend) {
       try {
         await ensureBackend(orca, next.path)
       } catch {
@@ -572,6 +686,26 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     }
     orca.panels.post('workspace.switched', next)
+    void syncStatusBar(orca)
+  })
+
+  orca.commands.register('evolve.refreshStatus', async () => {
+    activeWorkspace = await resolveFocusedWorkspace(orca)
+    if (activeWorkspace.path && !activeWorkspace.remoteReason) {
+      try {
+        await ensureBackend(orca)
+      } catch {
+        // Status bar will report disconnected state gracefully
+      }
+    }
+    const bar = await syncStatusBar(orca)
+    orca.panels.post('panel.command', { command: 'focus-triage' })
+    return bar.tooltip
+  })
+
+  orca.commands.register('evolve.quickSearch', () => {
+    orca.panels.post('panel.command', { command: 'quick-search' })
+    return 'Opened Evolve Studio quick search.'
   })
 }
 

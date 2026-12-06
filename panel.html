@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Evolve Studio</title>
   <style>
     :root {
@@ -18,7 +18,10 @@
       --primary-fg: var(--orca-primary-foreground, #111827);
       --danger: var(--orca-destructive, #ef4444);
       --border: var(--orca-border, rgba(255, 255, 255, 0.1));
-      --radius: var(--orca-radius, 6px);
+      --ring: var(--orca-ring, rgba(255, 255, 255, 0.35));
+      --r-panel: min(var(--orca-radius, 8px), 8px);
+      --r-ctrl: min(var(--orca-radius, 6px), 6px);
+      --r-badge: 4px;
       --font-sans: var(--orca-font-sans, system-ui, -apple-system, sans-serif);
       --font-mono: var(--orca-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
       --ok: #22c55e;
@@ -26,6 +29,8 @@
     }
 
     * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    ::selection { background: var(--accent); color: var(--fg); }
     html, body {
       margin: 0;
       padding: 0;
@@ -34,15 +39,22 @@
       color: var(--fg);
       font-family: var(--font-sans);
       font-size: 12.5px;
-      line-height: 1.45;
+      line-height: 1.48;
+      caret-color: var(--fg);
       -webkit-font-smoothing: antialiased;
     }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: var(--muted-fg); }
 
     .app {
       display: flex;
       flex-direction: column;
       height: 100%;
       min-height: 0;
+      overflow-x: hidden;
     }
 
     .topbar {
@@ -50,10 +62,11 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 8px 10px;
+      padding: 8px 12px;
       border-bottom: 1px solid var(--border);
       background: var(--bg);
       flex-shrink: 0;
+      min-width: 0;
     }
 
     .ws-meta {
@@ -61,6 +74,7 @@
       align-items: center;
       gap: 6px;
       min-width: 0;
+      flex: 1;
     }
 
     .dot {
@@ -75,6 +89,7 @@
 
     .ws-name {
       font-weight: 600;
+      font-size: 13px;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -83,42 +98,71 @@
     .pill {
       display: inline-flex;
       align-items: center;
-      padding: 1px 6px;
-      border-radius: 999px;
+      justify-content: center;
+      align-self: center;
+      padding: 2px 6px;
+      border-radius: var(--r-badge);
       background: var(--muted);
       color: var(--muted-fg);
       font-family: var(--font-mono);
-      font-size: 11px;
+      font-size: 10.5px;
+      line-height: 1.25;
+      white-space: nowrap;
       flex-shrink: 0;
+      font-variant-numeric: tabular-nums;
     }
-    .pill.warn { color: var(--warn); }
-    .pill.err { color: var(--danger); }
+    .pill.ok { color: var(--ok); background: rgba(34, 197, 94, 0.12); }
+    .pill.warn { color: var(--warn); background: rgba(245, 158, 11, 0.12); }
+    .pill.err { color: var(--danger); background: rgba(239, 68, 68, 0.12); }
 
     .btn {
       appearance: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      height: 28px;
       border: 1px solid var(--border);
       background: var(--card);
       color: var(--fg);
-      border-radius: var(--radius);
-      padding: 4px 8px;
+      border-radius: var(--r-ctrl);
+      padding: 0 9px;
       font: inherit;
       font-size: 11.5px;
+      font-weight: 500;
+      line-height: 1;
       cursor: pointer;
       white-space: nowrap;
+      flex-shrink: 0;
+      transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
     }
-    .btn:hover { background: var(--accent); }
+    .btn:hover:not(:disabled) { background: var(--accent); border-color: rgba(255, 255, 255, 0.18); }
+    .btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
     .btn.primary {
       background: var(--primary);
       color: var(--primary-fg);
       border-color: transparent;
-      font-weight: 500;
+      font-weight: 600;
     }
-    .btn:disabled { opacity: 0.5; cursor: default; }
+    .btn.primary:hover:not(:disabled) { opacity: 0.9; background: var(--primary); border-color: transparent; }
+    .btn.ghost {
+      background: transparent;
+      border-color: transparent;
+      color: var(--muted-fg);
+    }
+    .btn.ghost:hover:not(:disabled) { background: var(--muted); color: var(--fg); border-color: transparent; }
+    .btn:disabled { opacity: 0.45; cursor: default; }
+
+    .btn.sm { height: 24px; padding: 0 8px; font-size: 11px; }
+    .btn.ok { color: var(--ok); border-color: rgba(34, 197, 94, 0.32); }
+    .btn.ok:hover:not(:disabled) { background: rgba(34, 197, 94, 0.14); border-color: rgba(34, 197, 94, 0.5); }
+    .btn.danger { color: var(--danger); border-color: rgba(239, 68, 68, 0.35); }
+    .btn.danger:hover:not(:disabled) { background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.55); }
 
     .tabs {
       display: flex;
       gap: 2px;
-      padding: 6px 8px;
+      padding: 6px 10px;
       border-bottom: 1px solid var(--border);
       overflow-x: auto;
       scrollbar-width: none;
@@ -131,39 +175,48 @@
       border: 1px solid transparent;
       background: transparent;
       color: var(--muted-fg);
-      border-radius: var(--radius);
-      padding: 4px 8px;
+      border-radius: var(--r-ctrl);
+      height: 26px;
+      padding: 0 8px;
       font: inherit;
       font-size: 11.5px;
+      font-weight: 500;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       gap: 5px;
       white-space: nowrap;
+      flex-shrink: 0;
+      transition: background 140ms ease, color 140ms ease;
     }
     .tab:hover { color: var(--fg); background: var(--muted); }
+    .tab:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
     .tab.active {
       color: var(--fg);
       background: var(--accent);
       border-color: var(--border);
-      font-weight: 500;
+    }
+    .tab .pill {
+      align-self: center;
+      padding: 1px 5px;
+      font-size: 10px;
     }
 
     .body {
       flex: 1;
       min-height: 0;
       overflow-y: auto;
-      padding: 10px;
+      padding: 12px;
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 12px;
     }
 
     .card {
       background: var(--card);
       border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 10px;
+      border-radius: var(--r-panel);
+      padding: 10px 12px;
       display: flex;
       flex-direction: column;
       gap: 8px;
@@ -174,14 +227,17 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
+      min-width: 0;
     }
 
     .card-title {
       font-weight: 600;
       font-size: 12px;
+      letter-spacing: -0.01em;
       display: inline-flex;
       align-items: center;
       gap: 5px;
+      min-width: 0;
     }
 
     .help-tip {
@@ -214,7 +270,7 @@
       z-index: 999;
       max-width: min(260px, calc(100vw - 20px));
       padding: 8px 10px;
-      border-radius: var(--radius);
+      border-radius: var(--r-ctrl);
       background: var(--popover);
       color: var(--popover-fg);
       border: 1px solid var(--border);
@@ -232,57 +288,260 @@
     }
 
     .muted { color: var(--muted-fg); }
-    .mono { font-family: var(--font-mono); font-size: 11.5px; }
+    .mono { font-family: var(--font-mono); font-size: 11px; }
+    .clamp-2 {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      word-break: break-word;
+    }
+    .row-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .row-main {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      min-width: 0;
+    }
+    .row-body {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .row-aside {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+    .row-title {
+      font-weight: 500;
+      color: var(--fg);
+      min-width: 0;
+      word-break: break-word;
+    }
 
     .metrics {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 6px;
+      gap: 8px;
     }
 
     .metric {
       background: var(--card);
       border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 8px;
+      border-radius: var(--r-panel);
+      padding: 8px 10px;
     }
     .metric-label {
-      font-size: 10.5px;
+      font-size: 11px;
       color: var(--muted-fg);
       display: inline-flex;
       align-items: center;
       gap: 4px;
     }
-    .metric-val { font-size: 15px; font-weight: 600; font-family: var(--font-mono); margin-top: 2px; }
+    .metric-val {
+      font-size: 16px;
+      font-weight: 600;
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      margin-top: 2px;
+    }
 
     .row-item {
       display: flex;
       flex-direction: column;
-      gap: 3px;
-      padding: 7px 8px;
+      gap: 6px;
+      padding: 10px 6px;
+      border-top: 1px solid var(--border);
+      border-radius: 0;
+      background: transparent;
+      transition: background 120ms ease;
+    }
+    .card > .row-item:first-of-type { border-top: 1px solid var(--border); }
+    .card > .row-item + .row-item { margin-top: -8px; }
+    .card > .row-item:not(.clickable):not(.accordion):last-child { padding-bottom: 0; }
+    .card:has(> .row-item.clickable:last-child),
+    .card:has(> .row-item.accordion:last-child) { padding-bottom: 4px; }
+    .metrics > .row-item {
       border: 1px solid var(--border);
-      border-radius: var(--radius);
+      border-radius: var(--r-ctrl);
+      padding: 6px 8px;
       background: var(--bg);
     }
-    .row-item.clickable { cursor: pointer; }
-    .row-item.clickable:hover { background: var(--accent); }
+    .row-item.clickable { cursor: pointer; border-radius: var(--r-ctrl); padding: 9px 8px; margin-left: -2px; margin-right: -2px; }
+    .row-item.clickable:hover { background: var(--muted); }
+    .row-item.accordion {
+      padding: 0;
+      margin-left: -2px;
+      margin-right: -2px;
+      border-radius: var(--r-ctrl);
+      gap: 0;
+    }
+    .row-item.accordion.expanded {
+      background: var(--bg);
+      padding-bottom: 10px;
+    }
+    .row-toggle {
+      padding: 9px 8px;
+      border-radius: var(--r-ctrl);
+      cursor: pointer;
+      transition: background 120ms ease;
+    }
+    .row-toggle:hover { background: var(--muted); }
+    .row-chevron {
+      width: 14px;
+      height: 14px;
+      color: var(--muted-fg);
+      flex-shrink: 0;
+      transition: transform 160ms ease, color 120ms ease;
+    }
+    .row-item.expanded .row-chevron {
+      transform: rotate(180deg);
+      color: var(--fg);
+    }
+    .row-expand {
+      padding: 10px 10px 2px;
+      margin: 0 2px;
+      border-top: 1px dashed var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      animation: rowExpandIn 140ms ease-out;
+    }
+    @keyframes rowExpandIn {
+      from { opacity: 0; transform: translateY(-4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .row-expand { animation: none; }
+      .row-chevron { transition: none; }
+      .cg-mod-body { animation: none; }
+    }
+    .cg-mod { transition: border-color 140ms ease, opacity 140ms ease; }
+    .cg-mod.collapsed { padding: 8px 12px; gap: 0; }
+    .cg-mod.dragging { opacity: 0.45; }
+    .cg-mod.drag-over { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); }
+    .cg-mod-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      min-width: 0;
+    }
+    .cg-mod-trigger {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      flex: 1;
+      cursor: pointer;
+      user-select: none;
+    }
+    .cg-grip {
+      color: var(--muted-fg);
+      font-size: 11px;
+      letter-spacing: -1px;
+      line-height: 1;
+      cursor: grab;
+      opacity: 0.5;
+      padding: 2px 2px 2px 0;
+      flex-shrink: 0;
+    }
+    .cg-mod:hover .cg-grip { opacity: 0.95; }
+    .cg-mod-controls {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      flex-shrink: 0;
+    }
+    .icon-btn {
+      appearance: none;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted-fg);
+      border-radius: var(--r-badge);
+      width: 22px;
+      height: 22px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 11px;
+      line-height: 1;
+      transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+    }
+    .icon-btn:hover:not(:disabled) {
+      background: var(--muted);
+      color: var(--fg);
+      border-color: var(--border);
+    }
+    .icon-btn:disabled { opacity: 0.25; cursor: default; }
+    .cg-mod.collapsed .row-chevron { transform: rotate(0deg); }
+    .cg-mod:not(.collapsed) .row-chevron { transform: rotate(180deg); color: var(--fg); }
+    .cg-mod-body {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      animation: rowExpandIn 140ms ease-out;
+    }
 
     .search-row {
       display: flex;
       gap: 6px;
+      align-items: center;
     }
 
     .input {
       flex: 1;
       min-width: 0;
-      background: var(--bg);
+      height: 28px;
+      background: var(--card);
       color: var(--fg);
       border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 5px 8px;
+      border-radius: var(--r-ctrl);
+      padding: 0 9px;
       font: inherit;
+      font-size: 12px;
     }
-    .input:focus { outline: 1px solid var(--primary); outline-offset: -1px; }
+    .input::placeholder, .textarea::placeholder { color: var(--muted-fg); opacity: 0.78; }
+    .input:focus, .select:focus, .textarea:focus {
+      outline: none;
+      border-color: var(--muted-fg);
+      box-shadow: 0 0 0 2px var(--ring);
+    }
+
+    .select, .textarea {
+      width: 100%;
+      background: var(--card);
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-radius: var(--r-ctrl);
+      font: inherit;
+      font-size: 11.5px;
+    }
+    .select {
+      height: 28px;
+      padding: 0 7px;
+      cursor: pointer;
+    }
+    .select.sm { height: 24px; padding: 0 6px; font-size: 11px; }
+    .textarea {
+      padding: 6px 9px;
+      resize: vertical;
+      min-height: 60px;
+      line-height: 1.48;
+    }
 
     .chart-svg {
       width: 100%;
@@ -292,26 +551,345 @@
 
     .notice {
       display: flex;
-      align-items: flex-start;
+      align-items: center;
       justify-content: space-between;
       gap: 8px;
       padding: 8px 10px;
-      border-radius: var(--radius);
+      border-radius: var(--r-panel);
       border: 1px solid var(--border);
       background: var(--card);
       font-size: 11.5px;
       line-height: 1.45;
       word-break: break-word;
     }
-    .notice.ok { border-color: rgba(34, 197, 94, 0.45); }
-    .notice.err { border-color: rgba(239, 68, 68, 0.5); }
+    .notice.ok { border-color: rgba(34, 197, 94, 0.4); background: rgba(34, 197, 94, 0.06); }
+    .notice.err { border-color: rgba(239, 68, 68, 0.45); background: rgba(239, 68, 68, 0.06); }
 
     .empty {
-      padding: 18px 12px;
+      padding: 20px 12px;
       text-align: center;
       color: var(--muted-fg);
       border: 1px dashed var(--border);
-      border-radius: var(--radius);
+      border-radius: var(--r-panel);
+      font-size: 12px;
+    }
+
+    .inline-form {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 6px;
+      padding: 10px;
+      border: 1px solid var(--border);
+      border-radius: var(--r-ctrl);
+      background: var(--bg);
+    }
+    .field-row {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .field-label {
+      font-size: 11px;
+      color: var(--muted-fg);
+      margin-bottom: 3px;
+      display: block;
+    }
+
+    .diff-box {
+      margin-top: 6px;
+      border: 1px solid var(--border);
+      border-radius: var(--r-ctrl);
+      background: var(--bg);
+      overflow-x: auto;
+      max-height: 260px;
+      overflow-y: auto;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.48;
+    }
+    .diff-line {
+      padding: 1px 8px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .diff-add { background: rgba(34, 197, 94, 0.14); color: var(--ok); }
+    .diff-del { background: rgba(239, 68, 68, 0.14); color: var(--danger); }
+    .diff-ctx { color: var(--muted-fg); }
+
+    .toolbar-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .chip-bar {
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .chip {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      height: 24px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--muted-fg);
+      border-radius: var(--r-ctrl);
+      padding: 0 8px;
+      font: inherit;
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+    }
+    .chip:hover { color: var(--fg); background: var(--muted); }
+    .chip.active {
+      color: var(--fg);
+      background: var(--accent);
+      border-color: var(--muted-fg);
+    }
+    .link-chip {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      height: 22px;
+      border: 1px solid var(--border);
+      background: var(--muted);
+      color: var(--fg);
+      border-radius: var(--r-badge);
+      padding: 0 6px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      cursor: pointer;
+      transition: background 120ms ease;
+    }
+    .link-chip:hover { background: var(--accent); }
+
+    .drawer-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--r-panel);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
+    }
+    .meta-line {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-size: 11px;
+      color: var(--muted-fg);
+      font-family: var(--font-mono);
+    }
+    .detail-body {
+      padding: 10px;
+      border-radius: var(--r-ctrl);
+      background: var(--bg);
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 260px;
+      overflow-y: auto;
+      line-height: 1.55;
+    }
+    .lineage-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      font-size: 11.5px;
+    }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 900;
+      background: rgba(0, 0, 0, 0.55);
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 28px 12px 12px;
+    }
+    .modal-backdrop[hidden] { display: none; }
+    .cmd-modal {
+      width: min(460px, 100%);
+      max-height: calc(100vh - 56px);
+      display: flex;
+      flex-direction: column;
+      background: var(--popover);
+      color: var(--popover-fg);
+      border: 1px solid var(--border);
+      border-radius: var(--r-panel);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+      overflow: hidden;
+    }
+    .cmd-head {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    .cmd-list {
+      overflow-y: auto;
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .cmd-group-label {
+      font-size: 10.5px;
+      color: var(--muted-fg);
+      padding: 6px 8px 2px;
+      font-weight: 600;
+    }
+    .cmd-item {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 6px 8px;
+      border-radius: var(--r-ctrl);
+      border: 1px solid transparent;
+      cursor: pointer;
+    }
+    .cmd-item:hover, .cmd-item.selected {
+      background: var(--accent);
+      border-color: var(--border);
+    }
+
+    .cg-breadcrumbs {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+      font-size: 11px;
+    }
+    .cg-crumb {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--muted);
+      color: var(--fg);
+      border-radius: var(--r-badge);
+      padding: 2px 6px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      cursor: pointer;
+    }
+    .cg-crumb:hover { background: var(--accent); }
+    .cg-crumb.active {
+      background: var(--primary);
+      color: var(--primary-fg);
+      border-color: transparent;
+    }
+    .cg-graph-wrap {
+      border: 1px solid var(--border);
+      border-radius: var(--r-ctrl);
+      background: var(--bg);
+      padding: 6px;
+      overflow-x: auto;
+    }
+    .cg-graph-svg {
+      width: 100%;
+      max-width: 560px;
+      margin: 0 auto;
+      height: auto;
+      display: block;
+    }
+    .cg-node { cursor: pointer; }
+    .cg-node rect { transition: fill 120ms ease, stroke 120ms ease; }
+    .cg-node:not(.cg-node-center):hover rect { fill: var(--accent); stroke: var(--primary); }
+    .cg-node-center { cursor: default; }
+    .health-bars {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      padding: 2px 0;
+    }
+    .health-row {
+      display: grid;
+      grid-template-columns: 74px minmax(0, 1fr) 38px;
+      align-items: center;
+      gap: 10px;
+    }
+    .health-label {
+      font-size: 11.5px;
+      color: var(--muted-fg);
+      white-space: nowrap;
+    }
+    .health-val {
+      font-size: 11.5px;
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      text-align: right;
+      color: var(--fg);
+    }
+    .code-preview {
+      margin: 0;
+      padding: 8px 10px;
+      border-radius: var(--r-ctrl);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.48;
+      overflow-x: auto;
+      max-height: 220px;
+      overflow-y: auto;
+      white-space: pre;
+    }
+
+    .touch-search-label { display: none; }
+
+    .btn, .tab, .chip, .link-chip, .cg-crumb, .help-tip, .row-item.clickable, .cmd-item {
+      touch-action: manipulation;
+    }
+
+    .tabs, .cg-graph-wrap, .diff-box, .code-preview, .detail-body, .body, .cmd-list {
+      -webkit-overflow-scrolling: touch;
+    }
+
+    @media (pointer: coarse) {
+      .kb-shortcut-label { display: none; }
+      .touch-search-label { display: inline; }
+      .btn { min-height: 36px; padding: 0 12px; font-size: 13px; }
+      .btn.sm { min-height: 32px; padding: 0 10px; font-size: 12px; }
+      .tab { min-height: 34px; padding: 0 10px; font-size: 12.5px; }
+      .chip { min-height: 32px; padding: 0 10px; font-size: 12px; }
+      .link-chip, .cg-crumb { min-height: 28px; padding: 2px 8px; font-size: 11.5px; }
+      .help-tip { width: 22px; height: 22px; font-size: 11px; }
+      .icon-btn { width: 30px; height: 30px; font-size: 13px; }
+      .input, .select, .textarea { font-size: 16px; }
+      .input, .select { min-height: 38px; }
+      .select.sm { min-height: 32px; font-size: 14px; }
+      .row-item { padding: 10px 8px; }
+      .cmd-item { padding: 10px; }
+    }
+
+    @media (max-width: 480px) {
+      .topbar { padding: 8px 10px; }
+      .tabs { padding: 6px 8px; }
+      .body {
+        padding: 10px 10px calc(16px + env(safe-area-inset-bottom, 0px));
+        gap: 10px;
+      }
+      .card, .drawer-card { padding: 10px; }
+      .card-head { flex-wrap: wrap; row-gap: 6px; }
+      .row-head { flex-wrap: wrap; row-gap: 6px; }
+      .cg-graph-svg { min-width: 340px; }
+      .modal-backdrop {
+        padding: 12px 8px calc(12px + env(safe-area-inset-bottom, 0px));
+      }
+      .cmd-modal { max-height: calc(100dvh - 24px - env(safe-area-inset-bottom, 0px)); }
+      .floating-tooltip { pointer-events: auto; }
     }
   </style>
 </head>
@@ -323,8 +901,9 @@
         <span id="ws-name" class="ws-name">Evolve Studio</span>
         <span id="ws-branch" class="pill" hidden></span>
       </div>
-      <div style="display:flex;gap:6px;align-items:center;">
-        <button id="btn-refresh" class="btn" type="button">刷新</button>
+      <div style="display:flex;gap:6px;align-items:center;flex-shrink:0;">
+        <button id="btn-cmdk" class="btn sm" type="button" title="跨源统一检索（Cmd/Ctrl+K）"><span class="kb-shortcut-label">⌘K</span><span class="touch-search-label">搜索</span></button>
+        <button id="btn-refresh" class="btn sm" type="button">刷新</button>
       </div>
     </header>
 
@@ -332,6 +911,17 @@
     <main class="body" id="body">
       <div class="empty">正在连接本机 Evolve 服务…</div>
     </main>
+    <div id="cmd-backdrop" class="modal-backdrop" hidden>
+      <div class="cmd-modal" role="dialog" aria-modal="true" aria-label="跨源统一搜索">
+        <div class="cmd-head">
+          <input id="cmd-input" class="input" type="search" placeholder="搜索 Wiki、记忆或代码图谱符号… (↑↓选择 · Enter打开 · Esc关闭)" />
+          <button id="cmd-close" class="btn sm" type="button">Esc</button>
+        </div>
+        <div id="cmd-list" class="cmd-list">
+          <div class="muted" style="padding:12px;text-align:center;">输入关键词即时检索知识库与代码图谱</div>
+        </div>
+      </div>
+    </div>
     <div id="floating-tooltip" class="floating-tooltip" role="tooltip" hidden></div>
   </div>
 
@@ -351,11 +941,31 @@
       tab: 'triage',
       data: {},
       codeQuery: '',
+      codeOverview: null,
+      codeLayout: { order: ['summary', 'deps', 'hubs'], collapsed: {} },
+      codeDepth: 1,
+      codePathFilter: '',
+      codeGroupByFile: true,
+      codeSelected: null,
+      codeBreadcrumbs: [],
+      exportResult: null,
+      wfDetail: null,
+      wfArtifact: null,
+      hostQuery: '',
+      hostSearchResults: null,
+      hostDetail: null,
       kbQuery: '',
+      kbScope: 'local',
+      kbKind: 'all',
+      kbDetail: null,
+      kbFormMode: null,
+      cmdBar: { open: false, query: '', loading: false, activeIndex: 0, kbHits: [], codeHits: [], error: null },
       loading: false,
       error: null,
       notice: null,
       runningKey: null,
+      triageOpen: { diffId: null, publishKey: null, routeKey: null, conflictId: null },
+      sseRefreshPending: false,
     };
 
     const $ = (id) => document.getElementById(id);
@@ -373,9 +983,11 @@
     }
 
     const tooltipEl = $('floating-tooltip');
+    let activeTooltipTarget = null;
     function showTooltip(target) {
       const text = target && target.dataset && target.dataset.tip;
       if (!text) return;
+      activeTooltipTarget = target;
       tooltipEl.textContent = text;
       tooltipEl.hidden = false;
       tooltipEl.classList.remove('open');
@@ -394,21 +1006,40 @@
     }
 
     function hideTooltip() {
+      activeTooltipTarget = null;
       tooltipEl.classList.remove('open');
       tooltipEl.hidden = true;
     }
 
     document.addEventListener('pointerover', (e) => {
+      if (e.pointerType === 'touch') return;
       const target = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
       if (target) showTooltip(target);
     });
     document.addEventListener('pointerout', (e) => {
+      if (e.pointerType === 'touch') return;
       const target = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
       if (target) hideTooltip();
     });
+    document.addEventListener('click', (e) => {
+      const target = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
+      if (target && target.classList && target.classList.contains('help-tip')) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (activeTooltipTarget === target && !tooltipEl.hidden) {
+          hideTooltip();
+        } else {
+          showTooltip(target);
+        }
+        return;
+      }
+      if (!tooltipEl.hidden && (!e.target || !tooltipEl.contains(e.target))) {
+        hideTooltip();
+      }
+    });
     document.addEventListener('focusin', (e) => {
       const target = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
-      if (target) showTooltip(target);
+      if (target && target.matches(':focus-visible')) showTooltip(target);
     });
     document.addEventListener('focusout', (e) => {
       const target = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
@@ -416,24 +1047,38 @@
     });
     window.addEventListener('scroll', hideTooltip, true);
 
-    async function copyText(text, btn) {
+    async function openFileInOrca(filePath) {
+      if (!filePath) return;
       try {
-        const ta = document.createElement('textarea');
-        ta.value = text;
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        document.body.removeChild(ta);
-        if (btn) {
-          const orig = btn.textContent;
-          btn.textContent = '已复制';
-          setTimeout(() => { btn.textContent = orig; }, 1200);
+        const res = await window.orca.plugin.request('panel.openFile', { path: filePath });
+        if (!res || !res.opened) {
+          state.notice = {
+            tone: 'ok',
+            title: (res && res.reason) || '当前客户端不支持直接打开编辑器',
+            detail: filePath,
+          };
+          renderBody();
         }
-      } catch {
-        // ignore clipboard failure
+      } catch (err) {
+        state.notice = {
+          tone: 'err',
+          title: '无法打开文件',
+          detail: `${filePath} — ${err instanceof Error ? err.message : String(err)}`,
+        };
+        renderBody();
       }
+    }
+
+    function stripUndefinedDeep(value) {
+      if (Array.isArray(value)) return value.map(stripUndefinedDeep);
+      if (value && typeof value === 'object') {
+        const out = {};
+        for (const [k, v] of Object.entries(value)) {
+          if (v !== undefined) out[k] = stripUndefinedDeep(v);
+        }
+        return out;
+      }
+      return value;
     }
 
     async function api(method, path, options = {}) {
@@ -446,9 +1091,12 @@
         if (Object.keys(cleanQuery).length > 0) payload.query = cleanQuery;
       }
       if (options.body && typeof options.body === 'object') {
-        payload.body = options.body;
+        payload.body = stripUndefinedDeep(options.body);
       }
-      const res = await window.orca.plugin.request('panel.request', payload);
+      const reqOpts = typeof options.timeoutMs === 'number' ? { timeoutMs: options.timeoutMs } : undefined;
+      const res = reqOpts
+        ? await window.orca.plugin.request('panel.request', payload, reqOpts)
+        : await window.orca.plugin.request('panel.request', payload);
       if (res.status >= 400) {
         const msg = res.data && typeof res.data === 'object' && 'error' in res.data
           ? res.data.error
@@ -456,6 +1104,571 @@
         throw new Error(String(msg));
       }
       return res.data;
+    }
+
+    function renderInlineDiff(beforeStr, afterStr) {
+      const a = beforeStr ? String(beforeStr).replace(/\r\n/g, '\n').split('\n') : [];
+      const b = afterStr ? String(afterStr).replace(/\r\n/g, '\n').split('\n') : [];
+      const MAX_LINES = 160;
+      const out = [];
+      if (a.length === 0) {
+        for (const line of b.slice(0, MAX_LINES)) out.push({ kind: 'add', text: line });
+        if (b.length > MAX_LINES) out.push({ kind: 'ctx', text: `… 已省略后续 ${b.length - MAX_LINES} 行` });
+      } else if (b.length === 0) {
+        for (const line of a.slice(0, MAX_LINES)) out.push({ kind: 'del', text: line });
+        if (a.length > MAX_LINES) out.push({ kind: 'ctx', text: `… 已省略后续 ${a.length - MAX_LINES} 行` });
+      } else {
+        const aSlice = a.slice(0, MAX_LINES);
+        const bSlice = b.slice(0, MAX_LINES);
+        const n = aSlice.length;
+        const m = bSlice.length;
+        if (n * m <= 25600) {
+          const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+          for (let i = n - 1; i >= 0; i -= 1) {
+            for (let j = m - 1; j >= 0; j -= 1) {
+              dp[i][j] = aSlice[i] === bSlice[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+            }
+          }
+          let i = 0;
+          let j = 0;
+          while (i < n && j < m) {
+            if (aSlice[i] === bSlice[j]) {
+              out.push({ kind: 'ctx', text: aSlice[i] });
+              i += 1;
+              j += 1;
+            } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+              out.push({ kind: 'del', text: aSlice[i] });
+              i += 1;
+            } else {
+              out.push({ kind: 'add', text: bSlice[j] });
+              j += 1;
+            }
+          }
+          while (i < n) { out.push({ kind: 'del', text: aSlice[i] }); i += 1; }
+          while (j < m) { out.push({ kind: 'add', text: bSlice[j] }); j += 1; }
+        } else {
+          for (const line of aSlice) out.push({ kind: 'del', text: line });
+          for (const line of bSlice) out.push({ kind: 'add', text: line });
+        }
+        if (a.length > MAX_LINES || b.length > MAX_LINES) {
+          out.push({ kind: 'ctx', text: '… Diff 过长已截断展示' });
+        }
+      }
+      if (out.length === 0) {
+        return '<div class="diff-box"><div class="diff-line diff-ctx">（无文本差异）</div></div>';
+      }
+      return `<div class="diff-box">${out.map((row) => {
+        const cls = row.kind === 'add' ? 'diff-add' : row.kind === 'del' ? 'diff-del' : 'diff-ctx';
+        const prefix = row.kind === 'add' ? '+' : row.kind === 'del' ? '-' : ' ';
+        return `<div class="diff-line ${cls}">${prefix} ${escapeHtml(row.text)}</div>`;
+      }).join('')}</div>`;
+    }
+
+    function isInteractiveFormActive() {
+      const ae = document.activeElement;
+      if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return true;
+      const t = state.triageOpen;
+      if (t && (t.publishKey || t.routeKey || t.conflictId)) return true;
+      if (state.kbFormMode) return true;
+      if (state.kbDetail && (state.kbDetail.editing || state.kbDetail.confirmDelete)) return true;
+      if (state.cmdBar && state.cmdBar.open) return true;
+      return false;
+    }
+
+    function renderNoticeBanner() {
+      if (!state.notice) return '';
+      return `<div class="notice ${state.notice.tone}">
+        <div style="min-width:0;flex:1;">
+          <div style="font-weight:600;${state.notice.detail ? 'margin-bottom:2px;' : ''}">${escapeHtml(state.notice.title)}</div>
+          ${state.notice.detail ? `<div class="muted mono" style="white-space:pre-wrap;">${escapeHtml(state.notice.detail)}</div>` : ''}
+        </div>
+        <button class="btn sm ghost" type="button" id="btn-close-notice" style="padding:0 6px;">×</button>
+      </div>`;
+    }
+
+    function bindNoticeClose() {
+      const btn = $('btn-close-notice');
+      if (btn) {
+        btn.addEventListener('click', () => {
+          state.notice = null;
+          renderBody();
+        });
+      }
+    }
+
+    async function openKbItem(target) {
+      const id = typeof target === 'string' ? target : (target && target.id);
+      if (!id) return;
+      const scope = (typeof target === 'object' && target.scope) ? target.scope : state.kbScope;
+      const kind = (typeof target === 'object' && target.kind && target.kind !== 'all') ? target.kind : undefined;
+      const switchingTab = state.tab !== 'kb';
+      state.tab = 'kb';
+      state.kbDetail = { loading: true, error: null, id, scope, kind, data: null, editing: false, confirmDelete: false };
+      renderTabs();
+      renderBody();
+      if (switchingTab && !state.data.kb) {
+        void loadActiveTab();
+      }
+      try {
+        const query = { id, resolved: true };
+        if (scope) query.scope = scope;
+        if (kind) query.kind = kind;
+        const detail = await api('GET', '/api/v1/kb/item', { query });
+        if (state.kbDetail && state.kbDetail.id === id) {
+          state.kbDetail = { loading: false, error: null, id, scope, kind, data: detail, editing: false, confirmDelete: false };
+          renderBody();
+        }
+      } catch (err) {
+        if (state.kbDetail && state.kbDetail.id === id) {
+          state.kbDetail.loading = false;
+          state.kbDetail.error = err instanceof Error ? err.message : String(err);
+          renderBody();
+        }
+      }
+    }
+
+    function normalizeNeighborList(raw) {
+      const list = Array.isArray(raw)
+        ? raw
+        : (raw && (Array.isArray(raw.nodes) ? raw.nodes : Array.isArray(raw.neighbors) ? raw.neighbors : Array.isArray(raw.items) ? raw.items : [])) || [];
+      return list
+        .map((item) => (item && item.node ? item.node : item))
+        .filter((n) => n && typeof n === 'object' && n.id);
+    }
+
+    function shortLabel(str, maxLen) {
+      const s = String(str || '');
+      if (s.length <= maxLen) return s;
+      return `${s.slice(0, maxLen - 1)}…`;
+    }
+
+    const GENERIC_EPISODIC_TITLES = new Set([
+      'verified_fix',
+      'work_fact',
+      'work_method',
+      'decision',
+      'error',
+      'correction',
+      'preference',
+      'episodic',
+    ]);
+
+    function formatKbTitle(item) {
+      if (!item) return '';
+      const rawTitle = String(item.title || '').trim();
+      if (rawTitle && !GENERIC_EPISODIC_TITLES.has(rawTitle.toLowerCase())) {
+        return rawTitle;
+      }
+      const text = String(item.content || item.snippet || '').replace(/\s+/g, ' ').trim();
+      if (!text) return rawTitle || String(item.id || '');
+      const firstSentence = text.split(/[。！？\n]/)[0].trim();
+      return shortLabel(firstSentence || text, 68);
+    }
+
+    function statusPillClass(status) {
+      const s = String(status || '').toLowerCase();
+      if (s === 'completed' || s === 'done' || s === 'active' || s === 'ready') return 'ok';
+      if (s === 'failed' || s === 'error' || s === 'blocked') return 'err';
+      if (s === 'running' || s === 'pending' || s === 'open' || s === 'needs_review') return 'warn';
+      return '';
+    }
+
+    function renderKindDistributionSvg(kindCounts) {
+      if (!Array.isArray(kindCounts) || kindCounts.length === 0) return '';
+      const total = kindCounts.reduce((acc, item) => acc + (item.count || 0), 0);
+      if (total <= 0) return '';
+      const palette = ['#60a5fa', '#34d399', '#fbbf24', '#a78bfa', '#f472b6', '#38bdf8', '#94a3b8'];
+      const top = kindCounts.slice(0, 6);
+      const rest = kindCounts.slice(6).reduce((acc, item) => acc + (item.count || 0), 0);
+      const segments = rest > 0 ? [...top, { kind: 'other', count: rest }] : top;
+      let cursor = 0;
+      const barW = 340;
+      const rects = segments.map((seg, idx) => {
+        const w = Math.max(4, Math.round((seg.count / total) * barW));
+        const x = cursor;
+        cursor += w;
+        const clampedW = Math.max(0, Math.min(w, barW - x));
+        return `<rect x="${x}" y="0" width="${clampedW}" height="8" fill="${palette[idx % palette.length]}"><title>${escapeHtml(seg.kind)}: ${seg.count}</title></rect>`;
+      }).join('');
+      const legend = segments.map((seg, idx) =>
+        `<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--muted-fg);font-family:var(--font-mono);">
+          <span style="width:7px;height:7px;border-radius:2px;background:${palette[idx % palette.length]};display:inline-block;"></span>
+          ${escapeHtml(seg.kind)} ${seg.count}
+        </span>`
+      ).join('');
+      return `<div style="display:flex;flex-direction:column;gap:6px;">
+        <svg class="chart-svg" viewBox="0 0 ${barW} 8" preserveAspectRatio="none" role="img" aria-label="符号类型分布" style="width:100%;height:8px;border-radius:4px;overflow:hidden;">
+          <rect x="0" y="0" width="${barW}" height="8" fill="var(--muted)"></rect>
+          ${rects}
+        </svg>
+        <div class="chip-bar" style="gap:8px;">${legend}</div>
+      </div>`;
+    }
+
+    function symbolLabel(sym, fallbackId) {
+      if (!sym || typeof sym !== 'object') return String(fallbackId || '');
+      return String(sym.qualifiedName || sym.title || sym.name || fallbackId || sym.id || '');
+    }
+
+    function renderFileDepGraphSvg(files, fileEdges) {
+      if (!Array.isArray(fileEdges) || fileEdges.length === 0) return '';
+      const edgeList = fileEdges.slice(0, 14);
+      const nodeSet = new Set();
+      for (const e of edgeList) {
+        if (e.from) nodeSet.add(e.from);
+        if (e.to) nodeSet.add(e.to);
+      }
+      const nodePaths = Array.from(nodeSet).slice(0, 10);
+      if (nodePaths.length < 2) return '';
+      const fileMap = new Map((files || []).map((f) => [f.path, f]));
+      const W = 540;
+      const H = nodePaths.length <= 3 ? 132 : 196;
+      const cx = Math.round(W / 2);
+      const cy = Math.round(H / 2);
+      const rx = nodePaths.length <= 3 ? 172 : 190;
+      const ry = nodePaths.length <= 3 ? 44 : 74;
+      const nodeW = 136;
+      const nodeH = 24;
+      const pos = new Map();
+      if (nodePaths.length === 2) {
+        pos.set(nodePaths[0], { x: Math.round(W * 0.25), y: cy });
+        pos.set(nodePaths[1], { x: Math.round(W * 0.75), y: cy });
+      } else {
+        nodePaths.forEach((p, i) => {
+          const angle = -Math.PI / 2 + (2 * Math.PI * i) / nodePaths.length;
+          const x = Math.round(cx + rx * Math.cos(angle));
+          const y = Math.round(cy + ry * Math.sin(angle));
+          pos.set(p, { x, y });
+        });
+      }
+      const edgesSvg = edgeList
+        .filter((e) => pos.has(e.from) && pos.has(e.to))
+        .map((e) => {
+          const p1 = pos.get(e.from);
+          const p2 = pos.get(e.to);
+          const mx = Math.round((p1.x + p2.x) / 2);
+          const my = Math.round((p1.y + p2.y) / 2 - 10);
+          return `<g>
+            <path d="M ${p1.x} ${p1.y} Q ${mx} ${my}, ${p2.x} ${p2.y}" fill="none" stroke="var(--muted-fg)" stroke-opacity="0.55" stroke-width="${Math.min(2.2, 1 + (e.weight || 1) * 0.12)}" marker-end="url(#cg-dep-arrow)" />
+            <text x="${mx}" y="${my - 2}" text-anchor="middle" fill="var(--muted-fg)" font-size="10.5" font-family="var(--font-mono)">${e.weight}</text>
+          </g>`;
+        }).join('');
+      const nodesSvg = nodePaths.map((p) => {
+        const pt = pos.get(p);
+        const base = p.split('/').pop() || p;
+        const meta = fileMap.get(p);
+        const x = Math.max(6, Math.min(W - nodeW - 6, pt.x - Math.round(nodeW / 2)));
+        const y = Math.max(6, Math.min(H - nodeH - 6, pt.y - Math.round(nodeH / 2)));
+        return `<g class="cg-node" data-filter-file="${escapeHtml(p)}">
+          <title>${escapeHtml(p)}${meta ? ` (${meta.symbols} symbols)` : ''}</title>
+          <rect x="${x}" y="${y}" width="${nodeW}" height="${nodeH}" rx="5" fill="var(--card)" stroke="var(--border)" stroke-width="1" />
+          <text x="${x + nodeW / 2}" y="${y + 15.5}" text-anchor="middle" fill="var(--fg)" font-size="11" font-family="var(--font-mono)">${escapeHtml(shortLabel(base, 18))}</text>
+        </g>`;
+      }).join('');
+      return `<div class="cg-graph-wrap">
+        <svg class="cg-graph-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="文件依赖拓扑图">
+          <defs>
+            <marker id="cg-dep-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--muted-fg)" fill-opacity="0.75" />
+            </marker>
+          </defs>
+          ${edgesSvg}
+          ${nodesSvg}
+        </svg>
+      </div>`;
+    }
+
+    function renderCallGraphSvg(symbol, callers, callees) {
+      const MAX_SIDE = 6;
+      const leftNodes = callers.slice(0, MAX_SIDE);
+      const rightNodes = callees.slice(0, MAX_SIDE);
+      const rows = Math.max(1, leftNodes.length, rightNodes.length);
+      const W = 540;
+      const rowH = 30;
+      const topY = 26;
+      const bottomPad = (callers.length > MAX_SIDE || callees.length > MAX_SIDE) ? 20 : 12;
+      const height = Math.max(78, topY + rows * rowH + bottomPad);
+      const sideW = 152;
+      const centerW = 156;
+      const nodeH = 24;
+      const leftX = 10;
+      const centerX = Math.round((W - centerW) / 2);
+      const rightX = W - sideW - 10;
+      const bodyHeight = height - topY - bottomPad;
+      const centerY = Math.round(topY + (bodyHeight - nodeH) / 2);
+      const centerMidY = centerY + nodeH / 2;
+
+      const placeColumn = (nodes, x) => {
+        const totalH = nodes.length * rowH;
+        const startY = Math.round(topY + (bodyHeight - totalH) / 2 + (rowH - nodeH) / 2);
+        return nodes.map((node, i) => ({
+          node,
+          x,
+          y: startY + i * rowH,
+          midY: startY + i * rowH + nodeH / 2,
+        }));
+      };
+
+      const leftPlaced = placeColumn(leftNodes, leftX);
+      const rightPlaced = placeColumn(rightNodes, rightX);
+
+      const edges = [
+        ...leftPlaced.map((p) => {
+          const x1 = p.x + sideW;
+          const x2 = centerX - 3;
+          const cx = Math.round((x1 + x2) / 2);
+          return `<path d="M ${x1} ${p.midY} C ${cx} ${p.midY}, ${cx} ${centerMidY}, ${x2} ${centerMidY}" fill="none" stroke="var(--muted-fg)" stroke-opacity="0.6" stroke-width="1.2" marker-end="url(#cg-arrow)" />`;
+        }),
+        ...rightPlaced.map((p) => {
+          const x1 = centerX + centerW;
+          const x2 = p.x - 3;
+          const cx = Math.round((x1 + x2) / 2);
+          return `<path d="M ${x1} ${centerMidY} C ${cx} ${centerMidY}, ${cx} ${p.midY}, ${x2} ${p.midY}" fill="none" stroke="var(--muted-fg)" stroke-opacity="0.6" stroke-width="1.2" marker-end="url(#cg-arrow)" />`;
+        }),
+      ].join('');
+
+      const renderNode = (p, w) => {
+        const full = symbolLabel(p.node, p.node.id);
+        const label = shortLabel(full, 20);
+        return `<g class="cg-node" data-symbol-id="${escapeHtml(p.node.id)}" data-symbol-file="${escapeHtml(p.node.filePath || '')}">
+          <title>${escapeHtml(full)}</title>
+          <rect x="${p.x}" y="${p.y}" width="${w}" height="${nodeH}" rx="5" fill="var(--card)" stroke="var(--border)" stroke-width="1" />
+          <text x="${p.x + w / 2}" y="${p.y + 15.5}" text-anchor="middle" fill="var(--fg)" font-size="11" font-family="var(--font-mono)">${escapeHtml(label)}</text>
+        </g>`;
+      };
+
+      const centerFull = symbolLabel(symbol, symbol.id);
+      const centerLabel = shortLabel(centerFull, 20);
+      return `<div class="cg-graph-wrap">
+        <svg class="cg-graph-svg" viewBox="0 0 ${W} ${height}" role="img" aria-label="调用关系图">
+          <defs>
+            <marker id="cg-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--muted-fg)" fill-opacity="0.75" />
+            </marker>
+          </defs>
+          <text x="${leftX + sideW / 2}" y="15" text-anchor="middle" fill="var(--muted-fg)" font-size="11">Callers (${callers.length})</text>
+          <text x="${W / 2}" y="15" text-anchor="middle" fill="var(--muted-fg)" font-size="11">当前符号</text>
+          <text x="${rightX + sideW / 2}" y="15" text-anchor="middle" fill="var(--muted-fg)" font-size="11">Callees (${callees.length})</text>
+          ${edges}
+          ${leftPlaced.map((p) => renderNode(p, sideW)).join('')}
+          ${rightPlaced.map((p) => renderNode(p, sideW)).join('')}
+          <g class="cg-node cg-node-center">
+            <title>${escapeHtml(centerFull)}</title>
+            <rect x="${centerX}" y="${centerY}" width="${centerW}" height="${nodeH}" rx="5" fill="var(--primary)" stroke="var(--primary)" stroke-width="1.2" />
+            <text x="${centerX + centerW / 2}" y="${centerY + 15.5}" text-anchor="middle" fill="var(--primary-fg)" font-size="11" font-weight="600" font-family="var(--font-mono)">${escapeHtml(centerLabel)}</text>
+          </g>
+          ${callers.length > MAX_SIDE ? `<text x="${leftX + sideW / 2}" y="${height - 5}" text-anchor="middle" fill="var(--muted-fg)" font-size="10">+${callers.length - MAX_SIDE} 更多</text>` : ''}
+          ${callees.length > MAX_SIDE ? `<text x="${rightX + sideW / 2}" y="${height - 5}" text-anchor="middle" fill="var(--muted-fg)" font-size="10">+${callees.length - MAX_SIDE} 更多</text>` : ''}
+        </svg>
+      </div>`;
+    }
+
+    async function openCodeSymbol(symbolId, fallbackFilePath, fromBreadcrumbIndex) {
+      if (!symbolId) {
+        if (fallbackFilePath) void openFileInOrca(fallbackFilePath);
+        return;
+      }
+      const depth = state.codeDepth || 1;
+      state.tab = 'codegraph';
+      state.codeSelected = { loading: true, error: null, id: symbolId, depth, symbol: null, callers: [], callees: [] };
+      renderTabs();
+      renderBody();
+      try {
+        const [symRes, callersRes, calleesRes] = await Promise.allSettled([
+          api('GET', '/api/v1/code/symbol', { query: { id: symbolId } }),
+          api('GET', '/api/v1/code/neighbors', { query: { id: symbolId, direction: 'callers', depth } }),
+          api('GET', '/api/v1/code/neighbors', { query: { id: symbolId, direction: 'callees', depth } }),
+        ]);
+        if (!state.codeSelected || state.codeSelected.id !== symbolId) return;
+        if (symRes.status !== 'fulfilled' || !symRes.value) {
+          const reason = symRes.status === 'rejected' && symRes.reason instanceof Error
+            ? symRes.reason.message
+            : '未能读取该符号详情';
+          state.codeSelected = { loading: false, error: reason, id: symbolId, depth, symbol: null, callers: [], callees: [] };
+          renderBody();
+          return;
+        }
+        const sym = symRes.value.symbol || symRes.value;
+        const callers = callersRes.status === 'fulfilled' ? normalizeNeighborList(callersRes.value) : [];
+        const callees = calleesRes.status === 'fulfilled' ? normalizeNeighborList(calleesRes.value) : [];
+        const label = symbolLabel(sym, symbolId);
+        if (typeof fromBreadcrumbIndex === 'number' && fromBreadcrumbIndex >= 0) {
+          state.codeBreadcrumbs = state.codeBreadcrumbs.slice(0, fromBreadcrumbIndex + 1);
+        } else {
+          const existingIdx = state.codeBreadcrumbs.findIndex((b) => b.id === symbolId);
+          if (existingIdx !== -1) {
+            state.codeBreadcrumbs = state.codeBreadcrumbs.slice(0, existingIdx + 1);
+          } else {
+            state.codeBreadcrumbs = [...state.codeBreadcrumbs.slice(-7), { id: symbolId, name: label }];
+          }
+        }
+        state.codeSelected = { loading: false, error: null, id: symbolId, depth, symbol: sym, callers, callees };
+        renderBody();
+      } catch (err) {
+        if (state.codeSelected && state.codeSelected.id === symbolId) {
+          state.codeSelected = { loading: false, error: err instanceof Error ? err.message : String(err), id: symbolId, depth, symbol: null, callers: [], callees: [] };
+          renderBody();
+        }
+      }
+    }
+
+    let cmdDebounceTimer = null;
+    function getCmdFlatItems() {
+      const items = [];
+      for (const hit of state.cmdBar.kbHits) {
+        items.push({ source: 'kb', item: hit });
+      }
+      for (const hit of state.cmdBar.codeHits) {
+        items.push({ source: 'code', item: hit });
+      }
+      return items;
+    }
+
+    function renderCommandBarList() {
+      const listEl = $('cmd-list');
+      if (!listEl) return;
+      const cb = state.cmdBar;
+      if (cb.error) {
+        listEl.innerHTML = `<div class="muted" style="padding:10px;color:var(--danger);">${escapeHtml(cb.error)}</div>`;
+        return;
+      }
+      if (cb.loading) {
+        listEl.innerHTML = '<div class="muted" style="padding:12px;text-align:center;">正在检索知识库与代码图谱…</div>';
+        return;
+      }
+      if (!cb.query) {
+        listEl.innerHTML = '<div class="muted" style="padding:12px;text-align:center;">输入关键词即时检索 Wiki、工作记忆与代码图谱符号</div>';
+        return;
+      }
+      const flat = getCmdFlatItems();
+      if (flat.length === 0) {
+        listEl.innerHTML = '<div class="muted" style="padding:12px;text-align:center;">未找到匹配条目或代码符号</div>';
+        return;
+      }
+      if (cb.activeIndex >= flat.length) cb.activeIndex = 0;
+      let idx = 0;
+      let html = '';
+      if (cb.kbHits.length) {
+        html += '<div class="cmd-group-label">知识库（Wiki & 记忆）</div>';
+        html += cb.kbHits.map((h) => {
+          const i = idx++;
+          const sel = i === cb.activeIndex ? 'selected' : '';
+          return `<div class="cmd-item ${sel}" data-cmd-idx="${i}">
+            <div class="row-main">
+              <div class="row-body">
+                <span class="row-title clamp-2">${escapeHtml(formatKbTitle(h))}</span>
+                <div class="muted clamp-2" style="font-size:11px;">${escapeHtml((h.snippet || h.content || '').slice(0, 100))}</div>
+              </div>
+              <div class="row-aside">
+                <span class="pill">${escapeHtml(h.type || h.kind || h.storageKind || 'kb')}</span>
+              </div>
+            </div>
+          </div>`;
+        }).join('');
+      }
+      if (cb.codeHits.length) {
+        html += '<div class="cmd-group-label">代码图谱（CodeGraph）</div>';
+        html += cb.codeHits.map((h) => {
+          const i = idx++;
+          const sel = i === cb.activeIndex ? 'selected' : '';
+          return `<div class="cmd-item ${sel}" data-cmd-idx="${i}">
+            <div class="row-main">
+              <div class="row-body">
+                <span class="row-title mono">${escapeHtml(h.qualifiedName || h.name || h.id)}</span>
+                <div class="muted mono">${escapeHtml(h.filePath || '')}${h.startLine ? `:L${h.startLine}` : ''}</div>
+              </div>
+              <div class="row-aside">
+                <span class="pill">${escapeHtml(h.kind || 'symbol')}</span>
+              </div>
+            </div>
+          </div>`;
+        }).join('');
+      }
+      listEl.innerHTML = html;
+      listEl.querySelectorAll('[data-cmd-idx]').forEach((el) => {
+        el.addEventListener('click', () => {
+          selectCmdItem(Number(el.dataset.cmdIdx));
+        });
+      });
+    }
+
+    function selectCmdItem(index) {
+      const flat = getCmdFlatItems();
+      const entry = flat[index];
+      if (!entry) return;
+      closeCommandBar();
+      if (entry.source === 'kb') {
+        const h = entry.item;
+        void openKbItem({ id: h.rawId || h.id, scope: h.scope || state.kbScope, kind: h.kind });
+      } else {
+        const h = entry.item;
+        void openCodeSymbol(h.id, h.filePath);
+      }
+    }
+
+    async function runCommandBarSearch(query) {
+      const trimmed = query.trim();
+      state.cmdBar.query = trimmed;
+      state.cmdBar.activeIndex = 0;
+      state.cmdBar.error = null;
+      if (!trimmed) {
+        state.cmdBar.loading = false;
+        state.cmdBar.kbHits = [];
+        state.cmdBar.codeHits = [];
+        renderCommandBarList();
+        return;
+      }
+      state.cmdBar.loading = true;
+      renderCommandBarList();
+      try {
+        const [kbRes, codeRes] = await Promise.allSettled([
+          api('GET', '/api/v1/kb/search', { query: { q: trimmed, mode: 'merged', scope: state.kbScope, limit: 8 } }),
+          api('GET', '/api/v1/code/search', { query: { q: trimmed, limit: 8 } }),
+        ]);
+        if (state.cmdBar.query !== trimmed) return;
+        if (kbRes.status === 'rejected' && codeRes.status === 'rejected') {
+          const err = kbRes.reason || codeRes.reason;
+          state.cmdBar.error = err instanceof Error ? err.message : String(err);
+          state.cmdBar.kbHits = [];
+          state.cmdBar.codeHits = [];
+        } else {
+          state.cmdBar.kbHits = kbRes.status === 'fulfilled' && kbRes.value && Array.isArray(kbRes.value.results)
+            ? kbRes.value.results
+            : [];
+          state.cmdBar.codeHits = codeRes.status === 'fulfilled' && Array.isArray(codeRes.value)
+            ? codeRes.value
+            : [];
+        }
+      } catch (err) {
+        state.cmdBar.error = err instanceof Error ? err.message : String(err);
+      } finally {
+        if (state.cmdBar.query === trimmed) {
+          state.cmdBar.loading = false;
+          renderCommandBarList();
+        }
+      }
+    }
+
+    function openCommandBar() {
+      state.cmdBar.open = true;
+      const backdrop = $('cmd-backdrop');
+      backdrop.hidden = false;
+      const input = $('cmd-input');
+      input.value = state.cmdBar.query;
+      renderCommandBarList();
+      requestAnimationFrame(() => {
+        input.focus();
+        input.select();
+      });
+    }
+
+    function closeCommandBar() {
+      state.cmdBar.open = false;
+      $('cmd-backdrop').hidden = true;
+      if (state.sseRefreshPending && !isInteractiveFormActive()) {
+        state.sseRefreshPending = false;
+        void refreshAll();
+      }
     }
 
     function tabBadge(id) {
@@ -511,18 +1724,16 @@
         { label: '记忆新鲜度', pct: ePct, color: 'var(--primary)' },
         { label: '检索命中率', pct: hitPct, color: hitPct < 70 ? 'var(--warn)' : 'var(--ok)' },
       ];
-      return `<svg class="chart-svg" viewBox="0 0 320 96" role="img" aria-label="知识健康度分布">
-        ${bars.map((b, idx) => {
-          const y = 10 + idx * 30;
-          const w = Math.round((b.pct / 100) * 190);
-          return `<g transform="translate(0, ${y})">
-            <text x="0" y="12" fill="var(--muted-fg)" font-size="11">${b.label}</text>
-            <rect x="82" y="2" width="190" height="12" rx="4" fill="var(--muted)"></rect>
-            <rect x="82" y="2" width="${w}" height="12" rx="4" fill="${b.color}"></rect>
-            <text x="280" y="12" fill="var(--fg)" font-size="11" font-family="var(--font-mono)">${b.pct}%</text>
-          </g>`;
-        }).join('')}
-      </svg>`;
+      return `<div class="health-bars" role="img" aria-label="知识健康度分布">
+        ${bars.map((b) => `<div class="health-row">
+          <span class="health-label">${b.label}</span>
+          <svg class="chart-svg" viewBox="0 0 200 8" preserveAspectRatio="none" style="width:100%;height:8px;border-radius:4px;overflow:hidden;">
+            <rect x="0" y="0" width="200" height="8" fill="var(--muted)"></rect>
+            <rect x="0" y="0" width="${Math.round((b.pct / 100) * 200)}" height="8" fill="${b.color}"></rect>
+          </svg>
+          <span class="health-val">${b.pct}%</span>
+        </div>`).join('')}
+      </div>`;
     }
 
     function renderDisconnected() {
@@ -595,14 +1806,16 @@
               const queued = queuedSessionIds.has(u.id);
               const busyOne = state.runningKey === `session:${u.id}` || state.runningKey === 'pending';
               return `<div class="row-item">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-                  <span class="mono" style="overflow:hidden;text-overflow:ellipsis;">${escapeHtml(u.id)}</span>
-                  <div style="display:flex;gap:4px;align-items:center;flex-shrink:0;">
+                <div class="row-main">
+                  <div class="row-body">
+                    <span class="row-title mono" style="overflow:hidden;text-overflow:ellipsis;">${escapeHtml(u.id)}</span>
+                    <div class="muted">信号 ${(u.evolve_signals || []).length} · ${escapeHtml(u.completed_at || '')}</div>
+                  </div>
+                  <div class="row-aside">
                     ${queued ? '<span class="pill">已入队</span>' : ''}
                     <button class="btn" type="button" data-harvest-session="${escapeHtml(u.id)}" ${busyOne ? 'disabled' : ''} data-tip="直接执行 evolve kb harvest session ${escapeHtml(u.id)}，生成待审知识候选（不改代码）。">${state.runningKey === `session:${u.id}` ? '提炼中…' : '提炼'}</button>
                   </div>
                 </div>
-                <div class="muted">信号 ${(u.evolve_signals || []).length} · ${escapeHtml(u.completed_at || '')}</div>
               </div>`;
             }).join('')}
           </div>` : ''}
@@ -615,11 +1828,15 @@
               </div>
             </div>
             ${closeoutJobs.map((cl) => `<div class="row-item">
-              <div style="display:flex;justify-content:space-between;gap:6px;">
-                <span class="mono">${escapeHtml(cl.session_id || cl.receipt_id)}</span>
-                <span class="pill ${cl.state === 'failed' ? 'err' : 'warn'}">${escapeHtml(cl.state)}</span>
+              <div class="row-main">
+                <div class="row-body">
+                  <span class="row-title mono">${escapeHtml(cl.session_id || cl.receipt_id)}</span>
+                  <div class="muted mono">receipt:${escapeHtml((cl.receipt_id || '').slice(0, 12))} · attempts:${cl.attempts ?? 0}</div>
+                </div>
+                <div class="row-aside">
+                  <span class="pill ${cl.state === 'failed' ? 'err' : 'warn'}">${escapeHtml(cl.state)}</span>
+                </div>
               </div>
-              <div class="muted mono">receipt:${escapeHtml((cl.receipt_id || '').slice(0, 12))} · attempts:${cl.attempts ?? 0}</div>
             </div>`).join('')}
           </div>` : ''}
           ${harvestCandidates.length ? `<div class="card">
@@ -627,39 +1844,129 @@
               <span class="card-title">提炼候选 Candidates ${helpIcon('从已完成会话中提炼出的经验、规则或 Wiki 建议草案，经你审核决定是否发布到 Wiki 或路由至 Skill 改进。')}</span>
               <span class="pill">${harvestCandidates.length}</span>
             </div>
-            ${harvestCandidates.map((cand) => `<div class="row-item">
-              <div style="display:flex;justify-content:space-between;gap:6px;">
-                <strong>${escapeHtml(String(cand.title || cand.content || cand.id || '').slice(0, 72))}</strong>
-                <span class="pill">${escapeHtml(String(cand.candidate_kind || (cand.route_state && cand.route_state.route) || 'candidate'))}</span>
-              </div>
-              <div class="muted mono">closeout:${escapeHtml(String(cand.closeoutId || '').slice(0, 10))}</div>
-            </div>`).join('')}
+            ${harvestCandidates.map((cand, idx) => {
+              const cid = String(cand.id || cand.candidate_id || idx);
+              const cKey = `${cand.closeoutId}:${cid}`;
+              const defaultTitle = String(cand.title || cand.content || cid).slice(0, 80);
+              const openPub = state.triageOpen.publishKey === cKey;
+              const openRoute = state.triageOpen.routeKey === cKey;
+              const busyCand = state.runningKey === `cand:${cKey}`;
+              return `<div class="row-item">
+                <div class="row-main">
+                  <div class="row-body">
+                    <span class="row-title clamp-2">${escapeHtml(defaultTitle)}</span>
+                    <div class="muted mono">closeout:${escapeHtml(String(cand.closeoutId || '').slice(0, 10))} · id:${escapeHtml(cid.slice(0, 14))}</div>
+                    ${cand.content && cand.title ? `<div class="muted">${escapeHtml(String(cand.content).slice(0, 160))}</div>` : ''}
+                  </div>
+                  <div class="row-aside">
+                    <span class="pill">${escapeHtml(String(cand.candidate_kind || (cand.route_state && cand.route_state.route) || 'candidate'))}</span>
+                    <button class="btn sm ok" type="button" data-toggle-publish="${escapeHtml(cKey)}" ${busyCand ? 'disabled' : ''}>${openPub ? '收起' : '发布'}</button>
+                    <button class="btn sm" type="button" data-toggle-route="${escapeHtml(cKey)}" ${busyCand ? 'disabled' : ''}>${openRoute ? '收起' : '路由'}</button>
+                  </div>
+                </div>
+                ${openPub ? `<form class="inline-form" data-publish-form="${escapeHtml(cKey)}" data-closeout-id="${escapeHtml(cand.closeoutId || '')}" data-candidate-id="${escapeHtml(cid)}">
+                  <div><label class="field-label">Wiki 标题</label><input class="input" name="title" value="${escapeHtml(defaultTitle)}" required /></div>
+                  <div class="field-row">
+                    <input class="input" name="entry" placeholder="可选条目路径（如 entries/my-guide）" value="${escapeHtml(cand.entry || '')}" />
+                    <select class="select" name="scope" style="width:96px;">
+                      <option value="project">project</option>
+                      <option value="global">global</option>
+                    </select>
+                  </div>
+                  <div class="field-row" style="justify-content:flex-end;">
+                    <button class="btn sm" type="button" data-cancel-triage-form>取消</button>
+                    <button class="btn sm primary" type="submit" ${busyCand ? 'disabled' : ''}>确认发布</button>
+                  </div>
+                </form>` : ''}
+                ${openRoute ? `<form class="inline-form" data-route-form="${escapeHtml(cKey)}" data-closeout-id="${escapeHtml(cand.closeoutId || '')}" data-candidate-id="${escapeHtml(cid)}">
+                  <div class="field-row">
+                    <select class="select" name="route" style="flex:1;">
+                      <option value="wiki">wiki</option>
+                      <option value="skill">skill</option>
+                      <option value="skill-design">skill-design</option>
+                      <option value="ignore">ignore</option>
+                    </select>
+                    <select class="select" name="status" style="flex:1;">
+                      <option value="routed">routed</option>
+                      <option value="deferred">deferred</option>
+                      <option value="rejected">rejected</option>
+                    </select>
+                    <select class="select" name="scope" style="width:88px;">
+                      <option value="project">project</option>
+                      <option value="global">global</option>
+                    </select>
+                  </div>
+                  <div><input class="input" name="skillId" placeholder="可选目标 Skill ID（路由至 skill 时填写）" /></div>
+                  <div class="field-row" style="justify-content:flex-end;">
+                    <button class="btn sm" type="button" data-cancel-triage-form>取消</button>
+                    <button class="btn sm primary" type="submit" ${busyCand ? 'disabled' : ''}>确认路由</button>
+                  </div>
+                </form>` : ''}
+              </div>`;
+            }).join('')}
           </div>` : ''}
           ${changes.length ? `<div class="card">
             <div class="card-head">
-              <span class="card-title">待应用 Wiki 变更 ${helpIcon('由 kb propose 生成的 Wiki 文件变更提案，带 SHA-256 基线校验，确认前不会改动磁盘文件。')}</span>
+              <span class="card-title">待应用 Wiki 变更 ${helpIcon('由 kb propose 生成的 Wiki 文件变更提案，带 SHA-256 基线校验，核对红绿 Diff 后点击「应用变更」正式写入 wiki/。')}</span>
               <span class="pill warn">${changes.length}</span>
             </div>
-            ${changes.map((ch) => `<div class="row-item">
-              <div style="display:flex;justify-content:space-between;gap:6px;">
-                <span class="mono">${escapeHtml(ch.entry)}</span>
-                <span class="pill">${escapeHtml(ch.operation)}</span>
-              </div>
-              <div class="muted">change:${escapeHtml((ch.id || '').slice(0, 12))} · sources:${(ch.sources || []).length}</div>
-            </div>`).join('')}
+            ${changes.map((ch) => {
+              const showDiff = state.triageOpen.diffId === ch.id;
+              const busyCh = state.runningKey === `apply:${ch.id}`;
+              return `<div class="row-item">
+                <div class="row-main">
+                  <div class="row-body">
+                    <span class="row-title mono" style="overflow:hidden;text-overflow:ellipsis;">${escapeHtml(ch.entry)}</span>
+                    <div class="muted mono">change:${escapeHtml((ch.id || '').slice(0, 12))} · sources:${(ch.sources || []).length}${ch.review && ch.review.relationship ? ` · ${escapeHtml(ch.review.relationship)}` : ''}</div>
+                    ${ch.review && ch.review.rationale ? `<div class="muted">${escapeHtml(ch.review.rationale)}</div>` : ''}
+                  </div>
+                  <div class="row-aside">
+                    <span class="pill">${escapeHtml(ch.operation)}</span>
+                    <button class="btn sm" type="button" data-toggle-diff="${escapeHtml(ch.id)}">${showDiff ? '收起 Diff' : '查看 Diff'}</button>
+                    <button class="btn sm primary" type="button" data-apply-change="${escapeHtml(ch.id)}" ${busyCh ? 'disabled' : ''}>${busyCh ? '应用中…' : '应用变更'}</button>
+                  </div>
+                </div>
+                ${showDiff ? renderInlineDiff(ch.before, ch.after) : ''}
+              </div>`;
+            }).join('')}
           </div>` : ''}
           ${conflicts.length ? `<div class="card">
             <div class="card-head">
-              <span class="card-title">知识冲突 Conflicts ${helpIcon('检测到内容矛盾的两条知识记录，需要人工决定合并、取代或忽略。')}</span>
+              <span class="card-title">知识冲突 Conflicts ${helpIcon('检测到内容矛盾的两条知识记录，需要人工决定取代、合并或忽略。')}</span>
               <span class="pill err">${conflicts.length}</span>
             </div>
-            ${conflicts.map((c) => `<div class="row-item">
-              <div style="display:flex;justify-content:space-between;gap:6px;">
-                <span class="mono">${escapeHtml(c.left_id)} vs ${escapeHtml(c.right_id || 'evidence')}</span>
-                <span class="pill err">${escapeHtml(c.status || 'open')}</span>
-              </div>
-              <div class="muted">${escapeHtml(c.relation || '')} · ${escapeHtml(c.detected_by || '')}</div>
-            </div>`).join('')}
+            ${conflicts.map((c) => {
+              const openConf = state.triageOpen.conflictId === c.id;
+              const busyConf = state.runningKey === `conflict:${c.id}`;
+              return `<div class="row-item">
+                <div class="row-main">
+                  <div class="row-body">
+                    <span class="row-title mono" style="overflow:hidden;text-overflow:ellipsis;">${escapeHtml(c.left_id)} vs ${escapeHtml(c.right_id || 'evidence')}</span>
+                    <div class="muted">${escapeHtml(c.relation || '')} · ${escapeHtml(c.detected_by || '')}</div>
+                  </div>
+                  <div class="row-aside">
+                    <span class="pill err">${escapeHtml(c.status || 'open')}</span>
+                    <button class="btn sm" type="button" data-toggle-conflict="${escapeHtml(c.id)}" ${busyConf ? 'disabled' : ''}>${openConf ? '收起' : '裁决'}</button>
+                  </div>
+                </div>
+                ${openConf ? `<form class="inline-form" data-conflict-form="${escapeHtml(c.id)}">
+                  <div>
+                    <label class="field-label">裁决结论</label>
+                    <select class="select" name="status">
+                      <option value="resolved_superseded">resolved_superseded（已取代）</option>
+                      <option value="resolved_merged">resolved_merged（已合并）</option>
+                      <option value="dismissed">dismissed（误报/忽略）</option>
+                    </select>
+                  </div>
+                  <div><input class="input" name="changeId" placeholder="可选关联 Wiki Change ID" /></div>
+                  <div><textarea class="textarea" name="rationale" placeholder="可选裁决说明…"></textarea></div>
+                  <div class="field-row" style="justify-content:flex-end;">
+                    <button class="btn sm" type="button" data-cancel-triage-form>取消</button>
+                    <button class="btn sm primary" type="submit" ${busyConf ? 'disabled' : ''}>提交裁决</button>
+                  </div>
+                </form>` : ''}
+              </div>`;
+            }).join('')}
           </div>` : ''}
           ${reminders.length ? `<div class="card">
             <div class="card-head">
@@ -667,12 +1974,16 @@
               <span class="pill warn">${reminders.length}</span>
             </div>
             ${reminders.map((r) => `<div class="row-item">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-                <span class="pill warn">${escapeHtml(r.kind || 'reminder')}</span>
-                <button class="btn" type="button" data-ack-id="${escapeHtml(r.id)}">确认</button>
+              <div class="row-main">
+                <div class="row-body">
+                  <div class="row-title">${escapeHtml(r.summary || r.message || r.id)}</div>
+                  <div class="muted mono">${escapeHtml(r.host || 'host')} · ${escapeHtml(r.session_id || '')}</div>
+                </div>
+                <div class="row-aside">
+                  <span class="pill warn">${escapeHtml(r.kind || 'reminder')}</span>
+                  <button class="btn sm" type="button" data-ack-id="${escapeHtml(r.id)}">确认</button>
+                </div>
               </div>
-              <div>${escapeHtml(r.summary || r.message || r.id)}</div>
-              <div class="muted mono">${escapeHtml(r.host || 'host')} · ${escapeHtml(r.session_id || '')}</div>
             </div>`).join('')}
           </div>` : ''}
           ${hookJobs.length ? `<div class="card">
@@ -681,11 +1992,15 @@
               <button class="btn" type="button" id="btn-retry-hooks">重试失败项</button>
             </div>
             ${hookJobs.map((j) => `<div class="row-item">
-              <div style="display:flex;justify-content:space-between;gap:6px;">
-                <span class="mono">${escapeHtml(j.host)} · ${escapeHtml(j.session)}</span>
-                <span class="pill ${j.state === 'failed' ? 'err' : ''}">${escapeHtml(j.state)}</span>
+              <div class="row-main">
+                <div class="row-body">
+                  <span class="row-title mono">${escapeHtml(j.host)} · ${escapeHtml(j.session)}</span>
+                  <div class="muted mono">attempts:${j.attempts ?? 0} · ${escapeHtml(j.updated_at || '')}</div>
+                </div>
+                <div class="row-aside">
+                  <span class="pill ${j.state === 'failed' ? 'err' : ''}">${escapeHtml(j.state)}</span>
+                </div>
               </div>
-              <div class="muted mono">attempts:${j.attempts ?? 0} · ${escapeHtml(j.updated_at || '')}</div>
             </div>`).join('')}
           </div>` : ''}
           ${totalPending === 0 ? `<div class="empty">当前工作区一切整洁，暂无待审条目</div>` : ''}`;
@@ -736,8 +2051,167 @@
               await api('POST', '/api/v1/reminders/ack', { body: { id: btn.dataset.ackId } });
               await refreshAll();
             } catch (err) {
-              state.error = err instanceof Error ? err.message : String(err);
+              state.notice = { tone: 'err', title: '确认提醒失败', detail: err instanceof Error ? err.message : String(err) };
               renderBody();
+            }
+          });
+        });
+        body.querySelectorAll('[data-toggle-diff]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const id = btn.dataset.toggleDiff;
+            state.triageOpen.diffId = state.triageOpen.diffId === id ? null : id;
+            renderBody();
+          });
+        });
+        body.querySelectorAll('[data-apply-change]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const id = btn.dataset.applyChange;
+            const ch = changes.find((item) => item.id === id);
+            if (!ch) return;
+            state.runningKey = `apply:${id}`;
+            state.notice = null;
+            renderBody();
+            try {
+              const payload = {
+                id: ch.id,
+                scope: ch.scope === 'global' ? 'global' : 'project',
+                expectedBaselineSha256: ch.beforeSha256 ?? null,
+              };
+              const res = await api('POST', '/api/v1/wiki/apply', { body: payload });
+              state.triageOpen.diffId = null;
+              state.notice = {
+                tone: 'ok',
+                title: `已应用 Wiki 变更 ${ch.entry}`,
+                detail: `change:${(res && res.id ? res.id : ch.id).slice(0, 12)}`,
+              };
+            } catch (err) {
+              state.notice = { tone: 'err', title: `应用 ${ch.entry} 失败`, detail: err instanceof Error ? err.message : String(err) };
+            } finally {
+              state.runningKey = null;
+              await refreshAll();
+            }
+          });
+        });
+        body.querySelectorAll('[data-toggle-publish]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const key = btn.dataset.togglePublish;
+            state.triageOpen.routeKey = null;
+            state.triageOpen.publishKey = state.triageOpen.publishKey === key ? null : key;
+            renderBody();
+          });
+        });
+        body.querySelectorAll('[data-toggle-route]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const key = btn.dataset.toggleRoute;
+            state.triageOpen.publishKey = null;
+            state.triageOpen.routeKey = state.triageOpen.routeKey === key ? null : key;
+            renderBody();
+          });
+        });
+        body.querySelectorAll('[data-toggle-conflict]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const id = btn.dataset.toggleConflict;
+            state.triageOpen.conflictId = state.triageOpen.conflictId === id ? null : id;
+            renderBody();
+          });
+        });
+        body.querySelectorAll('[data-cancel-triage-form]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.triageOpen.publishKey = null;
+            state.triageOpen.routeKey = null;
+            state.triageOpen.conflictId = null;
+            renderBody();
+          });
+        });
+        body.querySelectorAll('[data-publish-form]').forEach((form) => {
+          form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const key = form.dataset.publishForm;
+            const fd = new FormData(form);
+            const title = String(fd.get('title') || '').trim();
+            const entry = String(fd.get('entry') || '').trim();
+            const scope = String(fd.get('scope') || 'project') === 'global' ? 'global' : 'project';
+            if (!title) return;
+            state.runningKey = `cand:${key}`;
+            state.notice = null;
+            renderBody();
+            try {
+              const payload = {
+                closeoutId: form.dataset.closeoutId,
+                candidateId: form.dataset.candidateId,
+                title,
+                scope,
+                ...(entry ? { entry } : {}),
+              };
+              await api('POST', '/api/v1/candidates/publish', { body: payload });
+              state.triageOpen.publishKey = null;
+              state.notice = { tone: 'ok', title: '候选已发布到 Wiki', detail: title };
+            } catch (err) {
+              state.notice = { tone: 'err', title: '候选发布失败', detail: err instanceof Error ? err.message : String(err) };
+            } finally {
+              state.runningKey = null;
+              await refreshAll();
+            }
+          });
+        });
+        body.querySelectorAll('[data-route-form]').forEach((form) => {
+          form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const key = form.dataset.routeForm;
+            const fd = new FormData(form);
+            const route = String(fd.get('route') || 'wiki');
+            const status = String(fd.get('status') || 'routed');
+            const scope = String(fd.get('scope') || 'project') === 'global' ? 'global' : 'project';
+            const skillId = String(fd.get('skillId') || '').trim();
+            state.runningKey = `cand:${key}`;
+            state.notice = null;
+            renderBody();
+            try {
+              const payload = {
+                closeoutId: form.dataset.closeoutId,
+                candidateId: form.dataset.candidateId,
+                route,
+                status,
+                scope,
+                ...(skillId ? { skillId } : {}),
+              };
+              await api('POST', '/api/v1/candidates/route', { body: payload });
+              state.triageOpen.routeKey = null;
+              state.notice = { tone: 'ok', title: '候选路由已更新', detail: `${route} (${status})` };
+            } catch (err) {
+              state.notice = { tone: 'err', title: '候选路由失败', detail: err instanceof Error ? err.message : String(err) };
+            } finally {
+              state.runningKey = null;
+              await refreshAll();
+            }
+          });
+        });
+        body.querySelectorAll('[data-conflict-form]').forEach((form) => {
+          form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const conflictId = form.dataset.conflictForm;
+            const fd = new FormData(form);
+            const status = String(fd.get('status') || 'dismissed');
+            const rationale = String(fd.get('rationale') || '').trim();
+            const changeId = String(fd.get('changeId') || '').trim();
+            state.runningKey = `conflict:${conflictId}`;
+            state.notice = null;
+            renderBody();
+            try {
+              const payload = {
+                conflictId,
+                status,
+                ...(rationale ? { rationale } : {}),
+                ...(changeId ? { changeId } : {}),
+              };
+              await api('POST', '/api/v1/conflicts/resolve', { body: payload });
+              state.triageOpen.conflictId = null;
+              state.notice = { tone: 'ok', title: '冲突已裁决', detail: `${conflictId.slice(0, 12)} → ${status}` };
+            } catch (err) {
+              state.notice = { tone: 'err', title: '冲突裁决失败', detail: err instanceof Error ? err.message : String(err) };
+            } finally {
+              state.runningKey = null;
+              await refreshAll();
             }
           });
         });
@@ -749,7 +2223,7 @@
               await api('POST', '/api/v1/hook-jobs/retry', { body: {} });
               await refreshAll();
             } catch (err) {
-              state.error = err instanceof Error ? err.message : String(err);
+              state.notice = { tone: 'err', title: '重试 Hook 作业失败', detail: err instanceof Error ? err.message : String(err) };
               renderBody();
             }
           });
@@ -759,25 +2233,466 @@
 
       if (state.tab === 'kb') {
         const items = (d && d.results) || [];
+        const detail = state.kbDetail;
+        const renderLineageRow = (label, rows, idPicker) => {
+          if (!Array.isArray(rows) || rows.length === 0) return '';
+          return `<div class="field-row">
+            <span class="muted">${label}:</span>
+            ${rows.map((r) => {
+              const targetId = typeof r === 'string' ? r : idPicker(r);
+              return targetId
+                ? `<button type="button" class="link-chip" data-open-kb="${escapeHtml(targetId)}">${escapeHtml(String(targetId).slice(0, 28))}</button>`
+                : '';
+            }).join('')}
+          </div>`;
+        };
+        const CHEVRON_SVG = '<svg class="row-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"/></svg>';
+        const renderKbDetailInner = () => {
+          if (!detail) return '';
+          if (detail.loading) {
+            return '<div class="muted">正在加载详情…</div>';
+          }
+          if (detail.error) {
+            return `<div class="muted" style="color:var(--danger);">${escapeHtml(detail.error)}</div>`;
+          }
+          if (!detail.data || !detail.data.record) return '';
+          const rec = detail.data.record;
+          const sources = detail.data.sources || [];
+          const history = detail.data.history || [];
+          const backlinks = detail.data.backlinks || [];
+          const lineage = detail.data.lineage || {};
+          const isEpisodic = rec.kind === 'episodic' || rec.storageKind === 'memory';
+          const recId = rec.rawId || rec.id;
+          const lineageHtml = [
+            renderLineageRow('取代 supersedes', lineage.supersedes, (r) => r.target_id || r.to_id || r.id),
+            renderLineageRow('被取代 superseded_by', lineage.superseded_by, (r) => r.source_id || r.from_id || r.id),
+            renderLineageRow('合并 merges', lineage.merges, (r) => r.target_id || r.to_id || r.id),
+            renderLineageRow('并入 merged_into', lineage.merged_into, (r) => r.source_id || r.from_id || r.id),
+            renderLineageRow('晋升至 promotes_to', lineage.promotes_to, (r) => r.target_id || r.to_id || r.id),
+            renderLineageRow('晋升自 promoted_from', lineage.promoted_from, (r) => r.source_id || r.from_id || r.id),
+            renderLineageRow('关联冲突 conflicts', lineage.conflicts, (r) => r.right_id === recId ? r.left_id : (r.right_id || r.left_id)),
+          ].filter(Boolean).join('');
+          return `
+            <div class="card-head">
+              <div class="meta-line" style="flex:1;">
+                <span class="pill ${statusPillClass(rec.status)}">${escapeHtml(rec.kind || rec.storageKind || 'kb')}</span>
+                <span>${escapeHtml([rec.scope || 'project', rec.status || 'active', rec.type, rec.scene, rec.version ? `v${rec.version}` : ''].filter(Boolean).join(' · '))}</span>
+                ${(rec.categories || []).map((cat) => `<span class="pill">${escapeHtml(cat)}</span>`).join('')}
+              </div>
+              <div style="display:flex;gap:4px;flex-shrink:0;">
+                ${isEpisodic ? `<button class="btn sm" type="button" id="btn-kb-edit">${detail.editing ? '取消编辑' : '编辑'}</button>` : ''}
+                ${isEpisodic ? `<button class="btn sm danger" type="button" id="btn-kb-del-toggle">删除</button>` : ''}
+              </div>
+            </div>
+            <div class="muted mono" style="word-break:break-all;font-size:10.5px;">ID ${escapeHtml(recId)}</div>
+            ${detail.confirmDelete ? `<div class="inline-form">
+              <div style="color:var(--danger);font-weight:500;">确认删除这条情景记忆？（历史版本会归档至 memory_history）</div>
+              <div class="field-row" style="justify-content:flex-end;">
+                <button class="btn sm" type="button" id="btn-kb-del-cancel">取消</button>
+                <button class="btn sm danger" type="button" id="btn-kb-del-confirm">确认删除</button>
+              </div>
+            </div>` : ''}
+            ${detail.editing ? `<form id="kb-edit-form" class="inline-form">
+              <div><label class="field-label">记忆内容</label><textarea class="textarea" name="content" required>${escapeHtml(rec.content || '')}</textarea></div>
+              <div class="field-row">
+                <select class="select" name="type" style="flex:1;">
+                  ${['verified_fix', 'work_fact', 'work_method', 'decision', 'error', 'correction', 'preference'].map((tp) => `<option value="${tp}" ${rec.type === tp ? 'selected' : ''}>${tp}</option>`).join('')}
+                </select>
+                <input class="input" name="scene" placeholder="场景（如 debug / execute）" value="${escapeHtml(rec.scene || '')}" />
+              </div>
+              <div class="field-row" style="justify-content:flex-end;">
+                <button class="btn sm" type="button" id="btn-kb-edit-cancel">取消</button>
+                <button class="btn sm primary" type="submit">保存更新</button>
+              </div>
+            </form>` : `<div class="detail-body">${escapeHtml(rec.content || rec.snippet || '')}</div>`}
+            <div class="field-row">
+              <span class="muted" style="font-size:11px;">使用反馈</span>
+              <button class="btn sm" type="button" data-kb-feedback="adopted">采纳</button>
+              <button class="btn sm" type="button" data-kb-feedback="helpful">有帮助</button>
+              <button class="btn sm" type="button" data-kb-feedback="ineffective">无效</button>
+              <button class="btn sm" type="button" data-kb-feedback="not_applicable">不适用</button>
+            </div>
+            ${backlinks.length ? `<div class="lineage-grid">
+              <div class="field-row">
+                <span class="muted">反向引用 Backlinks:</span>
+                ${backlinks.map((bl) => `<button type="button" class="link-chip" data-open-kb="${escapeHtml(bl)}">${escapeHtml(bl)}</button>`).join('')}
+              </div>
+            </div>` : ''}
+            ${lineageHtml ? `<div class="lineage-grid">${lineageHtml}</div>` : ''}
+            ${(rec.sources && rec.sources.length) || sources.length ? `<div class="lineage-grid">
+              <div class="muted">来源证据 Sources:</div>
+              ${(rec.sources || []).map((src) => `<div class="mono muted" style="word-break:break-all;">• ${escapeHtml(src)}</div>`).join('')}
+              ${sources.map((src) => `<div class="mono muted" style="word-break:break-all;">• ${escapeHtml(src.source_ref || src.session_id || JSON.stringify(src))}</div>`).join('')}
+            </div>` : ''}
+            ${history.length ? `<div class="lineage-grid">
+              <div class="muted">修订历史 History (${history.length}):</div>
+              ${history.slice(0, 5).map((h) => `<div class="mono muted">v${h.version ?? '?'} · ${escapeHtml(h.archived_at || h.updated_at || '')}</div>`).join('')}
+            </div>` : ''}`;
+        };
+        const matchesKbDetail = (itemId) => {
+          if (!detail) return false;
+          if (detail.id === itemId) return true;
+          const rec = detail.data && detail.data.record;
+          return Boolean(rec && (rec.rawId === itemId || rec.id === itemId));
+        };
+        const visibleItems = items.slice(0, 40);
+        const detailMatchedInline = Boolean(detail && visibleItems.some((item) => matchesKbDetail(item.rawId || item.id)));
+        const fallbackDetailHtml = (detail && !detailMatchedInline)
+          ? `<div class="drawer-card">
+              <div class="card-head">
+                <span class="card-title clamp-2" style="flex:1;">${escapeHtml(detail.data && detail.data.record ? formatKbTitle(detail.data.record) : (detail.loading ? '条目详情' : '加载详情失败'))}</span>
+                <button class="btn sm ghost" type="button" id="btn-kb-detail-close">收起</button>
+              </div>
+              ${renderKbDetailInner()}
+            </div>`
+          : '';
+
+        const createFormHtml = state.kbFormMode === 'episodic'
+          ? `<form id="kb-create-episodic" class="card">
+              <div class="card-head">
+                <span class="card-title">新建情景记忆</span>
+                <button class="btn sm" type="button" data-close-kb-form>取消</button>
+              </div>
+              <div><label class="field-label">内容</label><textarea class="textarea" name="content" placeholder="记录确认的决策、根因或验证过的方法…" required></textarea></div>
+              <div class="field-row">
+                <select class="select" name="type" style="flex:1;">
+                  <option value="work_fact">work_fact</option>
+                  <option value="verified_fix">verified_fix</option>
+                  <option value="work_method">work_method</option>
+                  <option value="decision">decision</option>
+                  <option value="error">error</option>
+                  <option value="correction">correction</option>
+                </select>
+                <input class="input" name="scene" placeholder="场景（如 debug）" value="debug" style="flex:1;" />
+                <select class="select" name="scope" style="width:92px;">
+                  <option value="project">project</option>
+                  <option value="global">global</option>
+                </select>
+              </div>
+              <div><input class="input" name="evidence" placeholder="来源证据（逗号分隔，如 file:src/worker.ts）" /></div>
+              <div class="field-row" style="justify-content:flex-end;">
+                <button class="btn sm" type="button" data-close-kb-form>取消</button>
+                <button class="btn sm primary" type="submit">保存记忆</button>
+              </div>
+            </form>`
+          : state.kbFormMode === 'wiki-propose'
+          ? `<form id="kb-propose-wiki" class="card">
+              <div class="card-head">
+                <span class="card-title">提议 Wiki 变更（受治理暂存）</span>
+                <button class="btn sm" type="button" data-close-kb-form>取消</button>
+              </div>
+              <div class="field-row">
+                <select class="select" name="operation" style="width:96px;">
+                  <option value="create">create</option>
+                  <option value="update">update</option>
+                  <option value="promote">promote</option>
+                  <option value="retire">retire</option>
+                </select>
+                <select class="select" name="mode" style="width:108px;">
+                  <option value="reference">reference</option>
+                  <option value="constraint">constraint</option>
+                </select>
+                <select class="select" name="scope" style="width:90px;">
+                  <option value="project">project</option>
+                  <option value="global">global</option>
+                </select>
+              </div>
+              <div><label class="field-label">条目路径（entries/slug）</label><input class="input mono" name="entry" placeholder="entries/my-topic" required /></div>
+              <div><label class="field-label">标题</label><input class="input" name="title" placeholder="条目标题" required /></div>
+              <div class="field-row">
+                <input class="input" name="categories" placeholder="分类（coding,arch,debug,test,review,learning,ui）" value="coding" />
+                <input class="input" name="entryScope" placeholder="适用范围（project）" value="project" />
+              </div>
+              <div><label class="field-label">正文（Markdown）</label><textarea class="textarea" name="body" placeholder="附日期与代码锚点的事实/规范正文…" required></textarea></div>
+              <div><input class="input" name="evidence" placeholder="证据锚点（必填，逗号分隔）" required /></div>
+              <div class="field-row" style="justify-content:flex-end;">
+                <button class="btn sm" type="button" data-close-kb-form>取消</button>
+                <button class="btn sm primary" type="submit">提交提案</button>
+              </div>
+            </form>`
+          : '';
+
         body.innerHTML = `
+          ${renderNoticeBanner()}
           <form id="kb-form" class="search-row">
             <input id="kb-input" class="input" type="search" placeholder="检索 Wiki 与工作记忆…" value="${escapeHtml(state.kbQuery)}" />
-            <button class="btn primary" type="submit">搜索</button>
+            <button class="btn" type="submit">搜索</button>
           </form>
+          <div class="toolbar-row">
+            <div class="chip-bar">
+              ${[
+                { id: 'all', label: '全部' },
+                { id: 'constraint', label: '约束' },
+                { id: 'reference', label: '参考' },
+                { id: 'episodic', label: '记忆' },
+              ].map((k) => `<button type="button" class="chip ${state.kbKind === k.id ? 'active' : ''}" data-kb-kind="${k.id}">${k.label}</button>`).join('')}
+            </div>
+            <div class="field-row">
+              <select id="kb-scope-select" class="select sm" style="width:82px;">
+                <option value="local" ${state.kbScope === 'local' ? 'selected' : ''}>local</option>
+                <option value="project" ${state.kbScope === 'project' ? 'selected' : ''}>project</option>
+                <option value="global" ${state.kbScope === 'global' ? 'selected' : ''}>global</option>
+              </select>
+              <button class="btn sm" type="button" id="btn-new-episodic">+ 新建记忆</button>
+              <button class="btn sm" type="button" id="btn-new-wiki">+ 提议 Wiki</button>
+            </div>
+          </div>
+          ${createFormHtml}
+          ${fallbackDetailHtml}
           <div class="card">
             <div class="card-head"><span class="card-title">知识条目</span><span class="pill">${items.length}</span></div>
-            ${items.length ? items.slice(0, 30).map((item) => `<div class="row-item">
-              <div style="display:flex;justify-content:space-between;gap:6px;">
-                <strong>${escapeHtml(item.title || item.id)}</strong>
-                <span class="pill">${escapeHtml(item.kind || item.storageKind || 'kb')}</span>
-              </div>
-              <div class="muted">${escapeHtml((item.snippet || item.content || '').slice(0, 140))}</div>
-            </div>`).join('') : '<div class="muted">暂无匹配的知识条目</div>'}
+            ${visibleItems.length ? visibleItems.map((item) => {
+              const itemId = item.rawId || item.id;
+              const headline = formatKbTitle(item);
+              const badge = item.type || item.kind || item.storageKind || 'kb';
+              const isOpen = matchesKbDetail(itemId);
+              return `<div class="row-item accordion ${isOpen ? 'expanded' : ''}">
+                <div class="row-main row-toggle" data-kb-id="${escapeHtml(itemId)}" data-kb-scope="${escapeHtml(item.scope || state.kbScope)}" data-kb-kind="${escapeHtml(item.kind || '')}" aria-expanded="${isOpen ? 'true' : 'false'}">
+                  <div class="row-body">
+                    <span class="row-title clamp-2">${escapeHtml(headline)}</span>
+                    ${isOpen ? '' : `<div class="muted clamp-2" style="font-size:11.5px;">${escapeHtml((item.snippet || item.content || '').slice(0, 160))}</div>`}
+                  </div>
+                  <div class="row-aside">
+                    <span class="pill">${escapeHtml(badge)}</span>
+                    ${item.scope && item.scope !== 'project' ? `<span class="pill">${escapeHtml(item.scope)}</span>` : ''}
+                    ${CHEVRON_SVG}
+                  </div>
+                </div>
+                ${isOpen ? `<div class="row-expand">${renderKbDetailInner()}</div>` : ''}
+              </div>`;
+            }).join('') : '<div class="muted">暂无匹配的知识条目</div>'}
           </div>`;
+
+        bindNoticeClose();
         $('kb-form').addEventListener('submit', (e) => {
           e.preventDefault();
           state.kbQuery = $('kb-input').value.trim();
           void loadActiveTab();
+        });
+        $('kb-input').addEventListener('search', () => {
+          if (!$('kb-input').value.trim() && state.kbQuery) {
+            state.kbQuery = '';
+            void loadActiveTab();
+          }
+        });
+        $('kb-scope-select').addEventListener('change', (e) => {
+          state.kbScope = e.target.value;
+          void loadActiveTab();
+        });
+        body.querySelectorAll('[data-kb-kind]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.kbKind = btn.dataset.kbKind;
+            void loadActiveTab();
+          });
+        });
+        $('btn-new-episodic').addEventListener('click', () => {
+          state.kbFormMode = state.kbFormMode === 'episodic' ? null : 'episodic';
+          renderBody();
+        });
+        $('btn-new-wiki').addEventListener('click', () => {
+          state.kbFormMode = state.kbFormMode === 'wiki-propose' ? null : 'wiki-propose';
+          renderBody();
+        });
+        body.querySelectorAll('[data-close-kb-form]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.kbFormMode = null;
+            renderBody();
+          });
+        });
+        const epForm = $('kb-create-episodic');
+        if (epForm) {
+          epForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const fd = new FormData(epForm);
+            const content = String(fd.get('content') || '').trim();
+            if (!content) return;
+            const evidenceRaw = String(fd.get('evidence') || '').trim();
+            const sources = evidenceRaw ? evidenceRaw.split(',').map((s) => s.trim()).filter(Boolean) : [];
+            const sceneVal = String(fd.get('scene') || '').trim();
+            try {
+              await api('POST', '/api/v1/kb/episodic', {
+                body: {
+                  content,
+                  type: String(fd.get('type') || 'work_fact'),
+                  ...(sceneVal ? { scene: sceneVal } : {}),
+                  scope: String(fd.get('scope') || 'project'),
+                  ...(sources.length ? { sources } : {}),
+                },
+              });
+              state.kbFormMode = null;
+              state.notice = { tone: 'ok', title: '已保存情景记忆', detail: content.slice(0, 120) };
+              await refreshAll();
+            } catch (err) {
+              state.notice = { tone: 'err', title: '保存记忆失败', detail: err instanceof Error ? err.message : String(err) };
+              renderBody();
+            }
+          });
+        }
+        const wikiForm = $('kb-propose-wiki');
+        if (wikiForm) {
+          wikiForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const fd = new FormData(wikiForm);
+            const entry = String(fd.get('entry') || '').trim();
+            const title = String(fd.get('title') || '').trim();
+            const bodyText = String(fd.get('body') || '').trim();
+            const evidence = String(fd.get('evidence') || '').split(',').map((s) => s.trim()).filter(Boolean);
+            const categories = String(fd.get('categories') || '').split(',').map((s) => s.trim()).filter(Boolean);
+            const entryScope = String(fd.get('entryScope') || '').split(',').map((s) => s.trim()).filter(Boolean);
+            if (!entry || !evidence.length) return;
+            try {
+              const res = await api('POST', '/api/v1/wiki/propose', {
+                body: {
+                  operation: String(fd.get('operation') || 'create'),
+                  mode: String(fd.get('mode') || 'reference'),
+                  scope: String(fd.get('scope') || 'project') === 'global' ? 'global' : 'project',
+                  entry,
+                  ...(title ? { title } : {}),
+                  ...(categories.length ? { categories } : {}),
+                  ...(entryScope.length ? { entryScope } : {}),
+                  ...(bodyText ? { body: bodyText } : {}),
+                  evidence,
+                },
+              });
+              state.kbFormMode = null;
+              state.notice = {
+                tone: 'ok',
+                title: 'Wiki 变更提案已暂存',
+                detail: `${entry} (change:${String((res && res.id) || '').slice(0, 12)})，可前往「待审」查看 Diff 并应用。`,
+              };
+              await refreshAll();
+            } catch (err) {
+              state.notice = { tone: 'err', title: '提交 Wiki 提案失败', detail: err instanceof Error ? err.message : String(err) };
+              renderBody();
+            }
+          });
+        }
+        body.querySelectorAll('[data-kb-id]').forEach((el) => {
+          el.addEventListener('click', () => {
+            const clickedId = el.dataset.kbId;
+            if (matchesKbDetail(clickedId)) {
+              state.kbDetail = null;
+              renderBody();
+              return;
+            }
+            void openKbItem({
+              id: clickedId,
+              scope: el.dataset.kbScope || state.kbScope,
+              kind: el.dataset.kbKind || undefined,
+            });
+          });
+        });
+        body.querySelectorAll('[data-open-kb]').forEach((el) => {
+          el.addEventListener('click', () => {
+            void openKbItem({ id: el.dataset.openKb, scope: state.kbScope });
+          });
+        });
+        const closeDetailBtn = $('btn-kb-detail-close');
+        if (closeDetailBtn) {
+          closeDetailBtn.addEventListener('click', () => {
+            state.kbDetail = null;
+            renderBody();
+          });
+        }
+        const editBtn = $('btn-kb-edit');
+        if (editBtn && state.kbDetail) {
+          editBtn.addEventListener('click', () => {
+            state.kbDetail.editing = !state.kbDetail.editing;
+            state.kbDetail.confirmDelete = false;
+            renderBody();
+          });
+        }
+        const editCancelBtn = $('btn-kb-edit-cancel');
+        if (editCancelBtn && state.kbDetail) {
+          editCancelBtn.addEventListener('click', () => {
+            state.kbDetail.editing = false;
+            renderBody();
+          });
+        }
+        const editForm = $('kb-edit-form');
+        if (editForm && state.kbDetail && state.kbDetail.data && state.kbDetail.data.record) {
+          editForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const rec = state.kbDetail.data.record;
+            const fd = new FormData(editForm);
+            const content = String(fd.get('content') || '').trim();
+            if (!content) return;
+            const sceneVal = String(fd.get('scene') || '').trim();
+            try {
+              await api('POST', '/api/v1/kb/episodic/update', {
+                body: {
+                  id: rec.rawId || rec.id,
+                  content,
+                  type: String(fd.get('type') || rec.type || 'work_fact'),
+                  ...(sceneVal ? { scene: sceneVal } : {}),
+                  layerScope: rec.scope === 'global' ? 'global' : 'project',
+                },
+              });
+              state.notice = { tone: 'ok', title: '记忆已更新', detail: (rec.rawId || rec.id).slice(0, 12) };
+              await openKbItem({ id: rec.rawId || rec.id, scope: rec.scope || state.kbScope, kind: 'episodic' });
+              void loadActiveTab();
+            } catch (err) {
+              state.notice = { tone: 'err', title: '更新记忆失败', detail: err instanceof Error ? err.message : String(err) };
+              renderBody();
+            }
+          });
+        }
+        const delToggleBtn = $('btn-kb-del-toggle');
+        if (delToggleBtn && state.kbDetail) {
+          delToggleBtn.addEventListener('click', () => {
+            state.kbDetail.confirmDelete = !state.kbDetail.confirmDelete;
+            state.kbDetail.editing = false;
+            renderBody();
+          });
+        }
+        const delCancelBtn = $('btn-kb-del-cancel');
+        if (delCancelBtn && state.kbDetail) {
+          delCancelBtn.addEventListener('click', () => {
+            state.kbDetail.confirmDelete = false;
+            renderBody();
+          });
+        }
+        const delConfirmBtn = $('btn-kb-del-confirm');
+        if (delConfirmBtn && state.kbDetail && state.kbDetail.data && state.kbDetail.data.record) {
+          delConfirmBtn.addEventListener('click', async () => {
+            const rec = state.kbDetail.data.record;
+            try {
+              await api('POST', '/api/v1/kb/episodic/delete', {
+                body: {
+                  id: rec.rawId || rec.id,
+                  layerScope: rec.scope === 'global' ? 'global' : 'project',
+                },
+              });
+              state.kbDetail = null;
+              state.notice = { tone: 'ok', title: '记忆已删除', detail: '旧版本已归档至 memory_history' };
+              await refreshAll();
+            } catch (err) {
+              state.notice = { tone: 'err', title: '删除记忆失败', detail: err instanceof Error ? err.message : String(err) };
+              renderBody();
+            }
+          });
+        }
+        body.querySelectorAll('[data-kb-feedback]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            if (!state.kbDetail || !state.kbDetail.data || !state.kbDetail.data.record) return;
+            const rec = state.kbDetail.data.record;
+            const outcome = btn.dataset.kbFeedback;
+            btn.disabled = true;
+            try {
+              await api('POST', '/api/v1/kb/feedback', {
+                body: {
+                  id: rec.rawId || rec.id,
+                  outcome,
+                  scope: rec.scope || state.kbScope,
+                },
+              });
+              state.notice = { tone: 'ok', title: `已记录反馈 (${outcome})`, detail: rec.title || rec.id };
+              renderBody();
+            } catch (err) {
+              state.notice = { tone: 'err', title: '记录反馈失败', detail: err instanceof Error ? err.message : String(err) };
+              renderBody();
+            }
+          });
         });
         return;
       }
@@ -787,7 +2702,12 @@
         const analytics = d && d.analytics;
         const topQ = (analytics && analytics.queries && analytics.queries.top_queries) || [];
         const findings = (lint && lint.findings) || [];
+        const exporters = Array.isArray(state.data.exporters) && state.data.exporters.length
+          ? state.data.exporters
+          : [{ name: 'json', description: 'JSON IR' }, { name: 'markdown', description: 'Markdown bundle' }];
+        const busyExp = state.runningKey === 'export';
         body.innerHTML = `
+          ${renderNoticeBanner()}
           <div class="card">
             <div class="card-head"><span class="card-title">健康度可视化</span><span class="pill">SVG</span></div>
             ${lint && analytics
@@ -797,83 +2717,931 @@
           <div class="card">
             <div class="card-head"><span class="card-title">查询热点</span><span class="pill">${topQ.length}</span></div>
             ${topQ.length ? topQ.slice(0, 8).map((q) => `<div class="row-item">
-              <div style="display:flex;justify-content:space-between;gap:6px;">
-                <span class="mono">${escapeHtml(q.query)}</span>
-                <span class="pill">${q.count} hits · ${q.zero_hits} miss</span>
+              <div class="row-main">
+                <div class="row-body"><span class="row-title mono">${escapeHtml(q.query)}</span></div>
+                <div class="row-aside"><span class="pill">${q.count} hits · ${q.zero_hits} miss</span></div>
               </div>
             </div>`).join('') : '<div class="muted">暂无检索记录</div>'}
           </div>
           <div class="card">
             <div class="card-head"><span class="card-title">Lint 告警</span><span class="pill">${findings.length}</span></div>
-            ${findings.length ? findings.slice(0, 10).map((f) => `<div class="row-item">
-              <div style="display:flex;justify-content:space-between;gap:6px;">
-                <span class="pill ${f.severity === 'P0' ? 'err' : 'warn'}">${escapeHtml(f.severity)}</span>
-                <span class="mono muted">${escapeHtml(f.category)}</span>
-              </div>
-              <div>${escapeHtml(f.message || (f.targets || []).join(', '))}</div>
-            </div>`).join('') : '<div class="muted">无 Lint 异常</div>'}
-          </div>`;
+            ${findings.length ? findings.slice(0, 12).map((f) => {
+              const targets = Array.isArray(f.targets) ? f.targets : [];
+              return `<div class="row-item">
+                <div class="row-main">
+                  <div class="row-body">
+                    <div class="row-title">${escapeHtml(f.message || targets.join(', '))}</div>
+                    <div class="mono muted">${escapeHtml(f.category)}</div>
+                  </div>
+                  <div class="row-aside">
+                    <span class="pill ${f.severity === 'P0' ? 'err' : 'warn'}">${escapeHtml(f.severity)}</span>
+                  </div>
+                </div>
+                ${targets.length ? `<div class="chip-bar" style="margin-top:3px;">
+                  ${targets.map((tid) => `<button type="button" class="link-chip" data-lint-target="${escapeHtml(tid)}" data-lint-scope="${escapeHtml(f.scope || 'project')}">查看 ${escapeHtml(String(tid).slice(0, 26))}</button>`).join('')}
+                </div>` : ''}
+              </div>`;
+            }).join('') : '<div class="muted">无 Lint 异常</div>'}
+          </div>
+          <form id="export-form" class="card">
+            <div class="card-head"><span class="card-title">知识导出 Export</span><span class="pill">${exporters.length} adapters</span></div>
+            <div class="field-row">
+              <select class="select" name="target" style="flex:1;">
+                ${exporters.map((ex) => `<option value="${escapeHtml(ex.name)}">${escapeHtml(ex.name)}${ex.description ? ` — ${escapeHtml(ex.description)}` : ''}</option>`).join('')}
+              </select>
+              <select class="select" name="scope" style="width:92px;">
+                <option value="project">project</option>
+                <option value="local">local</option>
+                <option value="global">global</option>
+              </select>
+            </div>
+            <div class="field-row">
+              <input class="input" name="out" placeholder="可选导出路径（留空则仅返回预览）" />
+              <label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;white-space:nowrap;">
+                <input type="checkbox" name="dryRun" checked /> Dry Run
+              </label>
+              <button class="btn primary sm" type="submit" ${busyExp ? 'disabled' : ''}>${busyExp ? '导出中…' : '执行导出'}</button>
+            </div>
+            ${state.exportResult ? `<pre class="code-preview" style="max-height:180px;">${escapeHtml(JSON.stringify(state.exportResult, null, 2).slice(0, 4000))}</pre>` : ''}
+          </form>`;
+
+        bindNoticeClose();
+        body.querySelectorAll('[data-lint-target]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            void openKbItem({ id: btn.dataset.lintTarget, scope: btn.dataset.lintScope || 'project' });
+          });
+        });
+        const expForm = $('export-form');
+        if (expForm) {
+          expForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const fd = new FormData(expForm);
+            const target = String(fd.get('target') || 'json');
+            const scope = String(fd.get('scope') || 'project');
+            const outPath = String(fd.get('out') || '').trim();
+            const dryRun = fd.get('dryRun') !== null;
+            state.runningKey = 'export';
+            state.notice = null;
+            renderBody();
+            try {
+              const res = await api('POST', '/api/v1/export', {
+                body: {
+                  target,
+                  scope,
+                  dryRun,
+                  ...(outPath ? { out: outPath } : {}),
+                },
+              });
+              state.exportResult = res;
+              state.notice = { tone: 'ok', title: `导出完成 (${target}${dryRun ? ' · dry-run' : ''})`, detail: outPath || '结果已展示在下方预览' };
+            } catch (err) {
+              state.notice = { tone: 'err', title: '导出失败', detail: err instanceof Error ? err.message : String(err) };
+            } finally {
+              state.runningKey = null;
+              renderBody();
+            }
+          });
+        }
         return;
       }
 
       if (state.tab === 'sessions') {
         const wf = (d && d.workflow && d.workflow.sessions) || [];
         const host = (d && d.host && d.host.sessions) || [];
+        const wfDet = state.wfDetail;
+        const wfArt = state.wfArtifact;
+        const hostDet = state.hostDetail;
+        const hostSearch = state.hostSearchResults;
+
+        const CHEVRON_SVG = '<svg class="row-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"/></svg>';
+        const renderWfDetailInner = () => {
+          if (!wfDet) return '';
+          if (wfDet.loading) return '<div class="muted">正在加载会话详情…</div>';
+          if (wfDet.error) return `<div class="muted" style="color:var(--danger);">${escapeHtml(wfDet.error)}</div>`;
+          if (!wfDet.data) return '';
+          const s = wfDet.data;
+          const steps = Array.isArray(s.steps) ? s.steps : [];
+          const runs = Array.isArray(s.runs) ? s.runs : [];
+          const artifacts = Array.isArray(s.artifacts) ? s.artifacts : [];
+          const pendingDec = s.pending_decision || (Array.isArray(s.decisions) ? s.decisions.find((dec) => dec.status === 'pending') : null);
+          const activeRun = runs.find((r) => r.status === 'running' || r.status === 'blocked') || (s.active_run ? { id: s.active_run, status: 'running' } : null);
+          return `
+            <div class="card-head">
+              <div class="chip-bar" style="flex:1;">
+                <span class="pill ${statusPillClass(s.status)}">${escapeHtml(s.status || 'unknown')}</span>
+                ${s.current_step ? `<span class="pill">step:${escapeHtml(s.current_step)}</span>` : ''}
+                ${s.active_run ? `<span class="pill warn">run:${escapeHtml(s.active_run)}</span>` : ''}
+              </div>
+              ${s.status === 'open' ? `<button class="btn sm ok" type="button" id="btn-wf-complete">完成会话</button>` : ''}
+            </div>
+            ${s.objective ? `<div class="muted">${escapeHtml(s.objective)}</div>` : ''}
+            ${steps.length ? `<div class="lineage-grid">
+              <div class="muted">步骤链 Steps (${steps.length}):</div>
+              <div class="chip-bar">${steps.map((st) => `<span class="pill">${escapeHtml(st.command || st.id)}:${escapeHtml(st.status || '')}</span>`).join('')}</div>
+            </div>` : ''}
+            ${artifacts.length ? `<div class="lineage-grid">
+              <div class="muted">产物 Artifacts (${artifacts.length}):</div>
+              <div class="chip-bar">
+                ${artifacts.slice(0, 15).map((a) => {
+                  const aid = a.id || a.artifact_id || a.alias;
+                  return `<button type="button" class="link-chip" data-wf-artifact="${escapeHtml(aid)}">${escapeHtml(a.alias || a.kind || aid)}</button>`;
+                }).join('')}
+              </div>
+            </div>` : ''}
+            ${wfArt ? `<div class="lineage-grid">
+              <div class="card-head">
+                <span class="muted mono">产物预览: ${escapeHtml(wfArt.id)}</span>
+                <button class="btn sm" type="button" id="btn-wf-art-close">收起</button>
+              </div>
+              <pre class="code-preview" style="max-height:180px;">${escapeHtml(typeof wfArt.content === 'string' ? wfArt.content.slice(0, 4000) : JSON.stringify(wfArt.content, null, 2).slice(0, 4000))}</pre>
+            </div>` : ''}
+            ${pendingDec ? `<form id="wf-decide-form" class="inline-form">
+              <div class="field-label">待决门禁 Decision (${escapeHtml(typeof pendingDec === 'string' ? pendingDec : pendingDec.id)})</div>
+              <div class="field-row">
+                <select class="select" name="verdict" style="width:110px;">
+                  <option value="proceed">proceed</option>
+                  <option value="fix">fix</option>
+                  <option value="escalate">escalate</option>
+                </select>
+                <input class="input" name="summary" placeholder="决策依据摘要" required />
+              </div>
+              <div class="field-row" style="justify-content:flex-end;">
+                <button class="btn sm primary" type="submit">提交决策</button>
+              </div>
+            </form>` : ''}
+            ${activeRun ? `<form id="wf-transition-form" class="inline-form">
+              <div class="field-label">流转活跃 Run (${escapeHtml(activeRun.id)})</div>
+              <div class="field-row">
+                <select class="select" name="status" style="width:110px;">
+                  <option value="blocked">blocked</option>
+                  <option value="failed">failed</option>
+                  <option value="cancelled">cancelled</option>
+                  <option value="running">running</option>
+                </select>
+                <input class="input" name="reason" placeholder="状态变更原因" required />
+                <button class="btn sm" type="submit">流转</button>
+              </div>
+            </form>` : ''}`;
+        };
+
+        const renderHostDetailInner = () => {
+          if (!hostDet) return '';
+          if (hostDet.loading) return '<div class="muted">正在读取会话记录…</div>';
+          if (hostDet.error) return `<div class="muted" style="color:var(--danger);">${escapeHtml(hostDet.error)}</div>`;
+          if (!hostDet.data) return '';
+          const entries = Array.isArray(hostDet.data.entries) ? hostDet.data.entries : [];
+          const hKey = `host-harvest:${hostDet.session}`;
+          return `
+            <div class="card-head">
+              <span class="muted mono">共 ${hostDet.data.total ?? entries.length} 条记录（展示最近 ${entries.length} 条）</span>
+              <button class="btn sm primary" type="button" data-host-harvest="${escapeHtml(hostDet.session)}" data-host-name="${escapeHtml(hostDet.host || '')}" ${state.runningKey === hKey ? 'disabled' : ''}>${state.runningKey === hKey ? '提炼中…' : '提炼宿主会话'}</button>
+            </div>
+            <div class="detail-body" style="max-height:240px;">
+              ${entries.length ? entries.slice(-20).map((ent) => `<div style="margin-bottom:6px;padding-bottom:6px;border-bottom:1px solid var(--border);">
+                <div class="mono muted">${escapeHtml(ent.role || ent.type || 'msg')} ${ent.timestamp ? `· ${escapeHtml(ent.timestamp)}` : ''}</div>
+                <div>${escapeHtml(String(ent.content || ent.text || '').slice(0, 320))}</div>
+              </div>`).join('') : '<div class="muted">无对话正文</div>'}
+            </div>`;
+        };
+
+        const visibleWf = wf.slice(0, 15);
+        const visibleHost = host.slice(0, 15);
+        const wfMatchedInline = Boolean(wfDet && visibleWf.some((s) => s.id === wfDet.id));
+        const hostMatchedInline = Boolean(hostDet && (hostSearch
+          ? hostSearch.slice(0, 15).some((h) => (h.session || h.sessionId || '') === hostDet.session)
+          : visibleHost.some((s) => (s.session || s.sessionId || s.id) === hostDet.session)));
+        const wfFallbackHtml = (wfDet && !wfMatchedInline)
+          ? `<div class="drawer-card">
+              <div class="card-head"><span class="card-title mono">${escapeHtml(wfDet.id || 'Workflow')}</span><button class="btn sm ghost" type="button" id="btn-wf-close">收起</button></div>
+              ${renderWfDetailInner()}
+            </div>` : '';
+        const hostFallbackHtml = (hostDet && !hostMatchedInline)
+          ? `<div class="drawer-card">
+              <div class="card-head"><span class="card-title mono">${escapeHtml(hostDet.host || 'host')} · ${escapeHtml(hostDet.session || '')}</span><button class="btn sm ghost" type="button" id="btn-host-close">收起</button></div>
+              ${renderHostDetailInner()}
+            </div>` : '';
+
         body.innerHTML = `
+          ${renderNoticeBanner()}
+          ${wfFallbackHtml}
           <div class="card">
             <div class="card-head"><span class="card-title">Workflow 会话</span><span class="pill">${wf.length}</span></div>
-            ${wf.length ? wf.slice(0, 15).map((s) => `<div class="row-item">
-              <div style="display:flex;justify-content:space-between;gap:6px;">
-                <strong>${escapeHtml(s.title || s.id)}</strong>
-                <span class="pill">${escapeHtml(s.status)}</span>
-              </div>
-              <div class="mono muted">${escapeHtml(s.id)}</div>
-            </div>`).join('') : '<div class="muted">暂无 Workflow 会话</div>'}
+            ${visibleWf.length ? visibleWf.map((s) => {
+              const isOpen = Boolean(wfDet && wfDet.id === s.id);
+              return `<div class="row-item accordion ${isOpen ? 'expanded' : ''}">
+                <div class="row-main row-toggle" data-wf-id="${escapeHtml(s.id)}" aria-expanded="${isOpen ? 'true' : 'false'}">
+                  <div class="row-body">
+                    <span class="row-title clamp-2">${escapeHtml(s.objective || s.title || s.id)}</span>
+                    <div class="mono muted">${escapeHtml(s.id)} · steps ${s.completed_steps ?? 0}/${s.step_count ?? 0}</div>
+                  </div>
+                  <div class="row-aside">
+                    <span class="pill ${statusPillClass(s.status)}">${escapeHtml(s.status)}</span>
+                    ${CHEVRON_SVG}
+                  </div>
+                </div>
+                ${isOpen ? `<div class="row-expand">${renderWfDetailInner()}</div>` : ''}
+              </div>`;
+            }).join('') : '<div class="muted">暂无 Workflow 会话</div>'}
           </div>
+          ${hostFallbackHtml}
           <div class="card">
-            <div class="card-head"><span class="card-title">宿主历史会话</span><span class="pill">${host.length}</span></div>
-            ${host.length ? host.slice(0, 15).map((s) => `<div class="row-item">
-              <div style="display:flex;justify-content:space-between;gap:6px;">
-                <strong>${escapeHtml(s.title || s.sessionId || s.id)}</strong>
-                <span class="pill">${escapeHtml(s.host || 'host')}</span>
+            <div class="card-head">
+              <span class="card-title">宿主历史会话</span>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <button class="btn sm" type="button" id="btn-host-sync" ${state.runningKey === 'host-sync' ? 'disabled' : ''}>${state.runningKey === 'host-sync' ? '同步中…' : '同步宿主'}</button>
+                <span class="pill">${host.length}</span>
               </div>
-            </div>`).join('') : '<div class="muted">暂无宿主历史会话</div>'}
+            </div>
+            <form id="host-search-form" class="search-row">
+              <input id="host-search-input" class="input" type="search" placeholder="搜索宿主对话历史…" value="${escapeHtml(state.hostQuery)}" />
+              <button class="btn" type="submit">搜索</button>
+            </form>
+            ${hostSearch ? `
+              <div class="card-head" style="padding-top:2px;">
+                <span class="muted">搜索结果 (${hostSearch.length})</span>
+                <button class="btn sm" type="button" id="btn-host-search-clear">返回全部</button>
+              </div>
+              ${hostSearch.length ? hostSearch.slice(0, 15).map((hit) => {
+                const sid = hit.session || hit.sessionId || '';
+                const isOpen = Boolean(hostDet && hostDet.session === sid);
+                return `<div class="row-item accordion ${isOpen ? 'expanded' : ''}">
+                  <div class="row-main row-toggle" data-host-session="${escapeHtml(sid)}" data-host-name="${escapeHtml(hit.host || '')}" aria-expanded="${isOpen ? 'true' : 'false'}">
+                    <div class="row-body">
+                      <div class="row-title clamp-2">${escapeHtml(String(hit.snippet || hit.content || sid).slice(0, 140))}</div>
+                      <div class="mono muted">${escapeHtml(hit.host || '')} · ${escapeHtml(sid)}</div>
+                    </div>
+                    <div class="row-aside">
+                      <span class="pill">${escapeHtml(hit.host || 'host')}</span>
+                      ${CHEVRON_SVG}
+                    </div>
+                  </div>
+                  ${isOpen ? `<div class="row-expand">${renderHostDetailInner()}</div>` : ''}
+                </div>`;
+              }).join('') : '<div class="muted">无匹配历史片段</div>'}
+            ` : (visibleHost.length ? visibleHost.map((s) => {
+              const sid = s.session || s.sessionId || s.id;
+              const isOpen = Boolean(hostDet && hostDet.session === sid);
+              return `<div class="row-item accordion ${isOpen ? 'expanded' : ''}">
+                <div class="row-main row-toggle" data-host-session="${escapeHtml(sid)}" data-host-name="${escapeHtml(s.host || '')}" aria-expanded="${isOpen ? 'true' : 'false'}">
+                  <div class="row-body">
+                    <span class="row-title clamp-2">${escapeHtml(s.title || sid)}</span>
+                    <div class="mono muted">${escapeHtml(sid)} · msgs:${s.message_count ?? '?'}</div>
+                  </div>
+                  <div class="row-aside">
+                    <span class="pill">${escapeHtml(s.host || 'host')}</span>
+                    ${CHEVRON_SVG}
+                  </div>
+                </div>
+                ${isOpen ? `<div class="row-expand">${renderHostDetailInner()}</div>` : ''}
+              </div>`;
+            }).join('') : '<div class="muted">暂无宿主历史会话</div>')}
           </div>`;
+
+        bindNoticeClose();
+        body.querySelectorAll('[data-wf-id]').forEach((el) => {
+          el.addEventListener('click', async () => {
+            const id = el.dataset.wfId;
+            if (state.wfDetail && state.wfDetail.id === id) {
+              state.wfDetail = null;
+              state.wfArtifact = null;
+              renderBody();
+              return;
+            }
+            state.wfArtifact = null;
+            state.wfDetail = { loading: true, error: null, id, data: null };
+            renderBody();
+            try {
+              const data = await api('GET', '/api/v1/sessions/workflow', { query: { id } });
+              state.wfDetail = { loading: false, error: null, id, data };
+            } catch (err) {
+              state.wfDetail = { loading: false, error: err instanceof Error ? err.message : String(err), id, data: null };
+            }
+            renderBody();
+          });
+        });
+        const wfCloseBtn = $('btn-wf-close');
+        if (wfCloseBtn) {
+          wfCloseBtn.addEventListener('click', () => {
+            state.wfDetail = null;
+            state.wfArtifact = null;
+            renderBody();
+          });
+        }
+        const wfArtCloseBtn = $('btn-wf-art-close');
+        if (wfArtCloseBtn) {
+          wfArtCloseBtn.addEventListener('click', () => {
+            state.wfArtifact = null;
+            renderBody();
+          });
+        }
+        body.querySelectorAll('[data-wf-artifact]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            if (!state.wfDetail) return;
+            const artifactId = btn.dataset.wfArtifact;
+            try {
+              const res = await api('GET', '/api/v1/sessions/artifact', {
+                query: { sessionId: state.wfDetail.id, artifactId },
+              });
+              state.wfArtifact = { id: artifactId, content: res };
+              renderBody();
+            } catch (err) {
+              state.notice = { tone: 'err', title: '读取产物失败', detail: err instanceof Error ? err.message : String(err) };
+              renderBody();
+            }
+          });
+        });
+        const wfCompleteBtn = $('btn-wf-complete');
+        if (wfCompleteBtn && state.wfDetail) {
+          wfCompleteBtn.addEventListener('click', async () => {
+            wfCompleteBtn.disabled = true;
+            try {
+              await api('POST', '/api/v1/sessions/workflow/complete', { body: { sessionId: state.wfDetail.id } });
+              state.notice = { tone: 'ok', title: 'Workflow 会话已完结', detail: state.wfDetail.id };
+              state.wfDetail = null;
+              await refreshAll();
+            } catch (err) {
+              state.notice = { tone: 'err', title: '完结会话失败', detail: err instanceof Error ? err.message : String(err) };
+              renderBody();
+            }
+          });
+        }
+        const wfDecideForm = $('wf-decide-form');
+        if (wfDecideForm && state.wfDetail && state.wfDetail.data) {
+          wfDecideForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const fd = new FormData(wfDecideForm);
+            const pendingDec = state.wfDetail.data.pending_decision || (Array.isArray(state.wfDetail.data.decisions) ? state.wfDetail.data.decisions.find((dec) => dec.status === 'pending') : null);
+            const decisionId = typeof pendingDec === 'string' ? pendingDec : (pendingDec && pendingDec.id);
+            if (!decisionId) return;
+            try {
+              const wfId = state.wfDetail.id;
+              await api('POST', '/api/v1/sessions/workflow/decide', {
+                body: {
+                  sessionId: wfId,
+                  decisionId,
+                  verdict: String(fd.get('verdict') || 'proceed'),
+                  summary: String(fd.get('summary') || '').trim(),
+                },
+              });
+              state.notice = { tone: 'ok', title: '决策已提交', detail: decisionId };
+              try {
+                const fresh = await api('GET', '/api/v1/sessions/workflow', { query: { id: wfId } });
+                state.wfDetail = { loading: false, error: null, id: wfId, data: fresh };
+              } catch {
+                state.wfDetail = null;
+              }
+              await refreshAll();
+            } catch (err) {
+              state.notice = { tone: 'err', title: '提交决策失败', detail: err instanceof Error ? err.message : String(err) };
+              renderBody();
+            }
+          });
+        }
+        const wfTransForm = $('wf-transition-form');
+        if (wfTransForm && state.wfDetail && state.wfDetail.data) {
+          wfTransForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const fd = new FormData(wfTransForm);
+            const runs = Array.isArray(state.wfDetail.data.runs) ? state.wfDetail.data.runs : [];
+            const activeRun = runs.find((r) => r.status === 'running' || r.status === 'blocked') || (state.wfDetail.data.active_run ? { id: state.wfDetail.data.active_run } : null);
+            if (!activeRun) return;
+            try {
+              const wfId = state.wfDetail.id;
+              await api('POST', '/api/v1/sessions/workflow/transition', {
+                body: {
+                  sessionId: wfId,
+                  runId: activeRun.id,
+                  status: String(fd.get('status') || 'cancelled'),
+                  reason: String(fd.get('reason') || '').trim(),
+                },
+              });
+              state.notice = { tone: 'ok', title: 'Run 状态已流转', detail: activeRun.id };
+              try {
+                const fresh = await api('GET', '/api/v1/sessions/workflow', { query: { id: wfId } });
+                state.wfDetail = { loading: false, error: null, id: wfId, data: fresh };
+              } catch {
+                state.wfDetail = null;
+              }
+              await refreshAll();
+            } catch (err) {
+              state.notice = { tone: 'err', title: '流转 Run 失败', detail: err instanceof Error ? err.message : String(err) };
+              renderBody();
+            }
+          });
+        }
+        const hostSyncBtn = $('btn-host-sync');
+        if (hostSyncBtn) {
+          hostSyncBtn.addEventListener('click', async () => {
+            state.runningKey = 'host-sync';
+            state.notice = null;
+            renderBody();
+            try {
+              await api('POST', '/api/v1/sessions/host/sync', { body: { host: 'all' }, timeoutMs: 60000 });
+              state.notice = { tone: 'ok', title: '宿主历史同步完成', detail: '' };
+            } catch (err) {
+              state.notice = { tone: 'err', title: '同步宿主历史失败', detail: err instanceof Error ? err.message : String(err) };
+            } finally {
+              state.runningKey = null;
+              await refreshAll();
+            }
+          });
+        }
+        const hostSearchForm = $('host-search-form');
+        if (hostSearchForm) {
+          hostSearchForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const q = $('host-search-input').value.trim();
+            state.hostQuery = q;
+            if (!q) {
+              state.hostSearchResults = null;
+              renderBody();
+              return;
+            }
+            try {
+              const res = await api('GET', '/api/v1/sessions/host/search', { query: { q, limit: 15 } });
+              state.hostSearchResults = Array.isArray(res) ? res : (res && (res.hits || res.results || res.matches)) || [];
+            } catch (err) {
+              state.notice = { tone: 'err', title: '搜索宿主历史失败', detail: err instanceof Error ? err.message : String(err) };
+            }
+            renderBody();
+          });
+        }
+        const hostSearchInput = $('host-search-input');
+        if (hostSearchInput) {
+          hostSearchInput.addEventListener('search', () => {
+            if (!hostSearchInput.value.trim() && (state.hostQuery || state.hostSearchResults)) {
+              state.hostQuery = '';
+              state.hostSearchResults = null;
+              renderBody();
+            }
+          });
+        }
+        const hostSearchClear = $('btn-host-search-clear');
+        if (hostSearchClear) {
+          hostSearchClear.addEventListener('click', () => {
+            state.hostQuery = '';
+            state.hostSearchResults = null;
+            renderBody();
+          });
+        }
+        body.querySelectorAll('[data-host-session]').forEach((el) => {
+          el.addEventListener('click', async () => {
+            const session = el.dataset.hostSession;
+            const hostName = el.dataset.hostName || undefined;
+            if (!session) return;
+            if (state.hostDetail && state.hostDetail.session === session) {
+              state.hostDetail = null;
+              renderBody();
+              return;
+            }
+            state.hostDetail = { loading: true, error: null, session, host: hostName, data: null };
+            renderBody();
+            try {
+              const data = await api('GET', '/api/v1/sessions/host/show', {
+                query: { session, ...(hostName ? { host: hostName } : {}), limit: 30 },
+              });
+              state.hostDetail = { loading: false, error: null, session, host: hostName || (data && data.host), data };
+            } catch (err) {
+              state.hostDetail = { loading: false, error: err instanceof Error ? err.message : String(err), session, host: hostName, data: null };
+            }
+            renderBody();
+          });
+        });
+        const hostCloseBtn = $('btn-host-close');
+        if (hostCloseBtn) {
+          hostCloseBtn.addEventListener('click', () => {
+            state.hostDetail = null;
+            renderBody();
+          });
+        }
+        body.querySelectorAll('[data-host-harvest]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const sessionId = btn.dataset.hostHarvest;
+            const hostName = btn.dataset.hostName || undefined;
+            state.runningKey = `host-harvest:${sessionId}`;
+            state.notice = null;
+            renderBody();
+            try {
+              await api('POST', '/api/v1/sessions/host/harvest', {
+                body: { sessionId, ...(hostName ? { host: hostName } : {}) },
+                timeoutMs: 115000,
+              });
+              state.notice = { tone: 'ok', title: `宿主会话提炼完成`, detail: sessionId };
+            } catch (err) {
+              state.notice = { tone: 'err', title: '宿主会话提炼失败', detail: err instanceof Error ? err.message : String(err) };
+            } finally {
+              state.runningKey = null;
+              await refreshAll();
+            }
+          });
+        });
         return;
       }
 
       if (state.tab === 'codegraph') {
         const hits = Array.isArray(d) ? d : [];
+        const ov = state.codeOverview;
+        const sel = state.codeSelected;
+        const busyRebuild = state.runningKey === 'cg-rebuild';
+        const crumbsHtml = state.codeBreadcrumbs.length
+          ? `<div class="cg-breadcrumbs">
+              ${state.codeBreadcrumbs.map((b, i) => `
+                ${i > 0 ? '<span class="muted">›</span>' : ''}
+                <button type="button" class="cg-crumb ${i === state.codeBreadcrumbs.length - 1 ? 'active' : ''}" data-crumb-idx="${i}">${escapeHtml(shortLabel(b.name, 20))}</button>
+              `).join('')}
+            </div>`
+          : '';
+        let symbolDetailHtml = '';
+        if (sel) {
+          if (sel.loading) {
+            symbolDetailHtml = `<div class="drawer-card">
+              <div class="card-head">
+                <span class="card-title">符号详情与调用图</span>
+                <button class="btn sm ghost" type="button" id="btn-cg-detail-close">关闭</button>
+              </div>
+              <div class="muted">正在加载符号与 ${state.codeDepth} 跳 Callers/Callees…</div>
+            </div>`;
+          } else if (sel.error) {
+            symbolDetailHtml = `<div class="drawer-card">
+              <div class="card-head">
+                <span class="card-title">加载符号失败</span>
+                <button class="btn sm ghost" type="button" id="btn-cg-detail-close">关闭</button>
+              </div>
+              <div class="muted" style="color:var(--danger);">${escapeHtml(sel.error)}</div>
+            </div>`;
+          } else if (sel.symbol) {
+            const sym = sel.symbol;
+            const filePath = sym.filePath || sym.path || '';
+            const lineInfo = sym.startLine ? `:L${sym.startLine}${sym.endLine ? `-${sym.endLine}` : ''}` : '';
+            symbolDetailHtml = `<div class="drawer-card">
+              <div class="card-head">
+                <span class="card-title mono" style="min-width:0;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(sym.qualifiedName || sym.title || sym.name || sym.id)}</span>
+                <div style="display:flex;gap:4px;flex-shrink:0;">
+                  ${filePath ? `<button class="btn sm primary" type="button" data-open-file="${escapeHtml(filePath)}">在编辑器打开</button>` : ''}
+                  <button class="btn sm ghost" type="button" id="btn-cg-detail-close">关闭</button>
+                </div>
+              </div>
+              ${crumbsHtml}
+              <div class="toolbar-row">
+                <div class="meta-line">
+                  ${sym.kind ? `<span class="pill">${escapeHtml(sym.kind)}</span>` : ''}
+                  ${filePath ? `<span>${escapeHtml(filePath)}${lineInfo}</span>` : ''}
+                </div>
+                <div class="chip-bar">
+                  ${[1, 2, 3].map((dp) => `<button type="button" class="chip ${state.codeDepth === dp ? 'active' : ''}" data-cg-depth="${dp}">${dp} 跳</button>`).join('')}
+                </div>
+              </div>
+              ${renderCallGraphSvg(sym, sel.callers || [], sel.callees || [])}
+              ${sym.signature ? `<div class="lineage-grid"><div class="muted">签名 Signature</div><div class="mono" style="word-break:break-word;">${escapeHtml(sym.signature)}</div></div>` : ''}
+              ${sym.docstring ? `<div class="lineage-grid"><div class="muted">文档 Docstring</div><div style="white-space:pre-wrap;">${escapeHtml(sym.docstring)}</div></div>` : ''}
+              ${sym.content ? `<pre class="code-preview">${escapeHtml(String(sym.content).slice(0, 3000))}</pre>` : ''}
+              <div class="lineage-grid">
+                <div class="field-row">
+                  <span class="muted">Callers (${(sel.callers || []).length}):</span>
+                  ${(sel.callers || []).length ? sel.callers.slice(0, 14).map((n) => `<button type="button" class="link-chip" data-symbol-id="${escapeHtml(n.id)}" data-symbol-file="${escapeHtml(n.filePath || '')}">${escapeHtml(n.qualifiedName || n.name || n.id)}</button>`).join('') : '<span class="muted">无</span>'}
+                </div>
+                <div class="field-row">
+                  <span class="muted">Callees (${(sel.callees || []).length}):</span>
+                  ${(sel.callees || []).length ? sel.callees.slice(0, 14).map((n) => `<button type="button" class="link-chip" data-symbol-id="${escapeHtml(n.id)}" data-symbol-file="${escapeHtml(n.filePath || '')}">${escapeHtml(n.qualifiedName || n.name || n.id)}</button>`).join('') : '<span class="muted">无</span>'}
+                </div>
+              </div>
+            </div>`;
+          }
+        }
+
+        const CG_CHEVRON_SVG = '<svg class="row-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"/></svg>';
+        const modDefs = {};
+        if (ov && ov.indexed) {
+          modDefs.summary = {
+            id: 'summary',
+            title: '代码图谱总览',
+            tip: '直接只读聚合本地 CodeGraph SQLite 索引（无后台轮询、无重解析开销）。支持点击标题折叠或拖拽/箭头调整模块顺序。',
+            badge: `${ov.stats.files} 文件 · ${ov.stats.symbols} 符号`,
+            bodyHtml: `
+              <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;">
+                <div class="metric"><div class="metric-label">文件数</div><div class="metric-val">${ov.stats.files}</div></div>
+                <div class="metric"><div class="metric-label">符号数</div><div class="metric-val">${ov.stats.symbols}</div></div>
+                <div class="metric"><div class="metric-label">调用/引用边</div><div class="metric-val">${ov.stats.edges}</div></div>
+              </div>
+              ${renderKindDistributionSvg(ov.kindCounts)}
+              <div class="field-row" style="justify-content:flex-end;">
+                <button id="btn-cg-sync" class="btn sm" type="button" ${busyRebuild ? 'disabled' : ''}>增量同步</button>
+                <button id="btn-cg-build" class="btn sm" type="button" ${busyRebuild ? 'disabled' : ''}>全量重建</button>
+              </div>`,
+          };
+          if (ov.fileEdges && ov.fileEdges.length) {
+            modDefs.deps = {
+              id: 'deps',
+              title: '模块依赖拓扑图',
+              tip: '展示工作区跨文件调用/引用权重最高的模块关系，点击文件节点可筛选该文件内的符号。',
+              badge: `${ov.fileEdges.length} 边`,
+              bodyHtml: renderFileDepGraphSvg(ov.files, ov.fileEdges),
+            };
+          }
+          if (ov.hubs && ov.hubs.length) {
+            modDefs.hubs = {
+              id: 'hubs',
+              title: '核心热点符号 Hubs',
+              tip: '按被引用/被调用次数排序的核心符号，点击即可展开多跳 Callers/Callees 交互调用图。',
+              badge: String(ov.hubs.length),
+              bodyHtml: ov.hubs.map((h) => `<div class="row-item clickable" data-symbol-id="${escapeHtml(h.id)}" data-symbol-file="${escapeHtml(h.filePath || '')}">
+                <div class="row-main">
+                  <div class="row-body">
+                    <span class="row-title mono clamp-2">${escapeHtml(h.qualifiedName || h.name)}</span>
+                    <div class="mono muted">${escapeHtml(h.filePath)}:L${h.startLine}-${h.endLine}</div>
+                  </div>
+                  <div class="row-aside">
+                    <span class="pill ok">← ${h.callers}</span>
+                    <span class="pill">${escapeHtml(h.kind)}</span>
+                  </div>
+                </div>
+              </div>`).join(''),
+            };
+          }
+        }
+        const visibleModIds = state.codeLayout.order.filter((id) => Boolean(modDefs[id]));
+        const overviewHtml = visibleModIds.length
+          ? visibleModIds.map((id, idx) => {
+              const mod = modDefs[id];
+              const collapsed = Boolean(state.codeLayout.collapsed && state.codeLayout.collapsed[id]);
+              return `<div class="card cg-mod ${collapsed ? 'collapsed' : ''}" data-cg-mod="${id}" draggable="true">
+                <div class="cg-mod-head">
+                  <div class="cg-mod-trigger" data-cg-toggle-mod="${id}" aria-expanded="${collapsed ? 'false' : 'true'}">
+                    <span class="cg-grip" title="拖拽可调整模块顺序" aria-hidden="true">⋮⋮</span>
+                    <span class="card-title">${escapeHtml(mod.title)} ${helpIcon(mod.tip)}</span>
+                  </div>
+                  <div class="cg-mod-controls">
+                    <span class="pill">${escapeHtml(mod.badge)}</span>
+                    <button class="icon-btn" type="button" data-cg-move="${id}" data-cg-dir="-1" title="上移模块" aria-label="上移模块" ${idx === 0 ? 'disabled' : ''}>↑</button>
+                    <button class="icon-btn" type="button" data-cg-move="${id}" data-cg-dir="1" title="下移模块" aria-label="下移模块" ${idx === visibleModIds.length - 1 ? 'disabled' : ''}>↓</button>
+                    <button class="icon-btn" type="button" data-cg-toggle-mod="${id}" title="${collapsed ? '展开模块' : '收起模块'}" aria-label="${collapsed ? '展开模块' : '收起模块'}">${CG_CHEVRON_SVG}</button>
+                  </div>
+                </div>
+                ${collapsed ? '' : `<div class="cg-mod-body">${mod.bodyHtml}</div>`}
+              </div>`;
+            }).join('')
+          : '';
+
+        const renderHitsList = () => {
+          if (!hits.length) {
+            return `<div class="muted" style="margin-bottom:6px;">${state.codeQuery || state.codePathFilter ? '未找到匹配符号' : '输入关键词查找，或点击快捷入口探索：'}</div>
+              <div class="chip-bar">
+                ${['activate', 'worker', 'panel', 'render', 'src'].map((kw) => `<button type="button" class="chip" data-cg-quick="${kw}">${kw}</button>`).join('')}
+              </div>`;
+          }
+          if (state.codeGroupByFile) {
+            const groups = new Map();
+            for (const h of hits) {
+              const fp = h.filePath || 'unknown';
+              if (!groups.has(fp)) groups.set(fp, []);
+              groups.get(fp).push(h);
+            }
+            return Array.from(groups.entries()).map(([fp, list]) => `<div class="lineage-grid" style="padding-top:6px;">
+              <div class="card-head">
+                <span class="mono" style="font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(fp)}</span>
+                <div style="display:flex;gap:4px;align-items:center;flex-shrink:0;">
+                  <span class="pill">${list.length}</span>
+                  <button class="btn sm ghost" type="button" data-open-file="${escapeHtml(fp)}">打开</button>
+                </div>
+              </div>
+              ${list.map((h) => `<div class="row-item clickable" data-symbol-id="${escapeHtml(h.id)}" data-symbol-file="${escapeHtml(h.filePath || '')}">
+                <div class="row-main">
+                  <div class="row-body">
+                    <span class="row-title mono clamp-2">${escapeHtml(h.qualifiedName || h.name)}</span>
+                    <div class="mono muted">L${h.startLine}-${h.endLine}</div>
+                  </div>
+                  <div class="row-aside">
+                    <span class="pill">${escapeHtml(h.kind)}</span>
+                  </div>
+                </div>
+              </div>`).join('')}
+            </div>`).join('');
+          }
+          return hits.map((h) => `<div class="row-item clickable" data-symbol-id="${escapeHtml(h.id)}" data-symbol-file="${escapeHtml(h.filePath || '')}">
+            <div class="row-main">
+              <div class="row-body">
+                <span class="row-title mono clamp-2">${escapeHtml(h.qualifiedName)}</span>
+                <div class="mono muted">${escapeHtml(h.filePath)}:L${h.startLine}-${h.endLine}</div>
+              </div>
+              <div class="row-aside">
+                <span class="pill">${escapeHtml(h.kind)}</span>
+                <button class="btn sm ghost" type="button" data-open-file="${escapeHtml(h.filePath)}">打开</button>
+              </div>
+            </div>
+          </div>`).join('');
+        };
+
+        const isFiltering = Boolean(state.codeQuery || state.codePathFilter);
+        const searchCardHtml = `<div class="card">
+          <div class="card-head">
+            <span class="card-title">${isFiltering ? '检索结果' : '代码图谱符号'} ${isFiltering ? `<span class="pill">${hits.length}</span>` : ''}</span>
+            <div style="display:flex;gap:4px;align-items:center;">
+              ${hits.length ? `<button id="btn-cg-group-toggle" class="btn sm ghost" type="button">${state.codeGroupByFile ? '按文件分组' : '扁平列表'}</button>` : ''}
+              ${isFiltering ? `<button id="btn-cg-reset-search" class="btn sm" type="button">返回总览</button>` : ''}
+              ${!isFiltering && !(ov && ov.indexed) ? `<button id="btn-cg-sync" class="btn sm" type="button" ${busyRebuild ? 'disabled' : ''}>增量同步</button><button id="btn-cg-build" class="btn sm" type="button" ${busyRebuild ? 'disabled' : ''}>全量重建</button>` : ''}
+            </div>
+          </div>
+          ${state.codePathFilter ? `<div class="chip-bar">
+            <span class="muted" style="font-size:11px;">文件筛选:</span>
+            <span class="pill">${escapeHtml(state.codePathFilter)}</span>
+            <button class="btn sm ghost" type="button" id="btn-cg-clear-path">清除文件</button>
+          </div>` : ''}
+          ${renderHitsList()}
+        </div>`;
+
         body.innerHTML = `
+          ${renderNoticeBanner()}
           <form id="cg-form" class="search-row">
             <input id="cg-input" class="input" type="search" placeholder="搜索符号名或文件路径…" value="${escapeHtml(state.codeQuery)}" />
-            <button class="btn primary" type="submit">查找</button>
+            <button class="btn" type="submit">查找</button>
           </form>
-          <div class="card">
-            <div class="card-head">
-              <span class="card-title">代码图谱符号</span>
-              <button id="btn-cg-sync" class="btn" type="button">增量同步</button>
-            </div>
-            ${hits.length ? hits.map((h) => `<div class="row-item clickable" data-file="${escapeHtml(h.filePath)}">
-              <div style="display:flex;justify-content:space-between;gap:6px;">
-                <span class="mono">${escapeHtml(h.qualifiedName)}</span>
-                <span class="pill">${escapeHtml(h.kind)}</span>
-              </div>
-              <div class="mono muted">${escapeHtml(h.filePath)}:L${h.startLine}-${h.endLine}</div>
-            </div>`).join('') : '<div class="muted">输入符号关键词后点击查找；点击结果可直接在 Orca 编辑器打开文件。</div>'}
-          </div>`;
+          ${symbolDetailHtml}
+          ${isFiltering ? searchCardHtml : (overviewHtml || searchCardHtml)}`;
+
+        bindNoticeClose();
         $('cg-form').addEventListener('submit', (e) => {
           e.preventDefault();
           state.codeQuery = $('cg-input').value.trim();
           void loadActiveTab();
         });
-        $('btn-cg-sync').addEventListener('click', async () => {
-          await api('POST', '/api/v1/code/rebuild', { body: { mode: 'sync' } });
-          await refreshAll();
+        $('cg-input').addEventListener('search', () => {
+          if (!$('cg-input').value.trim() && state.codeQuery) {
+            state.codeQuery = '';
+            void loadActiveTab();
+          }
         });
-        body.querySelectorAll('[data-file]').forEach((el) => {
+        const resetSearchBtn = $('btn-cg-reset-search');
+        if (resetSearchBtn) {
+          resetSearchBtn.addEventListener('click', () => {
+            state.codeQuery = '';
+            state.codePathFilter = '';
+            void loadActiveTab();
+          });
+        }
+        const saveCodeLayout = () => {
+          try {
+            if (window.orca && window.orca.storage && typeof window.orca.storage.set === 'function') {
+              void window.orca.storage.set('codeGraphLayout', {
+                order: [...state.codeLayout.order],
+                collapsed: { ...state.codeLayout.collapsed },
+              }).catch(() => {});
+            }
+          } catch {}
+        };
+        body.querySelectorAll('[data-cg-toggle-mod]').forEach((el) => {
+          el.addEventListener('click', (e) => {
+            if (e.target && e.target.closest && e.target.closest('.help-tip')) return;
+            const id = el.dataset.cgToggleMod;
+            if (!id) return;
+            state.codeLayout.collapsed[id] = !state.codeLayout.collapsed[id];
+            saveCodeLayout();
+            renderBody();
+          });
+        });
+        body.querySelectorAll('[data-cg-move]').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const id = btn.dataset.cgMove;
+            const dir = Number(btn.dataset.cgDir);
+            const visIdx = visibleModIds.indexOf(id);
+            const targetVisIdx = visIdx + dir;
+            if (visIdx < 0 || targetVisIdx < 0 || targetVisIdx >= visibleModIds.length) return;
+            const otherId = visibleModIds[targetVisIdx];
+            const order = [...state.codeLayout.order];
+            const a = order.indexOf(id);
+            const b = order.indexOf(otherId);
+            if (a >= 0 && b >= 0) {
+              order[a] = otherId;
+              order[b] = id;
+              state.codeLayout.order = order;
+              saveCodeLayout();
+              renderBody();
+            }
+          });
+        });
+        let draggedModId = null;
+        body.querySelectorAll('.cg-mod[data-cg-mod]').forEach((cardEl) => {
+          cardEl.addEventListener('dragstart', (e) => {
+            draggedModId = cardEl.dataset.cgMod;
+            cardEl.classList.add('dragging');
+            if (e.dataTransfer) {
+              e.dataTransfer.effectAllowed = 'move';
+              e.dataTransfer.setData('text/plain', draggedModId || '');
+            }
+          });
+          cardEl.addEventListener('dragend', () => {
+            draggedModId = null;
+            cardEl.classList.remove('dragging');
+            body.querySelectorAll('.cg-mod.drag-over').forEach((n) => n.classList.remove('drag-over'));
+          });
+          cardEl.addEventListener('dragover', (e) => {
+            if (!draggedModId || draggedModId === cardEl.dataset.cgMod) return;
+            e.preventDefault();
+            if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+            cardEl.classList.add('drag-over');
+          });
+          cardEl.addEventListener('dragleave', () => {
+            cardEl.classList.remove('drag-over');
+          });
+          cardEl.addEventListener('drop', (e) => {
+            e.preventDefault();
+            cardEl.classList.remove('drag-over');
+            const targetId = cardEl.dataset.cgMod;
+            if (!draggedModId || !targetId || draggedModId === targetId) return;
+            const order = state.codeLayout.order.filter((x) => x !== draggedModId);
+            const insertAt = order.indexOf(targetId);
+            if (insertAt < 0) return;
+            order.splice(insertAt, 0, draggedModId);
+            state.codeLayout.order = order;
+            saveCodeLayout();
+            renderBody();
+          });
+        });
+        const runRebuild = async (mode) => {
+          state.runningKey = 'cg-rebuild';
+          state.notice = null;
+          renderBody();
+          try {
+            await api('POST', '/api/v1/code/rebuild', { body: { mode }, timeoutMs: 110000 });
+            state.notice = { tone: 'ok', title: mode === 'build' ? '代码图谱全量重建完成' : '代码图谱增量同步完成', detail: '' };
+          } catch (err) {
+            state.notice = { tone: 'err', title: '代码图谱更新失败', detail: err instanceof Error ? err.message : String(err) };
+          } finally {
+            state.runningKey = null;
+            await refreshAll();
+          }
+        };
+        const syncBtn = $('btn-cg-sync');
+        if (syncBtn) syncBtn.addEventListener('click', () => void runRebuild('sync'));
+        const buildBtn = $('btn-cg-build');
+        if (buildBtn) buildBtn.addEventListener('click', () => void runRebuild('build'));
+        const groupBtn = $('btn-cg-group-toggle');
+        if (groupBtn) {
+          groupBtn.addEventListener('click', () => {
+            state.codeGroupByFile = !state.codeGroupByFile;
+            renderBody();
+          });
+        }
+        const clearPathBtn = $('btn-cg-clear-path');
+        if (clearPathBtn) {
+          clearPathBtn.addEventListener('click', () => {
+            state.codePathFilter = '';
+            void loadActiveTab();
+          });
+        }
+        body.querySelectorAll('[data-cg-quick]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.codeQuery = btn.dataset.cgQuick;
+            void loadActiveTab();
+          });
+        });
+        body.querySelectorAll('[data-filter-file]').forEach((el) => {
           el.addEventListener('click', () => {
-            void window.orca.plugin.request('panel.openFile', { path: el.dataset.file });
+            const fp = el.dataset.filterFile;
+            state.codePathFilter = fp;
+            if (!state.codeQuery) {
+              const stem = (fp.split('/').pop() || fp).replace(/\.[^.]+$/, '');
+              state.codeQuery = stem;
+            }
+            void loadActiveTab();
+          });
+        });
+        body.querySelectorAll('[data-cg-depth]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const nextDepth = Number(btn.dataset.cgDepth) || 1;
+            if (nextDepth === state.codeDepth) return;
+            state.codeDepth = nextDepth;
+            if (state.codeSelected && state.codeSelected.id) {
+              void openCodeSymbol(state.codeSelected.id, '', state.codeBreadcrumbs.length - 1);
+            } else {
+              renderBody();
+            }
+          });
+        });
+        const closeCgBtn = $('btn-cg-detail-close');
+        if (closeCgBtn) {
+          closeCgBtn.addEventListener('click', () => {
+            state.codeSelected = null;
+            state.codeBreadcrumbs = [];
+            renderBody();
+          });
+        }
+        body.querySelectorAll('[data-open-file]').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            void openFileInOrca(btn.dataset.openFile);
+          });
+        });
+        body.querySelectorAll('[data-symbol-id]').forEach((el) => {
+          el.addEventListener('click', () => {
+            void openCodeSymbol(el.dataset.symbolId, el.dataset.symbolFile || '');
+          });
+        });
+        body.querySelectorAll('[data-crumb-idx]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const idx = Number(btn.dataset.crumbIdx);
+            const target = state.codeBreadcrumbs[idx];
+            if (target) void openCodeSymbol(target.id, '', idx);
           });
         });
         return;
@@ -881,17 +3649,95 @@
 
       if (state.tab === 'doctor') {
         const st = state.status;
+        const storage = (d && d.storage) || null;
+        const model = (d && d.model) || null;
+        const hooks = (d && Array.isArray(d.hooks)) ? d.hooks : [];
+        const backlog = (d && d.backlog) || null;
+        const exporters = (d && Array.isArray(d.exporters)) ? d.exporters : [];
+        const boolPill = (ok, yesText = '已就绪', noText = '未启用') =>
+          `<span class="pill ${ok ? '' : 'warn'}" style="${ok ? 'color:var(--ok);' : ''}">${ok ? yesText : noText}</span>`;
+
         body.innerHTML = `
+          ${renderNoticeBanner()}
           <div class="card">
             <div class="card-title">连接与契约状态</div>
             <div class="row-item"><span class="muted">Evolve 版本</span><span class="mono">${escapeHtml(st.version || '-')} (API v${st.apiVersion ?? '?'})</span></div>
-            <div class="row-item"><span class="muted">工作区路径</span><span class="mono">${escapeHtml(st.workspace.path || '-')}</span></div>
+            <div class="row-item"><span class="muted">工作区路径</span><span class="mono" style="word-break:break-all;">${escapeHtml(st.workspace.path || '-')}</span></div>
             <div class="row-item"><span class="muted">能力集</span><span class="mono">${escapeHtml((st.capabilities || []).join(', '))}</span></div>
           </div>
-          ${d ? `<div class="card">
-            <div class="card-title">本机诊断详情</div>
-            <pre class="mono" style="margin:0;white-space:pre-wrap;word-break:break-word;">${escapeHtml(JSON.stringify(d, null, 2))}</pre>
-          </div>` : ''}`;
+          ${storage ? `<div class="card">
+            <div class="card-head"><span class="card-title">存储矩阵 Storage</span><span class="pill">${escapeHtml(storage.mode || 'evolve')}</span></div>
+            <div class="metrics">
+              <div class="row-item"><div class="card-head"><span>.evolve</span>${boolPill(storage.hasEvolveDir)}</div></div>
+              <div class="row-item"><div class="card-head"><span>Wiki</span>${boolPill(storage.hasWiki)}</div></div>
+              <div class="row-item"><div class="card-head"><span>Memory DB</span>${boolPill(storage.hasMemoryDb)}</div></div>
+              <div class="row-item"><div class="card-head"><span>Telemetry DB</span>${boolPill(storage.hasTelemetryDb)}</div></div>
+              <div class="row-item"><div class="card-head"><span>CodeGraph</span>${boolPill(storage.hasCodeGraph)}</div></div>
+              <div class="row-item"><div class="card-head"><span>Workflow DB</span>${boolPill(storage.hasWorkflowDb)}</div></div>
+            </div>
+          </div>` : ''}
+          ${model ? `<div class="card">
+            <div class="card-head">
+              <span class="card-title">外部模型配置 Model</span>
+              ${boolPill(model.modelConfigured && model.apiKeyConfigured, '已配置', '未配置')}
+            </div>
+            <div class="row-item"><span class="muted">Model</span><span class="mono">${escapeHtml(model.model || '未设置')}</span></div>
+            ${model.baseUrl ? `<div class="row-item"><span class="muted">Base URL</span><span class="mono" style="word-break:break-all;">${escapeHtml(model.baseUrl)}</span></div>` : ''}
+            <div class="chip-bar">
+              <span class="pill">API Key: ${model.apiKeyConfigured ? '已配置' : '缺失'}</span>
+              ${model.reasoningEffort ? `<span class="pill">effort:${escapeHtml(model.reasoningEffort)}</span>` : ''}
+            </div>
+          </div>` : ''}
+          ${hooks.length ? `<div class="card">
+            <div class="card-head"><span class="card-title">宿主 Hooks 配置</span><span class="pill">${hooks.length} hosts</span></div>
+            ${hooks.map((hk) => `<div class="row-item">
+              <div class="row-main">
+                <div class="row-body">
+                  <strong class="row-title mono">${escapeHtml(hk.host)}</strong>
+                  <div class="muted mono">stop:${hk.stop_count ?? 0} · start:${hk.session_start_count ?? 0}${hk.duplicate_hooks ? ' · 存在重复' : ''}</div>
+                </div>
+                <div class="row-aside">
+                  ${boolPill(hk.configuration_current, '最新', '未配置/过期')}
+                  <button class="btn sm" type="button" data-hook-host="${escapeHtml(hk.host)}" data-hook-scope="project">配 Project</button>
+                  <button class="btn sm" type="button" data-hook-host="${escapeHtml(hk.host)}" data-hook-scope="user">配 User</button>
+                </div>
+              </div>
+            </div>`).join('')}
+          </div>` : ''}
+          ${backlog ? `<div class="card">
+            <div class="card-title">待办积压 Backlog</div>
+            <div class="metrics">
+              <div class="metric"><div class="metric-label">未提炼会话</div><div class="metric-val">${backlog.unharvestedSessions ?? 0}</div></div>
+              <div class="metric"><div class="metric-label">待处理 Closeout</div><div class="metric-val">${backlog.pendingCloseouts ?? 0}</div></div>
+              <div class="metric"><div class="metric-label">开放提醒</div><div class="metric-val">${backlog.openReminders ?? 0}</div></div>
+              <div class="metric"><div class="metric-label">Hook 队列 / 失败</div><div class="metric-val">${backlog.pendingHookJobs ?? 0} / ${backlog.failedHookJobs ?? 0}</div></div>
+            </div>
+          </div>` : ''}
+          ${exporters.length ? `<div class="card">
+            <div class="card-head"><span class="card-title">可用导出适配器 Exporters</span><span class="pill">${exporters.length}</span></div>
+            <div class="chip-bar">${exporters.map((ex) => `<span class="pill">${escapeHtml(ex.name)}</span>`).join('')}</div>
+          </div>` : ''}
+          ${d ? `<details class="card">
+            <summary class="card-title" style="cursor:pointer;">原始诊断 JSON</summary>
+            <pre class="code-preview" style="margin-top:8px;">${escapeHtml(JSON.stringify(d, null, 2))}</pre>
+          </details>` : ''}`;
+
+        bindNoticeClose();
+        body.querySelectorAll('[data-hook-host]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const hostName = btn.dataset.hookHost;
+            const scope = btn.dataset.hookScope === 'user' ? 'user' : 'project';
+            btn.disabled = true;
+            try {
+              await api('POST', '/api/v1/hooks/configure', { body: { host: hostName, scope } });
+              state.notice = { tone: 'ok', title: `已配置 ${hostName} (${scope}) Hook`, detail: '' };
+              await refreshAll();
+            } catch (err) {
+              state.notice = { tone: 'err', title: `配置 ${hostName} Hook 失败`, detail: err instanceof Error ? err.message : String(err) };
+              renderBody();
+            }
+          });
+        });
       }
     }
 
@@ -907,20 +3753,44 @@
         if (state.tab === 'triage') {
           state.data.triage = await api('GET', '/api/v1/triage');
         } else if (state.tab === 'kb') {
+          const kbParams = { scope: state.kbScope, limit: 40 };
+          if (state.kbKind && state.kbKind !== 'all') kbParams.kind = state.kbKind;
           if (state.kbQuery) {
-            const res = await api('GET', '/api/v1/kb/search', { query: { q: state.kbQuery, mode: 'merged' } });
+            const res = await api('GET', '/api/v1/kb/search', { query: { ...kbParams, q: state.kbQuery, mode: 'merged' } });
             state.data.kb = { results: res.results || [] };
           } else {
-            state.data.kb = await api('GET', '/api/v1/kb/list', { query: { limit: 30 } });
+            state.data.kb = await api('GET', '/api/v1/kb/list', { query: kbParams });
           }
         } else if (state.tab === 'telemetry') {
-          state.data.telemetry = await api('GET', '/api/v1/telemetry');
+          const [telRes, expRes] = await Promise.allSettled([
+            api('GET', '/api/v1/telemetry'),
+            api('GET', '/api/v1/exporters'),
+          ]);
+          if (telRes.status === 'rejected') throw telRes.reason;
+          state.data.telemetry = telRes.value;
+          if (expRes.status === 'fulfilled') {
+            state.data.exporters = Array.isArray(expRes.value)
+              ? expRes.value
+              : (expRes.value && Array.isArray(expRes.value.exporters) ? expRes.value.exporters : []);
+          }
         } else if (state.tab === 'sessions') {
           state.data.sessions = await api('GET', '/api/v1/sessions');
         } else if (state.tab === 'codegraph') {
-          state.data.codegraph = state.codeQuery
-            ? await api('GET', '/api/v1/code/search', { query: { q: state.codeQuery, limit: 30 } })
-            : [];
+          const tasks = [
+            api('GET', '/api/v1/code/overview').catch(() => null),
+            state.codeQuery
+              ? api('GET', '/api/v1/code/search', {
+                  query: {
+                    q: state.codeQuery,
+                    limit: 30,
+                    ...(state.codePathFilter ? { path: state.codePathFilter } : {}),
+                  },
+                })
+              : Promise.resolve([]),
+          ];
+          const [ovRes, hitsRes] = await Promise.allSettled(tasks);
+          state.codeOverview = ovRes.status === 'fulfilled' ? ovRes.value : null;
+          state.data.codegraph = hitsRes.status === 'fulfilled' && Array.isArray(hitsRes.value) ? hitsRes.value : [];
         } else if (state.tab === 'doctor') {
           state.data.doctor = await api('GET', '/api/v1/doctor');
         }
@@ -954,6 +3824,47 @@
     }
 
     $('btn-refresh').addEventListener('click', () => void refreshAll());
+    $('btn-cmdk').addEventListener('click', () => openCommandBar());
+    $('cmd-close').addEventListener('click', () => closeCommandBar());
+    $('cmd-backdrop').addEventListener('click', (e) => {
+      if (e.target === $('cmd-backdrop')) closeCommandBar();
+    });
+    $('cmd-input').addEventListener('input', (e) => {
+      const val = e.target.value;
+      clearTimeout(cmdDebounceTimer);
+      cmdDebounceTimer = setTimeout(() => void runCommandBarSearch(val), 180);
+    });
+    $('cmd-input').addEventListener('keydown', (e) => {
+      const flat = getCmdFlatItems();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeCommandBar();
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (flat.length) {
+          state.cmdBar.activeIndex = (state.cmdBar.activeIndex + 1) % flat.length;
+          renderCommandBarList();
+        }
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (flat.length) {
+          state.cmdBar.activeIndex = (state.cmdBar.activeIndex - 1 + flat.length) % flat.length;
+          renderCommandBarList();
+        }
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        selectCmdItem(state.cmdBar.activeIndex);
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (state.cmdBar.open) closeCommandBar();
+        else openCommandBar();
+      } else if (e.key === 'Escape' && state.cmdBar.open) {
+        closeCommandBar();
+      }
+    });
 
     window.orca.plugin.on('backend.status', (next) => {
       state.status = next;
@@ -962,12 +3873,62 @@
     });
     window.orca.plugin.on('workspace.switched', () => {
       state.data = {};
+      state.notice = null;
+      state.kbDetail = null;
+      state.kbFormMode = null;
+      state.codeOverview = null;
+      state.codePathFilter = '';
+      state.codeSelected = null;
+      state.codeBreadcrumbs = [];
+      state.wfDetail = null;
+      state.wfArtifact = null;
+      state.hostDetail = null;
+      state.hostSearchResults = null;
+      state.exportResult = null;
+      state.triageOpen = { diffId: null, publishKey: null, routeKey: null, conflictId: null };
       void refreshAll();
     });
     window.orca.plugin.on('panel.event', () => {
+      if (isInteractiveFormActive()) {
+        state.sseRefreshPending = true;
+        return;
+      }
+      state.sseRefreshPending = false;
       void refreshAll();
     });
+    window.orca.plugin.on('panel.command', (payload) => {
+      const cmd = payload && payload.command;
+      if (cmd === 'quick-search') {
+        openCommandBar();
+      } else if (cmd === 'focus-triage') {
+        state.tab = 'triage';
+        renderTabs();
+        void refreshAll();
+      } else if (cmd === 'refresh') {
+        void refreshAll();
+      }
+    });
 
+    const CODE_MODULE_DEFAULTS = ['summary', 'deps', 'hubs'];
+    (async () => {
+      try {
+        if (window.orca && window.orca.storage && typeof window.orca.storage.get === 'function') {
+          const saved = await window.orca.storage.get('codeGraphLayout');
+          if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+            const rawOrder = Array.isArray(saved.order) ? saved.order.filter((id) => CODE_MODULE_DEFAULTS.includes(id)) : [];
+            const order = [...new Set([...rawOrder, ...CODE_MODULE_DEFAULTS])];
+            const collapsed = {};
+            if (saved.collapsed && typeof saved.collapsed === 'object' && !Array.isArray(saved.collapsed)) {
+              for (const id of CODE_MODULE_DEFAULTS) {
+                if (saved.collapsed[id]) collapsed[id] = true;
+              }
+            }
+            state.codeLayout = { order, collapsed };
+            if (state.tab === 'codegraph') renderBody();
+          }
+        }
+      } catch {}
+    })();
     void refreshAll();
   </script>
 </body>

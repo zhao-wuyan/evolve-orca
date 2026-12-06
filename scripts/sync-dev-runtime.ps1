@@ -1,0 +1,39 @@
+param(
+  [string]$TargetDir = "",
+  [switch]$Reload
+)
+
+$ErrorActionPreference = "Stop"
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+if (-not $TargetDir) {
+  $TargetDir = Join-Path (Split-Path -Parent $RepoRoot) ".plugin-runtime\evolve-orca"
+}
+
+New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $TargetDir "src") | Out-Null
+
+# Copy only plugin runtime files; never copy .evolve/, .git/, or SQLite WAL files.
+foreach ($file in @("orca-plugin.json", "panel.html", "tsconfig.json", "README.md")) {
+  $srcPath = Join-Path $RepoRoot $file
+  if (Test-Path $srcPath) {
+    Copy-Item -Path $srcPath -Destination (Join-Path $TargetDir $file) -Force
+  }
+}
+
+# Sync src/ cleanly (remove stale files in target src/)
+$srcFiles = Get-ChildItem -Path (Join-Path $RepoRoot "src") -File
+$srcNames = @($srcFiles | ForEach-Object { $_.Name })
+Get-ChildItem -Path (Join-Path $TargetDir "src") -File -ErrorAction SilentlyContinue | ForEach-Object {
+  if ($srcNames -notcontains $_.Name) {
+    Remove-Item -Path $_.FullName -Force
+  }
+}
+foreach ($f in $srcFiles) {
+  Copy-Item -Path $f.FullName -Destination (Join-Path $TargetDir "src\$($f.Name)") -Force
+}
+
+Write-Host "Synced plugin runtime files to $TargetDir"
+
+if ($Reload) {
+  orca plugin dev reload $TargetDir
+}

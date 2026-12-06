@@ -19,5 +19,5 @@ orca plugin dev watch .
 To point at a local checkout of `self-evolving-workflow`, open **Settings -> Plugins -> Evolve Studio -> Evolve CLI command** and set:
 
 ```text
-node C:/Users/Zhaojinglin/orca/workspaces/self-evolving-workflow/feat-orca-plugin/dist/workflow-cli.js
+node /path/to/self-evolving-workflow/dist/workflow-cli.js
 ```

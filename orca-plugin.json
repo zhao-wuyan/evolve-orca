@@ -7,7 +7,7 @@
   "description": "Orca-native visual workbench for Self-Evolving Workflow (Triage, Knowledge Base, Telemetry, Sessions, CodeGraph, and Doctor).",
   "license": "MIT",
   "engines": {
-    "orca": ">=1.4.274"
+    "orca": ">=1.4.276"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
@@ -24,6 +24,36 @@
         },
         "entry": "panel.html",
         "ui": "html"
+      }
+    ],
+    "commands": [
+      {
+        "id": "evolve.refreshStatus",
+        "title": "Evolve: Refresh Status & Focus Triage"
+      },
+      {
+        "id": "evolve.quickSearch",
+        "title": "Evolve: Quick Search (Cmd/Ctrl+K)"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "triage-badge",
+        "text": "Evolve",
+        "icon": "layers",
+        "tone": "neutral",
+        "tooltip": "Evolve Studio 待审与知识状态",
+        "command": "evolve.refreshStatus"
+      }
+    ],
+    "mcpServers": [
+      {
+        "name": "evolve",
+        "command": "evolve",
+        "args": [
+          "kb",
+          "mcp"
+        ]
       }
     ],
     "events": [

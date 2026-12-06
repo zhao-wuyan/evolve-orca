@@ -40,17 +40,22 @@ export interface PanelActionResult {
   stderr: string
 }
 
+export interface PanelCommandPayload {
+  command: 'quick-search' | 'focus-triage' | 'refresh'
+}
+
 declare module 'orca' {
   interface PluginRequests {
     'panel.status': { output: BackendStatus }
     'panel.request': { input: PanelProxyRequest; output: PanelProxyResponse }
     'panel.runAction': { input: PanelCliAction; output: PanelActionResult }
     'panel.reconnect': { input?: { root?: string }; output: BackendStatus }
-    'panel.openFile': { input: { path: string; workspaceId?: string }; output: { opened: boolean } }
+    'panel.openFile': { input: { path: string; workspaceId?: string }; output: { opened: boolean; reason?: string } }
   }
   interface PluginPanelEvents {
     'backend.status': BackendStatus
     'panel.event': { event: string; data: unknown }
     'workspace.switched': WorkspaceSnapshot
+    'panel.command': PanelCommandPayload
   }
 }
