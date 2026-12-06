@@ -1,0 +1,58 @@
+.evolve/skills/orca-upstream-sync/SKILL.md
+  h_7f727d5a3fe0e5 1-80
+.evolve/skills/orca-upstream-sync/references/boundary-matrix.md
+  h_7f727d5a3fe0e5 1-34
+.githooks/pre-commit
+  h_7f727d5a3fe0e5 6-7,11
+.github/workflows/ci.yml
+  h_7f727d5a3fe0e5 20
+README.md
+  h_7f727d5a3fe0e5 9,15
+panel.html
+  h_7f727d5a3fe0e5 2,9,362,373-378,752,1046-1178,1190,1211-1223,1231,1303-1306,1378,1440,1446,1539-1546,1576,1739,1962,2280,2440-2833,2859-2884,2908-2918,2920,2930-2931,2935-2942,2949,2954-2960,2978-2980,3024-3042,3082-3089,3094,3098-3099,3102-3109,3117-3118,3123-3136,3138-3150,3154-3186,3208-3210,3212,3214,3217,3446,4104,4316,5110,5520,6055,6302,6313-6327,6365-6366,6412-6415,6483-6491
+scripts/build-panel.mjs
+  h_7f727d5a3fe0e5 3,20-22,26-39,57,61,79,102
+scripts/check-upstream-sync.mjs
+  h_7f727d5a3fe0e5 1-307
+scripts/sync-dev-runtime.ps1
+  h_7f727d5a3fe0e5 9
+scripts/upstream-baseline.json
+  h_7f727d5a3fe0e5 1-28
+src/panel/core/activity.js
+  h_7f727d5a3fe0e5 1-391
+src/panel/core/i18n.js
+  h_7f727d5a3fe0e5 72-75
+src/panel/core/state.js
+  h_7f727d5a3fe0e5 62,68,161-168
+src/panel/main.js
+  h_7f727d5a3fe0e5 247,258-272,310-311,357-360,428-436
+src/panel/styles/components.css
+  h_7f727d5a3fe0e5 11-16
+src/panel/styles/widgets.css
+  h_7f727d5a3fe0e5 294-426
+src/panel/tabs/triage.js
+  h_7f727d5a3fe0e5 26-51,75-85,87,97-98,102-109,116,121-127,145-147,191-209,249-256,261,265-266,269-276,284-285,290-303,305-317,321-353,375-377,379,381,384
+src/panel/template.html
+  h_7f727d5a3fe0e5 20,41-53
+src/protocol.ts
+  h_7f727d5a3fe0e5 67-105,111-114
+src/worker.test.ts
+  h_7f727d5a3fe0e5 2-3,146,571,577-690
+src/worker.ts
+  h_7f727d5a3fe0e5 7-17,24,44-182,884-935,945-958,969,979,1003-1024,1032-1034,1039-1047,1051-1054,1056-1059,1072,1077-1083,1087-1088,1090,1097-1104,1107,1110,1112,1114-1115,1118,1120,1122-1123,1129-1136,1146-1153,1200-1249,1297-1324,1389-1396
+wiki/entries/entry-20b81f3571.md
+  h_7f727d5a3fe0e5 1-37
+wiki/entries/entry-22936d9616.md
+  h_7f727d5a3fe0e5 1-25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "fdb36b892a41b3664b99453d624ac7c0b5707bf7",
+  "prompts": {},
+  "humans": {
+    "h_7f727d5a3fe0e5": {
+      "author": "诏无言 <59789646+zhao-wuyan@users.noreply.github.com>"
+    }
+  }
+}
