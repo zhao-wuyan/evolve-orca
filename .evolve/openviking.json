@@ -1,0 +1,10 @@
+{
+  "schema_version": "evolve-openviking-project/1.0",
+  "project_id": "55a4e5cd-7f84-42e9-9f3e-30affba62868",
+  "account_id": "default",
+  "user_id": "zhaowuyan",
+  "root_uri": "viking://user/zhaowuyan/resources/evolve/projects/55a4e5cd-7f84-42e9-9f3e-30affba62868",
+  "evolution_policy": ".evolve/evolution.json",
+  "enabled": true,
+  "failure_policy": "local"
+}
