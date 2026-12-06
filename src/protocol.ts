@@ -29,10 +29,22 @@ export interface PanelProxyResponse {
   data: unknown
 }
 
+export type PanelCliAction =
+  | { action: 'harvest-pending' }
+  | { action: 'harvest-session'; sessionId: string }
+
+export interface PanelActionResult {
+  ok: boolean
+  exitCode: number | null
+  stdout: string
+  stderr: string
+}
+
 declare module 'orca' {
   interface PluginRequests {
     'panel.status': { output: BackendStatus }
     'panel.request': { input: PanelProxyRequest; output: PanelProxyResponse }
+    'panel.runAction': { input: PanelCliAction; output: PanelActionResult }
     'panel.reconnect': { input?: { root?: string }; output: BackendStatus }
     'panel.openFile': { input: { path: string; workspaceId?: string }; output: { opened: boolean } }
   }

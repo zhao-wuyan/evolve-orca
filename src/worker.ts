@@ -1,11 +1,14 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import type { OrcaWorkerApi } from 'orca/worker'
-import type { BackendStatus, PanelProxyRequest, WorkspaceSnapshot } from './protocol'
+import type { BackendStatus, PanelActionResult, PanelCliAction, PanelProxyRequest, WorkspaceSnapshot } from './protocol'
 
 const PANEL_TOKEN_ENV = 'EVOLVE_PANEL_TOKEN'
 const STARTUP_TIMEOUT_MS = 15_000
 const REQUEST_TIMEOUT_MS = 30_000
+const ACTION_TIMEOUT_MS = 110_000
+const MAX_ACTION_OUTPUT = 64 * 1024
+const SAFE_ID_RE = /^[A-Za-z0-9._:@/-]{1,128}$/
 
 interface RunningBackend {
   child: ChildProcess
@@ -99,13 +102,34 @@ function buildQueryString(query?: Record<string, string | number | boolean | str
   return encoded ? `?${encoded}` : ''
 }
 
+function invalidParamsError(message: string): Error & { code: string } {
+  const err = new Error(message) as Error & { code: string }
+  err.code = 'invalid_params'
+  return err
+}
+
 function validateApiPath(path: string): string {
   if (typeof path !== 'string' || !path.startsWith('/api/v1/') || path.includes('..') || path.includes('://')) {
-    const err = new Error(`Unsupported panel API path: ${String(path)}`) as Error & { code?: string }
-    err.code = 'invalid_params'
-    throw err
+    throw invalidParamsError(`Unsupported panel API path: ${String(path)}`)
   }
   return path
+}
+
+export function buildCliActionArgs(input: PanelCliAction, root: string): string[] {
+  if (!input || typeof input !== 'object') {
+    throw invalidParamsError('Invalid action payload')
+  }
+  if (input.action === 'harvest-pending') {
+    return ['kb', 'harvest', 'pending', '--root', root]
+  }
+  if (input.action === 'harvest-session') {
+    const id = typeof input.sessionId === 'string' ? input.sessionId.trim() : ''
+    if (!id || id.startsWith('-') || !SAFE_ID_RE.test(id)) {
+      throw invalidParamsError(`Invalid sessionId: ${String(input.sessionId)}`)
+    }
+    return ['kb', 'harvest', 'session', id, '--root', root]
+  }
+  throw invalidParamsError(`Unsupported action: ${String((input as { action?: unknown }).action)}`)
 }
 
 async function resolveFocusedWorkspace(orca: OrcaWorkerApi): Promise<WorkspaceSnapshot> {
@@ -218,13 +242,14 @@ async function spawnBackend(orca: OrcaWorkerApi, root: string): Promise<RunningB
   const { command, prefixArgs } = parseCommandSpec(typeof rawBin === 'string' ? rawBin : '')
   const token = randomBytes(24).toString('hex')
   const args = [...prefixArgs, 'kb', 'ui', '--root', root, '--port', '0', '--format', 'json']
-  const useShell = process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(command)
+  const isWinBatch = process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(command)
+  const spawnBin = isWinBatch ? (process.env.ComSpec || 'cmd.exe') : command
+  const spawnArgs = isWinBatch ? ['/d', '/s', '/c', command, ...args] : args
 
-  const child = spawn(command, args, {
+  const child = spawn(spawnBin, spawnArgs, {
     cwd: root,
     env: { ...process.env, [PANEL_TOKEN_ENV]: token },
     stdio: ['ignore', 'pipe', 'pipe'],
-    shell: useShell,
     windowsHide: true,
   })
 
@@ -373,6 +398,109 @@ async function proxyHttpRequest(
   return { status: res.status, data }
 }
 
+async function runEvolveCliAction(
+  orca: OrcaWorkerApi,
+  input: PanelCliAction,
+  signal: AbortSignal,
+): Promise<PanelActionResult> {
+  if (!activeWorkspace.path) {
+    activeWorkspace = await resolveFocusedWorkspace(orca)
+  }
+  const root = activeWorkspace.path
+  if (!root || activeWorkspace.remoteReason) {
+    throw new Error(activeWorkspace.remoteReason ?? 'No active local Orca workspace detected.')
+  }
+  const cliArgs = buildCliActionArgs(input, root)
+  const rawBin = await orca.settings.get('evolveBin')
+  const { command, prefixArgs } = parseCommandSpec(typeof rawBin === 'string' ? rawBin : '')
+  const fullArgs = [...prefixArgs, ...cliArgs]
+  const isWinBatch = process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(command)
+  const spawnBin = isWinBatch ? (process.env.ComSpec || 'cmd.exe') : command
+  const spawnArgs = isWinBatch ? ['/d', '/s', '/c', command, ...fullArgs] : fullArgs
+
+  const result = await new Promise<PanelActionResult>((resolveRun, rejectRun) => {
+    const child = spawn(spawnBin, spawnArgs, {
+      cwd: root,
+      env: { ...process.env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    })
+
+    let stdout = ''
+    let stderr = ''
+    let finished = false
+
+    const cleanup = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', onAbort)
+    }
+
+    const terminate = () => {
+      if (!child.killed && child.exitCode === null) {
+        try {
+          child.kill()
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    const onAbort = () => {
+      if (finished) return
+      finished = true
+      cleanup()
+      terminate()
+      const err = new Error('Action cancelled') as Error & { code?: string }
+      err.code = 'cancelled'
+      rejectRun(err)
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+
+    const timer = setTimeout(() => {
+      if (finished) return
+      finished = true
+      cleanup()
+      terminate()
+      const err = new Error(`Timed out running evolve ${cliArgs.slice(0, 3).join(' ')} (${ACTION_TIMEOUT_MS / 1000}s)`) as Error & { code?: string }
+      err.code = 'timeout'
+      rejectRun(err)
+    }, ACTION_TIMEOUT_MS)
+
+    child.stdout?.on('data', (chunk: Buffer) => {
+      if (stdout.length < MAX_ACTION_OUTPUT) {
+        stdout += chunk.toString('utf8').slice(0, MAX_ACTION_OUTPUT - stdout.length)
+      }
+    })
+    child.stderr?.on('data', (chunk: Buffer) => {
+      if (stderr.length < MAX_ACTION_OUTPUT) {
+        stderr += chunk.toString('utf8').slice(0, MAX_ACTION_OUTPUT - stderr.length)
+      }
+    })
+    child.once('error', (err) => {
+      if (finished) return
+      finished = true
+      cleanup()
+      rejectRun(new Error(`Failed to launch "${command}": ${err.message}`))
+    })
+    child.once('exit', (code) => {
+      if (finished) return
+      finished = true
+      cleanup()
+      resolveRun({
+        ok: code === 0,
+        exitCode: code,
+        stdout: stdout.trim(),
+        stderr: stderr.trim(),
+      })
+    })
+  })
+
+  if (result.ok) {
+    orca.panels.post('panel.event', { event: 'mutation', data: { action: input.action } })
+  }
+  return result
+}
+
 export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('panel.status', async () => {
     activeWorkspace = await resolveFocusedWorkspace(orca)
@@ -414,6 +542,10 @@ export default function activate(orca: OrcaWorkerApi): void {
       activeWorkspace = await resolveFocusedWorkspace(orca)
     }
     return proxyHttpRequest(orca, input, signal)
+  })
+
+  orca.panels.handle('panel.runAction', async (input, { signal }) => {
+    return runEvolveCliAction(orca, input, signal)
   })
 
   orca.panels.handle('panel.openFile', async ({ path, workspaceId }) => {

@@ -89,3 +89,29 @@ test('forwards editor.open through panel.openFile', async () => {
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
 })
+
+test('buildCliActionArgs builds allowlisted harvest args and rejects unsafe session ids', () => {
+  assert.deepEqual(main.buildCliActionArgs({ action: 'harvest-pending' }, '/repo'), [
+    'kb',
+    'harvest',
+    'pending',
+    '--root',
+    '/repo',
+  ])
+  assert.deepEqual(main.buildCliActionArgs({ action: 'harvest-session', sessionId: 'ew-batch-a' }, '/repo'), [
+    'kb',
+    'harvest',
+    'session',
+    'ew-batch-a',
+    '--root',
+    '/repo',
+  ])
+  assert.throws(
+    () => main.buildCliActionArgs({ action: 'harvest-session', sessionId: '--evil-flag' }, '/repo'),
+    /Invalid sessionId/,
+  )
+  assert.throws(
+    () => main.buildCliActionArgs({ action: 'harvest-session', sessionId: 'a; rm -rf /' }, '/repo'),
+    /Invalid sessionId/,
+  )
+})
