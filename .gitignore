@@ -1,2 +1,12 @@
 node_modules/
 .orca/
+
+# Evolve 本地运行产物
+!/.evolve/
+/.evolve/*
+!/.evolve/openviking.json
+!/.evolve/evolution.json
+!/.evolve/skills/
+!/.evolve/agents/
+/.agent-memory/
+/.codegraph/
