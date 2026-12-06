@@ -1,0 +1,141 @@
+const TABS = [
+  { id: 'triage', zh: '待处理', en: 'Inbox' },
+  { id: 'kb', zh: '知识库', en: 'Knowledge' },
+  { id: 'telemetry', zh: '健康度', en: 'Health' },
+  { id: 'sessions', zh: '会话', en: 'Sessions' },
+  { id: 'codegraph', zh: '代码图', en: 'CodeGraph' },
+  { id: 'doctor', zh: '配置', en: 'Settings' },
+];
+
+function detectHostLang() {
+  const raw = (window.orca && typeof window.orca.locale === 'string' && window.orca.locale)
+    || (typeof navigator !== 'undefined' && navigator.language)
+    || 'zh-CN';
+  return /^zh\b/i.test(raw) ? 'zh-CN' : 'en';
+}
+
+function resolveUiLang(pref) {
+  if (pref === 'zh-CN' || pref === 'zh') return 'zh-CN';
+  if (pref === 'en' || pref === 'en-US') return 'en';
+  return detectHostLang();
+}
+
+const ENUM_MAP = {
+  status: {
+    up_to_date: ['最新', 'Up to date'],
+    outdated: ['待更新', 'Outdated'],
+    locally_modified: ['本地修改', 'Modified'],
+    not_installed: ['未安装', 'Not installed'],
+    retired: ['已移除', 'Retired'],
+    synced: ['已同步', 'Synced'],
+    untracked: ['未纳管', 'Untracked'],
+    active: ['生效中', 'Active'],
+    needs_review: ['待复核', 'Needs review'],
+    deprecated: ['已退役', 'Deprecated'],
+    all: ['全部', 'All'],
+    open: ['进行中', 'Open'],
+    completed: ['已完成', 'Completed'],
+    done: ['完成', 'Done'],
+    done_with_concerns: ['完成(有提醒)', 'Done w/ concerns'],
+    sealed: ['已封存', 'Sealed'],
+    running: ['运行中', 'Running'],
+    pending: ['待执行', 'Pending'],
+    blocked: ['已阻塞', 'Blocked'],
+    failed: ['失败', 'Failed'],
+    cancelled: ['已取消', 'Cancelled'],
+    skipped: ['已跳过', 'Skipped'],
+    idle: ['空闲', 'Idle'],
+    closed: ['已关闭', 'Closed'],
+    ready: ['就绪', 'Ready'],
+    contested: ['存疑', 'Contested'],
+    routed: ['已路由', 'Routed'],
+    applied: ['已应用', 'Applied'],
+    rolled_back: ['已回滚', 'Rolled back'],
+    resolved_superseded: ['已取代', 'Superseded'],
+    resolved_merged: ['已合并', 'Merged'],
+    dismissed: ['已忽略', 'Dismissed'],
+    adopted: ['已采纳', 'Adopted'],
+    helpful: ['有帮助', 'Helpful'],
+    ineffective: ['无效', 'Ineffective'],
+    not_applicable: ['不适用', 'N/A'],
+    conflict: ['冲突', 'Conflict'],
+  },
+  kind: {
+    constraint: ['约束', 'Constraint'],
+    reference: ['参考', 'Reference'],
+    episodic: ['记忆', 'Episodic'],
+    wiki: ['Wiki', 'Wiki'],
+    memory: ['记忆', 'Memory'],
+    candidate: ['候选', 'Candidate'],
+    reminder: ['提醒', 'Reminder'],
+    signal: ['信号', 'Signal'],
+  },
+  op: {
+    create: ['新建', 'Create'],
+    update: ['更新', 'Update'],
+    promote: ['晋升', 'Promote'],
+    retire: ['退役', 'Retire'],
+    applied: ['已应用', 'Applied'],
+  },
+  rel: {
+    promotes_to: ['晋升', 'Promotes'],
+    supersedes: ['取代', 'Supersedes'],
+    merges: ['合并', 'Merges'],
+    splits: ['拆分', 'Splits'],
+    conflict: ['冲突', 'Conflict'],
+    overlap: ['重叠', 'Overlap'],
+    independent: ['独立', 'Independent'],
+  },
+  scope: {
+    local: ['全部(本地)', 'Local (All)'],
+    project: ['当前项目', 'Project'],
+    global: ['全局', 'Global'],
+  },
+  epiType: {
+    work_fact: ['工作事实', 'Work fact'],
+    verified_fix: ['已验证修复', 'Verified fix'],
+    work_method: ['工作方法', 'Work method'],
+    decision: ['决策记录', 'Decision'],
+    error: ['错误教训', 'Error'],
+    correction: ['纠错记录', 'Correction'],
+    preference: ['偏好约定', 'Preference'],
+  },
+  route: {
+    wiki: ['知识库 Wiki', 'Wiki'],
+    'skill-design': ['Skill 设计', 'Skill design'],
+    'skill-addition': ['Skill 增补', 'Skill addition'],
+    'deterministic-check': ['确定性检查', 'Deterministic check'],
+  },
+  verdict: {
+    proceed: ['继续 (proceed)', 'Proceed'],
+    fix: ['修复 (fix)', 'Fix'],
+    escalate: ['升级 (escalate)', 'Escalate'],
+  },
+  mode: {
+    analysis: ['只读分析', 'Analysis'],
+    write: ['写入模式', 'Write'],
+  },
+};
+
+function tr(zh, en) {
+  return state.lang === 'en' ? en : zh;
+}
+
+function tEnum(group, raw) {
+  if (!raw) return '';
+  const key = String(raw);
+  const table = ENUM_MAP[group];
+  const pair = table && (table[key] || table[key.toLowerCase()]);
+  if (!pair) return key;
+  return state.lang === 'en' ? pair[1] : pair[0];
+}
+
+const tStatus = (v) => tEnum('status', v);
+const tKind = (v) => tEnum('kind', v);
+const tOp = (v) => tEnum('op', v);
+const tRel = (v) => tEnum('rel', v);
+const tScope = (v) => tEnum('scope', v);
+const tEpiType = (v) => tEnum('epiType', v);
+const tRoute = (v) => tEnum('route', v);
+const tVerdict = (v) => tEnum('verdict', v);
+const tMode = (v) => tEnum('mode', v);

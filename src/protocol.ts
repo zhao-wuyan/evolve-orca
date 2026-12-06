@@ -32,12 +32,32 @@ export interface PanelProxyResponse {
 export type PanelCliAction =
   | { action: 'harvest-pending' }
   | { action: 'harvest-session'; sessionId: string }
+  | {
+      action: 'kb-config'
+      scope?: 'project' | 'global'
+      baseUrl?: string
+      model?: string
+      apiKey?: string
+      reasoningEffort?: string
+      temperature?: number
+      maxTokens?: number
+      topP?: number
+      timeoutMs?: number
+      clearModel?: boolean
+    }
+  | { action: 'kb-doctor-llm' }
+  | { action: 'skill-status'; force?: boolean }
+  | { action: 'skill-link-status'; force?: boolean }
+  | { action: 'skill-link-apply' }
+  | { action: 'skill-validate'; force?: boolean }
+  | { action: 'skill-learnings'; entry: string; force?: boolean }
 
 export interface PanelActionResult {
   ok: boolean
   exitCode: number | null
   stdout: string
   stderr: string
+  cached?: boolean
 }
 
 export interface PanelCommandPayload {

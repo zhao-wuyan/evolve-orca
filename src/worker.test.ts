@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
@@ -137,8 +138,8 @@ test('panel.html stays self-contained inline and honors Orca isolated-frame and 
     /\bnew\s+EventSource\s*\(/,
     'isolated frame must not open EventSource directly; use worker SSE events',
   )
-  const triageStart = html.indexOf("if (state.tab === 'triage')")
-  const kbStart = html.indexOf("if (state.tab === 'kb')")
+  const triageStart = html.indexOf('function renderTriageTab(')
+  const kbStart = html.indexOf('function renderKbTab(')
   assert.ok(triageStart !== -1 && kbStart > triageStart, 'panel.html must have triage and kb render blocks')
   const triageBlock = html.slice(triageStart, kbStart)
   assert.match(triageBlock, /panel\.runAction/, 'workflow unharvested/closeout harvest must invoke panel.runAction')
@@ -182,10 +183,27 @@ test('formatTriageStatusBar computes pending badge tone and tooltip cleanly', ()
       text: 'Evolve 4',
       icon: 'bell',
       tone: 'warning',
-      tooltip: 'Evolve Studio (evolve-orca)：4 项待审',
+      tooltip: 'Evolve Studio (evolve-orca)：4 项待处理',
       visible: true,
     },
   )
+  assert.deepEqual(
+    main.formatTriageStatusBar(
+      { pendingChanges: 2, openConflicts: 1, openReminders: 0, pendingCloseouts: 0, unharvestedSessions: 1 },
+      true,
+      'evolve-orca',
+      'en',
+    ),
+    {
+      id: 'triage-badge',
+      text: 'Evolve 4',
+      icon: 'bell',
+      tone: 'warning',
+      tooltip: 'Evolve Studio (evolve-orca): 4 pending items',
+      visible: true,
+    },
+  )
+  assert.equal(main.formatTriageStatusBar({ pendingChanges: 0 }, true, 'evolve-orca', 'en').tooltip, 'Evolve Studio (evolve-orca): all clear')
   assert.equal(main.formatTriageStatusBar({ pendingChanges: 0 }, true, 'evolve-orca').tone, 'success')
 })
 
@@ -264,7 +282,7 @@ test('panel.openFile degrades gracefully with reason on mobile/browser clients',
   const worker = await mountWorker(main, { host })
   const res = await worker.request('panel.openFile', { workspaceId: 'ws-1', path: 'src/worker.ts' })
   assert.equal(res.opened, false)
-  assert.match(res.reason ?? '', /不支持/)
+  assert.match(res.reason ?? '', /不支持|does not support/i)
   await worker.deactivate()
 })
 
@@ -326,4 +344,232 @@ test('orca-plugin.json and panel.html satisfy G1-G5 workbench contracts', () => 
   ]) {
     assert.ok(html.includes(needle), `panel.html missing expected G1-G5 hook/route: ${needle}`)
   }
+})
+
+test('panel.html fixes all 5 upstream contract bugs and adds upstream parity without duplicating Orca host features', () => {
+  const html = readFileSync(resolve(repoRoot, 'panel.html'), 'utf8')
+
+  // Bug 1: Conflicts must read conflict_id (not c.id alone)
+  assert.match(html, /c\.conflict_id/, 'conflict card must read ConflictRecord.conflict_id')
+
+  // Bug 2: Candidate route enum must match backend CandidateRouteState
+  for (const validRoute of ['skill-addition', 'skill-design', 'deterministic-check', 'rolled_back']) {
+    assert.ok(html.includes(`value="${validRoute}"`), `candidate route form missing backend enum: ${validRoute}`)
+  }
+  assert.doesNotMatch(html, /<option value="ignore">/, 'invalid candidate route "ignore" must be removed')
+  assert.doesNotMatch(html, /<option value="deferred">/, 'invalid candidate route status "deferred" must be removed')
+
+  // Bug 3: Workflow artifacts must handle object dictionary (not Array.isArray only), pending decision_ref, and revisions
+  assert.match(html, /Object\.keys\(s\.artifacts\)/, 'workflow detail must parse s.artifacts object map')
+  assert.match(html, /st\.decision_ref/, 'workflow detail must detect pending step decision_ref')
+  assert.match(html, /orchestration_revision/, 'workflow mutations must forward orchestration_revision')
+  assert.match(html, /runRevision/, 'workflow transition must forward runRevision')
+
+  // Bug 4: Doctor hooks configure must preserve other enabled hosts and support disabling via "off"
+  assert.match(html, /nextList\.length \? nextList\.join\(','\) : 'off'/, 'hooks configure must toggle without wiping sibling hosts')
+
+  // Bug 5: Triage closeout and hook jobs must surface last_error diagnostics
+  assert.match(html, /cl\.last_error/, 'closeout queue must render last_error')
+  assert.match(html, /j\.last_error/, 'hook jobs must render last_error')
+
+  // Upstream parity features
+  for (const needle of [
+    '/api/v1/wiki/changes',
+    'data-triage-filter',
+    'data-kb-mode="context"',
+    'data-wiki-quick="promote"',
+    'data-wiki-quick="retire"',
+    'btn-staged-apply',
+    'data-kb-feedback="conflict"',
+    'btn-sync-lint',
+    'syncLint: true',
+    '/api/v1/sessions/managed',
+    '/api/v1/sessions/managed/interrupt',
+    '/api/v1/sessions/managed/close',
+    '/api/v1/sessions/host',
+    'allProjects: true',
+    'includeTools: true',
+  ]) {
+    assert.ok(html.includes(needle), `panel.html missing upstream parity feature: ${needle}`)
+  }
+
+  // Orca-native non-duplication boundaries: no redundant workspace switcher or agent/worktree launcher
+  assert.doesNotMatch(html, /id="ws-picker-bar"/, 'workspace switching belongs to Orca host')
+  assert.doesNotMatch(html, /id="ag-create-form"/, 'agent/worktree launching belongs to Orca host')
+})
+
+test('buildCliActionArgs validates kb-config and skill governance actions safely without leaking apiKey to CLI args', () => {
+  const cfgArgs = main.buildCliActionArgs(
+    {
+      action: 'kb-config',
+      scope: 'project',
+      baseUrl: 'https://api.example.com/v1',
+      model: 'gpt-4o-mini',
+      apiKey: 'sk-super-secret-do-not-pass-to-argv',
+      reasoningEffort: 'medium',
+      temperature: 0.2,
+      maxTokens: 2048,
+      topP: 0.9,
+      timeoutMs: 60000,
+    },
+    '/repo',
+  )
+  assert.deepEqual(cfgArgs, [
+    'kb',
+    'config',
+    '--scope',
+    'project',
+    '--root',
+    '/repo',
+    '--yes',
+    '--base-url',
+    'https://api.example.com/v1',
+    '--model',
+    'gpt-4o-mini',
+    '--reasoning-effort',
+    'medium',
+    '--temperature',
+    '0.2',
+    '--max-tokens',
+    '2048',
+    '--top-p',
+    '0.9',
+    '--timeout-ms',
+    '60000',
+  ])
+  assert.ok(!cfgArgs.some((a) => a.includes('sk-super-secret')), 'apiKey must never appear in spawned CLI argv')
+
+  assert.throws(
+    () => main.buildCliActionArgs({ action: 'kb-config', baseUrl: 'file:///etc/passwd' }, '/repo'),
+    /Invalid baseUrl/,
+  )
+  assert.throws(
+    () => main.buildCliActionArgs({ action: 'kb-config', reasoningEffort: 'turbo' }, '/repo'),
+    /Invalid reasoningEffort/,
+  )
+  assert.deepEqual(main.buildCliActionArgs({ action: 'kb-doctor-llm' }, '/repo'), [
+    'kb',
+    'doctor',
+    '--llm',
+    '--root',
+    '/repo',
+    '--format',
+    'json',
+  ])
+  assert.deepEqual(main.buildCliActionArgs({ action: 'skill-validate' }, '/repo'), [
+    'skill',
+    'validate',
+    '--all',
+    '--working-tree',
+    '--root',
+    '/repo',
+    '--format',
+    'json',
+  ])
+  assert.deepEqual(
+    main.buildCliActionArgs({ action: 'skill-learnings', entry: '.evolve/skills/ew-orchestrate/SKILL.md' }, '/repo'),
+    ['skill', 'learnings', '.evolve/skills/ew-orchestrate/SKILL.md', '--root', '/repo', '--format', 'json'],
+  )
+  assert.throws(
+    () => main.buildCliActionArgs({ action: 'skill-learnings', entry: '../outside/SKILL.md' }, '/repo'),
+    /Invalid skill entry path/,
+  )
+  assert.throws(
+    () => main.buildCliActionArgs({ action: 'skill-learnings', entry: '.evolve/config.json' }, '/repo'),
+    /Invalid skill entry path/,
+  )
+})
+
+test('slimSkillValidateOutput shrinks verbose skill validation payloads and computeActionFingerprint detects cacheable actions', () => {
+  const verbose = JSON.stringify({
+    total: 3,
+    passed: 2,
+    failed: 1,
+    results: [
+      { command: 'ew-analyze', ok: true, result: { working_tree_dirty: false, huge: 'x'.repeat(10_000) } },
+      { command: 'ew-plan', ok: true, result: { working_tree_dirty: true, huge: 'y'.repeat(10_000) } },
+      { command: 'ew-broken', ok: false, error: 'missing required link' },
+    ],
+  })
+  const slimmed = JSON.parse(main.slimSkillValidateOutput(verbose)) as {
+    total: number
+    passed: number
+    failed: number
+    dirtyCommands: string[]
+    failedResults: Array<{ command: string; error: string }>
+  }
+  assert.deepEqual(slimmed, {
+    total: 3,
+    passed: 2,
+    failed: 1,
+    dirtyCommands: ['ew-plan'],
+    failedResults: [{ command: 'ew-broken', error: 'missing required link' }],
+  })
+  assert.ok(main.slimSkillValidateOutput(verbose).length < 500, 'slimmed validate payload should stay compact')
+
+  const fp1 = main.computeActionFingerprint(repoRoot, { action: 'skill-status' })
+  const fp2 = main.computeActionFingerprint(repoRoot, { action: 'skill-status' })
+  assert.ok(typeof fp1 === 'string' && fp1.length > 0 && fp1 === fp2, 'cacheable actions must produce stable fingerprints')
+  assert.equal(main.computeActionFingerprint(repoRoot, { action: 'harvest-pending' }), null)
+})
+
+test('panel.html includes the 4 high-value upstream features and smart tab/CLI caching', () => {
+  const html = readFileSync(resolve(repoRoot, 'panel.html'), 'utf8')
+  for (const needle of [
+    'id="doctor-model-form"',
+    'id="btn-llm-probe"',
+    'data-doctor-section="skills"',
+    'id="btn-skill-validate"',
+    'id="btn-skill-link-apply"',
+    'data-skill-learnings',
+    'renderKnowledgeLineageSvg',
+    'data-tel-graph-filter',
+    'wf-timeline',
+    'data-wf-step',
+    'run.knowledge_reads',
+    'markAllTabsDirty',
+    'skillLearningsCache',
+  ]) {
+    assert.ok(html.includes(needle), `panel.html missing high-value feature or caching hook: ${needle}`)
+  }
+})
+
+test('i18n supports auto/zh-CN/en locale resolution, manifest setting, and panel bilingual dictionary', () => {
+  assert.equal(main.resolveUiLocale('zh-CN', 'en-US'), 'zh-CN')
+  assert.equal(main.resolveUiLocale('en', 'zh-CN'), 'en')
+  assert.equal(main.resolveUiLocale('auto', 'zh-Hans-CN'), 'zh-CN')
+  assert.equal(main.resolveUiLocale('auto', 'en-US'), 'en')
+  assert.equal(main.resolveUiLocale(undefined, 'en-GB'), 'en')
+
+  const manifest = JSON.parse(readFileSync(resolve(repoRoot, 'orca-plugin.json'), 'utf8')) as {
+    contributes?: {
+      settings?: Array<{ key?: string; enum?: string[]; default?: string }>
+    }
+  }
+  const langSetting = manifest.contributes?.settings?.find((s) => s.key === 'language')
+  assert.ok(langSetting, 'orca-plugin.json must declare language setting')
+  assert.deepEqual(langSetting?.enum, ['auto', 'zh-CN', 'en'])
+  assert.equal(langSetting?.default, 'auto')
+
+  const html = readFileSync(resolve(repoRoot, 'panel.html'), 'utf8')
+  for (const needle of [
+    'const ENUM_MAP =',
+    'function resolveUiLang(',
+    'function applyStaticI18n(',
+    'function setUiLanguage(',
+    'id="ui-lang-select"',
+    "outdated: ['待更新', 'Outdated']",
+    "retired: ['已移除', 'Retired']",
+    "locally_modified: ['本地修改', 'Modified']",
+    "up_to_date: ['最新', 'Up to date']",
+  ]) {
+    assert.ok(html.includes(needle), `panel.html missing bilingual i18n hook: ${needle}`)
+  }
+})
+
+test('panel.html stays strictly in sync with modular panel/ sources via build-panel.mjs --check', () => {
+  const buildScript = resolve(repoRoot, 'scripts/build-panel.mjs')
+  if (!existsSync(buildScript)) return
+  const out = execFileSync(process.execPath, [buildScript, '--check'], { cwd: repoRoot, encoding: 'utf8' })
+  assert.match(out, /panel\.html is up to date/)
 })

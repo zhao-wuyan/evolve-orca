@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Evolve Studio</title>
+  <style>
+/* @STYLES */
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="ws-meta">
+        <span id="status-dot" class="dot"></span>
+        <span id="ws-name" class="ws-name">Evolve Studio</span>
+        <span id="ws-branch" class="pill" hidden></span>
+      </div>
+      <div style="display:flex;gap:6px;align-items:center;flex-shrink:0;">
+        <button id="btn-cmdk" class="btn sm" type="button" title="跨源统一检索（Cmd/Ctrl+K）"><span class="kb-shortcut-label">⌘K</span><span class="touch-search-label">搜索</span></button>
+        <button id="btn-refresh" class="btn sm" type="button">刷新</button>
+      </div>
+    </header>
+
+    <nav class="tabs" id="tabs"></nav>
+    <main class="body" id="body">
+      <div class="empty">正在连接本机 Evolve 服务…</div>
+    </main>
+    <div id="cmd-backdrop" class="modal-backdrop" hidden>
+      <div class="cmd-modal" role="dialog" aria-modal="true" aria-label="跨源统一搜索">
+        <div class="cmd-head">
+          <input id="cmd-input" class="input" type="search" placeholder="搜索 Wiki、记忆或代码图谱符号… (↑↓选择 · Enter打开 · Esc关闭)" />
+          <button id="cmd-close" class="btn sm" type="button">Esc</button>
+        </div>
+        <div id="cmd-list" class="cmd-list">
+          <div class="muted" style="padding:12px;text-align:center;">输入关键词即时检索知识库与代码图谱</div>
+        </div>
+      </div>
+    </div>
+    <div id="floating-tooltip" class="floating-tooltip" role="tooltip" hidden></div>
+  </div>
+
+  <script>
+/* @SCRIPTS */
+  </script>
+</body>
+</html>

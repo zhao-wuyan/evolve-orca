@@ -76,6 +76,18 @@
         "description": "Automatically switch the Evolve workspace when focus changes in Orca.",
         "type": "boolean",
         "default": true
+      },
+      {
+        "key": "language",
+        "title": "Display language",
+        "description": "Panel UI language: auto (follow Orca locale), zh-CN, or en.",
+        "type": "string",
+        "enum": [
+          "auto",
+          "zh-CN",
+          "en"
+        ],
+        "default": "auto"
       }
     ]
   },

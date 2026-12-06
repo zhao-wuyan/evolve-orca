@@ -1,5 +1,8 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, resolve } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { BackendStatus, PanelActionResult, PanelCliAction, PanelProxyRequest, WorkspaceSnapshot } from './protocol'
 
@@ -8,9 +11,134 @@ const STARTUP_TIMEOUT_MS = 15_000
 const REQUEST_TIMEOUT_MS = 30_000
 const LONG_REQUEST_TIMEOUT_MS = 110_000
 const ACTION_TIMEOUT_MS = 110_000
-const MAX_ACTION_OUTPUT = 64 * 1024
+const MAX_ACTION_OUTPUT = 512 * 1024
 const SAFE_ID_RE = /^[A-Za-z0-9._:@/-]{1,128}$/
+const SAFE_SKILL_ENTRY_RE = /^[A-Za-z0-9._/-]{1,200}SKILL\.md$/
+const VALID_REASONING_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh'])
+const MUTATING_CLI_ACTIONS = new Set(['harvest-pending', 'harvest-session', 'kb-config', 'skill-link-apply'])
+const CACHEABLE_CLI_ACTIONS = new Set(['skill-status', 'skill-link-status', 'skill-validate', 'skill-learnings'])
+const CLI_CACHE_TTL_MS = 180_000
+const CLI_CACHE_MAX_ENTRIES = 40
 const STATUS_BAR_ITEM_ID = 'triage-badge'
+
+interface CachedActionEntry {
+  fingerprint: string
+  cachedAt: number
+  result: PanelActionResult
+}
+
+const cliActionCache = new Map<string, CachedActionEntry>()
+const inFlightCliActions = new Map<string, Promise<PanelActionResult>>()
+
+function statFingerprint(targetPath: string): string {
+  try {
+    const st = statSync(targetPath)
+    return `${st.isDirectory() ? 'd' : 'f'}:${st.size}:${Math.trunc(st.mtimeMs)}`
+  } catch {
+    return 'none'
+  }
+}
+
+export function computeActionFingerprint(root: string, input: PanelCliAction): string | null {
+  if (!CACHEABLE_CLI_ACTIONS.has(input.action)) return null
+  let watchPaths: string[] = []
+  if (input.action === 'skill-status') {
+    watchPaths = [
+      resolve(root, '.evolve', 'install-manifest.json'),
+      resolve(root, '.evolve', 'skills'),
+      resolve(root, 'AGENTS.md'),
+    ]
+  } else if (input.action === 'skill-link-status') {
+    watchPaths = [
+      resolve(root, '.evolve', 'skills'),
+      resolve(root, '.evolve', 'agents'),
+      resolve(root, '.agents', 'skills'),
+      resolve(root, '.claude', 'skills'),
+      resolve(root, '.codex', 'skills'),
+      resolve(root, '.omp', 'skills'),
+    ]
+  } else if (input.action === 'skill-validate') {
+    watchPaths = [
+      resolve(root, '.git', 'HEAD'),
+      resolve(root, '.git', 'index'),
+      resolve(root, '.evolve', 'skills'),
+      resolve(root, '.evolve', 'install-manifest.json'),
+    ]
+  } else if (input.action === 'skill-learnings') {
+    watchPaths = [
+      resolve(root, input.entry),
+      resolve(root, '.evolve', 'workflow.db'),
+      resolve(root, '.evolve', 'workflow.db-wal'),
+    ]
+  }
+  return watchPaths.map(statFingerprint).join('|')
+}
+
+export function slimSkillValidateOutput(rawStdout: string): string {
+  const trimmed = rawStdout.trim()
+  const idx = trimmed.indexOf('{')
+  if (idx === -1) return trimmed
+  try {
+    const parsed = JSON.parse(trimmed.slice(idx)) as {
+      total?: number
+      passed?: number
+      failed?: number
+      results?: Array<{
+        command?: string
+        ok?: boolean
+        error?: string
+        result?: { working_tree_dirty?: boolean }
+      }>
+    }
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.results)) {
+      return trimmed
+    }
+    const dirtyCommands: string[] = []
+    const failedResults: Array<{ command: string; error: string }> = []
+    for (const item of parsed.results) {
+      if (item && item.ok === false) {
+        failedResults.push({
+          command: String(item.command ?? 'unknown'),
+          error: String(item.error ?? 'validation failed'),
+        })
+      }
+      if (item && item.result && item.result.working_tree_dirty) {
+        dirtyCommands.push(String(item.command ?? 'unknown'))
+      }
+    }
+    return JSON.stringify({
+      total: parsed.total ?? parsed.results.length,
+      passed: parsed.passed ?? parsed.results.filter((r) => r && r.ok !== false).length,
+      failed: parsed.failed ?? failedResults.length,
+      dirtyCommands,
+      failedResults,
+    })
+  } catch {
+    return trimmed
+  }
+}
+
+function invalidateSkillCaches(root: string): void {
+  const prefix = `${root}|skill-`
+  for (const key of cliActionCache.keys()) {
+    if (key.startsWith(prefix)) {
+      cliActionCache.delete(key)
+    }
+  }
+}
+
+function cacheKeyForAction(root: string, input: PanelCliAction): string {
+  const extra = input.action === 'skill-learnings' ? input.entry.trim() : ''
+  return `${root}|${input.action}|${extra}`
+}
+
+function setCliCache(key: string, entry: CachedActionEntry): void {
+  if (cliActionCache.size >= CLI_CACHE_MAX_ENTRIES && !cliActionCache.has(key)) {
+    const oldest = cliActionCache.keys().next().value
+    if (oldest !== undefined) cliActionCache.delete(oldest)
+  }
+  cliActionCache.set(key, entry)
+}
 
 export interface TriageCountsSnapshot {
   pendingChanges?: number
@@ -29,19 +157,30 @@ export interface StatusBarPayload {
   visible: boolean
 }
 
+export type UiLocale = 'zh-CN' | 'en'
+
+export function resolveUiLocale(settingValue?: unknown, fallbackLocale?: string): UiLocale {
+  if (settingValue === 'zh-CN' || settingValue === 'zh') return 'zh-CN'
+  if (settingValue === 'en' || settingValue === 'en-US') return 'en'
+  const candidate = fallbackLocale || process.env.LC_ALL || process.env.LANG || Intl.DateTimeFormat().resolvedOptions().locale || 'en'
+  return /^zh\b/i.test(candidate) ? 'zh-CN' : 'en'
+}
+
 export function formatTriageStatusBar(
   counts: TriageCountsSnapshot | null | undefined,
   connected: boolean,
   workspaceName?: string | null,
+  locale: UiLocale = 'zh-CN',
 ): StatusBarPayload {
   const wsLabel = workspaceName ? ` (${workspaceName})` : ''
+  const isZh = locale === 'zh-CN'
   if (!connected) {
     return {
       id: STATUS_BAR_ITEM_ID,
       text: 'Evolve',
       icon: 'layers',
       tone: 'neutral',
-      tooltip: `Evolve Studio 未连接${wsLabel}`,
+      tooltip: isZh ? `Evolve Studio 未连接${wsLabel}` : `Evolve Studio disconnected${wsLabel}`,
       visible: true,
     }
   }
@@ -57,7 +196,9 @@ export function formatTriageStatusBar(
       text: `Evolve ${pending}`,
       icon: 'bell',
       tone: 'warning',
-      tooltip: `Evolve Studio${wsLabel}：${pending} 项待审`,
+      tooltip: isZh
+        ? `Evolve Studio${wsLabel}：${pending} 项待处理`
+        : `Evolve Studio${wsLabel}: ${pending} pending item${pending === 1 ? '' : 's'}`,
       visible: true,
     }
   }
@@ -66,8 +207,17 @@ export function formatTriageStatusBar(
     text: 'Evolve',
     icon: 'layers',
     tone: 'success',
-    tooltip: `Evolve Studio${wsLabel}：暂无待审条目`,
+    tooltip: isZh ? `Evolve Studio${wsLabel}：暂无待处理条目` : `Evolve Studio${wsLabel}: all clear`,
     visible: true,
+  }
+}
+
+async function getWorkerLocale(orca: OrcaWorkerApi): Promise<UiLocale> {
+  try {
+    const pref = await orca.settings.get('language')
+    return resolveUiLocale(pref)
+  } catch {
+    return resolveUiLocale(undefined)
   }
 }
 
@@ -91,7 +241,8 @@ async function syncStatusBar(
       // Ignore transient overview fetch failure when updating status bar
     }
   }
-  const payload = formatTriageStatusBar(counts, connected, activeWorkspace.name)
+  const locale = await getWorkerLocale(orca)
+  const payload = formatTriageStatusBar(counts, connected, activeWorkspace.name, locale)
   try {
     if (orca.host.has('statusBar.update')) {
       await orca.host.call('statusBar.update', payload)
@@ -221,7 +372,106 @@ export function buildCliActionArgs(input: PanelCliAction, root: string): string[
     }
     return ['kb', 'harvest', 'session', id, '--root', root]
   }
+  if (input.action === 'kb-config') {
+    const scope = input.scope === 'global' ? 'global' : 'project'
+    const args = ['kb', 'config', '--scope', scope, '--root', root, '--yes']
+    if (input.clearModel === true) {
+      args.push('--clear-model')
+    }
+    if (typeof input.baseUrl === 'string' && input.baseUrl.trim()) {
+      const url = input.baseUrl.trim()
+      if (!/^https?:\/\/\S+$/i.test(url)) {
+        throw invalidParamsError('Invalid baseUrl: must start with http:// or https://')
+      }
+      args.push('--base-url', url)
+    }
+    if (typeof input.model === 'string' && input.model.trim()) {
+      const model = input.model.trim()
+      if (model.startsWith('-') || /[\r\n]/.test(model) || model.length > 200) {
+        throw invalidParamsError('Invalid model name')
+      }
+      args.push('--model', model)
+    }
+    if (typeof input.reasoningEffort === 'string' && input.reasoningEffort.trim()) {
+      const effort = input.reasoningEffort.trim().toLowerCase()
+      if (!VALID_REASONING_EFFORTS.has(effort)) {
+        throw invalidParamsError(`Invalid reasoningEffort: ${effort}`)
+      }
+      args.push('--reasoning-effort', effort)
+    }
+    if (input.temperature !== undefined) {
+      if (typeof input.temperature !== 'number' || !Number.isFinite(input.temperature) || input.temperature < 0 || input.temperature > 2) {
+        throw invalidParamsError('temperature must be a number between 0 and 2')
+      }
+      args.push('--temperature', String(input.temperature))
+    }
+    if (input.maxTokens !== undefined) {
+      if (typeof input.maxTokens !== 'number' || !Number.isInteger(input.maxTokens) || input.maxTokens < 1 || input.maxTokens > 1_000_000) {
+        throw invalidParamsError('maxTokens must be an integer between 1 and 1000000')
+      }
+      args.push('--max-tokens', String(input.maxTokens))
+    }
+    if (input.topP !== undefined) {
+      if (typeof input.topP !== 'number' || !Number.isFinite(input.topP) || input.topP < 0 || input.topP > 1) {
+        throw invalidParamsError('topP must be a number between 0 and 1')
+      }
+      args.push('--top-p', String(input.topP))
+    }
+    if (input.timeoutMs !== undefined) {
+      if (typeof input.timeoutMs !== 'number' || !Number.isInteger(input.timeoutMs) || input.timeoutMs < 1000 || input.timeoutMs > 3_600_000) {
+        throw invalidParamsError('timeoutMs must be an integer between 1000 and 3600000')
+      }
+      args.push('--timeout-ms', String(input.timeoutMs))
+    }
+    return args
+  }
+  if (input.action === 'kb-doctor-llm') {
+    return ['kb', 'doctor', '--llm', '--root', root, '--format', 'json']
+  }
+  if (input.action === 'skill-status') {
+    return ['skill', 'status', '--root', root, '--format', 'json']
+  }
+  if (input.action === 'skill-link-status') {
+    return ['skill', 'link', 'status', '--root', root, '--format', 'json']
+  }
+  if (input.action === 'skill-link-apply') {
+    return ['skill', 'link', 'apply', '--root', root, '--format', 'json']
+  }
+  if (input.action === 'skill-validate') {
+    return ['skill', 'validate', '--all', '--working-tree', '--root', root, '--format', 'json']
+  }
+  if (input.action === 'skill-learnings') {
+    const entry = typeof input.entry === 'string' ? input.entry.trim().replace(/\\/g, '/') : ''
+    if (!entry || entry.startsWith('-') || entry.startsWith('/') || entry.includes('..') || !SAFE_SKILL_ENTRY_RE.test(entry)) {
+      throw invalidParamsError(`Invalid skill entry path: ${String(input.entry)}`)
+    }
+    return ['skill', 'learnings', entry, '--root', root, '--format', 'json']
+  }
   throw invalidParamsError(`Unsupported action: ${String((input as { action?: unknown }).action)}`)
+}
+
+function writeModelApiKeySafely(root: string, scope: 'project' | 'global', rawApiKey: string): void {
+  const apiKey = rawApiKey.trim()
+  if (!apiKey || /[\r\n]/.test(apiKey)) {
+    throw invalidParamsError('Invalid API key format')
+  }
+  const configPath = scope === 'global'
+    ? resolve(homedir(), '.evolve', 'config.json')
+    : resolve(root, '.evolve', 'config.json')
+  mkdirSync(dirname(configPath), { recursive: true })
+  let existing: Record<string, unknown> = {}
+  if (existsSync(configPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(configPath, 'utf8'))
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        existing = parsed as Record<string, unknown>
+      }
+    } catch {
+      existing = {}
+    }
+  }
+  existing.apiKey = apiKey
+  writeFileSync(configPath, `${JSON.stringify(existing, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
 }
 
 async function resolveFocusedWorkspace(orca: OrcaWorkerApi): Promise<WorkspaceSnapshot> {
@@ -475,7 +725,10 @@ async function proxyHttpRequest(
   const backend = await ensureBackend(orca)
   const qs = buildQueryString(input.query)
   const timeoutMs =
-    path === '/api/v1/sessions/host/harvest' || path === '/api/v1/sessions/host/sync'
+    path === '/api/v1/sessions/host/harvest' ||
+    path === '/api/v1/sessions/host/sync' ||
+    path === '/api/v1/sessions/managed/turn' ||
+    path === '/api/v1/code/rebuild'
       ? LONG_REQUEST_TIMEOUT_MS
       : REQUEST_TIMEOUT_MS
   const res = await fetch(`${backend.url}${path}${qs}`, {
@@ -515,6 +768,22 @@ async function runEvolveCliAction(
     throw new Error(activeWorkspace.remoteReason ?? 'No active local Orca workspace detected.')
   }
   const cliArgs = buildCliActionArgs(input, root)
+  const cacheable = CACHEABLE_CLI_ACTIONS.has(input.action)
+  const force = Boolean('force' in input && input.force)
+  const cacheKey = cacheable ? cacheKeyForAction(root, input) : ''
+  const fingerprint = cacheable ? computeActionFingerprint(root, input) : null
+
+  if (cacheable && !force && fingerprint) {
+    const hit = cliActionCache.get(cacheKey)
+    if (hit && hit.fingerprint === fingerprint && Date.now() - hit.cachedAt < CLI_CACHE_TTL_MS) {
+      return { ...hit.result, cached: true }
+    }
+    const existingFlight = inFlightCliActions.get(cacheKey)
+    if (existingFlight) {
+      return existingFlight
+    }
+  }
+
   const rawBin = await orca.settings.get('evolveBin')
   const { command, prefixArgs } = parseCommandSpec(typeof rawBin === 'string' ? rawBin : '')
   const fullArgs = [...prefixArgs, ...cliArgs]
@@ -522,7 +791,7 @@ async function runEvolveCliAction(
   const spawnBin = isWinBatch ? (process.env.ComSpec || 'cmd.exe') : command
   const spawnArgs = isWinBatch ? ['/d', '/s', '/c', command, ...fullArgs] : fullArgs
 
-  const result = await new Promise<PanelActionResult>((resolveRun, rejectRun) => {
+  const runPromise = new Promise<PanelActionResult>((resolveRun, rejectRun) => {
     const child = spawn(spawnBin, spawnArgs, {
       cwd: root,
       env: { ...process.env },
@@ -590,16 +859,50 @@ async function runEvolveCliAction(
       if (finished) return
       finished = true
       cleanup()
+      const trimmedOut = stdout.trim()
+      const finalOut = code === 0 && input.action === 'skill-validate'
+        ? slimSkillValidateOutput(trimmedOut)
+        : trimmedOut
       resolveRun({
         ok: code === 0,
         exitCode: code,
-        stdout: stdout.trim(),
+        stdout: finalOut,
         stderr: stderr.trim(),
+        cached: false,
       })
     })
   })
 
-  if (result.ok) {
+  if (cacheable && cacheKey) {
+    inFlightCliActions.set(cacheKey, runPromise)
+  }
+
+  let result: PanelActionResult
+  try {
+    result = await runPromise
+  } finally {
+    if (cacheable && cacheKey) {
+      inFlightCliActions.delete(cacheKey)
+    }
+  }
+
+  if (result.ok && cacheable && fingerprint) {
+    setCliCache(cacheKey, {
+      fingerprint,
+      cachedAt: Date.now(),
+      result,
+    })
+  }
+
+  if (result.ok && input.action === 'skill-link-apply') {
+    invalidateSkillCaches(root)
+  }
+
+  if (result.ok && input.action === 'kb-config' && typeof input.apiKey === 'string' && input.apiKey.trim()) {
+    writeModelApiKeySafely(root, input.scope === 'global' ? 'global' : 'project', input.apiKey)
+  }
+
+  if (result.ok && MUTATING_CLI_ACTIONS.has(input.action)) {
     orca.panels.post('panel.event', { event: 'mutation', data: { action: input.action } })
     void syncStatusBar(orca)
   }
@@ -654,18 +957,25 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('panel.openFile', async ({ path, workspaceId }) => {
+    const locale = await getWorkerLocale(orca)
+    const isZh = locale === 'zh-CN'
     const targetWorkspaceId = workspaceId ?? activeWorkspace.workspaceId
     if (!targetWorkspaceId) {
-      return { opened: false, reason: '当前未检测到关联的本地工作区。' }
+      return { opened: false, reason: isZh ? '当前未检测到关联的本地工作区。' : 'No linked local workspace detected.' }
     }
     if (!orca.host.has('editor.open')) {
-      return { opened: false, reason: '桌面端 Orca 才支持直接打开编辑器标签页。' }
+      return { opened: false, reason: isZh ? '桌面端 Orca 才支持直接打开编辑器标签页。' : 'Opening editor tabs is supported in Orca Desktop only.' }
     }
     try {
       const res = await orca.host.call('editor.open', { workspaceId: targetWorkspaceId, path })
       return { opened: Boolean(res.opened) }
     } catch {
-      return { opened: false, reason: '当前客户端（如手机/网页端）不支持直接打开编辑器标签页。' }
+      return {
+        opened: false,
+        reason: isZh
+          ? '当前客户端（如手机/网页端）不支持直接打开编辑器标签页。'
+          : 'This client (mobile/browser) does not support opening editor tabs directly.',
+      }
     }
   })
 

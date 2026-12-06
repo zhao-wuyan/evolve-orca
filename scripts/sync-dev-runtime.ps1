@@ -5,6 +5,16 @@ param(
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
+
+# Rebuild self-contained panel.html from modular panel/ sources before syncing.
+$BuildScript = Join-Path $RepoRoot "scripts\build-panel.mjs"
+if (Test-Path $BuildScript) {
+  node $BuildScript
+  if ($LASTEXITCODE -ne 0) {
+    throw "build-panel.mjs failed with exit code $LASTEXITCODE"
+  }
+}
+
 if (-not $TargetDir) {
   $TargetDir = Join-Path (Split-Path -Parent $RepoRoot) ".plugin-runtime\evolve-orca"
 }

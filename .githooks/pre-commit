@@ -1,0 +1,13 @@
+#!/usr/bin/env sh
+set -eu
+
+staged="$(git diff --cached --name-only --diff-filter=ACMRD)"
+
+if printf '%s\n' "$staged" | grep -Eq '^(panel/.+|scripts/build-panel\.mjs)$'; then
+  echo "[pre-commit] Rebuilding panel.html from panel/ sources..."
+  node scripts/build-panel.mjs
+  git add panel.html
+elif printf '%s\n' "$staged" | grep -Eq '^panel\.html$'; then
+  echo "[pre-commit] Verifying panel.html matches panel/ sources..."
+  node scripts/build-panel.mjs --check
+fi

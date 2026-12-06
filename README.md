@@ -6,14 +6,21 @@ An Orca-native sidebar workbench for [`self-evolving-workflow`](https://github.c
 
 - **Zero upstream vendoring**: Does not bundle `self-evolving-workflow` source code or native binaries (`@colbymchenry/codegraph`, `@node-rs/jieba`).
 - **Transparent Worker Proxy (`src/worker.ts`)**: Spawns the user's installed `evolve` CLI with a random `EVOLVE_PANEL_TOKEN`, proxies `/api/v1/*` and SSE events over Orca's `plugin.request` / `panels.post` bridge, follows `workspace.changed`, and opens files via `editor.open`.
-- **Orca-native single-file UI (`panel.html`)**: Styled exclusively with Orca's `--orca-*` theme tokens and inline SVG visualizations. Works on both Orca desktop (`<webview>` isolated frame) and `orca serve` browser clients.
+- **Modular UI (`panel/` -> `panel.html`)**: Authored as small CSS/JS modules under `panel/` and compiled via zero-dependency `node scripts/build-panel.mjs` into the single self-contained `panel.html` required by Orca's `srcdoc` sandbox. Styled exclusively with Orca's `--orca-*` theme tokens and inline SVG visualizations.
 
 ## Development
 
 ```sh
+git config core.hooksPath .githooks   # auto-rebuild & stage panel.html on commit
+node scripts/build-panel.mjs          # assemble panel.html from panel/ sources
 orca plugin validate .
 orca plugin test .
-orca plugin dev watch .
+```
+
+To sync and hot-reload into a local Orca dev runtime folder (Windows):
+
+```powershell
+.\scripts\sync-dev-runtime.ps1 -Reload
 ```
 
 To point at a local checkout of `self-evolving-workflow`, open **Settings -> Plugins -> Evolve Studio -> Evolve CLI command** and set:

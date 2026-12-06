@@ -1,0 +1,186 @@
+const state = {
+  langPref: 'auto',
+  lang: resolveUiLang('auto'),
+  status: null,
+  overview: null,
+  tab: 'triage',
+  data: {},
+  triageFilter: 'all',
+  wikiChanges: [],
+  codeQuery: '',
+  codeOverview: null,
+  codeLayout: { order: ['summary', 'deps', 'hubs'], collapsed: {} },
+  codeDepth: 1,
+  codePathFilter: '',
+  codeGroupByFile: true,
+  codeSelected: null,
+  codeBreadcrumbs: [],
+  telemetryScope: 'local',
+  telemetrySince: '',
+  telemetryGraphFilter: 'all',
+  exportResult: null,
+  sessionTier: 'workflow',
+  sessionAllProjects: false,
+  wfDetail: null,
+  wfSelectedStepId: null,
+  wfArtifact: null,
+  managedDetailId: null,
+  agentLogs: [],
+  doctorSection: 'env',
+  modelFormOpen: false,
+  llmProbeResult: null,
+  skillStatus: null,
+  skillLinks: null,
+  skillValidate: null,
+  skillLearnings: null,
+  skillLearningsCache: {},
+  skillCachedFlags: { status: false, links: false, validate: false },
+  skillLoading: false,
+  skillError: null,
+  tabDirty: { triage: true, kb: true, telemetry: true, sessions: true, codegraph: true, doctor: true },
+  hostQuery: '',
+  hostFilter: '',
+  hostSignalsOnly: false,
+  hostRegex: false,
+  hostIncludeTools: false,
+  hostPage: 1,
+  hostSearchResults: null,
+  hostDetail: null,
+  kbQuery: '',
+  kbSearchMode: 'merged',
+  kbScope: 'local',
+  kbKind: 'all',
+  kbStatus: 'active',
+  kbPage: 1,
+  kbPagination: null,
+  kbContextSummary: null,
+  kbDetail: null,
+  kbFormMode: null,
+  kbWikiDraft: null,
+  kbStagedChange: null,
+  cmdBar: { open: false, query: '', loading: false, activeIndex: 0, kbHits: [], codeHits: [], error: null },
+  loading: false,
+  error: null,
+  notice: null,
+  runningKey: null,
+  triageOpen: { diffId: null, publishKey: null, routeKey: null, conflictId: null },
+  sseRefreshPending: false,
+};
+
+const $ = (id) => document.getElementById(id);
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function helpIcon(tipText) {
+  return `<button type="button" class="help-tip" aria-label="${escapeHtml(tipText)}" data-tip="${escapeHtml(tipText)}">?</button>`;
+}
+
+const tooltipEl = $('floating-tooltip');
+let activeTooltipTarget = null;
+function showTooltip(target) {
+  const text = target && target.dataset && target.dataset.tip;
+  if (!text) return;
+  activeTooltipTarget = target;
+  tooltipEl.textContent = text;
+  tooltipEl.hidden = false;
+  tooltipEl.classList.remove('open');
+  const rect = target.getBoundingClientRect();
+  const tipRect = tooltipEl.getBoundingClientRect();
+  const pad = 10;
+  let left = rect.left + rect.width / 2 - tipRect.width / 2;
+  left = Math.max(pad, Math.min(window.innerWidth - tipRect.width - pad, left));
+  let top = rect.bottom + 6;
+  if (top + tipRect.height > window.innerHeight - pad) {
+    top = Math.max(pad, rect.top - tipRect.height - 6);
+  }
+  tooltipEl.style.left = `${Math.round(left)}px`;
+  tooltipEl.style.top = `${Math.round(top)}px`;
+  requestAnimationFrame(() => tooltipEl.classList.add('open'));
+}
+
+function hideTooltip() {
+  activeTooltipTarget = null;
+  tooltipEl.classList.remove('open');
+  tooltipEl.hidden = true;
+}
+
+document.addEventListener('pointerover', (e) => {
+  if (e.pointerType === 'touch') return;
+  const target = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
+  if (target) showTooltip(target);
+});
+document.addEventListener('pointerout', (e) => {
+  if (e.pointerType === 'touch') return;
+  const target = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
+  if (target) hideTooltip();
+});
+document.addEventListener('click', (e) => {
+  const target = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
+  if (target && target.classList && target.classList.contains('help-tip')) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (activeTooltipTarget === target && !tooltipEl.hidden) {
+      hideTooltip();
+    } else {
+      showTooltip(target);
+    }
+    return;
+  }
+  if (!tooltipEl.hidden && (!e.target || !tooltipEl.contains(e.target))) {
+    hideTooltip();
+  }
+});
+document.addEventListener('focusin', (e) => {
+  const target = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
+  if (target && target.matches(':focus-visible')) showTooltip(target);
+});
+document.addEventListener('focusout', (e) => {
+  const target = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
+  if (target) hideTooltip();
+});
+window.addEventListener('scroll', hideTooltip, true);
+
+function applyStaticI18n() {
+  document.documentElement.lang = state.lang;
+  const btnCmdk = $('btn-cmdk');
+  if (btnCmdk) {
+    btnCmdk.title = tr('跨源统一检索（Cmd/Ctrl+K）', 'Quick Search across KB & CodeGraph (Cmd/Ctrl+K)');
+    const touchLbl = btnCmdk.querySelector('.touch-search-label');
+    if (touchLbl) touchLbl.textContent = tr('搜索', 'Search');
+  }
+  const btnRefresh = $('btn-refresh');
+  if (btnRefresh) btnRefresh.textContent = tr('刷新', 'Refresh');
+  const cmdInput = $('cmd-input');
+  if (cmdInput) {
+    cmdInput.placeholder = tr(
+      '搜索 Wiki、记忆或代码图谱符号… (↑↓选择 · Enter打开 · Esc关闭)',
+      'Search Wiki, Memory or CodeGraph symbols… (↑↓ select · Enter open · Esc close)',
+    );
+  }
+}
+
+async function setUiLanguage(pref) {
+  const normalized = pref === 'zh-CN' || pref === 'en' ? pref : 'auto';
+  state.langPref = normalized;
+  state.lang = resolveUiLang(normalized);
+  applyStaticI18n();
+  renderHeader();
+  renderTabs();
+  renderBody();
+  try {
+    if (window.orca && window.orca.settings && typeof window.orca.settings.set === 'function') {
+      await window.orca.settings.set('language', normalized);
+    }
+  } catch {}
+  try {
+    if (window.orca && window.orca.storage && typeof window.orca.storage.set === 'function') {
+      await window.orca.storage.set('uiLanguage', normalized);
+    }
+  } catch {}
+}
