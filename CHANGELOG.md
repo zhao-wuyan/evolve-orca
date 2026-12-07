@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-07
+
+### Added
+- Unified CLI capability & SemVer feature matrix (`src/panel/core/capabilities.js`) that dynamically enables or hides advanced panel features based on `/api/v1/health` `capabilities` and CLI version.
+- **CLI Feature Support** card in the **Doctor & Config** view showing enabled vs. upgrade-required features for the connected `evolve` CLI.
+- VM-based unit test coverage verifying dynamic feature gating and state sanitization across `v0.10.0`, plain `v0.12.0` (without `kb-tiers`), and `v0.12.0 + kb-tiers` backends.
+
+### Changed
+- Strictly gate Knowledge Base tier/topic filtering, fuzzy cluster drill-down, search `expandFuzzy`, and `/api/v1/kb/topics` calls on the `kb-tiers` backend capability so plain `v0.12.0` backends never show non-functional filter controls, while keeping CLI-backed memory consolidation active in Telemetry.
+- Automatically sanitize unsupported KB filter state when connecting or switching to an older backend, and gate CodeGraph overview requests and Doctor `batchCompare` settings through the unified capability matrix.
+
 ## [0.2.0] - 2026-12-07
 
 ### Added
