@@ -12,6 +12,7 @@ import type {
   PanelCliAction,
   PanelProxyRequest,
   PanelTasksSnapshot,
+  TaskResultSummary,
   TaskSnapshot,
   WorkspaceSnapshot,
 } from './protocol'
@@ -1207,6 +1208,120 @@ export function parsePendingCloseoutSessions(rawJson: string): string[] {
   }
 }
 
+function tryParseLastJsonObject(raw: string): Record<string, unknown> | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  try {
+    const parsed = JSON.parse(trimmed)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>
+    }
+  } catch {
+    // Fall back to line-by-line scan from the end (handles leading log lines)
+  }
+  const lines = trimmed.split(/\r?\n/)
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i]!.trim()
+    if (!line.startsWith('{') || !line.endsWith('}')) continue
+    try {
+      const parsed = JSON.parse(line)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>
+      }
+    } catch {
+      // keep scanning
+    }
+  }
+  return null
+}
+
+function countHarvestCandidates(obj: Record<string, unknown>): number {
+  if (Array.isArray(obj.candidates)) return obj.candidates.length
+  if (typeof obj.candidate_count === 'number' && Number.isFinite(obj.candidate_count)) {
+    return Math.max(0, Math.floor(obj.candidate_count))
+  }
+  if (typeof obj.candidateCount === 'number' && Number.isFinite(obj.candidateCount)) {
+    return Math.max(0, Math.floor(obj.candidateCount))
+  }
+  const harvest = obj.harvest
+  if (harvest && typeof harvest === 'object' && !Array.isArray(harvest)) {
+    const nested = harvest as Record<string, unknown>
+    if (Array.isArray(nested.candidates)) return nested.candidates.length
+  }
+  return 0
+}
+
+export function extractCliErrorMessage(stderr: string, stdout: string, exitCode: number | null): string {
+  const raw = (stderr || stdout || '').trim()
+  if (raw) {
+    const obj = tryParseLastJsonObject(raw)
+    if (obj) {
+      const msg = typeof obj.error === 'string'
+        ? obj.error.trim()
+        : typeof obj.message === 'string'
+          ? obj.message.trim()
+          : ''
+      if (msg) return msg.slice(0, 300)
+    }
+    return raw.slice(0, 300)
+  }
+  return `Exit code ${exitCode}`
+}
+
+export function summarizeHarvestOutput(
+  action: 'harvest-pending' | 'harvest-session',
+  stdout: string,
+  fallbackSessionId?: string,
+): TaskResultSummary | undefined {
+  const obj = tryParseLastJsonObject(stdout)
+  if (!obj) return undefined
+
+  if (action === 'harvest-pending') {
+    const hasResults = Array.isArray(obj.results)
+    const hasErrors = Array.isArray(obj.errors) || typeof obj.errors === 'number'
+    const hasAlreadyRunning = 'already_running' in obj || 'alreadyRunning' in obj
+    if (!hasResults && !hasErrors && !hasAlreadyRunning) return undefined
+    const results = hasResults ? (obj.results as unknown[]) : []
+    const errors = Array.isArray(obj.errors)
+      ? obj.errors.length
+      : typeof obj.errors === 'number' && Number.isFinite(obj.errors)
+        ? Math.max(0, Math.floor(obj.errors))
+        : 0
+    const alreadyRunning = Boolean(obj.already_running ?? obj.alreadyRunning)
+    let candidates = 0
+    for (const item of results) {
+      if (item && typeof item === 'object' && !Array.isArray(item)) {
+        candidates += countHarvestCandidates(item as Record<string, unknown>)
+      }
+    }
+    return {
+      kind: 'harvest-pending',
+      processed: results.length,
+      total: results.length + errors,
+      candidates,
+      errors,
+      alreadyRunning,
+    }
+  }
+
+  const alreadyRunning = Boolean(obj.already_running ?? obj.alreadyRunning)
+  const skipped = Boolean(obj.skipped)
+  const candidates = countHarvestCandidates(obj)
+  const sid = typeof obj.session_id === 'string' && obj.session_id.trim()
+    ? obj.session_id.trim()
+    : typeof obj.sessionId === 'string' && obj.sessionId.trim()
+      ? obj.sessionId.trim()
+      : fallbackSessionId
+  return {
+    kind: 'harvest-session',
+    processed: skipped || alreadyRunning ? 0 : 1,
+    candidates,
+    alreadyRunning,
+    skipped,
+    ...(sid ? { sessionId: sid } : {}),
+  }
+}
+
 async function runEvolveCliAction(
   orca: OrcaWorkerApi,
   input: PanelCliAction,
@@ -1323,8 +1438,16 @@ async function runEvolveCliAction(
       cliTask.finishedAt = Date.now()
       cliTask.exitCode = res.exitCode
       cliTask.cancellable = false
+      if (res.exitCode === 0 && (input.action === 'harvest-pending' || input.action === 'harvest-session')) {
+        const summary = summarizeHarvestOutput(
+          input.action,
+          res.stdout,
+          input.action === 'harvest-session' ? input.sessionId : undefined,
+        )
+        if (summary) cliTask.result = summary
+      }
       if (res.exitCode !== 0) {
-        cliTask.error = (res.stderr || res.stdout || `Exit code ${res.exitCode}`).slice(0, 300)
+        cliTask.error = extractCliErrorMessage(res.stderr, res.stdout, res.exitCode)
       }
       emitTaskSnapshot(orca, root)
       return {
@@ -1481,6 +1604,7 @@ async function runSerialHarvestPending(
   }
 
   let succeeded = 0
+  let totalCandidates = 0
   const errors: Array<{ sessionId: string; message: string }> = []
   for (let index = 0; index < pendingSessions.length; index++) {
     if (controller.signal.aborted) break
@@ -1519,9 +1643,13 @@ async function runSerialHarvestPending(
       cancelActiveChild = null
       if (res.exitCode === 0) {
         succeeded++
+        const sessionSummary = summarizeHarvestOutput('harvest-session', res.stdout, sessionId)
+        if (sessionSummary && typeof sessionSummary.candidates === 'number') {
+          totalCandidates += sessionSummary.candidates
+        }
         appendTaskLog(cliTask, `[serial ${stepLabel} ok] `, `session=${sessionId}`)
       } else {
-        const msg = (res.stderr || res.stdout || `Exit code ${res.exitCode}`).slice(0, 300)
+        const msg = extractCliErrorMessage(res.stderr, res.stdout, res.exitCode)
         errors.push({ sessionId, message: msg })
         appendTaskLog(cliTask, `[serial ${stepLabel} err] `, msg)
       }
@@ -1560,9 +1688,25 @@ async function runSerialHarvestPending(
   } else if (errors.length === 0) {
     cliTask.status = 'ok'
     cliTask.exitCode = 0
+    cliTask.result = {
+      kind: 'harvest-pending',
+      processed: succeeded,
+      total: pendingSessions.length,
+      candidates: totalCandidates,
+      errors: 0,
+      alreadyRunning: false,
+    }
   } else {
     cliTask.status = 'error'
     cliTask.exitCode = 1
+    cliTask.result = {
+      kind: 'harvest-pending',
+      processed: succeeded,
+      total: pendingSessions.length,
+      candidates: totalCandidates,
+      errors: errors.length,
+      alreadyRunning: false,
+    }
     cliTask.error = `${errors.length}/${pendingSessions.length} session(s) failed: ${errors[0]!.sessionId}: ${errors[0]!.message}`.slice(0, 300)
   }
   emitTaskSnapshot(orca, root)

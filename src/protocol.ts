@@ -65,6 +65,17 @@ export interface PanelCommandPayload {
   command: 'quick-search' | 'focus-triage' | 'refresh'
 }
 
+export interface TaskResultSummary {
+  kind: 'harvest-pending' | 'harvest-session'
+  processed?: number
+  total?: number
+  candidates?: number
+  errors?: number
+  alreadyRunning?: boolean
+  skipped?: boolean
+  sessionId?: string
+}
+
 export interface TaskSnapshot {
   id: string
   kind: 'cli' | 'http'
@@ -79,6 +90,7 @@ export interface TaskSnapshot {
   exitCode?: number | null
   cached?: boolean
   error?: string
+  result?: TaskResultSummary
   logs: string[]
   cancellable: boolean
 }

@@ -17,20 +17,5 @@ jobs:
         with:
           node-version: 22
 
-      - name: Verify panel.html is in sync with src/panel/ sources
-        run: node scripts/build-panel.mjs --check
-
-      - name: Validate orca-plugin.json & inline panel contracts
-        run: |
-          node -e "
-          const fs = require('node:fs');
-          const manifest = JSON.parse(fs.readFileSync('orca-plugin.json', 'utf8'));
-          if (manifest.manifestVersion !== 2 || !manifest.id || !manifest.main) {
-            throw new Error('Invalid orca-plugin.json');
-          }
-          const html = fs.readFileSync('panel.html', 'utf8');
-          if (/<script\b[^>]*\bsrc\s*=/i.test(html)) throw new Error('panel.html must not load external scripts');
-          if (/<link\b[^>]*rel\s*=\s*['\"]stylesheet['\"]/i.test(html)) throw new Error('panel.html must not load external stylesheets');
-          if (/\bfetch\s*\(/.test(html)) throw new Error('panel.html must not call fetch() directly');
-          console.log('Manifest & panel contracts OK');
-          "
+      - name: Verify panel.html, manifest, changelog & release contracts
+        run: node scripts/release.mjs --check

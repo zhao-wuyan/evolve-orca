@@ -5,6 +5,12 @@
   "name": "Evolve Studio",
   "version": "0.1.0",
   "description": "Orca-native visual workbench for Self-Evolving Workflow (Triage, Knowledge Base, Telemetry, Sessions, CodeGraph, and Doctor).",
+  "author": {
+    "name": "zhao-wuyan",
+    "url": "https://github.com/zhao-wuyan"
+  },
+  "repository": "https://github.com/zhao-wuyan/evolve-orca",
+  "homepage": "https://github.com/zhao-wuyan/evolve-orca",
   "license": "MIT",
   "engines": {
     "orca": ">=1.4.276"

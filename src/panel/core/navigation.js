@@ -78,7 +78,7 @@ function renderNoticeBanner() {
   return `<div class="notice ${state.notice.tone}">
     <div style="min-width:0;flex:1;">
       <div style="font-weight:600;${state.notice.detail ? 'margin-bottom:2px;' : ''}">${escapeHtml(state.notice.title)}</div>
-      ${state.notice.detail ? `<div class="muted mono" style="white-space:pre-wrap;">${escapeHtml(state.notice.detail)}</div>` : ''}
+      ${state.notice.detail ? `<div class="muted" style="white-space:pre-wrap;">${escapeHtml(state.notice.detail)}</div>` : ''}
     </div>
     <button class="btn sm ghost" type="button" id="btn-close-notice" style="padding:0 6px;">×</button>
   </div>`;

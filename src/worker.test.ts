@@ -807,7 +807,7 @@ test('harvest-pending runs pending sessions serially with per-session timeout re
     assert.equal(started.started, true)
 
     const deadline = Date.now() + 10_000
-    let finishedTask: { status?: string; error?: string; logs?: string[] } | undefined
+    let finishedTask: { status?: string; error?: string; logs?: string[]; result?: unknown } | undefined
     while (Date.now() < deadline) {
       const snap = await worker.request('panel.tasks', {})
       const t = snap.tasks.find((item: { id: string }) => item.id === started.taskId)
@@ -818,6 +818,14 @@ test('harvest-pending runs pending sessions serially with per-session timeout re
       await new Promise((r) => setTimeout(r, 50))
     }
     assert.equal(finishedTask?.status, 'ok', `unexpected task failure: ${finishedTask?.error ?? ''}\n${(finishedTask?.logs ?? []).join('\n')}`)
+    assert.deepEqual(finishedTask?.result, {
+      kind: 'harvest-pending',
+      processed: 2,
+      total: 2,
+      candidates: 0,
+      errors: 0,
+      alreadyRunning: false,
+    })
     const logs = (finishedTask?.logs ?? []).join('\n')
     assert.match(logs, /\[serial 1\/2\]/)
     assert.match(logs, /\[serial 2\/2\]/)
@@ -856,4 +864,139 @@ test('resolveBackgroundStepTimeoutMs scales with configured timeoutMs and buildC
     main.buildCliActionArgs({ action: 'kb-config', scope: 'project', timeoutMs: 600_000, batchCompare: false }, '/repo'),
     ['kb', 'config', '--scope', 'project', '--root', '/repo', '--yes', '--timeout-ms', '600000', '--no-batch-compare'],
   )
+})
+
+test('summarizeHarvestOutput and panel watched task notice format human-readable summaries without leaking raw JSON', async () => {
+  assert.deepEqual(
+    main.summarizeHarvestOutput('harvest-pending', '{"results":[],"errors":[],"already_running":false}'),
+    { kind: 'harvest-pending', processed: 0, total: 0, candidates: 0, errors: 0, alreadyRunning: false },
+  )
+  assert.deepEqual(
+    main.summarizeHarvestOutput('harvest-pending', '{"results":[],"errors":[],"already_running":true}'),
+    { kind: 'harvest-pending', processed: 0, total: 0, candidates: 0, errors: 0, alreadyRunning: true },
+  )
+  assert.deepEqual(
+    main.summarizeHarvestOutput(
+      'harvest-pending',
+      JSON.stringify({ results: [{ candidates: [{ id: 'c1' }, { id: 'c2' }] }], errors: [], already_running: false }),
+    ),
+    { kind: 'harvest-pending', processed: 1, total: 1, candidates: 2, errors: 0, alreadyRunning: false },
+  )
+  assert.deepEqual(
+    main.summarizeHarvestOutput('harvest-session', JSON.stringify({ session_id: 's1', candidates: [{ id: 'c1' }] })),
+    { kind: 'harvest-session', processed: 1, candidates: 1, alreadyRunning: false, skipped: false, sessionId: 's1' },
+  )
+  assert.equal(main.extractCliErrorMessage('{"error":"LLM timeout"}', '', 1), 'LLM timeout')
+
+  const vm = await import('node:vm')
+  const activitySrc = readFileSync(resolve(repoRoot, 'src/panel/core/activity.js'), 'utf8')
+  const makeContext = (lang: 'zh-CN' | 'en') => {
+    const ctx: Record<string, unknown> = {
+      tr: (zh: string, en: string) => (lang === 'zh-CN' ? zh : en),
+    }
+    vm.runInNewContext(`${activitySrc}\nthis.__formatWatchedTaskNotice = formatWatchedTaskNotice;`, ctx)
+    return ctx.__formatWatchedTaskNotice as (
+      task: Record<string, unknown>,
+      label: string,
+    ) => { tone: string; title: string; detail: string }
+  }
+
+  const fmtZh = makeContext('zh-CN')
+  const fmtEn = makeContext('en')
+
+  const emptyJsonNotice = fmtZh(
+    {
+      action: 'harvest-pending',
+      status: 'ok',
+      logs: ['{"results":[],"errors":[],"already_running":false}'],
+    },
+    '批量提炼收尾队列',
+  )
+  assert.equal(emptyJsonNotice.tone, 'ok')
+  assert.equal(emptyJsonNotice.title, '批量提炼收尾队列 完成')
+  assert.equal(emptyJsonNotice.detail, '当前没有待提炼的收尾任务。')
+  assert.doesNotMatch(emptyJsonNotice.detail, /[{}]/)
+
+  const alreadyRunningNotice = fmtEn(
+    {
+      action: 'harvest-pending',
+      status: 'ok',
+      result: { kind: 'harvest-pending', processed: 0, total: 0, candidates: 0, errors: 0, alreadyRunning: true },
+      logs: ['{"results":[],"errors":[],"already_running":true}'],
+    },
+    'Batch Harvest Closeouts',
+  )
+  assert.match(alreadyRunningNotice.title, /already running/i)
+  assert.doesNotMatch(alreadyRunningNotice.detail, /[{}]/)
+
+  const harvestedNotice = fmtZh(
+    {
+      action: 'harvest-pending',
+      status: 'ok',
+      result: { kind: 'harvest-pending', processed: 2, total: 2, candidates: 3, errors: 0, alreadyRunning: false },
+      logs: ['[serial 2/2 ok] session=s2', '{"session_id":"s2","candidates":[]}'],
+    },
+    '批量提炼收尾队列',
+  )
+  assert.equal(harvestedNotice.detail, '已提炼 2 个收尾任务，生成 3 条知识候选，队列已刷新。')
+
+  const truncatedFallbackNotice = fmtZh(
+    {
+      action: 'harvest-session',
+      status: 'ok',
+      logs: ['[stderr] [harvest] working', '{"session_id":"s1","candidates":[{"id":"c1","content":"truncated...'],
+    },
+    '提炼 s1',
+  )
+  assert.equal(truncatedFallbackNotice.detail, '已完成提炼并刷新队列。')
+  assert.doesNotMatch(truncatedFallbackNotice.detail, /[{}]|\[stderr\]/)
+
+  const errNotice = fmtZh(
+    {
+      action: 'harvest-session',
+      status: 'error',
+      error: '{"error":"模型请求超时"}',
+      logs: [],
+    },
+    '提炼 s1',
+  )
+  assert.equal(errNotice.tone, 'err')
+  assert.equal(errNotice.detail, '模型请求超时')
+})
+
+test('release.mjs validates manifest/tag/changelog consistency and computes SemVer bumps cleanly', async () => {
+  const { pathToFileURL } = await import('node:url')
+  const releaseMod = (await import(
+    pathToFileURL(resolve(repoRoot, 'scripts/release.mjs')).href
+  )) as {
+    bumpSemver: (current: string, spec: string) => string
+    extractChangelogNotes: (text: string, version: string) => string | null
+    insertChangelogSection: (text: string, nextVersion: string, dateStr: string) => string
+    validateReleaseState: (
+      root: string,
+      opts?: { tag?: string },
+    ) => { ok: boolean; version: string | null; errors: string[] }
+  }
+
+  assert.equal(releaseMod.bumpSemver('0.1.0', 'patch'), '0.1.1')
+  assert.equal(releaseMod.bumpSemver('0.1.0', 'minor'), '0.2.0')
+  assert.equal(releaseMod.bumpSemver('0.1.0', 'major'), '1.0.0')
+  assert.equal(releaseMod.bumpSemver('0.1.0', 'v1.2.3-rc.1'), '1.2.3-rc.1')
+  assert.throws(() => releaseMod.bumpSemver('0.1.0', 'invalid'), /Unsupported bump target/)
+
+  const sampleLog = '# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-12-07\n\n### Added\n- Initial release\n'
+  assert.match(releaseMod.extractChangelogNotes(sampleLog, 'v0.1.0') ?? '', /Initial release/)
+  const inserted = releaseMod.insertChangelogSection(sampleLog, '0.2.0', '2026-12-08')
+  assert.match(inserted, /## \[Unreleased\]\n\n## \[0\.2\.0\] - 2026-12-08/)
+
+  const manifest = JSON.parse(readFileSync(resolve(repoRoot, 'orca-plugin.json'), 'utf8')) as {
+    version: string
+  }
+  const okCheck = releaseMod.validateReleaseState(repoRoot, { tag: `v${manifest.version}` })
+  assert.equal(okCheck.ok, true, okCheck.errors.join('; '))
+  assert.equal(okCheck.version, manifest.version)
+
+  const mismatchCheck = releaseMod.validateReleaseState(repoRoot, { tag: 'v9.9.9' })
+  assert.equal(mismatchCheck.ok, false)
+  assert.ok(mismatchCheck.errors.some((e) => /does not match/i.test(e)))
 })

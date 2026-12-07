@@ -326,6 +326,199 @@ function renderActivityDrawer() {
   });
 }
 
+function parseJsonObjectSafe(text) {
+  if (typeof text !== 'string') return null;
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return null;
+  try {
+    const parsed = JSON.parse(trimmed);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function extractHumanErrorText(raw, fallback) {
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  if (!text) return fallback;
+  const obj = parseJsonObjectSafe(text);
+  if (obj) {
+    const msg = typeof obj.error === 'string'
+      ? obj.error.trim()
+      : typeof obj.message === 'string'
+        ? obj.message.trim()
+        : '';
+    if (msg) return msg;
+  }
+  return text;
+}
+
+function looksLikeRawJsonOrLog(line) {
+  const s = String(line || '').trim();
+  if (!s) return true;
+  if (/^[\[{]/.test(s) || /^[\]}]/.test(s)) return true;
+  if (/^"(?:[^"\\]|\\.)*"\s*:/.test(s)) return true;
+  if (/^\[(?:serial\b|stderr\b|err\b|cancelled\b|timeout\b|harvest\b)/i.test(s)) return true;
+  return false;
+}
+
+function countCandidatesFromObject(obj) {
+  if (!obj || typeof obj !== 'object') return 0;
+  if (Array.isArray(obj.candidates)) return obj.candidates.length;
+  if (typeof obj.candidate_count === 'number' && Number.isFinite(obj.candidate_count)) {
+    return Math.max(0, Math.floor(obj.candidate_count));
+  }
+  if (typeof obj.candidateCount === 'number' && Number.isFinite(obj.candidateCount)) {
+    return Math.max(0, Math.floor(obj.candidateCount));
+  }
+  if (obj.harvest && typeof obj.harvest === 'object' && Array.isArray(obj.harvest.candidates)) {
+    return obj.harvest.candidates.length;
+  }
+  return 0;
+}
+
+function parseTaskResultFromLogs(task) {
+  const logs = Array.isArray(task && task.logs) ? task.logs : [];
+  if (!logs.length) return null;
+  for (let i = logs.length - 1; i >= 0; i -= 1) {
+    const obj = parseJsonObjectSafe(logs[i]);
+    if (!obj) continue;
+    if (task.action === 'harvest-pending' || Array.isArray(obj.results) || 'already_running' in obj || 'alreadyRunning' in obj) {
+      const results = Array.isArray(obj.results) ? obj.results : [];
+      const errors = Array.isArray(obj.errors)
+        ? obj.errors.length
+        : (typeof obj.errors === 'number' && Number.isFinite(obj.errors) ? Math.max(0, Math.floor(obj.errors)) : 0);
+      const candidates = results.reduce((sum, item) => sum + countCandidatesFromObject(item), 0);
+      return {
+        kind: 'harvest-pending',
+        processed: results.length,
+        total: results.length + errors,
+        candidates,
+        errors,
+        alreadyRunning: Boolean(obj.already_running ?? obj.alreadyRunning),
+      };
+    }
+    if (task.action === 'harvest-session') {
+      return {
+        kind: 'harvest-session',
+        processed: obj.skipped || obj.already_running || obj.alreadyRunning ? 0 : 1,
+        candidates: countCandidatesFromObject(obj),
+        alreadyRunning: Boolean(obj.already_running ?? obj.alreadyRunning),
+        skipped: Boolean(obj.skipped),
+      };
+    }
+  }
+  return null;
+}
+
+function formatWatchedTaskNotice(t, label) {
+  if (t.status === 'cancelled') {
+    return {
+      tone: 'err',
+      title: tr(`${label} 已中止`, `${label} cancelled`),
+      detail: extractHumanErrorText(t.error, ''),
+    };
+  }
+  if (t.status !== 'ok') {
+    const fallback = tr(`退出码 ${t.exitCode ?? '?'}`, `Exit code ${t.exitCode ?? '?'}`);
+    return {
+      tone: 'err',
+      title: tr(`${label} 失败`, `${label} failed`),
+      detail: extractHumanErrorText(t.error, fallback).slice(0, 500),
+    };
+  }
+
+  const res = (t.result && typeof t.result === 'object') ? t.result : parseTaskResultFromLogs(t);
+  if (res && res.kind === 'harvest-pending') {
+    if (res.alreadyRunning) {
+      return {
+        tone: 'ok',
+        title: tr(`${label} 已在运行中`, `${label} already running`),
+        detail: tr(
+          '检测到已有后台提炼任务正在执行，本次已跳过重复运行。',
+          'Another harvest worker is already running; skipped duplicate run.',
+        ),
+      };
+    }
+    const processed = Number(res.processed) || 0;
+    const candidates = Number(res.candidates) || 0;
+    const errors = Number(res.errors) || 0;
+    if (processed === 0 && errors === 0) {
+      return {
+        tone: 'ok',
+        title: tr(`${label} 完成`, `${label} succeeded`),
+        detail: tr('当前没有待提炼的收尾任务。', 'No pending closeout jobs to harvest.'),
+      };
+    }
+    if (errors > 0) {
+      return {
+        tone: processed > 0 ? 'ok' : 'err',
+        title: tr(`${label} 完成（含 ${errors} 项异常）`, `${label} finished with ${errors} error(s)`),
+        detail: tr(
+          `已处理 ${processed} 个任务，生成 ${candidates} 条知识候选；${errors} 项失败，可在「任务」抽屉查看日志。`,
+          `Processed ${processed} job(s), extracted ${candidates} candidate(s), ${errors} failed. Open Tasks drawer for logs.`,
+        ),
+      };
+    }
+    return {
+      tone: 'ok',
+      title: tr(`${label} 完成`, `${label} succeeded`),
+      detail: candidates > 0
+        ? tr(
+            `已提炼 ${processed} 个收尾任务，生成 ${candidates} 条知识候选，队列已刷新。`,
+            `Harvested ${processed} closeout job(s), extracted ${candidates} candidate(s). Queue refreshed.`,
+          )
+        : tr(
+            `已提炼 ${processed} 个收尾任务，未产生新的知识候选，队列已刷新。`,
+            `Harvested ${processed} closeout job(s); no new knowledge candidates extracted.`,
+          ),
+    };
+  }
+
+  if (res && res.kind === 'harvest-session') {
+    if (res.alreadyRunning) {
+      return {
+        tone: 'ok',
+        title: tr(`${label} 已在运行中`, `${label} already running`),
+        detail: tr(
+          '检测到已有后台提炼任务正在执行，本次已跳过重复运行。',
+          'Another harvest worker is already running; skipped duplicate run.',
+        ),
+      };
+    }
+    if (res.skipped) {
+      return {
+        tone: 'ok',
+        title: tr(`${label} 完成`, `${label} succeeded`),
+        detail: tr('该会话无需重复提炼，队列已刷新。', 'Session did not require re-harvesting; queue refreshed.'),
+      };
+    }
+    const candidates = Number(res.candidates) || 0;
+    return {
+      tone: 'ok',
+      title: tr(`${label} 完成`, `${label} succeeded`),
+      detail: candidates > 0
+        ? tr(
+            `已生成 ${candidates} 条知识候选，可在「待处理」中查看审核。`,
+            `Extracted ${candidates} knowledge candidate(s). Review them in Inbox.`,
+          )
+        : tr('已完成提炼，未产生新的知识候选。', 'Harvest completed with no new knowledge candidates.'),
+    };
+  }
+
+  const readableLogs = (Array.isArray(t.logs) ? t.logs : []).filter((line) => !looksLikeRawJsonOrLog(line));
+  const detail = readableLogs.length
+    ? readableLogs.slice(-2).join('\n').slice(0, 200)
+    : (t.action === 'harvest-pending' || t.action === 'harvest-session')
+      ? tr('已完成提炼并刷新队列。', 'Harvest completed and queue refreshed.')
+      : tr('任务已完成，可在「任务」抽屉查看详细日志。', 'Task completed. Open the Tasks drawer for detailed logs.');
+  return {
+    tone: 'ok',
+    title: tr(`${label} 完成`, `${label} succeeded`),
+    detail,
+  };
+}
+
 function applyActivitySnapshot(snap) {
   if (!snap || typeof snap !== 'object') return;
   const prevRunningHarvest = (state.activity.tasks || []).some(
@@ -342,14 +535,7 @@ function applyActivitySnapshot(snap) {
     if (!label || t.status === 'running') continue;
     delete watched[t.id];
     finishedWatched = true;
-    if (t.status === 'ok') {
-      const tail = Array.isArray(t.logs) && t.logs.length ? t.logs.slice(-3).join('\n').slice(0, 300) : tr('已完成提炼并刷新队列。', 'Harvest completed and queue refreshed.');
-      state.notice = { tone: 'ok', title: tr(`${label} 完成`, `${label} succeeded`), detail: tail };
-    } else if (t.status === 'cancelled') {
-      state.notice = { tone: 'err', title: tr(`${label} 已中止`, `${label} cancelled`), detail: t.error || '' };
-    } else {
-      state.notice = { tone: 'err', title: tr(`${label} 失败`, `${label} failed`), detail: (t.error || tr(`退出码 ${t.exitCode ?? '?'}`, `Exit code ${t.exitCode ?? '?'}`)).slice(0, 500) };
-    }
+    state.notice = formatWatchedTaskNotice(t, label);
   }
 
   const nowRunningHarvest = (state.activity.tasks || []).some(
