@@ -1,0 +1,36 @@
+.github/workflows/ci.yml
+  h_7f727d5a3fe0e5 20-21
+.github/workflows/release.yml
+  h_7f727d5a3fe0e5 1-43
+CHANGELOG.md
+  h_7f727d5a3fe0e5 1-20
+README.md
+  h_7f727d5a3fe0e5 11-24,30,35-50
+orca-plugin.json
+  h_7f727d5a3fe0e5 8-13
+panel.html
+  h_7f727d5a3fe0e5 1820,2769-2961,2978
+scripts/release.mjs
+  h_7f727d5a3fe0e5 1-274
+src/panel/core/activity.js
+  h_7f727d5a3fe0e5 329-521,538
+src/panel/core/navigation.js
+  h_7f727d5a3fe0e5 81
+src/protocol.ts
+  h_7f727d5a3fe0e5 68-78,93
+src/worker.test.ts
+  h_7f727d5a3fe0e5 810,821-828,868-1002
+src/worker.ts
+  h_7f727d5a3fe0e5 15,1211-1324,1441-1448,1450,1607,1646-1649,1652,1691-1698,1702-1709
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "70e0bafcb99180e12ff2419a5544f36412ac685c",
+  "prompts": {},
+  "humans": {
+    "h_7f727d5a3fe0e5": {
+      "author": "诏无言 <59789646+zhao-wuyan@users.noreply.github.com>"
+    }
+  }
+}
