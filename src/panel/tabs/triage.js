@@ -95,7 +95,7 @@ function renderTriageTab(body, d, counts) {
             <div class="row-aside">
               ${queued ? `<span class="pill">${tr('已入队', 'Queued')}</span>` : ''}
               <button class="btn sm ghost" type="button" data-jump-session="${escapeHtml(u.id)}" data-jump-tier="workflow" data-tip="${escapeHtml(tipJumpWorkflow)}">${tr('会话', 'Session')}</button>
-              <button class="btn sm" type="button" data-harvest-session="${escapeHtml(u.id)}" ${busyOne ? 'disabled' : ''} data-tip="${tr(`在后台执行 evolve kb harvest session ${u.id}（最长 5 分钟，点击顶栏「任务」查看实时日志）。`, `Run evolve kb harvest session ${u.id} in background (up to 5m; see Tasks drawer for live logs).`)}">${busyOne ? tr('后台提炼中…', 'Harvesting…') : tr('提炼', 'Harvest')}</button>
+              <button class="btn sm" type="button" data-harvest-session="${escapeHtml(u.id)}" ${busyOne ? 'disabled' : ''} data-tip="${tr(`在后台执行 evolve kb harvest session ${u.id}（单步空闲超时默认 5 分钟，随模型 timeoutMs 自动放宽并在串行推进时重置；点击顶栏「任务」查看实时日志）。`, `Run evolve kb harvest session ${u.id} in background (5m default idle timeout per step, scales with model timeoutMs & resets on progress; see Tasks drawer for live logs).`)}">${busyOne ? tr('后台提炼中…', 'Harvesting…') : tr('提炼', 'Harvest')}</button>
             </div>
           </div>
         </div>`;
@@ -104,7 +104,7 @@ function renderTriageTab(body, d, counts) {
     showOps && closeoutJobs.length ? renderTriageSection(
       'closeouts',
       `${tr('收尾任务队列', 'Closeout Queue')} ${helpIcon(tr('执行 session complete 后自动生成的后台知识收尾任务队列。点击「全部提炼」会在后台运行 evolve kb harvest pending（不受 2 分钟 RPC 超时限制）。', 'Background closeout queue created by session complete. Click Harvest All to run evolve kb harvest pending in background.'))}`,
-      `<button class="btn primary sm" type="button" id="btn-harvest-pending" ${state.runningKey || bgHarvestPendingRunning ? 'disabled' : ''} data-tip="${tr('在后台执行 evolve kb harvest pending（最长 5 分钟），点击顶栏「运行中」可查看实时日志与中止。', 'Run evolve kb harvest pending in background (up to 5m); open Tasks drawer for live logs or cancel.')}">${state.runningKey === 'pending' || bgHarvestPendingRunning ? tr('后台执行中…', 'Running…') : tr('全部提炼', 'Harvest All')}</button>
+      `<button class="btn primary sm" type="button" id="btn-harvest-pending" ${state.runningKey || bgHarvestPendingRunning ? 'disabled' : ''} data-tip="${tr('在后台按会话串行提炼待收尾任务（单步空闲超时默认 5 分钟，随模型 timeoutMs 自动放宽并重置），点击顶栏「运行中」可查看实时日志与中止。', 'Harvest pending sessions serially in background (5m default idle timeout per step, scales with model timeoutMs & auto-resets); open Tasks drawer for live logs or cancel.')}">${state.runningKey === 'pending' || bgHarvestPendingRunning ? tr('后台执行中…', 'Running…') : tr('全部提炼', 'Harvest All')}</button>
       <span class="pill warn">${closeoutJobs.length}</span>`,
       closeoutJobs.map((cl) => `<div class="row-item">
         <div class="row-main">

@@ -30,8 +30,8 @@ export interface PanelProxyResponse {
 }
 
 export type PanelCliAction =
-  | { action: 'harvest-pending' }
-  | { action: 'harvest-session'; sessionId: string }
+  | { action: 'harvest-pending'; timeoutMs?: number; batchCompare?: boolean }
+  | { action: 'harvest-session'; sessionId: string; timeoutMs?: number; batchCompare?: boolean }
   | {
       action: 'kb-config'
       scope?: 'project' | 'global'
@@ -43,6 +43,7 @@ export type PanelCliAction =
       maxTokens?: number
       topP?: number
       timeoutMs?: number
+      batchCompare?: boolean
       clearModel?: boolean
     }
   | { action: 'kb-doctor-llm' }
@@ -95,6 +96,7 @@ export interface ModelContextSummary {
   baseUrl?: string
   reasoningEffort?: string
   timeoutMs?: number
+  batchCompare?: boolean
 }
 
 export interface PanelTasksSnapshot {

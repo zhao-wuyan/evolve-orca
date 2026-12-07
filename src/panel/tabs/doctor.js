@@ -193,11 +193,12 @@ function renderDoctorTab(body, d, counts) {
           <span class="mono" style="word-break:break-all;">${escapeHtml(model.baseUrl)}</span>
         </div>` : ''}
       </div>
-      ${(model.reasoningEffort || model.temperature !== undefined || model.maxTokens !== undefined || model.timeoutMs !== undefined) ? `<div class="chip-bar">
+      ${(model.reasoningEffort || model.temperature !== undefined || model.maxTokens !== undefined || model.timeoutMs !== undefined || model.batchCompare !== undefined) ? `<div class="chip-bar">
         ${model.reasoningEffort ? `<span class="pill">${tr('推理强度', 'effort')}: ${escapeHtml(model.reasoningEffort)}</span>` : ''}
         ${model.temperature !== undefined ? `<span class="pill">temp: ${model.temperature}</span>` : ''}
         ${model.maxTokens !== undefined ? `<span class="pill">max: ${model.maxTokens}</span>` : ''}
         ${model.timeoutMs !== undefined ? `<span class="pill">timeout: ${model.timeoutMs}ms</span>` : ''}
+        ${model.batchCompare !== undefined ? `<span class="pill">${tr('批量查重', 'batch-compare')}: ${model.batchCompare ? tr('开', 'on') : tr('关', 'off')}</span>` : ''}
       </div>` : ''}
       ${probe ? `<div class="${probe.ok ? 'ctx-summary' : 'err-box'}">${probe.ok ? tr('✓ LLM 连通性测试通过（模型正常响应）', '✓ LLM probe succeeded') : `${tr('✕ LLM 连通性测试失败', '✕ LLM probe failed')}: ${escapeHtml(probe.error || tr('未知错误', 'Unknown error'))}`}</div>` : ''}
       ${state.modelFormOpen ? `<form id="doctor-model-form" class="inline-form">
@@ -222,8 +223,8 @@ function renderDoctorTab(body, d, counts) {
           <label class="field-label">${tr('API Key（只写不回显；留空保持现有配置或环境变量）', 'API Key (write-only; leave blank to keep existing)')}</label>
           <input class="input mono" name="apiKey" type="password" autocomplete="off" placeholder="${tr('sk-...（留空不修改）', 'sk-... (leave blank to keep)')}" />
         </div>
-        <details class="form-details" ${(model.reasoningEffort || model.temperature !== undefined || model.topP !== undefined || model.maxTokens !== undefined || model.timeoutMs !== undefined) ? 'open' : ''}>
-          <summary>${tr('高级参数（可选：推理强度、温度、超时、Token 上限）', 'Advanced parameters (optional)')}</summary>
+        <details class="form-details" ${(model.reasoningEffort || model.temperature !== undefined || model.topP !== undefined || model.maxTokens !== undefined || model.timeoutMs !== undefined || model.batchCompare !== undefined) ? 'open' : ''}>
+          <summary>${tr('高级参数（可选：推理强度、温度、超时、Token 上限、批量查重）', 'Advanced parameters (optional)')}</summary>
           <div class="form-details-body">
             <div class="form-grid-2">
               <div class="form-field">
@@ -251,6 +252,14 @@ function renderDoctorTab(body, d, counts) {
                 <label class="field-label">Max Tokens</label>
                 <input class="input mono" name="maxTokens" type="number" min="1" max="1000000" placeholder="${tr('可选', 'Opt.')}" value="${model.maxTokens !== undefined ? escapeHtml(String(model.maxTokens)) : ''}" />
               </div>
+            </div>
+            <div class="form-field">
+              <label class="field-label">${tr('收尾 Wiki 查重合并（小批 6 条 + 失败回退逐条）', 'Closeout Wiki Batch Compare (6/batch + single fallback)')}</label>
+              <select class="select" name="batchCompare">
+                <option value="" ${model.batchCompare === undefined ? 'selected' : ''}>${tr('默认（关闭，逐条查重）', 'Default (off, single-item)')}</option>
+                <option value="true" ${model.batchCompare === true ? 'selected' : ''}>${tr('开启（小批合并查重）', 'Enabled (small-batch compare)')}</option>
+                <option value="false" ${model.batchCompare === false ? 'selected' : ''}>${tr('关闭（逐条查重）', 'Disabled (single-item compare)')}</option>
+              </select>
             </div>
           </div>
         </details>
@@ -375,6 +384,7 @@ function renderDoctorTab(body, d, counts) {
       const maxTokStr = String(fd.get('maxTokens') || '').trim();
       const topPStr = String(fd.get('topP') || '').trim();
       const timeoutStr = String(fd.get('timeoutMs') || '').trim();
+      const batchCompareStr = String(fd.get('batchCompare') || '').trim();
       const payload = {
         action: 'kb-config',
         scope,
@@ -386,6 +396,7 @@ function renderDoctorTab(body, d, counts) {
         ...(maxTokStr !== '' && Number.isInteger(Number(maxTokStr)) ? { maxTokens: Number(maxTokStr) } : {}),
         ...(topPStr !== '' && Number.isFinite(Number(topPStr)) ? { topP: Number(topPStr) } : {}),
         ...(timeoutStr !== '' && Number.isInteger(Number(timeoutStr)) ? { timeoutMs: Number(timeoutStr) } : {}),
+        ...(batchCompareStr === 'true' ? { batchCompare: true } : batchCompareStr === 'false' ? { batchCompare: false } : {}),
       };
       state.runningKey = 'kb-config';
       state.notice = null;

@@ -688,3 +688,172 @@ test('check-upstream-sync.mjs detects breaking routes, new routes, and missing e
     rmSync(mockUpstream, { recursive: true, force: true })
   }
 })
+
+test('spawnEvolveSubprocess resets idle timeout on serial stderr progress and times out when stalled', async () => {
+  const controller = new AbortController()
+  const progressScript = `
+    let step = 0;
+    const iv = setInterval(() => {
+      step++;
+      process.stderr.write('[harvest] demo extract ' + step + '/4 done\\n');
+      if (step >= 4) {
+        clearInterval(iv);
+        process.stdout.write(JSON.stringify({ ok: true, steps: step }));
+      }
+    }, 110);
+  `
+  const res = await main.spawnEvolveSubprocess({
+    command: process.execPath,
+    cliArgs: ['-e', progressScript],
+    cwd: repoRoot,
+    signal: controller.signal,
+    timeoutMs: 280,
+    resetTimeoutOnOutput: true,
+    maxTotalTimeoutMs: 5_000,
+  })
+  assert.equal(res.exitCode, 0)
+  assert.ok(res.timeoutResets >= 3, `expected >=3 timeout resets, got ${res.timeoutResets}`)
+  assert.deepEqual(JSON.parse(res.stdout), { ok: true, steps: 4 })
+
+  await assert.rejects(
+    () =>
+      main.spawnEvolveSubprocess({
+        command: process.execPath,
+        cliArgs: ['-e', 'setTimeout(() => {}, 3000)'],
+        cwd: repoRoot,
+        signal: new AbortController().signal,
+        timeoutMs: 220,
+        resetTimeoutOnOutput: true,
+        maxTotalTimeoutMs: 5_000,
+      }),
+    (err: Error & { code?: string }) => err.code === 'timeout' && /no progress/i.test(err.message),
+  )
+})
+
+test('harvest-pending runs pending sessions serially with per-session timeout reset', async () => {
+  assert.deepEqual(
+    main.parsePendingCloseoutSessions(
+      JSON.stringify({
+        jobs: [
+          { session_id: 'sess-done', state: 'done' },
+          { session_id: 'sess-1', state: 'running' },
+          { session_id: 'sess-1', state: 'failed' },
+          { session_id: '--bad', state: 'pending' },
+          { session_id: 'sess-2', state: 'pending' },
+        ],
+      }),
+    ),
+    ['sess-1', 'sess-2'],
+  )
+  assert.deepEqual(main.parsePendingCloseoutSessions('not-json'), [])
+
+  const tmpRoot = mkdtempSync(resolve(tmpdir(), 'evolve-orca-serial-'))
+  try {
+    const mockCli = resolve(tmpRoot, 'mock-evolve.mjs')
+    const logFile = resolve(tmpRoot, 'calls.log')
+    writeFileSync(
+      mockCli,
+      `
+        import { appendFileSync } from 'node:fs';
+        const args = process.argv.slice(2);
+        appendFileSync(${JSON.stringify(logFile)}, args.join(' ') + '\\n');
+        if (args[0] === 'kb' && args[1] === 'closeouts') {
+          process.stdout.write(JSON.stringify({
+            jobs: [
+              { session_id: 'sess-a', state: 'running' },
+              { session_id: 'sess-b', state: 'failed' },
+              { session_id: 'sess-done', state: 'done' },
+            ],
+          }));
+        } else if (args[0] === 'kb' && args[1] === 'harvest' && args[2] === 'session') {
+          process.stderr.write('[harvest] ' + args[3] + ' extract 1/1 done\\n');
+          process.stdout.write(JSON.stringify({ session_id: args[3], candidates: [] }));
+        } else {
+          process.exit(1);
+        }
+      `,
+      'utf8',
+    )
+
+    main.resetTrackedTasksForTest()
+    const host = mockHost({
+      settings: { evolveBin: `"${process.execPath}" "${mockCli}"` },
+      results: {
+        'workspace.readContext': {
+          workspaceId: 'ws-serial',
+          branch: 'main',
+          displayName: 'serial-repo',
+          terminals: [],
+        },
+        'workspace.list': {
+          workspaces: [
+            {
+              id: 'ws-serial',
+              kind: 'worktree',
+              name: 'serial-repo',
+              path: tmpRoot,
+              branch: 'main',
+              hostId: 'local',
+            },
+          ],
+          truncated: false,
+        },
+        'statusBar.update': { ok: true },
+      },
+    })
+
+    const worker = await mountWorker(main, { host })
+    const started = await worker.request('panel.startAction', { action: 'harvest-pending' })
+    assert.equal(started.started, true)
+
+    const deadline = Date.now() + 10_000
+    let finishedTask: { status?: string; error?: string; logs?: string[] } | undefined
+    while (Date.now() < deadline) {
+      const snap = await worker.request('panel.tasks', {})
+      const t = snap.tasks.find((item: { id: string }) => item.id === started.taskId)
+      if (t && t.status !== 'running') {
+        finishedTask = t
+        break
+      }
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    assert.equal(finishedTask?.status, 'ok', `unexpected task failure: ${finishedTask?.error ?? ''}\n${(finishedTask?.logs ?? []).join('\n')}`)
+    const logs = (finishedTask?.logs ?? []).join('\n')
+    assert.match(logs, /\[serial 1\/2\]/)
+    assert.match(logs, /\[serial 2\/2\]/)
+    const recordedCalls = readFileSync(logFile, 'utf8').trim().split(/\r?\n/)
+    assert.equal(recordedCalls.length, 3)
+    assert.match(recordedCalls[0] ?? '', /^kb closeouts --root /)
+    assert.match(recordedCalls[1] ?? '', /^kb harvest session sess-a --root /)
+    assert.match(recordedCalls[2] ?? '', /^kb harvest session sess-b --root /)
+    await worker.deactivate()
+  } finally {
+    rmSync(tmpRoot, { recursive: true, force: true })
+  }
+})
+
+test('resolveBackgroundStepTimeoutMs scales with configured timeoutMs and buildCliActionArgs forwards batchCompare/timeoutMs', () => {
+  const tmpRoot = mkdtempSync(resolve(tmpdir(), 'evolve-orca-timeout-'))
+  const prevEnv = process.env.AGENT_MEMORY_LLM_TIMEOUT_MS
+  delete process.env.AGENT_MEMORY_LLM_TIMEOUT_MS
+  try {
+    assert.equal(main.resolveBackgroundStepTimeoutMs(tmpRoot), 300_000)
+    mkdirSync(resolve(tmpRoot, '.evolve'), { recursive: true })
+    writeFileSync(resolve(tmpRoot, '.evolve/config.json'), JSON.stringify({ timeoutMs: 600_000, batchCompare: true }), 'utf8')
+    assert.equal(main.resolveBackgroundStepTimeoutMs(tmpRoot), 660_000)
+    assert.equal(main.resolveBackgroundStepTimeoutMs(tmpRoot, 120_000), 300_000)
+    assert.equal(main.readActiveModelSummary(tmpRoot)?.batchCompare, true)
+  } finally {
+    if (prevEnv !== undefined) process.env.AGENT_MEMORY_LLM_TIMEOUT_MS = prevEnv
+    rmSync(tmpRoot, { recursive: true, force: true })
+  }
+
+  assert.deepEqual(
+    main.buildCliActionArgs({ action: 'harvest-session', sessionId: 'ew-demo', timeoutMs: 600_000, batchCompare: true }, '/repo'),
+    ['kb', 'harvest', 'session', 'ew-demo', '--root', '/repo', '--timeout-ms', '600000', '--batch-compare'],
+  )
+  assert.deepEqual(
+    main.buildCliActionArgs({ action: 'kb-config', scope: 'project', timeoutMs: 600_000, batchCompare: false }, '/repo'),
+    ['kb', 'config', '--scope', 'project', '--root', '/repo', '--yes', '--timeout-ms', '600000', '--no-batch-compare'],
+  )
+})

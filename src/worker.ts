@@ -22,6 +22,9 @@ const REQUEST_TIMEOUT_MS = 30_000
 const LONG_REQUEST_TIMEOUT_MS = 110_000
 const ACTION_TIMEOUT_MS = 110_000
 const BACKGROUND_ACTION_TIMEOUT_MS = 300_000
+const BACKGROUND_MAX_TOTAL_TIMEOUT_MS = 60 * 60_000
+const BACKGROUND_TIMEOUT_HEADROOM_MS = 60_000
+const CLOSEOUT_LIST_TIMEOUT_MS = 20_000
 const MAX_ACTION_OUTPUT = 512 * 1024
 const SAFE_ID_RE = /^[A-Za-z0-9._:@/-]{1,128}$/
 const SAFE_SKILL_ENTRY_RE = /^[A-Za-z0-9._/-]{1,200}SKILL\.md$/
@@ -116,11 +119,22 @@ export function readActiveModelSummary(root: string | null | undefined): ModelCo
       if (typeof src.baseUrl === 'string' && src.baseUrl.trim()) merged.baseUrl = src.baseUrl.trim()
       if (typeof src.reasoningEffort === 'string' && src.reasoningEffort.trim()) merged.reasoningEffort = src.reasoningEffort.trim()
       if (typeof src.timeoutMs === 'number' && Number.isFinite(src.timeoutMs)) merged.timeoutMs = src.timeoutMs
+      if (typeof src.batchCompare === 'boolean') merged.batchCompare = src.batchCompare
     } catch {
       // ignore malformed config
     }
   }
   return Object.keys(merged).length > 0 ? merged : null
+}
+
+export function resolveBackgroundStepTimeoutMs(root: string | null | undefined, overrideTimeoutMs?: number): number {
+  const envRaw = Number(process.env.AGENT_MEMORY_LLM_TIMEOUT_MS)
+  const envTimeout = Number.isFinite(envRaw) && envRaw >= 1000 ? envRaw : undefined
+  const configured = overrideTimeoutMs ?? envTimeout ?? readActiveModelSummary(root)?.timeoutMs
+  if (typeof configured === 'number' && Number.isFinite(configured) && configured >= 1000) {
+    return Math.min(3_600_000 + BACKGROUND_TIMEOUT_HEADROOM_MS, Math.max(BACKGROUND_ACTION_TIMEOUT_MS, Math.round(configured) + BACKGROUND_TIMEOUT_HEADROOM_MS))
+  }
+  return BACKGROUND_ACTION_TIMEOUT_MS
 }
 
 function getTasksSnapshot(root: string | null | undefined): PanelTasksSnapshot {
@@ -513,14 +527,32 @@ export function buildCliActionArgs(input: PanelCliAction, root: string): string[
     throw invalidParamsError('Invalid action payload')
   }
   if (input.action === 'harvest-pending') {
-    return ['kb', 'harvest', 'pending', '--root', root]
+    const args = ['kb', 'harvest', 'pending', '--root', root]
+    if (input.timeoutMs !== undefined) {
+      if (typeof input.timeoutMs !== 'number' || !Number.isInteger(input.timeoutMs) || input.timeoutMs < 1000 || input.timeoutMs > 3_600_000) {
+        throw invalidParamsError('timeoutMs must be an integer between 1000 and 3600000')
+      }
+      args.push('--timeout-ms', String(input.timeoutMs))
+    }
+    if (input.batchCompare === true) args.push('--batch-compare')
+    else if (input.batchCompare === false) args.push('--no-batch-compare')
+    return args
   }
   if (input.action === 'harvest-session') {
     const id = typeof input.sessionId === 'string' ? input.sessionId.trim() : ''
     if (!id || id.startsWith('-') || !SAFE_ID_RE.test(id)) {
       throw invalidParamsError(`Invalid sessionId: ${String(input.sessionId)}`)
     }
-    return ['kb', 'harvest', 'session', id, '--root', root]
+    const args = ['kb', 'harvest', 'session', id, '--root', root]
+    if (input.timeoutMs !== undefined) {
+      if (typeof input.timeoutMs !== 'number' || !Number.isInteger(input.timeoutMs) || input.timeoutMs < 1000 || input.timeoutMs > 3_600_000) {
+        throw invalidParamsError('timeoutMs must be an integer between 1000 and 3600000')
+      }
+      args.push('--timeout-ms', String(input.timeoutMs))
+    }
+    if (input.batchCompare === true) args.push('--batch-compare')
+    else if (input.batchCompare === false) args.push('--no-batch-compare')
+    return args
   }
   if (input.action === 'kb-config') {
     const scope = input.scope === 'global' ? 'global' : 'project'
@@ -572,6 +604,11 @@ export function buildCliActionArgs(input: PanelCliAction, root: string): string[
         throw invalidParamsError('timeoutMs must be an integer between 1000 and 3600000')
       }
       args.push('--timeout-ms', String(input.timeoutMs))
+    }
+    if (input.batchCompare === true) {
+      args.push('--batch-compare')
+    } else if (input.batchCompare === false) {
+      args.push('--no-batch-compare')
     }
     return args
   }
@@ -962,11 +999,225 @@ async function proxyHttpRequest(
   return { status: res.status, data }
 }
 
+export interface SpawnCliOptions {
+  command: string
+  prefixArgs?: string[]
+  cliArgs: string[]
+  cwd: string
+  signal: AbortSignal
+  timeoutMs: number
+  resetTimeoutOnOutput?: boolean
+  maxTotalTimeoutMs?: number
+  onPid?: (pid: number) => void
+  onStdout?: (text: string) => void
+  onStderr?: (text: string) => void
+  onRegisterCancel?: (cancel: (reason: string) => void) => void
+}
+
+export interface SpawnCliResult {
+  exitCode: number | null
+  stdout: string
+  stderr: string
+  timeoutResets: number
+}
+
+function terminateChildTree(child: ChildProcess): void {
+  if (child.killed || child.exitCode !== null) return
+  if (process.platform === 'win32' && typeof child.pid === 'number' && child.pid > 0) {
+    try {
+      const killer = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+        stdio: 'ignore',
+        windowsHide: true,
+      })
+      killer.once('error', () => {
+        try {
+          child.kill()
+        } catch {
+          // ignore
+        }
+      })
+      return
+    } catch {
+      // fall through to child.kill()
+    }
+  }
+  try {
+    child.kill()
+  } catch {
+    // ignore
+  }
+}
+
+export function spawnEvolveSubprocess(options: SpawnCliOptions): Promise<SpawnCliResult> {
+  const {
+    command,
+    prefixArgs = [],
+    cliArgs,
+    cwd,
+    signal,
+    timeoutMs,
+    resetTimeoutOnOutput = false,
+    maxTotalTimeoutMs,
+    onPid,
+    onStdout,
+    onStderr,
+    onRegisterCancel,
+  } = options
+  const fullArgs = [...prefixArgs, ...cliArgs]
+  const isWinBatch = process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(command)
+  const spawnBin = isWinBatch ? (process.env.ComSpec || 'cmd.exe') : command
+  const spawnArgs = isWinBatch ? ['/d', '/s', '/c', command, ...fullArgs] : fullArgs
+
+  return new Promise<SpawnCliResult>((resolveRun, rejectRun) => {
+    if (signal.aborted) {
+      const err = new Error('Action cancelled') as Error & { code?: string }
+      err.code = 'cancelled'
+      rejectRun(err)
+      return
+    }
+
+    const child = spawn(spawnBin, spawnArgs, {
+      cwd,
+      env: { ...process.env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    })
+    if (typeof child.pid === 'number') {
+      onPid?.(child.pid)
+    }
+
+    let stdout = ''
+    let stderr = ''
+    let finished = false
+    let timeoutResets = 0
+    let idleTimer: ReturnType<typeof setTimeout> | null = null
+    let hardTimer: ReturnType<typeof setTimeout> | null = null
+
+    const cleanup = () => {
+      if (idleTimer) {
+        clearTimeout(idleTimer)
+        idleTimer = null
+      }
+      if (hardTimer) {
+        clearTimeout(hardTimer)
+        hardTimer = null
+      }
+      signal.removeEventListener('abort', onAbort)
+    }
+
+    const failWith = (code: string | undefined, msg: string) => {
+      if (finished) return
+      finished = true
+      cleanup()
+      terminateChildTree(child)
+      const err = new Error(msg) as Error & { code?: string; stdout?: string; stderr?: string }
+      if (code) err.code = code
+      err.stdout = stdout.trim()
+      err.stderr = stderr.trim()
+      rejectRun(err)
+    }
+
+    const cancelRun = (reason: string) => failWith('cancelled', reason)
+    const onAbort = () => cancelRun('Action cancelled')
+    signal.addEventListener('abort', onAbort, { once: true })
+    onRegisterCancel?.(cancelRun)
+
+    const armIdleTimer = (isReset: boolean) => {
+      if (finished) return
+      if (idleTimer) clearTimeout(idleTimer)
+      if (isReset) timeoutResets++
+      idleTimer = setTimeout(() => {
+        const secs = Math.round(timeoutMs / 1000)
+        const label = cliArgs.slice(0, 3).join(' ')
+        const msg = resetTimeoutOnOutput
+          ? `Timed out running evolve ${label} (no progress for ${secs}s)`
+          : `Timed out running evolve ${label} (${secs}s)`
+        failWith('timeout', msg)
+      }, timeoutMs)
+    }
+
+    armIdleTimer(false)
+    if (resetTimeoutOnOutput) {
+      const hardLimitMs = maxTotalTimeoutMs ?? Math.max(timeoutMs * 6, BACKGROUND_MAX_TOTAL_TIMEOUT_MS)
+      hardTimer = setTimeout(() => {
+        const mins = Math.max(1, Math.round(hardLimitMs / 60_000))
+        failWith('timeout', `Timed out running evolve ${cliArgs.slice(0, 3).join(' ')} (exceeded ${mins}m max runtime)`)
+      }, hardLimitMs)
+    }
+
+    child.stdout?.on('data', (chunk: Buffer) => {
+      const text = chunk.toString('utf8')
+      if (stdout.length < MAX_ACTION_OUTPUT) {
+        stdout += text.slice(0, MAX_ACTION_OUTPUT - stdout.length)
+      }
+      if (resetTimeoutOnOutput && text.trim().length > 0) {
+        armIdleTimer(true)
+      }
+      onStdout?.(text)
+    })
+    child.stderr?.on('data', (chunk: Buffer) => {
+      const text = chunk.toString('utf8')
+      if (stderr.length < MAX_ACTION_OUTPUT) {
+        stderr += text.slice(0, MAX_ACTION_OUTPUT - stderr.length)
+      }
+      if (resetTimeoutOnOutput && text.trim().length > 0) {
+        armIdleTimer(true)
+      }
+      onStderr?.(text)
+    })
+    child.once('error', (err) => {
+      if (finished) return
+      finished = true
+      cleanup()
+      rejectRun(new Error(`Failed to launch "${command}": ${err.message}`))
+    })
+    child.once('exit', (code) => {
+      if (finished) return
+      finished = true
+      cleanup()
+      resolveRun({
+        exitCode: code,
+        stdout: stdout.trim(),
+        stderr: stderr.trim(),
+        timeoutResets,
+      })
+    })
+  })
+}
+
+export function parsePendingCloseoutSessions(rawJson: string): string[] {
+  try {
+    const parsed = JSON.parse(rawJson) as {
+      jobs?: Array<{ session_id?: unknown; state?: unknown }>
+    }
+    const jobs = Array.isArray(parsed?.jobs) ? parsed.jobs : []
+    const seen = new Set<string>()
+    const sessions: string[] = []
+    for (const job of jobs) {
+      const sid = typeof job?.session_id === 'string' ? job.session_id.trim() : ''
+      const state = typeof job?.state === 'string' ? job.state : ''
+      if (!sid || sid.startsWith('-') || !SAFE_ID_RE.test(sid)) continue
+      if (state === 'done' || seen.has(sid)) continue
+      seen.add(sid)
+      sessions.push(sid)
+    }
+    return sessions
+  } catch {
+    return []
+  }
+}
+
 async function runEvolveCliAction(
   orca: OrcaWorkerApi,
   input: PanelCliAction,
   signal: AbortSignal,
-  options?: { timeoutMs?: number; preCreatedTask?: TaskSnapshot; dedupKey?: string },
+  options?: {
+    timeoutMs?: number
+    resetTimeoutOnOutput?: boolean
+    maxTotalTimeoutMs?: number
+    preCreatedTask?: TaskSnapshot
+    dedupKey?: string
+  },
 ): Promise<PanelActionResult> {
   if (!activeWorkspace.path) {
     activeWorkspace = await resolveFocusedWorkspace(orca)
@@ -995,10 +1246,6 @@ async function runEvolveCliAction(
 
   const rawBin = await orca.settings.get('evolveBin')
   const { command, prefixArgs } = parseCommandSpec(typeof rawBin === 'string' ? rawBin : '')
-  const fullArgs = [...prefixArgs, ...cliArgs]
-  const isWinBatch = process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(command)
-  const spawnBin = isWinBatch ? (process.env.ComSpec || 'cmd.exe') : command
-  const spawnArgs = isWinBatch ? ['/d', '/s', '/c', command, ...fullArgs] : fullArgs
 
   const cliContext =
     input.action === 'harvest-session'
@@ -1022,144 +1269,84 @@ async function runEvolveCliAction(
     emitTaskSnapshot(orca, root)
   }
 
-  const runPromise = new Promise<PanelActionResult>((resolveRun, rejectRun) => {
-    const child = spawn(spawnBin, spawnArgs, {
-      cwd: root,
-      env: { ...process.env },
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-    })
-    if (typeof child.pid === 'number') {
-      cliTask.pid = child.pid
+  let streamTimer: ReturnType<typeof setTimeout> | null = null
+  let finished = false
+  const scheduleStreamEmit = () => {
+    if (streamTimer || finished) return
+    streamTimer = setTimeout(() => {
+      streamTimer = null
+      if (!finished) emitTaskSnapshot(orca, root)
+    }, TASK_STREAM_THROTTLE_MS)
+  }
+  const clearTaskRuntime = () => {
+    finished = true
+    if (streamTimer) {
+      clearTimeout(streamTimer)
+      streamTimer = null
     }
-
-    let stdout = ''
-    let stderr = ''
-    let finished = false
-    let streamTimer: ReturnType<typeof setTimeout> | null = null
-
-    const scheduleStreamEmit = () => {
-      if (streamTimer || finished) return
-      streamTimer = setTimeout(() => {
-        streamTimer = null
-        if (!finished) emitTaskSnapshot(orca, root)
-      }, TASK_STREAM_THROTTLE_MS)
+    runningTaskCancels.delete(cliTask.id)
+    if (options?.dedupKey && runningActionTaskIds.get(options.dedupKey) === cliTask.id) {
+      runningActionTaskIds.delete(options.dedupKey)
     }
+  }
 
-    const cleanup = () => {
-      clearTimeout(timer)
-      if (streamTimer) {
-        clearTimeout(streamTimer)
-        streamTimer = null
-      }
-      signal.removeEventListener('abort', onAbort)
-      runningTaskCancels.delete(cliTask.id)
-      if (options?.dedupKey && runningActionTaskIds.get(options.dedupKey) === cliTask.id) {
-        runningActionTaskIds.delete(options.dedupKey)
-      }
-    }
-
-    const terminate = () => {
-      if (!child.killed && child.exitCode === null) {
-        try {
-          child.kill()
-        } catch {
-          // ignore
-        }
-      }
-    }
-
-    const cancelRun = (reason: string) => {
-      if (finished) return
-      finished = true
-      cleanup()
-      terminate()
-      cliTask.status = 'cancelled'
-      cliTask.finishedAt = Date.now()
-      cliTask.cancellable = false
-      cliTask.error = reason
-      appendTaskLog(cliTask, '[cancelled] ', reason)
-      emitTaskSnapshot(orca, root)
-      const err = new Error(reason) as Error & { code?: string }
-      err.code = 'cancelled'
-      rejectRun(err)
-    }
-
-    const onAbort = () => cancelRun('Action cancelled')
-    signal.addEventListener('abort', onAbort, { once: true })
-    runningTaskCancels.set(cliTask.id, () => cancelRun('Cancelled by user'))
-
-    const timer = setTimeout(() => {
-      if (finished) return
-      finished = true
-      cleanup()
-      terminate()
-      const msg = `Timed out running evolve ${cliArgs.slice(0, 3).join(' ')} (${Math.round(effectiveTimeoutMs / 1000)}s)`
-      cliTask.status = 'error'
-      cliTask.finishedAt = Date.now()
-      cliTask.cancellable = false
-      cliTask.error = msg
-      appendTaskLog(cliTask, '[timeout] ', msg)
-      emitTaskSnapshot(orca, root)
-      const err = new Error(msg) as Error & { code?: string }
-      err.code = 'timeout'
-      rejectRun(err)
-    }, effectiveTimeoutMs)
-
-    child.stdout?.on('data', (chunk: Buffer) => {
-      const text = chunk.toString('utf8')
-      if (stdout.length < MAX_ACTION_OUTPUT) {
-        stdout += text.slice(0, MAX_ACTION_OUTPUT - stdout.length)
-      }
+  const runPromise = spawnEvolveSubprocess({
+    command,
+    prefixArgs,
+    cliArgs,
+    cwd: root,
+    signal,
+    timeoutMs: effectiveTimeoutMs,
+    resetTimeoutOnOutput: options?.resetTimeoutOnOutput,
+    maxTotalTimeoutMs: options?.maxTotalTimeoutMs,
+    onPid: (pid) => {
+      cliTask.pid = pid
+    },
+    onStdout: (text) => {
       appendTaskLog(cliTask, '', text)
       scheduleStreamEmit()
-    })
-    child.stderr?.on('data', (chunk: Buffer) => {
-      const text = chunk.toString('utf8')
-      if (stderr.length < MAX_ACTION_OUTPUT) {
-        stderr += text.slice(0, MAX_ACTION_OUTPUT - stderr.length)
-      }
+    },
+    onStderr: (text) => {
       appendTaskLog(cliTask, '[stderr] ', text)
       scheduleStreamEmit()
-    })
-    child.once('error', (err) => {
-      if (finished) return
-      finished = true
-      cleanup()
-      const msg = `Failed to launch "${command}": ${err.message}`
-      cliTask.status = 'error'
+    },
+    onRegisterCancel: (cancel) => {
+      runningTaskCancels.set(cliTask.id, () => cancel('Cancelled by user'))
+    },
+  }).then(
+    (res): PanelActionResult => {
+      clearTaskRuntime()
+      const finalOut = res.exitCode === 0 && input.action === 'skill-validate'
+        ? slimSkillValidateOutput(res.stdout)
+        : res.stdout
+      cliTask.status = res.exitCode === 0 ? 'ok' : 'error'
       cliTask.finishedAt = Date.now()
+      cliTask.exitCode = res.exitCode
       cliTask.cancellable = false
-      cliTask.error = msg
-      appendTaskLog(cliTask, '[err] ', msg)
-      emitTaskSnapshot(orca, root)
-      rejectRun(new Error(msg))
-    })
-    child.once('exit', (code) => {
-      if (finished) return
-      finished = true
-      cleanup()
-      const trimmedOut = stdout.trim()
-      const finalOut = code === 0 && input.action === 'skill-validate'
-        ? slimSkillValidateOutput(trimmedOut)
-        : trimmedOut
-      cliTask.status = code === 0 ? 'ok' : 'error'
-      cliTask.finishedAt = Date.now()
-      cliTask.exitCode = code
-      cliTask.cancellable = false
-      if (code !== 0) {
-        cliTask.error = (stderr.trim() || trimmedOut || `Exit code ${code}`).slice(0, 300)
+      if (res.exitCode !== 0) {
+        cliTask.error = (res.stderr || res.stdout || `Exit code ${res.exitCode}`).slice(0, 300)
       }
       emitTaskSnapshot(orca, root)
-      resolveRun({
-        ok: code === 0,
-        exitCode: code,
+      return {
+        ok: res.exitCode === 0,
+        exitCode: res.exitCode,
         stdout: finalOut,
-        stderr: stderr.trim(),
+        stderr: res.stderr,
         cached: false,
-      })
-    })
-  })
+      }
+    },
+    (err: Error & { code?: string }) => {
+      clearTaskRuntime()
+      const isCancelled = err?.code === 'cancelled'
+      cliTask.status = isCancelled ? 'cancelled' : 'error'
+      cliTask.finishedAt = Date.now()
+      cliTask.cancellable = false
+      cliTask.error = err.message
+      appendTaskLog(cliTask, isCancelled ? '[cancelled] ' : err?.code === 'timeout' ? '[timeout] ' : '[err] ', err.message)
+      emitTaskSnapshot(orca, root)
+      throw err
+    },
+  )
 
   if (cacheable && cacheKey) {
     inFlightCliActions.set(cacheKey, runPromise)
@@ -1195,6 +1382,194 @@ async function runEvolveCliAction(
     void syncStatusBar(orca)
   }
   return result
+}
+
+async function runSerialHarvestPending(
+  orca: OrcaWorkerApi,
+  root: string,
+  cliTask: TaskSnapshot,
+  controller: AbortController,
+  dedupKey: string,
+  perSessionTimeoutMs = BACKGROUND_ACTION_TIMEOUT_MS,
+  harvestOverrides?: { timeoutMs?: number; batchCompare?: boolean },
+): Promise<void> {
+  const rawBin = await orca.settings.get('evolveBin')
+  const { command, prefixArgs } = parseCommandSpec(typeof rawBin === 'string' ? rawBin : '')
+
+  let cancelActiveChild: ((reason: string) => void) | null = null
+  let cancelledReason: string | null = null
+  const cancelQueue = (reason: string) => {
+    cancelledReason = reason
+    if (!controller.signal.aborted) controller.abort()
+    cancelActiveChild?.(reason)
+  }
+  runningTaskCancels.set(cliTask.id, () => cancelQueue('Cancelled by user'))
+
+  let streamTimer: ReturnType<typeof setTimeout> | null = null
+  let finished = false
+  const scheduleStreamEmit = () => {
+    if (streamTimer || finished) return
+    streamTimer = setTimeout(() => {
+      streamTimer = null
+      if (!finished) emitTaskSnapshot(orca, root)
+    }, TASK_STREAM_THROTTLE_MS)
+  }
+
+  const cleanup = () => {
+    finished = true
+    if (streamTimer) {
+      clearTimeout(streamTimer)
+      streamTimer = null
+    }
+    runningTaskCancels.delete(cliTask.id)
+    if (runningActionTaskIds.get(dedupKey) === cliTask.id) {
+      runningActionTaskIds.delete(dedupKey)
+    }
+  }
+
+  let pendingSessions: string[] = []
+  try {
+    const probe = await spawnEvolveSubprocess({
+      command,
+      prefixArgs,
+      cliArgs: ['kb', 'closeouts', '--root', root],
+      cwd: root,
+      signal: controller.signal,
+      timeoutMs: CLOSEOUT_LIST_TIMEOUT_MS,
+      onRegisterCancel: (cancel) => {
+        cancelActiveChild = cancel
+      },
+    })
+    cancelActiveChild = null
+    if (probe.exitCode === 0) {
+      pendingSessions = parsePendingCloseoutSessions(probe.stdout)
+    }
+  } catch (err) {
+    cancelActiveChild = null
+    if ((err as { code?: string })?.code === 'cancelled' || controller.signal.aborted) {
+      cleanup()
+      cliTask.status = 'cancelled'
+      cliTask.finishedAt = Date.now()
+      cliTask.cancellable = false
+      cliTask.error = cancelledReason ?? 'Cancelled by user'
+      appendTaskLog(cliTask, '[cancelled] ', cliTask.error)
+      emitTaskSnapshot(orca, root)
+      return
+    }
+    // Fall back to monolithic harvest pending below if closeouts probe fails.
+  }
+
+  if (pendingSessions.length === 0) {
+    try {
+      await runEvolveCliAction(
+        orca,
+        { action: 'harvest-pending', ...(harvestOverrides ?? {}) },
+        controller.signal,
+        {
+          timeoutMs: perSessionTimeoutMs,
+          resetTimeoutOnOutput: true,
+          preCreatedTask: cliTask,
+          dedupKey,
+        },
+      )
+    } catch {
+      if (runningActionTaskIds.get(dedupKey) === cliTask.id) {
+        runningActionTaskIds.delete(dedupKey)
+      }
+    }
+    return
+  }
+
+  let succeeded = 0
+  const errors: Array<{ sessionId: string; message: string }> = []
+  for (let index = 0; index < pendingSessions.length; index++) {
+    if (controller.signal.aborted) break
+    const sessionId = pendingSessions[index]!
+    const stepLabel = `${index + 1}/${pendingSessions.length}`
+    const sessionArgs = buildCliActionArgs({ action: 'harvest-session', sessionId, ...(harvestOverrides ?? {}) }, root)
+    cliTask.context = `${stepLabel} · session=${sessionId}`
+    appendTaskLog(cliTask, `[serial ${stepLabel}] `, `evolve ${sessionArgs.join(' ')}`)
+    emitTaskSnapshot(orca, root)
+
+    try {
+      // Each serial session starts with a fresh per-task timeout that also resets on CLI progress output.
+      const res = await spawnEvolveSubprocess({
+        command,
+        prefixArgs,
+        cliArgs: sessionArgs,
+        cwd: root,
+        signal: controller.signal,
+        timeoutMs: perSessionTimeoutMs,
+        resetTimeoutOnOutput: true,
+        onPid: (pid) => {
+          cliTask.pid = pid
+        },
+        onStdout: (text) => {
+          appendTaskLog(cliTask, '', text)
+          scheduleStreamEmit()
+        },
+        onStderr: (text) => {
+          appendTaskLog(cliTask, '[stderr] ', text)
+          scheduleStreamEmit()
+        },
+        onRegisterCancel: (cancel) => {
+          cancelActiveChild = cancel
+        },
+      })
+      cancelActiveChild = null
+      if (res.exitCode === 0) {
+        succeeded++
+        appendTaskLog(cliTask, `[serial ${stepLabel} ok] `, `session=${sessionId}`)
+      } else {
+        const msg = (res.stderr || res.stdout || `Exit code ${res.exitCode}`).slice(0, 300)
+        errors.push({ sessionId, message: msg })
+        appendTaskLog(cliTask, `[serial ${stepLabel} err] `, msg)
+      }
+      scheduleStreamEmit()
+    } catch (err) {
+      cancelActiveChild = null
+      const typed = err as Error & { code?: string }
+      if (typed?.code === 'cancelled' || controller.signal.aborted) {
+        cleanup()
+        cliTask.status = 'cancelled'
+        cliTask.finishedAt = Date.now()
+        cliTask.cancellable = false
+        cliTask.error = cancelledReason ?? typed.message ?? 'Cancelled by user'
+        appendTaskLog(cliTask, '[cancelled] ', cliTask.error)
+        emitTaskSnapshot(orca, root)
+        if (succeeded > 0) {
+          orca.panels.post('panel.event', { event: 'mutation', data: { action: 'harvest-pending' } })
+          void syncStatusBar(orca)
+        }
+        return
+      }
+      const msg = typed?.message || String(err)
+      errors.push({ sessionId, message: msg })
+      appendTaskLog(cliTask, typed?.code === 'timeout' ? `[serial ${stepLabel} timeout] ` : `[serial ${stepLabel} err] `, msg)
+      scheduleStreamEmit()
+    }
+  }
+
+  cleanup()
+  cliTask.finishedAt = Date.now()
+  cliTask.cancellable = false
+  if (controller.signal.aborted) {
+    cliTask.status = 'cancelled'
+    cliTask.error = cancelledReason ?? 'Cancelled by user'
+    appendTaskLog(cliTask, '[cancelled] ', cliTask.error)
+  } else if (errors.length === 0) {
+    cliTask.status = 'ok'
+    cliTask.exitCode = 0
+  } else {
+    cliTask.status = 'error'
+    cliTask.exitCode = 1
+    cliTask.error = `${errors.length}/${pendingSessions.length} session(s) failed: ${errors[0]!.sessionId}: ${errors[0]!.message}`.slice(0, 300)
+  }
+  emitTaskSnapshot(orca, root)
+  if (succeeded > 0) {
+    orca.panels.post('panel.event', { event: 'mutation', data: { action: 'harvest-pending' } })
+    void syncStatusBar(orca)
+  }
 }
 
 async function startBackgroundCliAction(
@@ -1233,8 +1608,30 @@ async function startBackgroundCliAction(
   emitTaskSnapshot(orca, root)
 
   const controller = new AbortController()
+  const overrideTimeout = (input.action === 'harvest-pending' || input.action === 'harvest-session') ? input.timeoutMs : undefined
+  const stepTimeoutMs = resolveBackgroundStepTimeoutMs(root, overrideTimeout)
+  if (input.action === 'harvest-pending') {
+    const harvestOverrides = {
+      ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+      ...(input.batchCompare !== undefined ? { batchCompare: input.batchCompare } : {}),
+    }
+    void runSerialHarvestPending(orca, root, cliTask, controller, dedupKey, stepTimeoutMs, harvestOverrides).catch((err) => {
+      if (runningActionTaskIds.get(dedupKey) === cliTask.id) {
+        runningActionTaskIds.delete(dedupKey)
+      }
+      runningTaskCancels.delete(cliTask.id)
+      cliTask.status = 'error'
+      cliTask.finishedAt = Date.now()
+      cliTask.cancellable = false
+      cliTask.error = err instanceof Error ? err.message : String(err)
+      emitTaskSnapshot(orca, root)
+    })
+    return { taskId: cliTask.id, started: true }
+  }
+
   void runEvolveCliAction(orca, input, controller.signal, {
-    timeoutMs: BACKGROUND_ACTION_TIMEOUT_MS,
+    timeoutMs: stepTimeoutMs,
+    resetTimeoutOnOutput: true,
     preCreatedTask: cliTask,
     dedupKey,
   }).catch(() => {

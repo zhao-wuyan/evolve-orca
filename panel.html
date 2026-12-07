@@ -2928,7 +2928,7 @@
                   <div class="row-aside">
                     ${queued ? `<span class="pill">${tr('已入队', 'Queued')}</span>` : ''}
                     <button class="btn sm ghost" type="button" data-jump-session="${escapeHtml(u.id)}" data-jump-tier="workflow" data-tip="${escapeHtml(tipJumpWorkflow)}">${tr('会话', 'Session')}</button>
-                    <button class="btn sm" type="button" data-harvest-session="${escapeHtml(u.id)}" ${busyOne ? 'disabled' : ''} data-tip="${tr(`在后台执行 evolve kb harvest session ${u.id}（最长 5 分钟，点击顶栏「任务」查看实时日志）。`, `Run evolve kb harvest session ${u.id} in background (up to 5m; see Tasks drawer for live logs).`)}">${busyOne ? tr('后台提炼中…', 'Harvesting…') : tr('提炼', 'Harvest')}</button>
+                    <button class="btn sm" type="button" data-harvest-session="${escapeHtml(u.id)}" ${busyOne ? 'disabled' : ''} data-tip="${tr(`在后台执行 evolve kb harvest session ${u.id}（单步空闲超时默认 5 分钟，随模型 timeoutMs 自动放宽并在串行推进时重置；点击顶栏「任务」查看实时日志）。`, `Run evolve kb harvest session ${u.id} in background (5m default idle timeout per step, scales with model timeoutMs & resets on progress; see Tasks drawer for live logs).`)}">${busyOne ? tr('后台提炼中…', 'Harvesting…') : tr('提炼', 'Harvest')}</button>
                   </div>
                 </div>
               </div>`;
@@ -2937,7 +2937,7 @@
           showOps && closeoutJobs.length ? renderTriageSection(
             'closeouts',
             `${tr('收尾任务队列', 'Closeout Queue')} ${helpIcon(tr('执行 session complete 后自动生成的后台知识收尾任务队列。点击「全部提炼」会在后台运行 evolve kb harvest pending（不受 2 分钟 RPC 超时限制）。', 'Background closeout queue created by session complete. Click Harvest All to run evolve kb harvest pending in background.'))}`,
-            `<button class="btn primary sm" type="button" id="btn-harvest-pending" ${state.runningKey || bgHarvestPendingRunning ? 'disabled' : ''} data-tip="${tr('在后台执行 evolve kb harvest pending（最长 5 分钟），点击顶栏「运行中」可查看实时日志与中止。', 'Run evolve kb harvest pending in background (up to 5m); open Tasks drawer for live logs or cancel.')}">${state.runningKey === 'pending' || bgHarvestPendingRunning ? tr('后台执行中…', 'Running…') : tr('全部提炼', 'Harvest All')}</button>
+            `<button class="btn primary sm" type="button" id="btn-harvest-pending" ${state.runningKey || bgHarvestPendingRunning ? 'disabled' : ''} data-tip="${tr('在后台按会话串行提炼待收尾任务（单步空闲超时默认 5 分钟，随模型 timeoutMs 自动放宽并重置），点击顶栏「运行中」可查看实时日志与中止。', 'Harvest pending sessions serially in background (5m default idle timeout per step, scales with model timeoutMs & auto-resets); open Tasks drawer for live logs or cancel.')}">${state.runningKey === 'pending' || bgHarvestPendingRunning ? tr('后台执行中…', 'Running…') : tr('全部提炼', 'Harvest All')}</button>
             <span class="pill warn">${closeoutJobs.length}</span>`,
             closeoutJobs.map((cl) => `<div class="row-item">
               <div class="row-main">
@@ -5713,11 +5713,12 @@
                 <span class="mono" style="word-break:break-all;">${escapeHtml(model.baseUrl)}</span>
               </div>` : ''}
             </div>
-            ${(model.reasoningEffort || model.temperature !== undefined || model.maxTokens !== undefined || model.timeoutMs !== undefined) ? `<div class="chip-bar">
+            ${(model.reasoningEffort || model.temperature !== undefined || model.maxTokens !== undefined || model.timeoutMs !== undefined || model.batchCompare !== undefined) ? `<div class="chip-bar">
               ${model.reasoningEffort ? `<span class="pill">${tr('推理强度', 'effort')}: ${escapeHtml(model.reasoningEffort)}</span>` : ''}
               ${model.temperature !== undefined ? `<span class="pill">temp: ${model.temperature}</span>` : ''}
               ${model.maxTokens !== undefined ? `<span class="pill">max: ${model.maxTokens}</span>` : ''}
               ${model.timeoutMs !== undefined ? `<span class="pill">timeout: ${model.timeoutMs}ms</span>` : ''}
+              ${model.batchCompare !== undefined ? `<span class="pill">${tr('批量查重', 'batch-compare')}: ${model.batchCompare ? tr('开', 'on') : tr('关', 'off')}</span>` : ''}
             </div>` : ''}
             ${probe ? `<div class="${probe.ok ? 'ctx-summary' : 'err-box'}">${probe.ok ? tr('✓ LLM 连通性测试通过（模型正常响应）', '✓ LLM probe succeeded') : `${tr('✕ LLM 连通性测试失败', '✕ LLM probe failed')}: ${escapeHtml(probe.error || tr('未知错误', 'Unknown error'))}`}</div>` : ''}
             ${state.modelFormOpen ? `<form id="doctor-model-form" class="inline-form">
@@ -5742,8 +5743,8 @@
                 <label class="field-label">${tr('API Key（只写不回显；留空保持现有配置或环境变量）', 'API Key (write-only; leave blank to keep existing)')}</label>
                 <input class="input mono" name="apiKey" type="password" autocomplete="off" placeholder="${tr('sk-...（留空不修改）', 'sk-... (leave blank to keep)')}" />
               </div>
-              <details class="form-details" ${(model.reasoningEffort || model.temperature !== undefined || model.topP !== undefined || model.maxTokens !== undefined || model.timeoutMs !== undefined) ? 'open' : ''}>
-                <summary>${tr('高级参数（可选：推理强度、温度、超时、Token 上限）', 'Advanced parameters (optional)')}</summary>
+              <details class="form-details" ${(model.reasoningEffort || model.temperature !== undefined || model.topP !== undefined || model.maxTokens !== undefined || model.timeoutMs !== undefined || model.batchCompare !== undefined) ? 'open' : ''}>
+                <summary>${tr('高级参数（可选：推理强度、温度、超时、Token 上限、批量查重）', 'Advanced parameters (optional)')}</summary>
                 <div class="form-details-body">
                   <div class="form-grid-2">
                     <div class="form-field">
@@ -5771,6 +5772,14 @@
                       <label class="field-label">Max Tokens</label>
                       <input class="input mono" name="maxTokens" type="number" min="1" max="1000000" placeholder="${tr('可选', 'Opt.')}" value="${model.maxTokens !== undefined ? escapeHtml(String(model.maxTokens)) : ''}" />
                     </div>
+                  </div>
+                  <div class="form-field">
+                    <label class="field-label">${tr('收尾 Wiki 查重合并（小批 6 条 + 失败回退逐条）', 'Closeout Wiki Batch Compare (6/batch + single fallback)')}</label>
+                    <select class="select" name="batchCompare">
+                      <option value="" ${model.batchCompare === undefined ? 'selected' : ''}>${tr('默认（关闭，逐条查重）', 'Default (off, single-item)')}</option>
+                      <option value="true" ${model.batchCompare === true ? 'selected' : ''}>${tr('开启（小批合并查重）', 'Enabled (small-batch compare)')}</option>
+                      <option value="false" ${model.batchCompare === false ? 'selected' : ''}>${tr('关闭（逐条查重）', 'Disabled (single-item compare)')}</option>
+                    </select>
                   </div>
                 </div>
               </details>
@@ -5895,6 +5904,7 @@
             const maxTokStr = String(fd.get('maxTokens') || '').trim();
             const topPStr = String(fd.get('topP') || '').trim();
             const timeoutStr = String(fd.get('timeoutMs') || '').trim();
+            const batchCompareStr = String(fd.get('batchCompare') || '').trim();
             const payload = {
               action: 'kb-config',
               scope,
@@ -5906,6 +5916,7 @@
               ...(maxTokStr !== '' && Number.isInteger(Number(maxTokStr)) ? { maxTokens: Number(maxTokStr) } : {}),
               ...(topPStr !== '' && Number.isFinite(Number(topPStr)) ? { topP: Number(topPStr) } : {}),
               ...(timeoutStr !== '' && Number.isInteger(Number(timeoutStr)) ? { timeoutMs: Number(timeoutStr) } : {}),
+              ...(batchCompareStr === 'true' ? { batchCompare: true } : batchCompareStr === 'false' ? { batchCompare: false } : {}),
             };
             state.runningKey = 'kb-config';
             state.notice = null;
