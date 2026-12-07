@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
+### Added
+- Tiered & fuzzy memory workbench support for `self-evolving-workflow` v0.11/v0.12+:
+  - 4-tier episodic distribution bar (`hot` / `warm` / `fuzzy` / `deep`) and Fuzzy Memory Consolidation controls (`Dry-Run` / `Consolidate`, mode selector, `force-fold` toggle, and inline quick buttons on `consolidation_candidate` lint findings) in **Telemetry & Health**.
+  - Tier filter chips, dynamic topic chips, fuzzy cluster drill-down (`withinFuzzyId`), search `expandFuzzy` toggle, `[FUZZY · N]` cluster badges, `fuzzyMembers` / `parentFuzzyIds` views, optional `topic`/`tags` inputs on episodic create/edit forms, and extended lineage visualization (`consolidates` / `consolidated_into` / `tier_promotions`) in **Knowledge Base**.
+- Allowlisted CLI actions `kb-consolidate` (background cancellable task with bilingual summary notices) and `kb-topics` (cached fallback when connected to panel servers without `/api/v1/kb/topics`).
+- Persisted startup snapshots, SWR caching, and persisted module layout preferences to reduce initial load latency and redundant refreshes.
+- VM-based panel DOM smoke tests covering tiered/fuzzy rendering in `src/worker.test.ts`.
+
+### Changed
+- Updated upstream contract drift checker (`scripts/check-upstream-sync.mjs`) and baseline (`scripts/upstream-baseline.json`) to `v0.12.0` (`a45ad51`), auditing `MemoryTier`, `LineageRelation`, all 13 `KnowledgeLintFinding.category` enums, optional panel routes, and `kb-consolidate` / `kb-topics` CLI probes.
+- Improved readability of lineage and conflict items with normalized titles and full bilingual localization for memory tiers, relations, and lint finding categories.
+
 ## [0.1.0] - 2026-12-07
 
 ### Added
