@@ -163,6 +163,78 @@ export interface PanelTasksSnapshot {
   modelContext?: ModelContextSummary | null
 }
 
+export interface OrcaInstalledAgent {
+  id: string
+  name: string
+  default: boolean
+}
+
+export interface OrcaAgentEffortOption {
+  value: string
+  label: string
+}
+
+export interface OrcaAgentModelOption {
+  id: string
+  label: string
+  provider?: string
+  role?: string
+  launchModel?: string
+  targetModel?: string
+  targetThinking?: string
+  isDefault?: boolean
+  efforts?: OrcaAgentEffortOption[]
+}
+
+export interface OrcaAgentLaunchModelPref {
+  model: string
+  effort?: string
+  label?: string
+  launchModel?: string
+}
+
+export interface OrcaAgentLaunchPref {
+  version?: number
+  agent?: string
+  model?: string
+  effort?: string
+  surface?: 'auto' | 'chat' | 'terminal'
+  focus?: boolean
+  modelByAgent?: Record<string, OrcaAgentLaunchModelPref>
+  updatedAt?: number
+}
+
+export interface OrcaAgentsListResponse {
+  available: boolean
+  agents: OrcaInstalledAgent[]
+  reason?: string
+}
+
+export interface OrcaAgentModelsResponse {
+  available: boolean
+  agent: string
+  models: OrcaAgentModelOption[]
+  reason?: string
+}
+
+export interface LaunchOrcaAgentInput {
+  agent: string
+  prompt: string
+  model?: string
+  effort?: string
+  surface?: 'auto' | 'chat' | 'terminal'
+  focus?: boolean
+}
+
+export interface LaunchOrcaAgentResponse {
+  launched: boolean
+  agent: string
+  surface?: string
+  sessionId?: string
+  detail?: string
+  error?: string
+}
+
 declare module 'orca' {
   interface PluginRequests {
     'panel.status': { output: BackendStatus }
@@ -175,6 +247,11 @@ declare module 'orca' {
     'panel.clearTasks': { output: { ok: true } }
     'panel.reconnect': { input?: { root?: string }; output: BackendStatus }
     'panel.openFile': { input: { path: string; workspaceId?: string }; output: { opened: boolean; reason?: string } }
+    'panel.listOrcaAgents': { input?: { force?: boolean }; output: OrcaAgentsListResponse }
+    'panel.listOrcaAgentModels': { input: { agent: string; force?: boolean }; output: OrcaAgentModelsResponse }
+    'panel.launchOrcaAgent': { input: LaunchOrcaAgentInput; output: LaunchOrcaAgentResponse }
+    'panel.getAgentLaunchPref': { output: OrcaAgentLaunchPref | null }
+    'panel.saveAgentLaunchPref': { input: OrcaAgentLaunchPref; output: { saved: boolean; pref: OrcaAgentLaunchPref } }
   }
   interface PluginPanelEvents {
     'backend.status': BackendStatus

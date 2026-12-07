@@ -310,11 +310,10 @@ function renderReorderableModules(modDefs, layout, opts) {
         <div class="cg-mod-trigger" data-${toggleAttr}="${id}" aria-expanded="${collapsed ? 'false' : 'true'}">
           <span class="cg-grip" title="${tr('拖拽可调整模块顺序', 'Drag to reorder')}" aria-hidden="true">⋮⋮</span>
           <span class="card-title">${mod.titleHtml}</span>
+          ${mod.badgeHtml ? `<span class="cg-mod-badges">${mod.badgeHtml}</span>` : ''}
         </div>
         <div class="cg-mod-controls">
           ${mod.controlsHtml || ''}
-          <button class="icon-btn" type="button" data-${moveAttr}="${id}" data-${dirAttr}="-1" title="${tr('上移模块', 'Move up')}" aria-label="${tr('上移模块', 'Move up')}" ${idx === 0 ? 'disabled' : ''}>↑</button>
-          <button class="icon-btn" type="button" data-${moveAttr}="${id}" data-${dirAttr}="1" title="${tr('下移模块', 'Move down')}" aria-label="${tr('下移模块', 'Move down')}" ${idx === visibleIds.length - 1 ? 'disabled' : ''}>↓</button>
           <button class="icon-btn" type="button" data-${toggleAttr}="${id}" data-tip="${tip}" aria-label="${tip}">${MOD_CHEVRON_SVG}</button>
         </div>
       </div>

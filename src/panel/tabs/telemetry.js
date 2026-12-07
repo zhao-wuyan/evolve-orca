@@ -1,10 +1,226 @@
+function isTelemetryConflictUnresolved(c) {
+  const st = String((c && c.status) || '').toLowerCase();
+  return !st || st === 'open' || st === 'contested';
+}
+
+function buildTelemetryCompositePrompt(selectedIds, ctx) {
+  const ids = Array.isArray(selectedIds) ? selectedIds : [];
+  if (!ids.length) return { prompt: '', scopeLabel: '' };
+  const has = (id) => ids.includes(id);
+  const findings = Array.isArray(ctx && ctx.findings) ? ctx.findings : [];
+  const zeroHitQueries = Array.isArray(ctx && ctx.zeroHitQueries) ? ctx.zeroHitQueries : [];
+  const openTelConflicts = Array.isArray(ctx && ctx.openTelConflicts) ? ctx.openTelConflicts : [];
+  const lint = ctx && ctx.lint;
+  const telScopeLabel = (ctx && ctx.telScopeLabel) || tScope(state.telemetryScope || 'local');
+  const telSinceLabel = (ctx && ctx.telSinceLabel) || (state.telemetrySince === '7d'
+    ? tr('近 7 天', 'Last 7d')
+    : state.telemetrySince === '30d'
+      ? tr('近 30 天', 'Last 30d')
+      : tr('全部时间', 'All time'));
+  const summaryLine = lint && lint.summary
+    ? `P0:${lint.summary.p0 ?? 0}, P1:${lint.summary.p1 ?? 0}, P2:${lint.summary.p2 ?? 0}`
+    : 'no summary';
+  const findingLines = findings.slice(0, 14).map((f) => {
+    const tgts = Array.isArray(f.targets) && f.targets.length ? ` -> ${f.targets.slice(0, 3).join(', ')}` : '';
+    return `- [${f.severity || 'P2'}/${f.category || 'lint'}] ${shortLabel(String(f.message || f.evidence || '').replace(/\s+/g, ' '), 90)}${tgts}`;
+  });
+  const zeroLines = zeroHitQueries.slice(0, 8).map((q) => `- "${q.query}" (${q.count} hits, ${q.zero_hits} zero-hits)`);
+
+  if (ids.length === 1 && has('lint')) {
+    const scopeLabel = tr(`${findings.length} 条 Lint 告警（${telScopeLabel}）`, `${findings.length} lint finding(s) (${telScopeLabel})`);
+    const prompt = state.lang === 'en'
+      ? [
+          `Use ew-knowledge-curate and ew-knowledge to fix ${findings.length} knowledge Lint finding(s) (${summaryLine}, scope=${state.telemetryScope || 'local'}).`,
+          '',
+          'Lint findings:',
+          ...findingLines,
+          findings.length > findingLines.length ? `- (+${findings.length - findingLines.length} more; run \`evolve kb lint\`)` : '',
+          '',
+          'Steps:',
+          '1. Inspect each finding target (`evolve kb get <id> --resolved`) prioritizing P0 -> P1 -> P2.',
+          '2. Prepare minimal fixes (Wiki updates via `evolve kb propose`, never direct edits to `wiki/entries/`; stale/broken anchor updates; conflict or consolidation actions).',
+          '3. Present the fix plan for my approval before applying changes.',
+        ].filter(Boolean).join('\n')
+      : [
+          `请按 ew-knowledge-curate 与 ew-knowledge 技能修复当前工作区的 ${findings.length} 条健康告警 Lint（${summaryLine}，作用域：${telScopeLabel}）。`,
+          '',
+          'Lint 告警摘要：',
+          ...findingLines,
+          findings.length > findingLines.length ? `- （另有 ${findings.length - findingLines.length} 条，可运行 \`evolve kb lint\` 查看全集）` : '',
+          '',
+          '请按以下步骤执行：',
+          '1. 按 P0 → P1 → P2 优先级读取相关条目原文（`evolve kb get <id> --resolved`）并对照代码核实；',
+          '2. 整理最小修复方案（涉及 Wiki 改动一律通过 `evolve kb propose`，严禁直接修改 `wiki/entries/`；失效锚点/过时内容更新或退役）；',
+          '3. 先给我输出修复清单，等我确认后再执行应用。',
+        ].filter(Boolean).join('\n');
+    return { prompt, scopeLabel };
+  }
+
+  const parts = [];
+  const blocks = [];
+  const steps = [];
+  if (has('lint')) {
+    parts.push(tr(`${findings.length} 条 Lint 告警`, `${findings.length} lint`));
+    blocks.push(
+      state.lang === 'en'
+        ? [findings.length ? `Lint findings (${summaryLine}):` : 'No Lint findings currently reported.', ...findingLines].join('\n')
+        : [findings.length ? `主要 Lint 告警（${summaryLine}）：` : '当前无 Lint 告警。', ...findingLines].join('\n'),
+    );
+    steps.push(
+      state.lang === 'en'
+        ? 'Inspect Lint findings in P0 -> P1 -> P2 order (`evolve kb lint`, `evolve kb get <id> --resolved`) and prepare minimal fixes.'
+        : '按 P0 → P1 → P2 优先级核查 Lint 告警（`evolve kb lint`、`evolve kb get <id> --resolved`），准备最小修复方案；',
+    );
+  }
+  if (has('zero_hits')) {
+    parts.push(tr(`${zeroHitQueries.length} 零命中热点`, `${zeroHitQueries.length} zero-hit`));
+    blocks.push(
+      state.lang === 'en'
+        ? [zeroLines.length ? 'Zero-hit query hotspots:' : 'No zero-hit query hotspots.', ...zeroLines].join('\n')
+        : [zeroLines.length ? '零命中查询热点：' : '当前无零命中查询热点。', ...zeroLines].join('\n'),
+    );
+    steps.push(
+      state.lang === 'en'
+        ? 'Review repeated zero-hit queries (`evolve kb analytics`) and propose missing Wiki references or alias keywords via `evolve kb propose`.'
+        : '针对高频零命中查询词（`evolve kb analytics`），补齐缺失的 Wiki 入口或检索关键词（通过 `evolve kb propose`）；',
+    );
+  }
+  if (has('freshness')) {
+    parts.push(tr('新鲜度与结构巡检', 'Freshness & structure'));
+    steps.push(
+      state.lang === 'en'
+        ? 'Audit entry freshness decay, episodic-vs-Wiki balance, and consolidation opportunities (`evolve kb analytics`, `evolve kb lineage`).'
+        : '巡检条目新鲜度衰减、记忆与 Wiki 结构平衡以及可合并/退役的冗余条目（`evolve kb analytics`、`evolve kb lineage`）；',
+    );
+  }
+  if (has('conflicts')) {
+    parts.push(tr(`${openTelConflicts.length} 条未决冲突`, `${openTelConflicts.length} open conflict(s)`));
+    steps.push(
+      state.lang === 'en'
+        ? `Triage ${openTelConflicts.length} open conflict(s) (\`evolve kb conflicts --status unresolved\`) and fold incremental points into minimal proposals.`
+        : `联动排查 ${openTelConflicts.length} 条未决冲突（\`evolve kb conflicts --status unresolved\`），将增量要点并入提案并清理纯重叠；`,
+    );
+  }
+
+  const scopeLabel = `${telScopeLabel} · ${telSinceLabel}（${parts.join(' · ')}）`;
+  const prompt = state.lang === 'en'
+    ? [
+        `Use ew-knowledge-curate (and ew-knowledge where Wiki updates apply) to run a health curation pass (scope=${state.telemetryScope || 'local'}, range=${telSinceLabel}; ${parts.join(', ')}).`,
+        '',
+        ...blocks,
+        '',
+        'Steps:',
+        ...steps.map((s, idx) => `${idx + 1}. ${s}`),
+        `${steps.length + 1}. Present a prioritized action plan and wait for my explicit confirmation before mutating Wiki (\`evolve kb propose\` -> \`apply\`, never edit \`wiki/entries/\` directly) or KB records.`,
+      ].filter((line, idx, arr) => !(line === '' && arr[idx - 1] === '')).join('\n')
+    : [
+        `请按 ew-knowledge-curate（涉及 Wiki 更新时遵循 ew-knowledge）对当前知识库做一次健康整理（作用域：${telScopeLabel}，时间范围：${telSinceLabel}；范围：${parts.join('、')}）。`,
+        '',
+        ...blocks,
+        '',
+        '请按以下步骤执行：',
+        ...steps.map((s, idx) => `${idx + 1}. ${s}`),
+        `${steps.length + 1}. 先输出按优先级排序的整理方案，等我确认后再执行写入与应用（Wiki 改动一律走 \`evolve kb propose\` → \`apply\`，严禁直接修改 \`wiki/entries/\`）。`,
+      ].filter((line, idx, arr) => !(line === '' && arr[idx - 1] === '')).join('\n');
+
+  return { prompt, scopeLabel };
+}
+
+function openTelemetryCurateLaunchModal(telData, preset) {
+  const d = telData || (state.data && state.data.telemetry) || {};
+  const lint = d && d.lint;
+  const analytics = d && d.analytics;
+  const topQ = (analytics && analytics.queries && analytics.queries.top_queries) || [];
+  const zeroHitQueries = topQ.filter((q) => (q.zero_hits || 0) > 0);
+  const findings = (lint && lint.findings) || [];
+  const rawTelConflicts = (d && Array.isArray(d.conflicts)) ? d.conflicts : [];
+  const openTelConflicts = rawTelConflicts.filter(isTelemetryConflictUnresolved);
+  const telScopeLabel = tScope(state.telemetryScope || 'local');
+  const telSinceLabel = state.telemetrySince === '7d'
+    ? tr('近 7 天', 'Last 7d')
+    : state.telemetrySince === '30d'
+      ? tr('近 30 天', 'Last 30d')
+      : tr('全部时间', 'All time');
+
+  const options = [];
+  if (findings.length) {
+    options.push({
+      id: 'lint',
+      label: tr('Lint 告警', 'Lint Findings'),
+      count: findings.length,
+      badgeTone: lint && lint.summary && lint.summary.p0 > 0 ? 'err' : 'warn',
+      skills: ['ew-knowledge-curate', 'ew-knowledge'],
+      desc: tr('按 P0/P1/P2 优先级核查并修复失效锚点、过期规则与告警', 'Fix P0/P1/P2 lint findings and broken anchors'),
+    });
+  }
+  if (zeroHitQueries.length) {
+    options.push({
+      id: 'zero_hits',
+      label: tr('零命中热点', 'Zero-Hit Queries'),
+      count: zeroHitQueries.length,
+      badgeTone: 'warn',
+      skill: 'ew-knowledge-curate',
+      desc: tr('为高频零命中检索词补齐 Wiki 参考或别名入口', 'Fill missing Wiki coverage for repeated zero-hit queries'),
+    });
+  }
+  options.push({
+    id: 'freshness',
+    label: tr('新鲜度与全局巡检', 'Freshness & Structure'),
+    skill: 'ew-knowledge-curate',
+    desc: tr('检查条目新鲜度衰减、记忆与 Wiki 失衡及聚簇整理机会', 'Audit freshness decay, KB balance, and consolidation opportunities'),
+  });
+  if (openTelConflicts.length) {
+    options.push({
+      id: 'conflicts',
+      label: tr('未决冲突联动', 'Open Conflicts'),
+      count: openTelConflicts.length,
+      badgeTone: 'warn',
+      skill: 'ew-knowledge-curate',
+      desc: tr('同步处理健康图谱中挂起的未决知识冲突', 'Include unresolved conflicts shown in telemetry graph'),
+    });
+  }
+
+  const defaultSelected = new Set();
+  if (preset === 'lint' && findings.length) {
+    defaultSelected.add('lint');
+  } else {
+    if (findings.length) defaultSelected.add('lint');
+    if (zeroHitQueries.length) defaultSelected.add('zero_hits');
+    defaultSelected.add('freshness');
+  }
+
+  const ctx = { findings, zeroHitQueries, openTelConflicts, lint, telScopeLabel, telSinceLabel };
+  openLaunchAgentModal({
+    title: preset === 'lint'
+      ? tr('Agent 修复健康告警 Lint', 'Fix Lint Findings w/ Agent')
+      : tr('Agent 健康度巡检整理', 'Health Curation w/ Agent'),
+    scopeOptions: options.map((o) => ({ ...o, selected: defaultSelected.has(o.id) })),
+    promptBuilder: (selectedIds) => buildTelemetryCompositePrompt(selectedIds, ctx),
+  });
+}
+
 function renderTelemetryTab(body, d, counts) {
   const lint = d && d.lint;
   const analytics = d && d.analytics;
   const topQ = (analytics && analytics.queries && analytics.queries.top_queries) || [];
+  const zeroHitQueries = topQ.filter((q) => (q.zero_hits || 0) > 0);
   const findings = (lint && lint.findings) || [];
-  const telConflicts = (d && Array.isArray(d.conflicts)) ? d.conflicts : [];
+  const rawTelConflicts = (d && Array.isArray(d.conflicts)) ? d.conflicts : [];
+  const openTelConflicts = rawTelConflicts.filter(isTelemetryConflictUnresolved);
+  const resolvedTelConflicts = rawTelConflicts.filter((c) => !isTelemetryConflictUnresolved(c));
+  const showResolvedConflicts = Boolean(state.telemetryShowResolvedConflicts);
+  const visibleTelConflicts = showResolvedConflicts ? rawTelConflicts : openTelConflicts;
   const telLineage = (d && Array.isArray(d.lineage)) ? d.lineage : [];
+  const telCurateBtnHtml = renderSkillActionButton({
+    id: 'telemetry-curate',
+    label: tr('健康整理', 'Curate'),
+    tip: tr('打开 Agent 弹框按 ew-knowledge-curate 自由组合 Lint 告警、零命中热点与新鲜度巡检', 'Open Agent modal to combine Lint, zero-hit hotspots, and freshness curation'),
+  });
+  const lintFixBtnHtml = findings.length ? renderSkillActionButton({
+    id: 'telemetry-lint-fix',
+    label: tr('修复告警', 'Fix Lint'),
+    tip: tr('拉起 Agent 聚焦当前 P0/P1/P2 Lint 告警诊断修复（可在弹框中叠加零命中与巡检）', 'Launch Agent to fix current P0/P1/P2 lint findings (combinable in modal)'),
+  }) : '';
   const exporters = Array.isArray(state.data.exporters) && state.data.exporters.length
     ? state.data.exporters
     : [{ name: 'json', description: 'JSON IR' }, { name: 'markdown', description: 'Markdown bundle' }];
@@ -49,28 +265,35 @@ function renderTelemetryTab(body, d, counts) {
       renderBody();
     }
   };
-  const labelIndex = (telConflicts.length || telLineage.length) ? buildKnowledgeLabelIndex() : null;
+  const labelIndex = (visibleTelConflicts.length || telLineage.length) ? buildKnowledgeLabelIndex() : null;
   const renderConflictGroupsHtml = () => {
-    if (state.telemetryGraphFilter === 'lineage' || !telConflicts.length) return '';
+    if (state.telemetryGraphFilter === 'lineage' || !visibleTelConflicts.length) return '';
     const byTarget = new Map();
-    for (const c of telConflicts) {
+    for (const c of visibleTelConflicts) {
       if (!c || !c.right_id) continue;
       const tid = String(c.right_id);
       let g = byTarget.get(tid);
       if (!g) {
-        g = { targetId: tid, rightKind: c.right_kind || '', conflicts: 0, overlaps: 0, items: [] };
+        g = { targetId: tid, rightKind: c.right_kind || '', conflicts: 0, overlaps: 0, resolved: 0, items: [] };
         byTarget.set(tid, g);
       }
-      const isOverlap = String(c.relation || '').toLowerCase() === 'overlap';
-      if (isOverlap) g.overlaps += 1;
-      else g.conflicts += 1;
+      if (!isTelemetryConflictUnresolved(c)) {
+        g.resolved += 1;
+      } else {
+        const isOverlap = String(c.relation || '').toLowerCase() === 'overlap';
+        if (isOverlap) g.overlaps += 1;
+        else g.conflicts += 1;
+      }
       g.items.push(c);
     }
-    const groups = Array.from(byTarget.values()).sort((a, b) => (b.conflicts * 10 + b.overlaps) - (a.conflicts * 10 + a.overlaps));
+    const groups = Array.from(byTarget.values()).sort(
+      (a, b) => (b.conflicts * 100 + b.overlaps * 10 + b.resolved) - (a.conflicts * 100 + a.overlaps * 10 + a.resolved),
+    );
     if (!groups.length) return '';
     return `<div class="graph-groups">
       ${groups.slice(0, 8).map((g) => {
         const tMeta = resolveKnowledgeNodeMeta(g.targetId, { kind: g.rightKind }, labelIndex);
+        const hasOpen = g.conflicts + g.overlaps > 0;
         return `<details class="graph-group">
           <summary>
             <span class="graph-group-title" title="${escapeHtml(`${tMeta.label} (${g.targetId})`)}">
@@ -79,79 +302,115 @@ function renderTelemetryTab(body, d, counts) {
             <span class="graph-group-aside">
               ${g.conflicts ? `<span class="pill err">${tRel('conflict')} ${g.conflicts}</span>` : ''}
               ${g.overlaps ? `<span class="pill warn">${tRel('overlap')} ${g.overlaps}</span>` : ''}
+              ${g.resolved ? `<span class="pill ok">${tr('已裁决', 'Resolved')} ${g.resolved}</span>` : ''}
               <button type="button" class="btn sm ghost" data-lint-target="${escapeHtml(g.targetId)}" data-lint-scope="${escapeHtml(state.telemetryScope || 'local')}" data-stop-summary>${tr('查看', 'Open')}</button>
-              <button type="button" class="btn sm" data-jump-triage-conflicts="1" data-stop-summary>${tr('去裁决', 'Resolve')}</button>
+              ${hasOpen ? `<button type="button" class="btn sm" data-jump-triage-conflicts="1" data-stop-summary>${tr('去裁决', 'Resolve')}</button>` : ''}
             </span>
           </summary>
           <div class="graph-group-list">
             ${g.items.slice(0, 12).map((c) => {
+              const unresolved = isTelemetryConflictUnresolved(c);
               const isOverlap = String(c.relation || '').toLowerCase() === 'overlap';
               const lMeta = resolveKnowledgeNodeMeta(c.left_id, { kind: c.left_kind, reason: c.reason }, labelIndex);
+              const st = String(c.status || '').toLowerCase();
+              const pillCls = unresolved
+                ? (isOverlap ? 'warn' : 'err')
+                : (st === 'resolved_merged' || st === 'resolved_superseded' ? 'ok' : '');
+              const pillText = unresolved
+                ? tRel(isOverlap ? 'overlap' : 'conflict')
+                : (tStatus(st) || tr('已裁决', 'Resolved'));
+              const detailText = unresolved ? c.reason : (c.resolution_rationale || c.reason);
               return `<div class="graph-group-item">
                 <div class="graph-group-item-main">
                   <span class="clamp-2" title="${escapeHtml(c.left_id)}">${escapeHtml(lMeta.label)}</span>
-                  ${c.reason ? `<span class="muted" style="font-size:10.5px;">${escapeHtml(shortLabel(c.reason, 90))}</span>` : ''}
+                  ${detailText ? `<span class="muted" style="font-size:10.5px;">${escapeHtml(shortLabel(detailText, 90))}</span>` : ''}
                 </div>
-                <span class="pill ${isOverlap ? 'warn' : 'err'}">${escapeHtml(tRel(isOverlap ? 'overlap' : 'conflict'))}</span>
+                <span class="pill ${pillCls}">${escapeHtml(pillText)}</span>
               </div>`;
             }).join('')}
-            ${g.items.length > 12 ? `<div class="muted" style="font-size:10.5px;padding-top:2px;">${tr(`还有 ${g.items.length - 12} 条，点击「去裁决」在待处理中查看全部`, `${g.items.length - 12} more — click Resolve to view all in Inbox`)}</div>` : ''}
+            ${g.items.length > 12 ? `<div class="muted" style="font-size:10.5px;padding-top:2px;">${hasOpen
+              ? tr(`还有 ${g.items.length - 12} 条，点击「去裁决」在待处理中查看全部`, `${g.items.length - 12} more — click Resolve to view all in Inbox`)
+              : tr(`另有 ${g.items.length - 12} 条已裁决历史记录`, `${g.items.length - 12} more resolved record(s)`)}</div>` : ''}
           </div>
         </details>`;
       }).join('')}
     </div>`;
   };
   const modDefs = {};
-  const addTelSection = (secId, titleHtml, controlsHtml, bodyHtml, tag = 'div', extraAttrs = '') => {
-    modDefs[secId] = { id: secId, titleHtml, controlsHtml, bodyHtml, tag, extraAttrs };
+  const addTelSection = (secId, titleHtml, controlsHtml, bodyHtml, tag = 'div', extraAttrs = '', badgeHtml = '') => {
+    modDefs[secId] = { id: secId, titleHtml, badgeHtml, controlsHtml, bodyHtml, tag, extraAttrs };
   };
+  const wikiTotalCount = counts ? (Number(counts.constraints) || 0) + (Number(counts.references) || 0) : 0;
+  const episodicTotalCount = counts ? (Number(counts.episodic) || 0) : 0;
+  const imbalanceHintHtml = (episodicTotalCount >= 20 && episodicTotalCount >= Math.max(1, wikiTotalCount) * 10)
+    ? `<div class="notice warn" style="margin-top:6px;" data-tel-imbalance-warn="1">
+        <div style="min-width:0;flex:1;font-size:11.5px;">
+          <strong>${tr(`知识结构失衡：记忆 ${episodicTotalCount} 条 vs Wiki ${wikiTotalCount} 条`, `KB Imbalance: ${episodicTotalCount} episodic vs ${wikiTotalCount} Wiki`)}</strong>
+          <div class="muted">${tr('建议通过右上角「健康整理」将高频记忆提纯晋升为 Wiki 条目，避免记忆库单向积压。', 'Use "Curate" above to synthesize recurring episodic memories into durable Wiki entries.')}</div>
+        </div>
+      </div>`
+    : '';
+  const allZeroHitWarnHtml = (analytics && analytics.queries && analytics.queries.total > 0 && analytics.queries.zero_hit_total === analytics.queries.total)
+    ? `<div class="notice warn" style="margin-top:6px;" data-tel-zero-hit-warn="1">
+        <div style="min-width:0;flex:1;font-size:11.5px;">
+          <strong>${tr(`当前检索全部零命中 (${analytics.queries.zero_hit_total}/${analytics.queries.total})`, `100% zero-hit searches (${analytics.queries.zero_hit_total}/${analytics.queries.total})`)}</strong>
+          <div class="muted">${tr('请检查检索后端是否已同步或工作正常，并为核心高频词补充 Wiki 入口。', 'Verify your search backend is healthy/synced and consider adding Wiki entries for recurring queries.')}</div>
+        </div>
+      </div>`
+    : '';
   addTelSection(
     'overview',
     tr('健康度可视化', 'Health Overview'),
-    lint && lint.summary ? `<span class="pill">P0:${lint.summary.p0} · P1:${lint.summary.p1} · P2:${lint.summary.p2}</span>` : '<span class="pill">SVG</span>',
+    '',
     `${lint && analytics
       ? renderFreshnessChart(lint.freshness.wiki_avg, lint.freshness.episodic_avg, analytics.queries.total, analytics.queries.zero_hit_total)
       : `<div class="muted">${tr('暂无遥测数据', 'No telemetry data yet')}</div>`}
-    ${hasTierMetrics ? renderMemoryTierBar(lint.summary) : ''}`,
+    ${hasTierMetrics ? renderMemoryTierBar(lint.summary) : ''}
+    ${allZeroHitWarnHtml}
+    ${imbalanceHintHtml}`,
+    'div',
+    '',
+    lint && lint.summary ? `<span class="pill">P0:${lint.summary.p0} · P1:${lint.summary.p1} · P2:${lint.summary.p2}</span>` : '<span class="pill">SVG</span>',
   );
   if (canConsolidate) {
     addTelSection(
       'consolidate',
       `${tr('分层记忆聚簇整理', 'Fuzzy Memory Consolidation')} ${helpIcon(tr('将非冲突冷记忆下沉至深层（不删除原文）并合成模糊记忆摘要，支持先预演再执行。', 'Folds non-conflicting cold memories to deep tier without deleting originals and synthesizes fuzzy summary indices.'))}`,
-      `<span class="pill">${tScope(state.telemetryScope === 'global' ? 'global' : 'project')}</span>`,
-      `<div class="field-row" style="flex-wrap:wrap;justify-content:space-between;gap:6px;">
-        <div class="field-row" style="gap:6px;">
-          <select id="tel-consolidate-mode" class="select sm" style="width:118px;" aria-label="${tr('整理模式', 'Consolidation mode')}">
-            <option value="auto" ${state.consolidateMode === 'auto' ? 'selected' : ''}>${tr('自动 (auto)', 'Auto')}</option>
-            <option value="extractive" ${state.consolidateMode === 'extractive' ? 'selected' : ''}>${tr('抽取式 (无LLM)', 'Extractive')}</option>
-            <option value="llm" ${state.consolidateMode === 'llm' ? 'selected' : ''}>${tr('LLM 精炼', 'LLM')}</option>
-          </select>
-          <label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;white-space:nowrap;" data-tip="${tr('忽略冷却与新鲜度阈值，强制折叠所有符合条件的非冲突记忆。', 'Fold eligible non-conflicting memories regardless of decay threshold.')}">
-            <input type="checkbox" id="tel-consolidate-force" ${state.consolidateForceFold ? 'checked' : ''} /> ${tr('强制折叠', 'Force fold')}
-          </label>
-        </div>
-        <div class="field-row" style="gap:4px;">
-          <button id="btn-consolidate-dry" class="btn sm" type="button" ${busyConsolidate ? 'disabled' : ''}>${busyConsolidate ? tr('整理中…', 'Running…') : tr('预演整理', 'Dry Run')}</button>
-          <button id="btn-consolidate-run" class="btn sm primary" type="button" ${busyConsolidate ? 'disabled' : ''}>${busyConsolidate ? tr('整理中…', 'Running…') : tr('执行聚簇整理', 'Consolidate')}</button>
-        </div>
+      `<button id="btn-consolidate-dry" class="btn sm" type="button" ${busyConsolidate ? 'disabled' : ''}>${busyConsolidate ? tr('整理中…', 'Running…') : tr('预演整理', 'Dry Run')}</button>
+      <button id="btn-consolidate-run" class="btn sm primary" type="button" ${busyConsolidate ? 'disabled' : ''}>${busyConsolidate ? tr('整理中…', 'Running…') : tr('执行聚簇整理', 'Consolidate')}</button>`,
+      `<div class="field-row" style="flex-wrap:wrap;gap:8px;">
+        <select id="tel-consolidate-mode" class="select sm" style="width:128px;" aria-label="${tr('整理模式', 'Consolidation mode')}">
+          <option value="auto" ${state.consolidateMode === 'auto' ? 'selected' : ''}>${tr('自动 (auto)', 'Auto')}</option>
+          <option value="extractive" ${state.consolidateMode === 'extractive' ? 'selected' : ''}>${tr('抽取式 (无LLM)', 'Extractive')}</option>
+          <option value="llm" ${state.consolidateMode === 'llm' ? 'selected' : ''}>${tr('LLM 精炼', 'LLM')}</option>
+        </select>
+        <label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;white-space:nowrap;" data-tip="${tr('忽略冷却与新鲜度阈值，强制折叠所有符合条件的非冲突记忆。', 'Fold eligible non-conflicting memories regardless of decay threshold.')}">
+          <input type="checkbox" id="tel-consolidate-force" ${state.consolidateForceFold ? 'checked' : ''} /> ${tr('强制折叠', 'Force fold')}
+        </label>
       </div>`,
+      'div',
+      '',
+      `<span class="pill">${tScope(state.telemetryScope === 'global' ? 'global' : 'project')}</span>`,
     );
   }
   addTelSection(
     'queries',
     tr('查询热点', 'Top Queries'),
-    `<span class="pill">${topQ.length}</span>`,
+    '',
     topQ.length ? topQ.slice(0, 8).map((q) => `<div class="row-item">
       <div class="row-main">
         <div class="row-body"><span class="row-title mono">${escapeHtml(q.query)}</span></div>
         <div class="row-aside"><span class="pill">${q.count} ${tr('命中', 'hits')} · ${q.zero_hits} ${tr('空命中', 'miss')}</span></div>
       </div>
     </div>`).join('') : `<div class="muted">${tr('暂无检索记录', 'No query telemetry yet')}</div>`,
+    'div',
+    '',
+    `<span class="pill">${topQ.length}</span>`,
   );
   addTelSection(
     'lint',
     tr('健康告警 Lint', 'Lint Findings'),
-    `<span class="pill">${findings.length}</span>`,
+    lintFixBtnHtml,
     findings.length ? findings.slice(0, 12).map((f) => {
       const targets = Array.isArray(f.targets) ? f.targets : [];
       return `<div class="row-item">
@@ -173,20 +432,36 @@ function renderTelemetryTab(body, d, counts) {
         </div>` : ''}
       </div>`;
     }).join('') : `<div class="muted">${tr('无异常告警', 'No lint issues')}</div>`,
+    'div',
+    '',
+    `<span class="pill">${findings.length}</span>`,
   );
-  if (telConflicts.length || telLineage.length) {
+  if (rawTelConflicts.length || telLineage.length) {
+    const graphSvgHtml = renderKnowledgeLineageSvg(telLineage, visibleTelConflicts, state.telemetryGraphFilter);
+    const graphEmptyMsg = (!showResolvedConflicts && resolvedTelConflicts.length > 0 && state.telemetryGraphFilter !== 'lineage')
+      ? tr(
+          `当前无未决冲突（另有 ${resolvedTelConflicts.length} 条已裁决历史，可点击上方「显示已裁决历史」回看）`,
+          `No open conflicts (${resolvedTelConflicts.length} resolved in history — toggle "Show Resolved" above to inspect)`,
+        )
+      : tr('当前过滤下暂无可绘制的节点关系边', 'No graph edges under current filter');
+    const graphBadgeHtml = resolvedTelConflicts.length > 0
+      ? `<span class="pill">${telLineage.length} ${tr('血缘', 'edges')} · ${openTelConflicts.length} ${tr('未决', 'open')} · ${resolvedTelConflicts.length} ${tr('已裁决', 'resolved')}</span>`
+      : `<span class="pill">${telLineage.length} ${tr('血缘', 'edges')} · ${openTelConflicts.length} ${tr('冲突', 'conflicts')}</span>`;
     addTelSection(
       'graph',
-      `${tr('知识血缘与冲突图谱', 'Lineage & Conflicts Graph')} ${helpIcon(tr('将知识演化的取代/合并/晋升血缘边与冲突边绘成拓扑图，点击任意节点直达该知识详情。', 'Interactive graph of knowledge lineage and conflict edges. Click any node to inspect.'))}`,
-      `<span class="pill">${telLineage.length} ${tr('血缘', 'edges')} · ${telConflicts.length} ${tr('冲突', 'conflicts')}</span>`,
-      `<div class="chip-bar">
-        ${[
-          { id: 'all', label: tr('全部关系', 'All') },
-          { id: 'lineage', label: `${tr('血缘边', 'Lineage')} (${telLineage.length})` },
-          { id: 'conflicts', label: `${tr('冲突边', 'Conflicts')} (${telConflicts.length})` },
-        ].map((m) => `<button type="button" class="chip ${state.telemetryGraphFilter === m.id ? 'active' : ''}" data-tel-graph-filter="${m.id}">${m.label}</button>`).join('')}
+      `${tr('知识血缘与冲突图谱', 'Lineage & Conflicts Graph')} ${helpIcon(tr('将知识演化的取代/合并/晋升血缘边与冲突边绘成拓扑图，默认仅展示未决冲突，可按需展开已裁决历史。', 'Interactive graph of knowledge lineage and conflict edges. Shows open conflicts by default; toggle resolved history when needed.'))}`,
+      '',
+      `<div class="chip-bar" style="justify-content:space-between;align-items:center;">
+        <div class="chip-bar">
+          ${[
+            { id: 'all', label: tr('全部关系', 'All') },
+            { id: 'lineage', label: `${tr('血缘边', 'Lineage')} (${telLineage.length})` },
+            { id: 'conflicts', label: `${tr('冲突边', 'Conflicts')} (${visibleTelConflicts.length})` },
+          ].map((m) => `<button type="button" class="chip ${state.telemetryGraphFilter === m.id ? 'active' : ''}" data-tel-graph-filter="${m.id}">${m.label}</button>`).join('')}
+        </div>
+        ${resolvedTelConflicts.length > 0 ? `<button type="button" class="chip ${showResolvedConflicts ? 'active' : ''}" id="btn-tel-graph-resolved" data-tel-graph-resolved="1" aria-pressed="${showResolvedConflicts ? 'true' : 'false'}">${tr(`显示已裁决历史 (${resolvedTelConflicts.length})`, `Show Resolved (${resolvedTelConflicts.length})`)}</button>` : ''}
       </div>
-      ${renderKnowledgeLineageSvg(telLineage, telConflicts, state.telemetryGraphFilter) || `<div class="muted">${tr('当前过滤下暂无可绘制的节点关系边', 'No graph edges under current filter')}</div>`}
+      ${graphSvgHtml || `<div class="muted">${graphEmptyMsg}</div>`}
       ${renderConflictGroupsHtml()}
       ${state.telemetryGraphFilter !== 'conflicts' && telLineage.length ? `<details class="graph-group">
         <summary>
@@ -207,12 +482,15 @@ function renderTelemetryTab(body, d, counts) {
           }).join('')}
         </div>
       </details>` : ''}`,
+      'div',
+      '',
+      graphBadgeHtml,
     );
   }
   addTelSection(
     'export',
     tr('知识导出', 'Knowledge Export'),
-    `<span class="pill">${exporters.length} ${tr('适配器', 'adapters')}</span>`,
+    '',
     `<div class="field-row">
       <select class="select" name="target" style="flex:1;">
         ${exporters.map((ex) => `<option value="${escapeHtml(ex.name)}">${escapeHtml(ex.name)}${ex.description ? ` — ${escapeHtml(ex.description)}` : ''}</option>`).join('')}
@@ -246,6 +524,7 @@ function renderTelemetryTab(body, d, counts) {
     ${state.exportResult ? `<pre class="code-preview" style="max-height:180px;">${escapeHtml(JSON.stringify(state.exportResult, null, 2).slice(0, 4000))}</pre>` : ''}`,
     'form',
     'id="export-form"',
+    `<span class="pill">${exporters.length} ${tr('适配器', 'adapters')}</span>`,
   );
   const { visibleIds: visibleSectionIds, html: sectionsHtml } = renderReorderableModules(modDefs, state.telemetryLayout, {
     modAttr: 'tel-sec',
@@ -272,12 +551,17 @@ function renderTelemetryTab(body, d, counts) {
       </div>
       <div class="field-row">
         ${visibleSectionIds.length >= 2 ? `<button class="btn sm ghost" type="button" id="btn-tel-toggle-all" data-tip="${allVisibleCollapsed ? tr('展开当前显示的所有卡片模块', 'Expand all visible cards') : tr('收起当前显示的所有卡片模块，方便浏览下方内容', 'Collapse all visible cards')}">${allVisibleCollapsed ? tr('全部展开', 'Expand All') : tr('全部收起', 'Collapse All')}</button>` : ''}
+        ${telCurateBtnHtml}
         <button id="btn-sync-lint" class="btn sm primary" type="button" ${busyLint ? 'disabled' : ''}>${busyLint ? tr('同步中…', 'Syncing…') : tr('运行体检并同步冲突', 'Run Lint & Sync')}</button>
       </div>
     </div>
     ${sectionsHtml}`;
 
   bindNoticeClose();
+  bindSkillActionButtons(body, {
+    'telemetry-curate': () => openTelemetryCurateLaunchModal(d, 'all'),
+    'telemetry-lint-fix': () => openTelemetryCurateLaunchModal(d, 'lint'),
+  });
   bindReorderableModules(body, visibleSectionIds, state.telemetryLayout, {
     modAttr: 'tel-sec',
     toggleAttr: 'tel-toggle-sec',
@@ -327,6 +611,13 @@ function renderTelemetryTab(body, d, counts) {
       renderBody();
     });
   });
+  const telResolvedBtn = $('btn-tel-graph-resolved');
+  if (telResolvedBtn) {
+    telResolvedBtn.addEventListener('click', () => {
+      state.telemetryShowResolvedConflicts = !state.telemetryShowResolvedConflicts;
+      renderBody();
+    });
+  }
   body.querySelectorAll('[data-lint-target]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       if (btn.hasAttribute('data-stop-summary')) {

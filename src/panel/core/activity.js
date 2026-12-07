@@ -49,7 +49,8 @@ function isLlmTask(action) {
 
 function getActiveCloseoutJobs() {
   const triage = state.data && state.data.triage;
-  return (triage && Array.isArray(triage.closeoutJobs)) ? triage.closeoutJobs : [];
+  const jobs = (triage && Array.isArray(triage.closeoutJobs)) ? triage.closeoutJobs : [];
+  return jobs.filter((j) => j && j.state !== 'done' && j.state !== 'completed');
 }
 
 function getActiveTaskSummary() {

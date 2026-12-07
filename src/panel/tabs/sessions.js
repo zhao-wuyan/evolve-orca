@@ -42,6 +42,12 @@ function renderSessionsTab(body, d, counts) {
       || (typeof s.pending_decision === 'string' ? s.pending_decision : (s.pending_decision && s.pending_decision.id))
       || (Array.isArray(s.decisions) ? ((s.decisions.find((dec) => dec.status === 'pending') || {}).id || null) : null);
     const activeRun = runs.find((r) => r.status === 'running' || r.status === 'blocked') || (s.active_run ? { id: s.active_run, status: 'running' } : null);
+    const wfResumeBtnHtml = s.status !== 'completed' ? renderSkillActionButton({
+      id: 'wf-resume',
+      label: tr('续跑会话', 'Resume'),
+      variant: 'primary',
+      tip: tr(`拉起 Agent 按 /ew-orchestrate --resume ${s.id} 接续工作流`, `Launch Agent with /ew-orchestrate --resume ${s.id}`),
+    }) : '';
     return `
       <div class="card-head">
         <div class="chip-bar" style="flex:1;">
@@ -50,7 +56,7 @@ function renderSessionsTab(body, d, counts) {
           ${s.current_step ? `<span class="pill">${tr('当前步', 'step')}:${escapeHtml(s.current_step)}</span>` : ''}
           ${activeRun ? `<span class="pill warn">run:${escapeHtml(activeRun.id)}</span>` : ''}
         </div>
-        ${s.status !== 'completed' ? `<button class="btn sm ok" type="button" id="btn-wf-complete">${tr('完成会话', 'Complete')}</button>` : ''}
+        ${s.status !== 'completed' ? `<div style="display:flex;gap:4px;align-items:center;">${wfResumeBtnHtml}<button class="btn sm ok" type="button" id="btn-wf-complete">${tr('完成会话', 'Complete')}</button></div>` : ''}
       </div>
       ${s.objective ? `<div class="muted">${escapeHtml(s.objective)}</div>` : ''}
       ${s.definition_of_done ? `<div class="muted" style="font-size:11px;">DoD: ${escapeHtml(s.definition_of_done)}</div>` : ''}
@@ -198,12 +204,18 @@ function renderSessionsTab(body, d, counts) {
     const curPage = hostDet.page || 1;
     const totalPages = Math.max(1, Math.ceil(total / 30));
     const hKey = `host-harvest:${hostDet.session}`;
+    const hostEvolveBtnHtml = renderSkillActionButton({
+      id: 'host-evolve',
+      label: tr('演进分析', 'Evolve'),
+      tip: tr('拉起 Agent 按 /workflow-evolve 复盘此宿主会话是否存在可复用的 Skill 缺陷', 'Launch Agent to run /workflow-evolve on this host session'),
+    });
     return `
       <div class="card-head">
         <span class="muted mono">${tr(`共 ${total} 条 · 第 ${curPage}/${totalPages} 页`, `${total} entries · Page ${curPage}/${totalPages}`)}</span>
         <div style="display:flex;gap:4px;align-items:center;">
           <button class="btn sm ghost" type="button" data-host-page="${curPage - 1}" ${curPage <= 1 ? 'disabled' : ''}>${tr('上一页', 'Prev')}</button>
           <button class="btn sm ghost" type="button" data-host-page="${curPage + 1}" ${curPage >= totalPages ? 'disabled' : ''}>${tr('下一页', 'Next')}</button>
+          ${hostEvolveBtnHtml}
           <button class="btn sm primary" type="button" data-host-harvest="${escapeHtml(hostDet.session)}" data-host-name="${escapeHtml(hostDet.host || '')}" ${state.runningKey === hKey ? 'disabled' : ''}>${state.runningKey === hKey ? tr('提炼中…', 'Harvesting…') : tr('提炼候选', 'Harvest')}</button>
         </div>
       </div>
@@ -499,6 +511,67 @@ function renderSessionsTab(body, d, counts) {
       }
     });
   });
+  const buildWfResumePrompt = (s) => {
+    const sid = s && s.id ? String(s.id) : (state.wfDetail ? String(state.wfDetail.id) : '');
+    const obj = s && s.objective ? String(s.objective) : '';
+    const step = s && s.current_step ? String(s.current_step) : '';
+    if (state.lang === 'en') {
+      return [
+        `Use /ew-orchestrate --resume ${sid} to inspect and continue this workflow session.`,
+        obj ? `Objective: ${obj}` : '',
+        step ? `Current step: ${step}` : '',
+        '',
+        'First check the current session/run state, pending decision gates, and recent artifacts, then summarize next steps before making any destructive changes.',
+      ].filter(Boolean).join('\n');
+    }
+    return [
+      `请使用 /ew-orchestrate --resume ${sid} 接续处理这个未完结的工作流会话。`,
+      obj ? `会话目标：${obj}` : '',
+      step ? `当前步骤：${step}` : '',
+      '',
+      '请先检查当前会话与 Run 状态、待决门禁及最新封存产物，汇报现状与下一步计划后继续推进。',
+    ].filter(Boolean).join('\n');
+  };
+  const buildHostEvolvePrompt = (hd) => {
+    const sid = hd && hd.session ? String(hd.session) : '';
+    const hostName = hd && hd.host ? String(hd.host) : '';
+    const hostFlag = hostName ? ` --host ${hostName}` : '';
+    if (state.lang === 'en') {
+      return [
+        `Run /workflow-evolve --session ${sid}${hostFlag} to analyze this host conversation for Skill/process evolution opportunities.`,
+        '',
+        'Inspect the conversation signals and evidence, distinguish confirmed Skill/process defects from one-off coding fixes, and present any proposed Skill changes for my explicit approval before editing.',
+      ].join('\n');
+    }
+    return [
+      `请运行 /workflow-evolve --session ${sid}${hostFlag} 复盘分析这段宿主会话。`,
+      '',
+      '请读取该会话的交互信号与证据，区分「可复用的 Skill/流程缺陷」与「一次性代码修改」，先输出分析结论与改进建议，等我明确批准后再修改任何 Skill 文件。',
+    ].join('\n');
+  };
+  bindSkillActionButtons(body, {
+    'wf-resume': () => {
+      if (!state.wfDetail || !state.wfDetail.data) return;
+      const s = state.wfDetail.data;
+      openLaunchAgentModal({
+        title: tr('Agent 续跑工作流会话', 'Resume Workflow Session w/ Agent'),
+        scopeLabel: tr(`工作流 ${s.id}（ew-orchestrate）`, `Workflow ${s.id} (ew-orchestrate)`),
+        prompt: buildWfResumePrompt(s),
+      });
+    },
+    'host-evolve': () => {
+      if (!state.hostDetail) return;
+      openLaunchAgentModal({
+        title: tr('Agent 执行 /workflow-evolve 分析', 'Analyze Session w/ /workflow-evolve'),
+        scopeLabel: tr(
+          `宿主会话 ${shortLabel(state.hostDetail.session, 24)}${state.hostDetail.host ? ` (${state.hostDetail.host})` : ''}`,
+          `Host session ${shortLabel(state.hostDetail.session, 24)}${state.hostDetail.host ? ` (${state.hostDetail.host})` : ''}`,
+        ),
+        prompt: buildHostEvolvePrompt(state.hostDetail),
+      });
+    },
+  });
+
   const wfCompleteBtn = $('btn-wf-complete');
   if (wfCompleteBtn && state.wfDetail) {
     wfCompleteBtn.addEventListener('click', async () => {

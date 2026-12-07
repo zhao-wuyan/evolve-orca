@@ -1,11 +1,243 @@
 let cmdDebounceTimer = null;
+
+function buildKbExportCompositePrompt(selectedIds) {
+  const ids = Array.isArray(selectedIds) ? selectedIds : [];
+  if (!ids.length) return { prompt: '', scopeLabel: '' };
+  const has = (id) => ids.includes(id);
+  const parts = [];
+  const steps = [];
+  if (has('notion')) {
+    parts.push(tr('Notion 增量同步', 'Notion sync'));
+    steps.push(
+      state.lang === 'en'
+        ? 'Check Notion exporter configuration and run `evolve kb export --target notion --dry-run` first to inspect create/update/archive counts (never hardcode secrets or overwrite remote human edits without explicit confirmation).'
+        : '核对 Notion 导出配置并先执行 `evolve kb export --target notion --dry-run` 预演增删改量（严禁硬编码密钥或在未确认时 `--force` 覆盖远端人工编辑）；',
+    );
+  }
+  if (has('local_bundle')) {
+    parts.push(tr('Markdown / JSON 快照导出', 'Markdown / JSON bundle'));
+    steps.push(
+      state.lang === 'en'
+        ? 'Preview and generate a local read-only snapshot via `evolve kb export --target markdown --dry-run` or `--target json` to the requested output path.'
+        : '按需求预演并导出本地只读快照（`evolve kb export --target markdown --dry-run` 或 `--target json`）；',
+    );
+  }
+  if (has('custom_exporter')) {
+    parts.push(tr('自定义导出适配器脚手架', 'Custom exporter scaffold'));
+    steps.push(
+      state.lang === 'en'
+        ? 'List installed exporters (`evolve kb export --list-targets`) and scaffold or update a zero-dependency `.evolve/exporters/<target>.mjs` adapter following `evolve-kb-export/1.0`.'
+        : '检查现有导出器（`evolve kb export --list-targets`），按 `evolve-kb-export/1.0` 契约编写或调整 `.evolve/exporters/<target>.mjs` 适配器；',
+    );
+  }
+  const scopeLabel = `${parts.join(' · ')}（ew-knowledge-curate）`;
+  const prompt = state.lang === 'en'
+    ? [
+        `Use the ew-knowledge-curate skill to handle knowledge export (${parts.join(', ')}).`,
+        '',
+        'Steps:',
+        ...steps.map((s, idx) => `${idx + 1}. ${s}`),
+        `${steps.length + 1}. Present the dry-run summary or adapter plan and wait for my confirmation before pushing remote writes.`,
+      ].join('\n')
+    : [
+        `请按 ew-knowledge-curate 技能处理知识库增量导出任务（${parts.join('、')}）。`,
+        '',
+        '请按以下步骤执行：',
+        ...steps.map((s, idx) => `${idx + 1}. ${s}`),
+        `${steps.length + 1}. 先汇报 \`--dry-run\` 预演结果或适配器方案，等我确认后再执行远端推送或落盘。`,
+      ].join('\n');
+  return { prompt, scopeLabel };
+}
+
+function getCmdQuickSkillActions(query) {
+  const counts = state.overview && state.overview.counts;
+  const triageData = state.data && state.data.triage;
+  let triageBadge = 0;
+  if (triageData) {
+    const cands = (Array.isArray(triageData.harvests) ? triageData.harvests : []).reduce((acc, h) => acc + ((h.candidates || []).length), 0);
+    const chgs = (Array.isArray(triageData.pendingChanges) ? triageData.pendingChanges : []).length;
+    const confs = (Array.isArray(triageData.conflicts) ? triageData.conflicts : (Array.isArray(triageData.openConflicts) ? triageData.openConflicts : [])).length;
+    const rems = (Array.isArray(triageData.reminders) ? triageData.reminders : []).length;
+    triageBadge = cands + chgs + confs + rems;
+  } else if (counts) {
+    triageBadge = (Number(counts.pendingChanges) || 0) + (Number(counts.openConflicts) || 0) + (Number(counts.openReminders) || 0);
+  }
+  const lintBadge = counts ? ((Number(counts.lintP0) || 0) + (Number(counts.lintP1) || 0) + (Number(counts.lintP2) || 0)) : 0;
+
+  const actions = [
+    {
+      id: 'quick-triage-all',
+      title: tr('待处理综合治理（候选 · 冲突 · 变更 · 提醒）', 'Unified Inbox Triage (Candidates · Conflicts · Reminders)'),
+      desc: tr('拉起单个 Agent，在弹框中自由组合当前积压项一次清空', 'Combine pending candidates, conflicts, Wiki changes & reminders in one Agent run'),
+      skill: 'ew-knowledge',
+      badge: triageBadge > 0 ? String(triageBadge) : '',
+      badgeTone: triageBadge > 0 ? 'warn' : '',
+      keywords: 'triage inbox 待处理 综合 治理 候选 冲突 提醒 变更 ew-knowledge curate candidate conflict reminder',
+      run: async () => {
+        let data = state.data && state.data.triage;
+        if (!data && state.status && state.status.state === 'connected') {
+          try {
+            data = await api('GET', '/api/v1/triage');
+            state.data.triage = data;
+          } catch {}
+        }
+        if (typeof openTriageCompositeLaunchModal === 'function') {
+          openTriageCompositeLaunchModal(data || {}, 'default');
+        }
+      },
+    },
+    {
+      id: 'quick-telemetry-curate',
+      title: tr('知识库健康巡检与整理', 'Knowledge Health Curation & Lint'),
+      desc: tr('组合排查 Lint 告警、零命中查询热点与条目新鲜度', 'Combine Lint findings, zero-hit hotspots, and entry freshness curation'),
+      skill: 'ew-knowledge-curate',
+      badge: lintBadge > 0 ? String(lintBadge) : '',
+      badgeTone: lintBadge > 0 ? 'warn' : '',
+      keywords: 'telemetry health lint curate 健康 巡检 整理 告警 零命中 新鲜度 ew-knowledge-curate',
+      run: async () => {
+        let data = state.data && state.data.telemetry;
+        if (!data && state.status && state.status.state === 'connected') {
+          try {
+            data = await api('GET', '/api/v1/telemetry', { query: { scope: state.telemetryScope || 'local' } });
+            state.data.telemetry = data;
+          } catch {}
+        }
+        if (typeof openTelemetryCurateLaunchModal === 'function') {
+          openTelemetryCurateLaunchModal(data || {}, 'all');
+        }
+      },
+    },
+    {
+      id: 'quick-kb-export',
+      title: tr('知识库增量导出（Notion / Markdown / 自定义）', 'Export Knowledge Bundle (Notion / Markdown / Custom)'),
+      desc: tr('按 ew-knowledge-curate 执行 --dry-run 预演、同步 Notion 或搭建导出器', 'Preview and sync to Notion, export Markdown/JSON, or scaffold custom exporter'),
+      skill: 'ew-knowledge-curate',
+      keywords: 'export notion markdown json adapter 导出 增量 同步 飞书 confluence ew-knowledge-curate',
+      run: () => {
+        openLaunchAgentModal({
+          title: tr('Agent 执行知识库增量导出', 'Export Knowledge w/ Agent'),
+          scopeOptions: [
+            {
+              id: 'notion',
+              label: tr('Notion 增量同步', 'Notion Sync'),
+              skill: 'ew-knowledge-curate',
+              desc: tr('先 --dry-run 核对增删改，再增量同步到 Notion Database', 'Dry-run and incrementally sync to Notion Database'),
+              selected: true,
+            },
+            {
+              id: 'local_bundle',
+              label: tr('Markdown / JSON 快照', 'Markdown / JSON Snapshot'),
+              skill: 'ew-knowledge-curate',
+              desc: tr('导出本地只读 Markdown 包或标准 JSON IR', 'Export local Markdown bundle or JSON IR snapshot'),
+              selected: false,
+            },
+            {
+              id: 'custom_exporter',
+              label: tr('自定义导出器', 'Custom Exporter'),
+              skill: 'ew-knowledge-curate',
+              desc: tr('基于模板在 .evolve/exporters/ 创建新导出适配器', 'Scaffold a custom exporter plugin under .evolve/exporters/'),
+              selected: false,
+            },
+          ],
+          promptBuilder: buildKbExportCompositePrompt,
+        });
+      },
+    },
+    {
+      id: 'quick-workflow-evolve',
+      title: tr('Skill 自我演进评估', 'Run /workflow-evolve Assessment'),
+      desc: tr('收集近期宿主历史与信号，区分真实 Skill 缺陷并提出最小化改进', 'Analyze recent host history & signals for confirmed Skill/process improvements'),
+      skill: '/workflow-evolve',
+      keywords: 'evolve workflow-evolve skill 演进 自演进 信号 复盘 优化 改进',
+      run: () => {
+        const prompt = typeof buildProjectSkillEvolvePrompt === 'function'
+          ? buildProjectSkillEvolvePrompt()
+          : (state.lang === 'en'
+            ? 'Run /workflow-evolve to review recent run history, reminders, and signals for confirmed Skill/process defects, and wait for my approval before editing any Skill files.'
+            : '请运行 /workflow-evolve 排查近期运行历史、提醒与信号中的真实 Skill/流程缺陷，先输出最小化改进建议等我明确批准后再修改 Skill 文件。');
+        openLaunchAgentModal({
+          title: tr('Agent 执行 /workflow-evolve', 'Run /workflow-evolve w/ Agent'),
+          scopeLabel: tr('项目 Skill 自我演进（/workflow-evolve）', 'Project Skill evolution (/workflow-evolve)'),
+          prompt,
+        });
+      },
+    },
+    {
+      id: 'quick-skill-design',
+      title: tr('创建、重构或校验 Skill 包', 'Author, Refactor, or Validate Skill'),
+      desc: tr('按 ew-skill-design 规范编写新 Skill、瘦身重构或修复契约校验', 'Author new Skill packages, consolidate instructions, or fix contract checks'),
+      skill: 'ew-skill-design',
+      keywords: 'skill design author create refactor validate 编写 创建 新建 重构 校验 契约 ew-skill-design',
+      run: () => {
+        openLaunchAgentModal({
+          title: tr('Agent 编写或重构 Skill', 'Design / Refactor Skill w/ Agent'),
+          scopeLabel: tr('Skill 包设计与契约校验（ew-skill-design）', 'Skill authoring & validation (ew-skill-design)'),
+          prompt: state.lang === 'en'
+            ? [
+                'Use the ew-skill-design skill to help me author, refactor, or validate a Skill package in this workspace.',
+                '',
+                'First inspect `.evolve/skills/` and run `evolve skill status` / `evolve skill validate --all --working-tree` as needed, then confirm the target Skill ID and design plan with me before editing.',
+              ].join('\n')
+            : [
+                '请按 ew-skill-design 技能协助我编写、重构或校验当前项目的 Skill 包。',
+                '',
+                '请先检查 `.evolve/skills/` 现状及校验状态（按需运行 `evolve skill status`），与我确认目标 Skill ID 和最小化改动方案后再开始编辑与验证。',
+              ].join('\n'),
+        });
+      },
+    },
+    {
+      id: 'quick-openviking',
+      title: tr('OpenViking 跨项目知识与同步', 'OpenViking Global Knowledge & Sync'),
+      desc: tr('规划项目 Wiki 与 OpenViking 全局记忆/资料库的分工、检索与同步', 'Coordinate project Wiki with OpenViking global memories, resources & sync'),
+      skill: 'ew-openviking',
+      keywords: 'openviking global memory sync experience 跨项目 全局 记忆 同步 资料入库 ew-openviking',
+      run: () => {
+        openLaunchAgentModal({
+          title: tr('Agent 处理 OpenViking 知识同步', 'OpenViking Knowledge Sync w/ Agent'),
+          scopeLabel: tr('跨项目知识分工与同步（ew-openviking）', 'Cross-project knowledge & sync (ew-openviking)'),
+          prompt: state.lang === 'en'
+            ? [
+                'Use the ew-openviking skill (coordinating with ew-knowledge for local Wiki governance) to inspect current OpenViking backend status, scope boundaries, and cross-project memory/resource sync needs.',
+                '',
+                'Summarize current state and propose next actions before writing or syncing any entries.',
+              ].join('\n')
+            : [
+                '请按 ew-openviking 技能（配合 ew-knowledge 的项目 Wiki 治理边界）检查当前 OpenViking 知识后端状态、项目与全局作用域分工以及待同步的跨项目经验/资料。',
+                '',
+                '先汇报现状与同步方案，等我确认后再执行写入或同步。',
+              ].join('\n'),
+        });
+      },
+    },
+  ];
+
+  const trimmed = String(query || '').trim().toLowerCase();
+  if (!trimmed) return actions;
+  const tokens = trimmed.split(/\s+/).filter(Boolean);
+  return actions.filter((act) => {
+    const hay = `${act.title} ${act.desc} ${act.skill} ${act.keywords}`.toLowerCase();
+    return tokens.every((tok) => hay.includes(tok));
+  });
+}
+
 function getCmdFlatItems() {
   const items = [];
-  for (const hit of state.cmdBar.kbHits) {
+  const cb = state.cmdBar;
+  if (!cb.query) {
+    for (const act of getCmdQuickSkillActions('')) {
+      items.push({ source: 'action', item: act });
+    }
+    return items;
+  }
+  for (const hit of cb.kbHits) {
     items.push({ source: 'kb', item: hit });
   }
-  for (const hit of state.cmdBar.codeHits) {
+  for (const hit of cb.codeHits) {
     items.push({ source: 'code', item: hit });
+  }
+  for (const act of getCmdQuickSkillActions(cb.query)) {
+    items.push({ source: 'action', item: act });
   }
   return items;
 }
@@ -14,6 +246,24 @@ function renderCommandBarList() {
   const listEl = $('cmd-list');
   if (!listEl) return;
   const cb = state.cmdBar;
+  const renderActionRows = (actions, startIdx) => actions.map((act, offset) => {
+    const i = startIdx + offset;
+    const sel = i === cb.activeIndex ? 'selected' : '';
+    const toneCls = act.badgeTone ? ` ${escapeHtml(act.badgeTone)}` : '';
+    return `<div class="cmd-item ${sel}" data-cmd-idx="${i}" data-cmd-action="${escapeHtml(act.id)}">
+      <div class="row-main">
+        <div class="row-body">
+          <span class="row-title clamp-2">${escapeHtml(act.title)}</span>
+          <div class="muted clamp-2" style="font-size:11px;">${escapeHtml(act.desc)}</div>
+        </div>
+        <div class="row-aside">
+          ${act.badge ? `<span class="pill${toneCls}">${escapeHtml(act.badge)}</span>` : ''}
+          <span class="pill mono">${escapeHtml(act.skill)}</span>
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+
   if (cb.error) {
     listEl.innerHTML = `<div class="muted" style="padding:10px;color:var(--danger);">${escapeHtml(cb.error)}</div>`;
     return;
@@ -23,17 +273,41 @@ function renderCommandBarList() {
     return;
   }
   if (!cb.query) {
-    listEl.innerHTML = `<div class="muted" style="padding:12px;text-align:center;">${tr('输入关键词即时检索 Wiki、工作记忆与代码图谱符号', 'Type keywords to search Wiki, Memory & CodeGraph symbols')}</div>`;
+    const quickActions = getCmdQuickSkillActions('');
+    if (cb.activeIndex >= quickActions.length) cb.activeIndex = 0;
+    listEl.innerHTML = `
+      <div class="cmd-hint-bar">${tr('输入关键词即时检索 Wiki、工作记忆与代码图谱，或直接选择快捷 Skill 动作', 'Type to search Wiki, Memory & CodeGraph, or pick a quick Skill action below')}</div>
+      <div class="cmd-group-label">${tr('快捷 Skill 动作', 'Quick Skill Actions')}</div>
+      ${renderActionRows(quickActions, 0)}`;
+    listEl.querySelectorAll('[data-cmd-idx]').forEach((el) => {
+      el.addEventListener('click', () => {
+        selectCmdItem(Number(el.dataset.cmdIdx));
+      });
+    });
     return;
   }
+  const matchedActions = getCmdQuickSkillActions(cb.query);
   const flat = getCmdFlatItems();
+  const ovCounts = state.overview && state.overview.counts;
+  const localKbTotal = ovCounts
+    ? (Number(ovCounts.constraints) || 0) + (Number(ovCounts.references) || 0) + (Number(ovCounts.episodic) || 0)
+    : 0;
+  const activeBackend = cb.kbBackend && cb.kbBackend.active ? String(cb.kbBackend.active) : '';
+  const backendWarnHtml = (cb.kbHits.length === 0 && activeBackend && activeBackend !== 'local' && localKbTotal > 0)
+    ? `<div class="notice warn" style="margin:6px 8px;" data-cmd-backend-warn="1">
+        <div style="min-width:0;flex:1;font-size:11px;">
+          <strong>${tr(`知识检索后端 (${escapeHtml(activeBackend)}) 返回 0 条`, `KB search backend (${escapeHtml(activeBackend)}) returned 0 hits`)}</strong>
+          <div class="muted">${tr(`本地仍有 ${localKbTotal} 条知识，请检查后端同步或切回本地检索。`, `${localKbTotal} local record(s) exist; verify backend sync or switch to local.`)}</div>
+        </div>
+      </div>`
+    : '';
   if (flat.length === 0) {
-    listEl.innerHTML = `<div class="muted" style="padding:12px;text-align:center;">${tr('未找到匹配条目或代码符号', 'No matching knowledge items or code symbols')}</div>`;
+    listEl.innerHTML = `${backendWarnHtml}<div class="muted" style="padding:12px;text-align:center;">${tr('未找到匹配条目、代码符号或快捷动作', 'No matching knowledge items, symbols, or actions')}</div>`;
     return;
   }
   if (cb.activeIndex >= flat.length) cb.activeIndex = 0;
   let idx = 0;
-  let html = '';
+  let html = backendWarnHtml;
   if (cb.kbHits.length) {
     html += `<div class="cmd-group-label">${tr('知识库（Wiki 与记忆）', 'Knowledge (Wiki & Memory)')}</div>`;
     html += cb.kbHits.map((h) => {
@@ -70,6 +344,11 @@ function renderCommandBarList() {
       </div>`;
     }).join('');
   }
+  if (matchedActions.length) {
+    html += `<div class="cmd-group-label">${tr('快捷 Skill 动作', 'Quick Skill Actions')}</div>`;
+    html += renderActionRows(matchedActions, idx);
+    idx += matchedActions.length;
+  }
   listEl.innerHTML = html;
   listEl.querySelectorAll('[data-cmd-idx]').forEach((el) => {
     el.addEventListener('click', () => {
@@ -83,7 +362,11 @@ function selectCmdItem(index) {
   const entry = flat[index];
   if (!entry) return;
   closeCommandBar();
-  if (entry.source === 'kb') {
+  if (entry.source === 'action') {
+    if (entry.item && typeof entry.item.run === 'function') {
+      void entry.item.run();
+    }
+  } else if (entry.source === 'kb') {
     const h = entry.item;
     void openKbItem({ id: h.rawId || h.id, scope: h.scope || state.kbScope, kind: h.kind });
   } else {
@@ -100,6 +383,7 @@ async function runCommandBarSearch(query) {
   if (!trimmed) {
     state.cmdBar.loading = false;
     state.cmdBar.kbHits = [];
+    state.cmdBar.kbBackend = null;
     state.cmdBar.codeHits = [];
     renderCommandBarList();
     return;
@@ -116,11 +400,15 @@ async function runCommandBarSearch(query) {
       const err = kbRes.reason || codeRes.reason;
       state.cmdBar.error = err instanceof Error ? err.message : String(err);
       state.cmdBar.kbHits = [];
+      state.cmdBar.kbBackend = null;
       state.cmdBar.codeHits = [];
     } else {
       state.cmdBar.kbHits = kbRes.status === 'fulfilled' && kbRes.value && Array.isArray(kbRes.value.results)
         ? kbRes.value.results
         : [];
+      state.cmdBar.kbBackend = kbRes.status === 'fulfilled' && kbRes.value && kbRes.value.knowledge_backend && typeof kbRes.value.knowledge_backend === 'object'
+        ? kbRes.value.knowledge_backend
+        : null;
       state.cmdBar.codeHits = codeRes.status === 'fulfilled' && Array.isArray(codeRes.value)
         ? codeRes.value
         : [];

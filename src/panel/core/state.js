@@ -10,6 +10,7 @@ const state = {
   tab: 'triage',
   data: {},
   triageFilter: 'all',
+  closeoutFilter: 'pending',
   wikiChanges: [],
   codeQuery: '',
   codeOverview: null,
@@ -22,6 +23,7 @@ const state = {
   telemetryScope: 'local',
   telemetrySince: '',
   telemetryGraphFilter: 'all',
+  telemetryShowResolvedConflicts: false,
   consolidateMode: 'auto',
   consolidateForceFold: false,
   exportResult: null,
@@ -69,13 +71,54 @@ const state = {
   kbPage: 1,
   kbPagination: null,
   kbContextSummary: null,
+  kbSearchBackend: null,
   kbDetail: null,
   kbFormMode: null,
   kbWikiDraft: null,
   kbStagedChange: null,
-  cmdBar: { open: false, query: '', loading: false, activeIndex: 0, kbHits: [], codeHits: [], error: null },
+  cmdBar: { open: false, query: '', loading: false, activeIndex: 0, kbHits: [], kbBackend: null, codeHits: [], error: null },
   activity: { open: false, tasks: [], externalLocks: [], modelContext: null, expandedId: null, watched: {} },
+  conflictView: {
+    groupByTarget: true,
+    relationFilter: 'all',
+    collapsedGroups: {},
+    confirmBatchKey: null,
+    batchBusy: false,
+    batchProgress: '',
+  },
+  conflictItemCache: {},
+  agentLaunch: {
+    open: false,
+    title: '',
+    scopeLabel: '',
+    scopeOptions: [],
+    promptBuilder: null,
+    promptDirty: false,
+    prompt: '',
+    agentsLoading: false,
+    agentsLoaded: false,
+    agentsAvailable: true,
+    agentsError: null,
+    agents: [],
+    selectedAgent: '',
+    modelsCache: {},
+    selectedModel: '',
+    selectedEffort: '',
+    modelDropdownOpen: false,
+    modelFilter: '',
+    modelActiveIndex: -1,
+    modelByAgent: {},
+    prefLoaded: false,
+    surface: 'auto',
+    focus: true,
+    promptExpanded: false,
+    launching: false,
+    launchError: null,
+    copiedFeedback: false,
+  },
   loading: false,
+  refreshing: false,
+  refreshFeedback: '',
   error: null,
   notice: null,
   runningKey: null,
@@ -175,8 +218,12 @@ function applyStaticI18n() {
     const touchLbl = btnCmdk.querySelector('.touch-search-label');
     if (touchLbl) touchLbl.textContent = tr('搜索', 'Search');
   }
-  const btnRefresh = $('btn-refresh');
-  if (btnRefresh) btnRefresh.textContent = tr('刷新', 'Refresh');
+  if (typeof renderRefreshButton === 'function') {
+    renderRefreshButton();
+  } else {
+    const btnRefresh = $('btn-refresh');
+    if (btnRefresh) btnRefresh.textContent = tr('刷新', 'Refresh');
+  }
   const actTitle = $('activity-title');
   if (actTitle) actTitle.textContent = tr('后台任务与执行日志', 'Background Tasks & Logs');
   const actRefresh = $('activity-refresh');
@@ -188,8 +235,8 @@ function applyStaticI18n() {
   const cmdInput = $('cmd-input');
   if (cmdInput) {
     cmdInput.placeholder = tr(
-      '搜索 Wiki、记忆或代码图谱符号… (↑↓选择 · Enter打开 · Esc关闭)',
-      'Search Wiki, Memory or CodeGraph symbols… (↑↓ select · Enter open · Esc close)',
+      '搜索 Wiki、代码图谱或快捷 Skill 动作… (↑↓选择 · Enter执行 · Esc关闭)',
+      'Search Wiki, CodeGraph, or quick Skill actions… (↑↓ select · Enter run · Esc close)',
     );
   }
 }

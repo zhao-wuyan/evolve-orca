@@ -1,6 +1,7 @@
 node_modules/
 .orca/
 .agents/
+.tmp-*/
 
 # Evolve 本地运行产物
 !/.evolve/

@@ -133,6 +133,8 @@ function isInteractiveFormActive() {
   if (state.kbDetail && (state.kbDetail.editing || state.kbDetail.confirmDelete)) return true;
   if (state.kbTopicDropdownOpen) return true;
   if (state.cmdBar && state.cmdBar.open) return true;
+  if (state.agentLaunch && state.agentLaunch.open) return true;
+  if (state.conflictView && (state.conflictView.confirmBatchKey || state.conflictView.batchBusy)) return true;
   return false;
 }
 

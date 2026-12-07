@@ -1,13 +1,21 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { delimiter, dirname, isAbsolute, resolve } from 'node:path'
+import { dirname, isAbsolute, resolve } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import type {
   BackendStatus,
   ExternalLockSnapshot,
+  LaunchOrcaAgentInput,
+  LaunchOrcaAgentResponse,
   ModelContextSummary,
+  OrcaAgentLaunchModelPref,
+  OrcaAgentLaunchPref,
+  OrcaAgentModelOption,
+  OrcaAgentModelsResponse,
+  OrcaAgentsListResponse,
+  OrcaInstalledAgent,
   PanelActionResult,
   PanelBootstrapFreshFlags,
   PanelBootstrapPayload,
@@ -32,6 +40,18 @@ const CLOSEOUT_LIST_TIMEOUT_MS = 20_000
 const MAX_ACTION_OUTPUT = 512 * 1024
 const SAFE_ID_RE = /^[A-Za-z0-9._:@/-]{1,128}$/
 const SAFE_SKILL_ENTRY_RE = /^[A-Za-z0-9._/-]{1,200}SKILL\.md$/
+const SAFE_ORCA_AGENT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i
+const SAFE_ORCA_MODEL_ID_RE = /^[A-Za-z0-9._:/@()\[\]-]{1,160}$/
+const SAFE_ORCA_EFFORT_RE = /^[a-z0-9_-]{1,32}$/i
+const OMP_ROLE_NAME_RE = /^[A-Za-z0-9._-]{1,64}$/
+const OMP_THINKING_SUFFIX_RE = /^(.+):(off|minimal|low|medium|high|xhigh|max|auto)$/i
+const OMP_ROLES_TIMEOUT_MS = 6_000
+const ORCA_AGENTS_CACHE_TTL_MS = 60_000
+const ORCA_MODELS_CACHE_TTL_MS = 300_000
+const ORCA_LIST_AGENTS_TIMEOUT_MS = 12_000
+const ORCA_LIST_MODELS_TIMEOUT_MS = 25_000
+const ORCA_LAUNCH_AGENT_TIMEOUT_MS = 30_000
+const ORCA_MAX_PROMPT_CHARS = 16_000
 const VALID_REASONING_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh'])
 const MUTATING_CLI_ACTIONS = new Set(['harvest-pending', 'harvest-session', 'kb-config', 'kb-consolidate', 'skill-link-apply'])
 const CACHEABLE_CLI_ACTIONS = new Set(['kb-topics', 'skill-status', 'skill-link-status', 'skill-validate', 'skill-learnings'])
@@ -80,6 +100,8 @@ const inFlightCliActions = new Map<string, Promise<PanelActionResult>>()
 const httpGetCache = new Map<string, CachedHttpEntry>()
 const inFlightHttpGets = new Map<string, Promise<{ status: number; data: unknown }>>()
 const resolvedCommandCache = new Map<string, CachedShimSpec>()
+let orcaAgentsCache: { cachedAt: number; response: OrcaAgentsListResponse } | null = null
+const orcaAgentModelsCache = new Map<string, { cachedAt: number; response: OrcaAgentModelsResponse }>()
 let lastOverviewSyncedAt = 0
 let workspaceResolvedAt = 0
 let statusBarDebounceTimer: ReturnType<typeof setTimeout> | null = null
@@ -702,16 +724,35 @@ export function parseCommandSpec(raw: string | undefined | null): { command: str
   return { command: tokens[0], prefixArgs: tokens.slice(1) }
 }
 
-function findCommandOnPath(cmd: string): string | null {
+export function findWindowsCommandOnPath(
+  cmd: string,
+  pathEnv: string = process.env.PATH || process.env.Path || '',
+  exists: (p: string) => boolean = existsSync,
+): string | null {
+  const hasExplicitExt = /\.(?:exe|cmd|bat|com)$/i.test(cmd)
   if (isAbsolute(cmd) || /[\\/]/.test(cmd)) {
-    return existsSync(cmd) ? cmd : null
+    if (exists(cmd)) return cmd
+    if (!hasExplicitExt) {
+      for (const ext of ['.exe', '.cmd', '.bat']) {
+        if (exists(`${cmd}${ext}`)) return `${cmd}${ext}`
+      }
+    }
+    return null
   }
-  const pathEnv = process.env.PATH || process.env.Path || ''
-  for (const dir of pathEnv.split(delimiter)) {
+  for (const dir of pathEnv.split(';')) {
     const trimmed = dir.trim().replace(/^"|"$/g, '')
     if (!trimmed) continue
-    const candidate = resolve(trimmed, cmd)
-    if (existsSync(candidate)) return candidate
+    const candidates = hasExplicitExt
+      ? [resolve(trimmed, cmd)]
+      : [
+          resolve(trimmed, `${cmd}.exe`),
+          resolve(trimmed, `${cmd}.cmd`),
+          resolve(trimmed, `${cmd}.bat`),
+          resolve(trimmed, cmd),
+        ]
+    for (const candidate of candidates) {
+      if (exists(candidate)) return candidate
+    }
   }
   return null
 }
@@ -759,31 +800,43 @@ export function parseWindowsCmdNodeShim(
 }
 
 export function resolveDirectCommandSpec(raw: string | undefined | null): ResolvedCommandSpec {
+  const isDefaultBlank = !(raw ?? '').trim()
   const base = parseCommandSpec(raw)
-  if (process.platform !== 'win32' || !/\.(?:cmd|bat)$/i.test(base.command)) {
+  if (process.platform !== 'win32') {
     return base
   }
-  const cacheKey = `${base.command}|${base.prefixArgs.join('\0')}`
+  const hasExplicitExt = /\.(?:exe|cmd|bat|com)$/i.test(base.command)
+  if (!isDefaultBlank && hasExplicitExt && !/\.(?:cmd|bat)$/i.test(base.command)) {
+    return base
+  }
+  const lookupCmd = isDefaultBlank ? 'evolve' : base.command
+  const cacheKey = `${lookupCmd}|${base.prefixArgs.join('\0')}`
   const cached = resolvedCommandCache.get(cacheKey)
   if (cached && Date.now() - cached.resolvedAt < CMD_SHIM_CACHE_TTL_MS) {
     return cached.spec
   }
   let resolvedSpec: ResolvedCommandSpec = base
   try {
-    const cmdPath = findCommandOnPath(base.command)
-    if (cmdPath) {
-      const content = readFileSync(cmdPath, 'utf8')
-      const parsed = parseWindowsCmdNodeShim(cmdPath, content)
-      if (parsed) {
-        resolvedSpec = {
-          command: parsed.command,
-          prefixArgs: [...parsed.prefixArgs, ...base.prefixArgs],
-          ...(parsed.extraEnv ? { extraEnv: parsed.extraEnv } : {}),
+    const foundPath = findWindowsCommandOnPath(lookupCmd)
+    if (foundPath) {
+      if (/\.(?:cmd|bat)$/i.test(foundPath)) {
+        const content = readFileSync(foundPath, 'utf8')
+        const parsed = parseWindowsCmdNodeShim(foundPath, content)
+        if (parsed) {
+          resolvedSpec = {
+            command: parsed.command,
+            prefixArgs: [...parsed.prefixArgs, ...base.prefixArgs],
+            ...(parsed.extraEnv ? { extraEnv: parsed.extraEnv } : {}),
+          }
+        } else {
+          resolvedSpec = { command: foundPath, prefixArgs: base.prefixArgs }
         }
+      } else {
+        resolvedSpec = { command: foundPath, prefixArgs: base.prefixArgs }
       }
     }
   } catch {
-    // Fall back to cmd.exe wrapper if shim cannot be inspected
+    // Fall back to base spec if shim cannot be inspected
   }
   resolvedCommandCache.set(cacheKey, { resolvedAt: Date.now(), spec: resolvedSpec })
   return resolvedSpec
@@ -1117,6 +1170,8 @@ async function spawnBackend(orca: OrcaWorkerApi, root: string): Promise<RunningB
   const isWinBatch = process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(command)
   const spawnBin = isWinBatch ? (process.env.ComSpec || 'cmd.exe') : command
   const spawnArgs = isWinBatch ? ['/d', '/s', '/c', command, ...args] : args
+  const displayCmd = prefixArgs.length ? `${command} ${prefixArgs[0]}` : command
+  orca.log(`Starting Evolve backend (${displayCmd}) for ${root}`)
 
   const child = spawn(spawnBin, spawnArgs, {
     cwd: root,
@@ -1180,7 +1235,7 @@ async function spawnBackend(orca: OrcaWorkerApi, root: string): Promise<RunningB
     } catch {
       // ignore
     }
-    throw new Error(`Evolve panel health check failed (HTTP ${healthRes.status}). Make sure your installed self-evolving-workflow supports EVOLVE_PANEL_TOKEN.`)
+    throw new Error(`Evolve panel health check failed (HTTP ${healthRes.status}) via "${displayCmd}". Make sure your installed self-evolving-workflow supports EVOLVE_PANEL_TOKEN.`)
   }
   const health = (await healthRes.json()) as {
     version?: string
@@ -1615,7 +1670,7 @@ export function spawnEvolveSubprocess(options: SpawnCliOptions): Promise<SpawnCl
       cleanup()
       rejectRun(new Error(`Failed to launch "${command}": ${err.message}`))
     })
-    child.once('exit', (code) => {
+    child.once('close', (code) => {
       if (finished) return
       finished = true
       cleanup()
@@ -2268,6 +2323,8 @@ async function startBackgroundCliAction(
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
+  activeWorkspace = emptyWorkspace()
+  workspaceResolvedAt = 0
   orca.panels.handle('panel.status', async () => {
     const ws = await getFocusedWorkspace(orca, !activeBackend)
     if (ws.remoteReason || !ws.path) {
@@ -2277,7 +2334,9 @@ export default function activate(orca: OrcaWorkerApi): void {
       await ensureBackend(orca)
       return buildStatus('connected')
     } catch (error) {
-      return buildStatus('error', error instanceof Error ? error.message : String(error))
+      const msg = error instanceof Error ? error.message : String(error)
+      orca.log(`panel.status failed: ${msg}`)
+      return buildStatus('error', msg)
     }
   })
 
@@ -2299,8 +2358,10 @@ export default function activate(orca: OrcaWorkerApi): void {
         fresh,
       }
     } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error)
+      orca.log(`panel.bootstrap failed: ${msg}`)
       return {
-        status: buildStatus('error', error instanceof Error ? error.message : String(error)),
+        status: buildStatus('error', msg),
         snapshot: {},
         fresh: {},
       }
@@ -2308,6 +2369,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('panel.reconnect', async (input) => {
+    resolvedCommandCache.clear()
     await stopBackend()
     activeWorkspace = await resolveFocusedWorkspace(orca)
     const root = input?.root ?? activeWorkspace.path ?? undefined
@@ -2323,7 +2385,9 @@ export default function activate(orca: OrcaWorkerApi): void {
       orca.panels.post('backend.status', status)
       return status
     } catch (error) {
-      const status = buildStatus('error', error instanceof Error ? error.message : String(error))
+      const msg = error instanceof Error ? error.message : String(error)
+      orca.log(`panel.reconnect failed: ${msg}`)
+      const status = buildStatus('error', msg)
       orca.panels.post('backend.status', status)
       return status
     }
@@ -2389,6 +2453,26 @@ export default function activate(orca: OrcaWorkerApi): void {
           : 'This client (mobile/browser) does not support opening editor tabs directly.',
       }
     }
+  })
+
+  orca.panels.handle('panel.listOrcaAgents', async (input, { signal }) => {
+    return listOrcaInstalledAgents(orca, Boolean(input?.force), signal)
+  })
+
+  orca.panels.handle('panel.listOrcaAgentModels', async (input, { signal }) => {
+    return listOrcaAgentModels(orca, input.agent, Boolean(input.force), signal)
+  })
+
+  orca.panels.handle('panel.launchOrcaAgent', async (input, { signal }) => {
+    return launchOrcaAgent(orca, input, signal)
+  })
+
+  orca.panels.handle('panel.getAgentLaunchPref', async () => {
+    return readAgentLaunchPrefFromDisk()
+  })
+
+  orca.panels.handle('panel.saveAgentLaunchPref', async (input) => {
+    return writeAgentLaunchPrefToDisk(input)
   })
 
   orca.events.on('workspace.changed', async () => {
@@ -2478,6 +2562,628 @@ export async function deactivate(): Promise<void> {
   }
   runningTaskCancels.clear()
   await stopBackend()
+  activeWorkspace = emptyWorkspace()
   httpGetCache.clear()
   inFlightHttpGets.clear()
+  orcaAgentsCache = null
+  orcaAgentModelsCache.clear()
+}
+
+export function resolveOrcaCliSpec(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): ResolvedCommandSpec {
+  const override = typeof env.ORCA_CLI_COMMAND === 'string' ? env.ORCA_CLI_COMMAND.trim() : ''
+  if (override) {
+    return resolveDirectCommandSpec(override)
+  }
+  if (typeof env.ORCA_DEV_REPO_ROOT === 'string' && env.ORCA_DEV_REPO_ROOT.trim()) {
+    return { command: 'orca-dev', prefixArgs: [] }
+  }
+  if (platform === 'linux' && !env.ORCA_TERMINAL_HANDLE) {
+    return { command: 'orca-ide', prefixArgs: [] }
+  }
+  return { command: 'orca', prefixArgs: [] }
+}
+
+export function parseOrcaCliJson(stdout: string): Record<string, unknown> | null {
+  const trimmed = String(stdout ?? '').trim()
+  if (!trimmed) return null
+  try {
+    const parsed = JSON.parse(trimmed)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>
+    }
+  } catch {
+    // Fall through to scan for JSON payload after leading warnings
+  }
+  const firstBrace = trimmed.indexOf('{')
+  const lastBrace = trimmed.lastIndexOf('}')
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    try {
+      const parsed = JSON.parse(trimmed.slice(firstBrace, lastBrace + 1))
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>
+      }
+    } catch {
+      return null
+    }
+  }
+  return null
+}
+
+export function buildOrcaAgentLaunchArgs(input: LaunchOrcaAgentInput, root: string): string[] {
+  const agent = typeof input.agent === 'string' ? input.agent.trim() : ''
+  if (!SAFE_ORCA_AGENT_ID_RE.test(agent)) {
+    throw new Error(`Invalid Orca agent ID: ${agent || '(empty)'}`)
+  }
+  const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : ''
+  if (!prompt) {
+    throw new Error('Prompt must be a non-empty string')
+  }
+  if (prompt.length > ORCA_MAX_PROMPT_CHARS) {
+    throw new Error(`Prompt exceeds max length (${ORCA_MAX_PROMPT_CHARS} chars)`)
+  }
+  const args = ['agent', 'launch', '--agent', agent, '--worktree', `path:${root}`, '--prompt', prompt]
+  const model = typeof input.model === 'string' ? input.model.trim() : ''
+  if (model) {
+    if (model.startsWith('-') || !SAFE_ORCA_MODEL_ID_RE.test(model)) {
+      throw new Error(`Invalid Orca model ID: ${model}`)
+    }
+    args.push('--model', model)
+    const effort = typeof input.effort === 'string' ? input.effort.trim() : ''
+    if (effort) {
+      if (!SAFE_ORCA_EFFORT_RE.test(effort)) {
+        throw new Error(`Invalid reasoning effort: ${effort}`)
+      }
+      args.push('--effort', effort)
+    }
+  }
+  if (input.surface === 'chat' || input.surface === 'terminal') {
+    args.push('--surface', input.surface)
+  }
+  if (input.focus !== false) {
+    args.push('--focus')
+  }
+  args.push('--json')
+  return args
+}
+
+function extractOrcaCliError(parsed: Record<string, unknown> | null, stderr: string, stdout: string): string {
+  if (parsed && parsed.ok === false) {
+    const errObj = parsed.error
+    if (typeof errObj === 'string' && errObj.trim()) return errObj.trim()
+    if (errObj && typeof errObj === 'object') {
+      const msg = (errObj as Record<string, unknown>).message
+      if (typeof msg === 'string' && msg.trim()) return msg.trim()
+      const code = (errObj as Record<string, unknown>).code
+      if (typeof code === 'string' && code.trim()) return code.trim()
+    }
+  }
+  const rawErr = stderr.trim() || stdout.trim()
+  return rawErr ? rawErr.slice(0, 400) : 'Orca CLI returned an error.'
+}
+
+async function listOrcaInstalledAgents(
+  orca: OrcaWorkerApi,
+  force: boolean,
+  signal: AbortSignal,
+): Promise<OrcaAgentsListResponse> {
+  if (!force && orcaAgentsCache && Date.now() - orcaAgentsCache.cachedAt < ORCA_AGENTS_CACHE_TTL_MS) {
+    return orcaAgentsCache.response
+  }
+  if (!activeWorkspace.path) {
+    activeWorkspace = await resolveFocusedWorkspace(orca)
+  }
+  const cwd = activeWorkspace.path && existsSync(activeWorkspace.path) ? activeWorkspace.path : process.cwd()
+  const spec = resolveOrcaCliSpec()
+  try {
+    const run = await spawnEvolveSubprocess({
+      command: spec.command,
+      prefixArgs: spec.prefixArgs,
+      extraEnv: spec.extraEnv,
+      cliArgs: ['agent', 'installed', '--json'],
+      cwd,
+      signal,
+      timeoutMs: ORCA_LIST_AGENTS_TIMEOUT_MS,
+    })
+    const parsed = parseOrcaCliJson(run.stdout)
+    const rawResult = parsed && parsed.ok === true && parsed.result && typeof parsed.result === 'object'
+      ? (parsed.result as Record<string, unknown>)
+      : null
+    const rawAgents = rawResult && Array.isArray(rawResult.agents) ? rawResult.agents : null
+    if (run.exitCode !== 0 || !rawAgents) {
+      return {
+        available: false,
+        agents: [],
+        reason: extractOrcaCliError(parsed, run.stderr, run.stdout),
+      }
+    }
+    const agents: OrcaInstalledAgent[] = rawAgents
+      .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object'))
+      .map((a) => ({
+        id: String(a.id ?? '').trim(),
+        name: String(a.name ?? a.id ?? '').trim(),
+        default: Boolean(a.default),
+      }))
+      .filter((a) => Boolean(a.id))
+    const response: OrcaAgentsListResponse = { available: true, agents }
+    orcaAgentsCache = { cachedAt: Date.now(), response }
+    return response
+  } catch (err) {
+    return {
+      available: false,
+      agents: [],
+      reason: err instanceof Error ? err.message : String(err),
+    }
+  }
+}
+
+function extractOrcaModelProvider(rawProvider: unknown, id: string): string | undefined {
+  if (typeof rawProvider === 'string' && rawProvider.trim()) {
+    return rawProvider.trim()
+  }
+  const slashIdx = id.indexOf('/')
+  if (slashIdx > 0 && slashIdx < id.length - 1) {
+    return id.slice(0, slashIdx).trim() || undefined
+  }
+  return undefined
+}
+
+function resolveOmpCliSpec(env: NodeJS.ProcessEnv = process.env): ResolvedCommandSpec {
+  const override = typeof env.OMP_CLI_COMMAND === 'string' ? env.OMP_CLI_COMMAND.trim() : ''
+  if (override) {
+    return resolveDirectCommandSpec(override)
+  }
+  return { command: 'omp', prefixArgs: [] }
+}
+
+export function parseOmpModelRolesYaml(text: string): Record<string, string> {
+  const roles: Record<string, string> = {}
+  const lines = String(text ?? '').split(/\r?\n/)
+  let inRoles = false
+  let baseIndent = -1
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim()
+    if (!trimmed || trimmed.startsWith('#')) continue
+    const indent = rawLine.length - rawLine.trimStart().length
+    if (!inRoles) {
+      if (/^modelRoles\s*:\s*(#.*)?$/.test(trimmed)) {
+        inRoles = true
+        baseIndent = indent
+      }
+      continue
+    }
+    if (indent <= baseIndent) {
+      inRoles = false
+      if (/^modelRoles\s*:\s*(#.*)?$/.test(trimmed)) {
+        inRoles = true
+        baseIndent = indent
+      }
+      continue
+    }
+    const colonIdx = trimmed.indexOf(':')
+    if (colonIdx <= 0) continue
+    const key = trimmed.slice(0, colonIdx).trim().replace(/^['"]|['"]$/g, '')
+    let val = trimmed.slice(colonIdx + 1).trim()
+    if (!key || !OMP_ROLE_NAME_RE.test(key) || !val) continue
+    const doubleQuoted = /^"([^"]*)"\s*(?:#.*)?$/.exec(val)
+    const singleQuoted = /^'([^']*)'\s*(?:#.*)?$/.exec(val)
+    if (doubleQuoted) {
+      val = doubleQuoted[1].trim()
+    } else if (singleQuoted) {
+      val = singleQuoted[1].trim()
+    } else {
+      const commentIdx = val.indexOf(' #')
+      if (commentIdx >= 0) val = val.slice(0, commentIdx).trim()
+    }
+    if (val) roles[key] = val
+  }
+  return roles
+}
+
+function readOmpModelRolesFromDisk(root: string): Record<string, string> {
+  const merged: Record<string, string> = {}
+  const candidates: string[] = []
+  const envConfig = typeof process.env.OMP_CONFIG_FILE === 'string' ? process.env.OMP_CONFIG_FILE.trim() : ''
+  if (envConfig) {
+    candidates.push(envConfig)
+  } else {
+    candidates.push(resolve(homedir(), '.omp', 'agent', 'config.yml'))
+  }
+  if (root) {
+    candidates.push(resolve(root, '.omp', 'config.yml'))
+    candidates.push(resolve(root, '.omp', 'agent', 'config.yml'))
+  }
+  for (const file of candidates) {
+    try {
+      if (!existsSync(file)) continue
+      const content = readFileSync(file, 'utf8')
+      Object.assign(merged, parseOmpModelRolesYaml(content))
+    } catch {
+      // Ignore unreadable optional OMP config files
+    }
+  }
+  return merged
+}
+
+async function loadOmpModelRoles(root: string, signal: AbortSignal): Promise<Record<string, string>> {
+  const spec = resolveOmpCliSpec()
+  try {
+    const run = await spawnEvolveSubprocess({
+      command: spec.command,
+      prefixArgs: spec.prefixArgs,
+      extraEnv: spec.extraEnv,
+      cliArgs: ['config', 'get', 'modelRoles', '--json'],
+      cwd: root && existsSync(root) ? root : process.cwd(),
+      signal,
+      timeoutMs: OMP_ROLES_TIMEOUT_MS,
+    })
+    if (run.exitCode === 0) {
+      const parsed = parseOrcaCliJson(run.stdout)
+      const val = parsed && parsed.value && typeof parsed.value === 'object' && !Array.isArray(parsed.value)
+        ? (parsed.value as Record<string, unknown>)
+        : null
+      if (val) {
+        const roles: Record<string, string> = {}
+        for (const [k, v] of Object.entries(val)) {
+          const roleName = String(k ?? '').trim()
+          const target = typeof v === 'string' ? v.trim() : ''
+          if (roleName && OMP_ROLE_NAME_RE.test(roleName) && target) {
+            roles[roleName] = target
+          }
+        }
+        if (Object.keys(roles).length > 0) {
+          return roles
+        }
+      }
+    }
+  } catch {
+    // Fall back to reading OMP config.yml directly
+  }
+  return readOmpModelRolesFromDisk(root)
+}
+
+export function buildOmpRoleModelOptions(
+  roles: Record<string, string>,
+  baseModels: OrcaAgentModelOption[],
+): OrcaAgentModelOption[] {
+  const entries = Object.entries(roles).filter(([k, v]) => OMP_ROLE_NAME_RE.test(k) && Boolean(String(v ?? '').trim()))
+  if (!entries.length) return []
+  entries.sort(([a], [b]) => {
+    if (a === 'default' && b !== 'default') return -1
+    if (b === 'default' && a !== 'default') return 1
+    return 0
+  })
+  const byExactId = new Map<string, OrcaAgentModelOption>()
+  const byLowerId = new Map<string, OrcaAgentModelOption>()
+  for (const m of baseModels) {
+    byExactId.set(m.id, m)
+    byLowerId.set(m.id.toLowerCase(), m)
+  }
+  return entries.map(([roleName, rawSelector]) => {
+    const selector = rawSelector.trim()
+    const match = OMP_THINKING_SUFFIX_RE.exec(selector)
+    const targetModel = (match ? match[1] : selector).trim()
+    const targetThinking = match ? match[2].toLowerCase() : undefined
+    const matched = byExactId.get(targetModel) ?? byLowerId.get(targetModel.toLowerCase())
+    const provider = matched?.provider ?? extractOrcaModelProvider(undefined, targetModel)
+    const strippedTarget = provider && targetModel.toLowerCase().startsWith(`${provider.toLowerCase()}/`)
+      ? targetModel.slice(provider.length + 1)
+      : targetModel
+    const label = matched?.label || strippedTarget || targetModel
+    return {
+      id: `role:${roleName}`,
+      launchModel: selector,
+      label,
+      role: roleName,
+      targetModel,
+      ...(provider ? { provider } : {}),
+      ...(targetThinking ? { targetThinking } : {}),
+      ...(roleName === 'default' ? { isDefault: true } : {}),
+    }
+  })
+}
+
+function resolveAgentLaunchPrefPath(env: NodeJS.ProcessEnv = process.env): string {
+  const override = typeof env.EVOLVE_ORCA_PREF_FILE === 'string' ? env.EVOLVE_ORCA_PREF_FILE.trim() : ''
+  if (override) return resolve(override)
+  return resolve(homedir(), '.evolve', 'orca-agent-launch-pref.json')
+}
+
+function normalizeAgentLaunchPref(raw: unknown): OrcaAgentLaunchPref | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const src = raw as Record<string, unknown>
+  const out: OrcaAgentLaunchPref = { version: 1 }
+  if (typeof src.agent === 'string' && SAFE_ORCA_AGENT_ID_RE.test(src.agent.trim())) {
+    out.agent = src.agent.trim()
+  }
+  if (typeof src.model === 'string') {
+    const trimmed = src.model.trim()
+    if (!trimmed) {
+      out.model = ''
+    } else if (trimmed.length <= 160 && !trimmed.startsWith('-')) {
+      out.model = trimmed
+    }
+  }
+  if (typeof src.effort === 'string') {
+    const trimmed = src.effort.trim()
+    if (!trimmed) {
+      out.effort = ''
+    } else if (SAFE_ORCA_EFFORT_RE.test(trimmed)) {
+      out.effort = trimmed
+    }
+  }
+  if (src.surface === 'auto' || src.surface === 'chat' || src.surface === 'terminal') {
+    out.surface = src.surface
+  }
+  if (typeof src.focus === 'boolean') {
+    out.focus = src.focus
+  }
+  if (src.modelByAgent && typeof src.modelByAgent === 'object' && !Array.isArray(src.modelByAgent)) {
+    const byAgent: Record<string, OrcaAgentLaunchModelPref> = {}
+    let count = 0
+    for (const [k, v] of Object.entries(src.modelByAgent as Record<string, unknown>)) {
+      if (count >= 32) break
+      const agentId = k.trim()
+      if (!SAFE_ORCA_AGENT_ID_RE.test(agentId) || !v || typeof v !== 'object' || Array.isArray(v)) continue
+      const item = v as Record<string, unknown>
+      const model = typeof item.model === 'string' ? item.model.trim() : ''
+      if (model && (model.length > 160 || model.startsWith('-'))) continue
+      const effort = typeof item.effort === 'string' && SAFE_ORCA_EFFORT_RE.test(item.effort.trim())
+        ? item.effort.trim()
+        : ''
+      const label = typeof item.label === 'string' ? item.label.trim().slice(0, 200) : ''
+      const launchModel = typeof item.launchModel === 'string' && item.launchModel.trim().length <= 160 && !item.launchModel.trim().startsWith('-')
+        ? item.launchModel.trim()
+        : ''
+      byAgent[agentId] = {
+        model,
+        ...(effort ? { effort } : {}),
+        ...(label ? { label } : {}),
+        ...(launchModel ? { launchModel } : {}),
+      }
+      count += 1
+    }
+    if (Object.keys(byAgent).length > 0) {
+      out.modelByAgent = byAgent
+    }
+  }
+  if (typeof src.updatedAt === 'number' && Number.isFinite(src.updatedAt) && src.updatedAt > 0) {
+    out.updatedAt = Math.floor(src.updatedAt)
+  }
+  return out
+}
+
+export function readAgentLaunchPrefFromDisk(env: NodeJS.ProcessEnv = process.env): OrcaAgentLaunchPref | null {
+  const filePath = resolveAgentLaunchPrefPath(env)
+  try {
+    if (!existsSync(filePath)) return null
+    const raw = JSON.parse(readFileSync(filePath, 'utf8'))
+    return normalizeAgentLaunchPref(raw)
+  } catch {
+    return null
+  }
+}
+
+export function writeAgentLaunchPrefToDisk(
+  incoming: OrcaAgentLaunchPref,
+  env: NodeJS.ProcessEnv = process.env,
+): { saved: boolean; pref: OrcaAgentLaunchPref } {
+  const existing = readAgentLaunchPrefFromDisk(env)
+  const normalized = normalizeAgentLaunchPref(incoming) ?? { version: 1 }
+  const mergedByAgent: Record<string, OrcaAgentLaunchModelPref> = {
+    ...(existing?.modelByAgent ?? {}),
+    ...(normalized.modelByAgent ?? {}),
+  }
+  const merged: OrcaAgentLaunchPref = {
+    version: 1,
+    ...(existing ?? {}),
+    ...normalized,
+    ...(Object.keys(mergedByAgent).length > 0 ? { modelByAgent: mergedByAgent } : {}),
+    updatedAt: normalized.updatedAt ?? Date.now(),
+  }
+  const filePath = resolveAgentLaunchPrefPath(env)
+  try {
+    mkdirSync(dirname(filePath), { recursive: true })
+    const serialized = `${JSON.stringify(merged, null, 2)}\n`
+    const tmpPath = `${filePath}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`
+    try {
+      writeFileSync(tmpPath, serialized, 'utf8')
+      renameSync(tmpPath, filePath)
+    } catch {
+      try {
+        if (existsSync(tmpPath)) unlinkSync(tmpPath)
+      } catch {
+        // Ignore cleanup failure
+      }
+      writeFileSync(filePath, serialized, 'utf8')
+    }
+    return { saved: true, pref: merged }
+  } catch {
+    return { saved: false, pref: merged }
+  }
+}
+
+async function listOrcaAgentModels(
+  orca: OrcaWorkerApi,
+  rawAgent: string,
+  force: boolean,
+  signal: AbortSignal,
+): Promise<OrcaAgentModelsResponse> {
+  const agent = typeof rawAgent === 'string' ? rawAgent.trim() : ''
+  if (!SAFE_ORCA_AGENT_ID_RE.test(agent)) {
+    return { available: false, agent, models: [], reason: `Invalid Orca agent ID: ${agent || '(empty)'}` }
+  }
+  const ws = await getFocusedWorkspace(orca, false)
+  const root = ws.path
+  if (!root || ws.remoteReason) {
+    return {
+      available: false,
+      agent,
+      models: [],
+      reason: ws.remoteReason ?? 'No active local Orca workspace detected.',
+    }
+  }
+  const cacheKey = `${root}\0${agent}`
+  if (!force) {
+    const cached = orcaAgentModelsCache.get(cacheKey)
+    if (cached && Date.now() - cached.cachedAt < ORCA_MODELS_CACHE_TTL_MS) {
+      return cached.response
+    }
+  }
+  const spec = resolveOrcaCliSpec()
+  const ompRolesPromise = agent === 'omp' ? loadOmpModelRoles(root, signal).catch(() => ({})) : Promise.resolve({})
+  try {
+    const [run, ompRoles] = await Promise.all([
+      spawnEvolveSubprocess({
+        command: spec.command,
+        prefixArgs: spec.prefixArgs,
+        extraEnv: spec.extraEnv,
+        cliArgs: ['agent', 'models', '--agent', agent, '--worktree', `path:${root}`, '--json'],
+        cwd: root,
+        signal,
+        timeoutMs: ORCA_LIST_MODELS_TIMEOUT_MS,
+      }),
+      ompRolesPromise,
+    ])
+    const parsed = parseOrcaCliJson(run.stdout)
+    const rawResult = parsed && parsed.ok === true && parsed.result && typeof parsed.result === 'object'
+      ? (parsed.result as Record<string, unknown>)
+      : null
+    const rawModels = rawResult && Array.isArray(rawResult.models) ? rawResult.models : null
+    if (run.exitCode !== 0 || !rawModels) {
+      return {
+        available: false,
+        agent,
+        models: [],
+        reason: extractOrcaCliError(parsed, run.stderr, run.stdout),
+      }
+    }
+    const baseModels: OrcaAgentModelOption[] = rawModels
+      .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object'))
+      .map((m) => {
+        const id = String(m.id ?? '').trim()
+        const label = String(m.label ?? id).trim() || id
+        const provider = extractOrcaModelProvider(m.provider, id)
+        const efforts = Array.isArray(m.efforts)
+          ? m.efforts
+              .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object'))
+              .map((e) => ({
+                value: String(e.value ?? '').trim(),
+                label: String(e.label ?? e.value ?? '').trim(),
+              }))
+              .filter((e) => Boolean(e.value))
+          : undefined
+        return {
+          id,
+          label,
+          ...(provider ? { provider } : {}),
+          ...(typeof m.isDefault === 'boolean' ? { isDefault: m.isDefault } : {}),
+          ...(efforts && efforts.length ? { efforts } : {}),
+        }
+      })
+      .filter((m) => Boolean(m.id))
+    const roleModels = agent === 'omp' ? buildOmpRoleModelOptions(ompRoles, baseModels) : []
+    const models = roleModels.length ? [...roleModels, ...baseModels] : baseModels
+    const response: OrcaAgentModelsResponse = { available: true, agent, models }
+    orcaAgentModelsCache.set(cacheKey, { cachedAt: Date.now(), response })
+    return response
+  } catch (err) {
+    return {
+      available: false,
+      agent,
+      models: [],
+      reason: err instanceof Error ? err.message : String(err),
+    }
+  }
+}
+
+async function launchOrcaAgent(
+  orca: OrcaWorkerApi,
+  input: LaunchOrcaAgentInput,
+  signal: AbortSignal,
+): Promise<LaunchOrcaAgentResponse> {
+  const ws = await getFocusedWorkspace(orca, false)
+  const root = ws.path
+  if (!root || ws.remoteReason) {
+    return {
+      launched: false,
+      agent: String(input?.agent ?? ''),
+      error: ws.remoteReason ?? 'No active local Orca workspace detected.',
+    }
+  }
+  let resolvedInput = input
+  if (
+    typeof input?.agent === 'string' &&
+    input.agent.trim() === 'omp' &&
+    typeof input.model === 'string' &&
+    input.model.trim().startsWith('role:')
+  ) {
+    const roleName = input.model.trim().slice(5).trim()
+    if (roleName) {
+      const ompRoles = await loadOmpModelRoles(root, signal).catch(() => ({} as Record<string, string>))
+      const mapped = ompRoles[roleName]
+      resolvedInput = { ...input, model: mapped ? mapped.trim() : roleName }
+    }
+  }
+  let cliArgs: string[]
+  try {
+    cliArgs = buildOrcaAgentLaunchArgs(resolvedInput, root)
+  } catch (err) {
+    return {
+      launched: false,
+      agent: String(input?.agent ?? ''),
+      error: err instanceof Error ? err.message : String(err),
+    }
+  }
+  const spec = resolveOrcaCliSpec()
+  try {
+    const run = await spawnEvolveSubprocess({
+      command: spec.command,
+      prefixArgs: spec.prefixArgs,
+      extraEnv: spec.extraEnv,
+      cliArgs,
+      cwd: root,
+      signal,
+      timeoutMs: ORCA_LAUNCH_AGENT_TIMEOUT_MS,
+    })
+    const parsed = parseOrcaCliJson(run.stdout)
+    const rawResult = parsed && parsed.ok === true && parsed.result && typeof parsed.result === 'object'
+      ? (parsed.result as Record<string, unknown>)
+      : null
+    if (run.exitCode !== 0 || !rawResult) {
+      return {
+        launched: false,
+        agent: input.agent.trim(),
+        error: extractOrcaCliError(parsed, run.stderr, run.stdout),
+      }
+    }
+    const outcome = rawResult.outcome && typeof rawResult.outcome === 'object'
+      ? (rawResult.outcome as Record<string, unknown>)
+      : null
+    const receipt = rawResult.receipt && typeof rawResult.receipt === 'object'
+      ? (rawResult.receipt as Record<string, unknown>)
+      : null
+    const surface = typeof outcome?.kind === 'string' ? outcome.kind : undefined
+    const sessionId = typeof outcome?.sessionId === 'string'
+      ? outcome.sessionId
+      : typeof rawResult.sessionId === 'string'
+        ? rawResult.sessionId
+        : undefined
+    const detail = typeof receipt?.detail === 'string' ? receipt.detail : undefined
+    return {
+      launched: true,
+      agent: input.agent.trim(),
+      ...(surface ? { surface } : {}),
+      ...(sessionId ? { sessionId } : {}),
+      ...(detail ? { detail } : {}),
+    }
+  } catch (err) {
+    return {
+      launched: false,
+      agent: input.agent.trim(),
+      error: err instanceof Error ? err.message : String(err),
+    }
+  }
 }

@@ -73,8 +73,9 @@ function renderCodeGraphTab(body, d, counts) {
   if (ov && ov.indexed) {
     modDefs.summary = {
       id: 'summary',
-      titleHtml: `${escapeHtml(tr('代码图谱总览', 'CodeGraph Overview'))} ${helpIcon(tr('直接只读聚合本地 CodeGraph SQLite 索引（无后台轮询、无重解析开销）。支持点击标题折叠或拖拽/箭头调整模块顺序。', 'Reads local CodeGraph SQLite index directly. Drag or use arrows to reorder cards.'))}`,
-      controlsHtml: `<span class="pill">${escapeHtml(`${ov.stats.files} ${tr('文件', 'files')} · ${ov.stats.symbols} ${tr('符号', 'symbols')}`)}</span>`,
+      titleHtml: `${escapeHtml(tr('代码图谱总览', 'CodeGraph Overview'))} ${helpIcon(tr('直接只读聚合本地 CodeGraph SQLite 索引（无后台轮询、无重解析开销）。支持点击标题折叠或拖拽调整模块顺序。', 'Reads local CodeGraph SQLite index directly. Drag to reorder cards.'))}`,
+      badgeHtml: `<span class="pill">${escapeHtml(`${ov.stats.files} ${tr('文件', 'files')} · ${ov.stats.symbols} ${tr('符号', 'symbols')}`)}</span>`,
+      controlsHtml: '',
       bodyHtml: `
         <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;">
           <div class="metric"><div class="metric-label">${tr('文件数', 'Files')}</div><div class="metric-val">${ov.stats.files}</div></div>
@@ -91,7 +92,8 @@ function renderCodeGraphTab(body, d, counts) {
       modDefs.deps = {
         id: 'deps',
         titleHtml: `${escapeHtml(tr('模块依赖拓扑图', 'File Dependencies'))} ${helpIcon(tr('展示工作区跨文件调用/引用权重最高的模块关系，点击文件节点可筛选该文件内的符号。', 'Shows highest-weight cross-file dependencies. Click a file node to filter its symbols.'))}`,
-        controlsHtml: `<span class="pill">${escapeHtml(`${ov.fileEdges.length} ${tr('边', 'edges')}`)}</span>`,
+        badgeHtml: `<span class="pill">${escapeHtml(`${ov.fileEdges.length} ${tr('边', 'edges')}`)}</span>`,
+        controlsHtml: '',
         bodyHtml: renderFileDepGraphSvg(ov.files, ov.fileEdges),
       };
     }
@@ -99,7 +101,8 @@ function renderCodeGraphTab(body, d, counts) {
       modDefs.hubs = {
         id: 'hubs',
         titleHtml: `${escapeHtml(tr('核心热点符号', 'Core Hub Symbols'))} ${helpIcon(tr('按被引用/被调用次数排序的核心符号，点击即可展开多跳交互调用图。', 'Most referenced symbols ranked by callers. Click to explore call graph.'))}`,
-        controlsHtml: `<span class="pill">${escapeHtml(String(ov.hubs.length))}</span>`,
+        badgeHtml: `<span class="pill">${escapeHtml(String(ov.hubs.length))}</span>`,
+        controlsHtml: '',
         bodyHtml: ov.hubs.map((h) => `<div class="row-item clickable" data-symbol-id="${escapeHtml(h.id)}" data-symbol-file="${escapeHtml(h.filePath || '')}">
           <div class="row-main">
             <div class="row-body">

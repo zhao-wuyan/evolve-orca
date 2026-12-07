@@ -31,6 +31,7 @@ export const SCRIPT_FILES = [
   'src/panel/core/charts.js',
   'src/panel/core/command-bar.js',
   'src/panel/core/activity.js',
+  'src/panel/core/agent-launch.js',
   'src/panel/tabs/triage.js',
   'src/panel/tabs/kb.js',
   'src/panel/tabs/telemetry.js',

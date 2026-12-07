@@ -1025,6 +1025,15 @@ test('parseWindowsCmdNodeShim unwraps npm/mise Node shims directly and falls bac
 
   assert.equal(main.parseWindowsCmdNodeShim(cmdPath, shim, () => false), null)
   assert.equal(main.parseWindowsCmdNodeShim(cmdPath, '@echo off\necho hello\n', () => true), null)
+
+  const miseShimExe = resolve('C:/mise/shims', 'evolve.exe')
+  const staleLatestCmd = resolve('C:/mise/installs/latest/.bin', 'evolve.cmd')
+  const foundExeFirst = main.findWindowsCommandOnPath(
+    'evolve',
+    `C:/mise/shims;C:/mise/installs/latest/.bin`,
+    (p) => p === miseShimExe || p === staleLatestCmd,
+  )
+  assert.equal(foundExeFirst, miseShimExe, 'should prefer earlier PATH directory evolve.exe over later stale evolve.cmd')
 })
 
 test('worker HTTP GET cache deduplicates concurrent in-flight requests, serves warm cache, and invalidates on POST', async () => {
@@ -1386,6 +1395,7 @@ test('renderKbTab and renderTelemetryTab execute cleanly without runtime Referen
     'src/panel/core/api.js',
     'src/panel/core/navigation.js',
     'src/panel/core/charts.js',
+    'src/panel/core/agent-launch.js',
     'src/panel/tabs/kb.js',
     'src/panel/tabs/telemetry.js',
   ]
@@ -1518,12 +1528,15 @@ test('renderKbTab and renderTelemetryTab execute cleanly without runtime Referen
   assert.ok(kbBody.innerHTML.includes('演进事实-上游'), 'renderKbTab should strip embedded UUIDs from topic display labels')
   assert.ok(kbBody.innerHTML.includes('data-kb-tier="fuzzy"'), 'renderKbTab should render tier filter chips')
   assert.ok(kbBody.innerHTML.includes('data-drill-fuzzy="fuzzy-abc123"'), 'renderKbTab should render fuzzy drill-down button')
+  assert.ok(kbBody.innerHTML.includes('data-skill-launch="kb-curate"'), 'renderKbTab should render direct KB curate launch button')
   assert.ok(telBody.innerHTML.includes('data-lint-consolidate="dry"'), 'renderTelemetryTab should render consolidate quick action')
+  assert.ok(telBody.innerHTML.includes('data-skill-launch="telemetry-curate"') && telBody.innerHTML.includes('data-skill-launch="telemetry-lint-fix"'), 'renderTelemetryTab should render direct health & lint launch buttons')
   assert.ok(telBody.innerHTML.includes('插件架构与平台硬约束'), 'renderTelemetryTab graph should resolve target Wiki title')
   assert.ok(telBody.innerHTML.includes('约束候选 #c615e6'), 'renderTelemetryTab graph should render distinct candidate fallback labels')
   assert.ok(telBody.innerHTML.includes('data-jump-triage-conflicts="1"'), 'renderTelemetryTab should provide jump-to-resolve conflict action')
   assert.ok(telBody.innerHTML.includes('data-tel-toggle-sec="queries"') && telBody.innerHTML.includes('id="btn-tel-toggle-all"'), 'renderTelemetryTab should render collapsible module sections and toggle-all control')
-  assert.ok(telBody.innerHTML.includes('data-tel-move="queries"') && telBody.innerHTML.includes('draggable="true"'), 'renderTelemetryTab should render reorderable module controls matching CodeGraph')
+  assert.ok(telBody.innerHTML.includes('class="cg-mod-badges"') && telBody.innerHTML.includes('draggable="true"'), 'renderTelemetryTab should render left-aligned count badges and drag-reorderable cards')
+  assert.equal(telBody.innerHTML.includes('data-tel-move='), false, 'reorderable cards should rely on drag handle without up/down arrow buttons')
 })
 
 test('CLI capability matrix dynamically enables/disables features across v0.10, plain v0.12, and PR #6 backends', async () => {
@@ -1571,6 +1584,7 @@ test('CLI capability matrix dynamically enables/disables features across v0.10, 
     'src/panel/core/api.js',
     'src/panel/core/navigation.js',
     'src/panel/core/charts.js',
+    'src/panel/core/agent-launch.js',
     'src/panel/tabs/kb.js',
     'src/panel/tabs/telemetry.js',
     'src/panel/tabs/doctor.js',
@@ -1700,4 +1714,1480 @@ test('CLI capability matrix dynamically enables/disables features across v0.10, 
   assert.equal(legacyV10.telHtml.includes('id="btn-consolidate-run"'), false, 'legacy v0.10.0 must hide consolidate controls')
   assert.equal(legacyV10.docHtml.includes('name="batchCompare"'), false, 'legacy v0.10.0 must hide batchCompare setting')
   assert.ok(legacyV10.docHtml.includes('0/6'), 'Doctor card should report 0/6 enabled on legacy v0.10.0')
+})
+
+test('resolveOrcaCliSpec, parseOrcaCliJson, and buildOrcaAgentLaunchArgs validate safely', () => {
+  assert.deepEqual(main.resolveOrcaCliSpec({ ORCA_CLI_COMMAND: 'C:/Orca/orca.exe' }, 'win32'), {
+    command: 'C:/Orca/orca.exe',
+    prefixArgs: [],
+  })
+  assert.deepEqual(main.resolveOrcaCliSpec({ ORCA_DEV_REPO_ROOT: '/dev/orca' }, 'linux'), {
+    command: 'orca-dev',
+    prefixArgs: [],
+  })
+  assert.deepEqual(main.resolveOrcaCliSpec({}, 'linux'), {
+    command: 'orca-ide',
+    prefixArgs: [],
+  })
+  assert.deepEqual(main.resolveOrcaCliSpec({}, 'win32'), {
+    command: 'orca',
+    prefixArgs: [],
+  })
+
+  assert.deepEqual(
+    main.parseOrcaCliJson('WARNING: mise warning\n{"ok":true,"result":{"agents":[{"id":"claude"}]}}\n'),
+    { ok: true, result: { agents: [{ id: 'claude' }] } },
+  )
+  assert.equal(main.parseOrcaCliJson('not json output'), null)
+
+  assert.deepEqual(
+    main.buildOrcaAgentLaunchArgs(
+      {
+        agent: 'antigravity',
+        prompt: 'Curate 28 conflicts',
+        model: 'gemini-4-neon',
+        effort: 'high',
+        surface: 'chat',
+        focus: true,
+      },
+      'C:/repo',
+    ),
+    [
+      'agent',
+      'launch',
+      '--agent',
+      'antigravity',
+      '--worktree',
+      'path:C:/repo',
+      '--prompt',
+      'Curate 28 conflicts',
+      '--model',
+      'gemini-4-neon',
+      '--effort',
+      'high',
+      '--surface',
+      'chat',
+      '--focus',
+      '--json',
+    ],
+  )
+
+  // --effort must be omitted when --model is not selected (Orca CLI requires --model for --effort)
+  const noModelArgs = main.buildOrcaAgentLaunchArgs(
+    {
+      agent: 'claude',
+      prompt: 'Review conflicts',
+      effort: 'high',
+      surface: 'auto',
+      focus: false,
+    },
+    '/repo',
+  )
+  assert.equal(noModelArgs.includes('--effort'), false)
+  assert.equal(noModelArgs.includes('--surface'), false)
+  assert.equal(noModelArgs.includes('--focus'), false)
+
+  assert.throws(() => main.buildOrcaAgentLaunchArgs({ agent: '--bad', prompt: 'hi' }, '/repo'))
+  assert.throws(() => main.buildOrcaAgentLaunchArgs({ agent: 'claude', prompt: '   ' }, '/repo'))
+  assert.throws(() => main.buildOrcaAgentLaunchArgs({ agent: 'claude', prompt: 'hi', model: '-evil' }, '/repo'))
+})
+
+test('renderTriageTab conflicts view groups by target, shows side-by-side texts, and wires Launch Agent modal', async () => {
+  const vm = await import('node:vm')
+  const makeEl = (): Record<string, unknown> => ({
+    innerHTML: '',
+    textContent: '',
+    value: '',
+    checked: false,
+    hidden: false,
+    disabled: false,
+    open: false,
+    style: {},
+    dataset: {},
+    classList: {
+      add() {},
+      remove() {},
+      contains() { return false },
+      toggle() {},
+    },
+    addEventListener() {},
+    querySelector() { return null },
+    querySelectorAll() { return [] },
+    closest() { return null },
+    getBoundingClientRect() { return { left: 0, top: 0, width: 10, height: 10, bottom: 10 } },
+    focus() {},
+    select() {},
+    setAttribute() {},
+  })
+
+  const elements: Record<string, Record<string, unknown>> = {
+    'floating-tooltip': makeEl(),
+    'agent-launch-backdrop': { ...makeEl(), hidden: true },
+    'agent-launch-title': makeEl(),
+    'agent-launch-body': makeEl(),
+  }
+  const rpcCalls: Array<{ method: string; payload: unknown }> = []
+  const ctx: Record<string, unknown> = {
+    window: {
+      orca: {
+        locale: 'zh-CN',
+        plugin: {
+          request: async (method: string, payload: unknown) => {
+            rpcCalls.push({ method, payload })
+            if (method === 'panel.listOrcaAgents') {
+              return {
+                available: true,
+                agents: [
+                  { id: 'claude', name: 'Claude', default: true },
+                  { id: 'omp', name: 'OMP', default: false },
+                  { id: 'antigravity', name: 'Antigravity', default: false },
+                ],
+              }
+            }
+            if (method === 'panel.getAgentLaunchPref') {
+              return null
+            }
+            if (method === 'panel.saveAgentLaunchPref') {
+              return { saved: true, pref: payload }
+            }
+            if (method === 'panel.listOrcaAgentModels') {
+              const req = payload as { agent?: string }
+              if (req && req.agent === 'omp') {
+                return {
+                  available: true,
+                  agent: 'omp',
+                  models: [
+                    {
+                      id: 'role:default',
+                      launchModel: 'magpie/cch-chat/glm-5.4:max',
+                      label: 'glm-5.4 · cch-chat',
+                      provider: 'magpie',
+                      role: 'default',
+                      targetModel: 'magpie/cch-chat/glm-5.4',
+                      targetThinking: 'max',
+                      isDefault: true,
+                    },
+                    {
+                      id: 'role:plan',
+                      launchModel: 'cch-openai-resp/gpt-6-astra:medium',
+                      label: 'gpt-6-astra',
+                      provider: 'cch-openai-resp',
+                      role: 'plan',
+                      targetModel: 'cch-openai-resp/gpt-6-astra',
+                      targetThinking: 'medium',
+                    },
+                    { id: 'deepseek/deepseek-flash', label: 'DeepSeek-V4.1-Flash', provider: 'deepseek' },
+                    { id: 'minimax-code-cn/MiniMax-M2', label: 'MiniMax-M2', provider: 'minimax-code-cn' },
+                    { id: 'magpie/blueneo/gpt-6-luna', label: 'GPT-6 Luna · blueneo' },
+                  ],
+                }
+              }
+              return {
+                available: true,
+                agent: 'claude',
+                models: [{ id: 'claude-sonnet', label: 'Claude Sonnet', isDefault: true, efforts: [{ value: 'high', label: 'High' }] }],
+              }
+            }
+            if (method === 'panel.request') {
+              return {
+                status: 200,
+                data: {
+                  record: {
+                    id: 'entries/entry-22936d9616',
+                    rawId: 'entries/entry-22936d9616',
+                    title: 'Evolve Studio Orca 插件架构与平台硬约束',
+                    content: '1. 零源码 Vendor\n2. 隔离帧断网约束',
+                    kind: 'constraint',
+                    scope: 'project',
+                  },
+                },
+              }
+            }
+            return { launched: true, agent: 'claude', surface: 'chat' }
+          },
+        },
+        storage: { set: async () => {} },
+      },
+      innerWidth: 800,
+      innerHeight: 600,
+      addEventListener() {},
+    },
+    document: {
+      documentElement: { lang: 'zh-CN' },
+      activeElement: null,
+      body: { appendChild() {}, removeChild() {} },
+      getElementById: (id: string) => elements[id] || null,
+      createElement: () => makeEl(),
+      addEventListener() {},
+    },
+    navigator: { language: 'zh-CN' },
+    requestAnimationFrame: (fn: () => void) => fn(),
+    setTimeout,
+    clearTimeout,
+    Date,
+    Math,
+    JSON,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Error,
+    Promise,
+    URLSearchParams,
+    console,
+  }
+
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/capabilities.js',
+    'src/panel/core/api.js',
+    'src/panel/core/navigation.js',
+    'src/panel/core/agent-launch.js',
+    'src/panel/tabs/triage.js',
+  ]
+  const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+  const triageBody = makeEl()
+  const runFn = vm.runInNewContext(
+    `(async function(triageBody) {
+      ${combined}
+      function loadActiveTab() {}
+      function renderBody() {}
+      function renderTabs() {}
+      function refreshAll() {}
+      function loadActivityTasks() {}
+      state.status = { state: 'connected', version: '0.12.0', apiVersion: 1, capabilities: ['triage', 'kb'], workspace: { path: '/repo' } };
+      state.triageOpen.conflictId = 'conflict-1';
+      state.conflictItemCache['entries/entry-22936d9616'] = {
+        status: 'ok',
+        id: 'entries/entry-22936d9616',
+        title: 'Evolve Studio Orca 插件架构与平台硬约束',
+        content: '1. 零源码 Vendor 与零外部依赖',
+        kind: 'constraint',
+        scope: 'project',
+      };
+      const triageData = {
+        harvests: [
+          {
+            closeoutId: '46f977be9f53',
+            sessionId: 'sess-1',
+            candidates: [
+              {
+                id: 'bbc615e67f9d',
+                candidate_kind: 'constraint',
+                content: 'Scope boundary: keep Orca-native boundaries clean.',
+              },
+            ],
+          },
+        ],
+        conflicts: [
+          {
+            conflict_id: 'conflict-1',
+            left_id: 'candidate:46f977be9f53:bbc615e67f9d',
+            right_id: 'entries/entry-22936d9616',
+            left_kind: 'candidate',
+            right_kind: 'wiki',
+            relation: 'overlap',
+            score: 1,
+            detected_by: 'kb_harvest',
+            reason: 'Harvest candidate (constraint) overlap with entries/entry-22936d9616',
+            evidence: ['receipt:evolve-orca:abc#run-001', 'agy:5e3a#step-134'],
+          },
+          {
+            conflict_id: 'conflict-2',
+            left_id: 'candidate:46f977be9f53:other',
+            right_id: 'entries/entry-22936d9616',
+            left_kind: 'candidate',
+            right_kind: 'wiki',
+            relation: 'conflict',
+            score: 1,
+            detected_by: 'kb_harvest',
+            reason: 'Harvest candidate (deterministic_check) conflict with entries/entry-22936d9616',
+            evidence: ['receipt:evolve-orca:abc#run-002'],
+          },
+        ],
+        pendingChanges: [
+          { change_id: 'chg-1', entry: 'entries/demo-rule', scope: 'project', op: 'update', state: 'pending' },
+        ],
+        reminders: [
+          { id: 'rem-1', kind: 'evolve_signal', host: 'agy', session_id: 'sess-sig-1', summary: 'User corrected behavior' },
+          { id: 'rem-2', kind: 'closeout_candidate', host: 'agy', session_id: 'sess-sig-2', summary: 'Finished feature summary' },
+        ],
+      };
+      renderTriageTab(triageBody, triageData, {
+        pendingChanges: 1,
+        unharvestedSessions: 0,
+        pendingCloseouts: 0,
+        openConflicts: 2,
+        openReminders: 2,
+      });
+      openLaunchAgentModal({
+        title: '新 Agent 解决知识冲突',
+        scopeLabel: '全部 2 条未决冲突',
+        prompt: 'Use ew-knowledge-curate to resolve conflicts',
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      state.agentLaunch.modelDropdownOpen = true;
+      renderLaunchAgentModal();
+      const claudeModalHtml = document.getElementById('agent-launch-body').innerHTML;
+
+      state.agentLaunch.selectedAgent = 'omp';
+      state.agentLaunch.modelDropdownOpen = true;
+      await loadOrcaAgentModels('omp', true);
+      const ompModalHtml = document.getElementById('agent-launch-body').innerHTML;
+
+      const roleSearch = renderModelPickerListHtml(
+        state.agentLaunch.modelsCache.omp.models,
+        '',
+        'plan astra',
+        -1,
+        '跟随 Agent 默认模型',
+      );
+      selectAgentLaunchModel('role:plan');
+      closeLaunchAgentModal();
+      openLaunchAgentModal({
+        title: '新 Agent 解决知识冲突',
+        scopeLabel: '全部 2 条未决冲突',
+        prompt: 'Reopened modal keeps saved role',
+      });
+      const reopenedModalHtml = document.getElementById('agent-launch-body').innerHTML;
+      return {
+        triageHtml: triageBody.innerHTML,
+        modalHtml: claudeModalHtml,
+        ompModalHtml,
+        roleSearchHtml: roleSearch.html,
+        roleSearchCount: roleSearch.built.matchCount,
+        reopenedSelectedModel: state.agentLaunch.selectedModel,
+        reopenedModalHtml,
+        modalHidden: document.getElementById('agent-launch-backdrop').hidden,
+      };
+    })`,
+    ctx,
+  ) as (b: Record<string, unknown>) => Promise<{
+    triageHtml: string
+    modalHtml: string
+    ompModalHtml: string
+    roleSearchHtml: string
+    roleSearchCount: number
+    reopenedSelectedModel: string
+    reopenedModalHtml: string
+    modalHidden: boolean
+  }>
+
+  const result = await runFn(triageBody)
+  assert.ok(result.triageHtml.includes('id="btn-triage-launch-all"') && result.triageHtml.includes('data-skill-launch="triage-composite"'), 'triage toolbar should render unified Agent triage button')
+  assert.ok(result.triageHtml.includes('id="btn-conflict-launch-all"') && result.triageHtml.includes('data-skill-menu="triage-conflicts"'), 'conflicts card should retain click menu with Agent resolve and batch dismiss')
+  assert.ok(result.triageHtml.includes('data-skill-launch="triage-candidates"'), 'triage candidates card should render direct skill launch button')
+  assert.ok(result.triageHtml.includes('data-skill-launch="triage-changes"'), 'triage pending changes card should render direct skill launch button')
+  assert.ok(result.triageHtml.includes('data-skill-launch="triage-reminders"'), 'triage reminders card should render direct skill launch button')
+  assert.ok(result.triageHtml.includes('data-open-batch-dismiss="__all__"'), 'conflicts banner should include batch dismiss overlap button')
+  assert.ok(result.triageHtml.includes('Scope boundary: keep Orca-native boundaries clean.'), 'left candidate text should be resolved from harvests')
+  assert.ok(result.triageHtml.includes('1. 零源码 Vendor 与零外部依赖'), 'right Wiki content should render side-by-side')
+  assert.ok(result.triageHtml.includes('<details class="conflict-evidence">'), 'raw evidence JSON should be collapsed in details')
+  assert.equal(result.triageHtml.includes('data-open-kb="candidate:'), false, 'candidate:* IDs must never bind broken data-open-kb links')
+  assert.equal(result.modalHidden, false, 'launch agent modal should open')
+  assert.ok(result.modalHtml.includes('Claude') && result.modalHtml.includes('Antigravity'), 'modal should render detected Orca agents')
+  assert.ok(result.modalHtml.includes('Claude Sonnet'), 'modal should asynchronously render agent models')
+  assert.equal(result.modalHtml.includes('class="model-group-head"'), false, 'flat models without providers should not render provider group headers')
+  assert.ok(result.modalHtml.includes('id="agent-launch-model-search"'), 'custom model popover should render search input')
+  assert.ok(result.ompModalHtml.includes('OMP 角色'), 'OMP model popover should render OMP Roles section')
+  assert.ok(result.ompModalHtml.includes('cch-openai-resp / gpt-6-astra'), 'OMP role option should show mapped channel and model')
+  assert.ok(result.ompModalHtml.includes('deepseek') && result.ompModalHtml.includes('DeepSeek-V4.1-Flash'), 'OMP channel group and model label should render')
+  assert.ok(result.ompModalHtml.includes('minimax-code-cn') && result.ompModalHtml.includes('MiniMax-M2'), 'OMP minimax channel should be displayed')
+  assert.ok(result.ompModalHtml.includes('magpie') && result.ompModalHtml.includes('GPT-6 Luna · blueneo'), 'OMP nested provider ID should group under first path segment')
+  assert.equal(result.roleSearchCount, 1, 'multi-token search should match role name + mapped model')
+  assert.ok(result.roleSearchHtml.includes('data-model-value="role:plan"'), 'search result should include matched OMP role')
+  assert.equal(result.reopenedSelectedModel, 'role:plan', 'reopening modal should preserve last selected model/role')
+  assert.ok(result.reopenedModalHtml.includes('角色预设：medium'), 'effort placeholder should show OMP role thinking preset')
+  assert.ok(rpcCalls.some((c) => c.method === 'panel.listOrcaAgents'), 'modal should request panel.listOrcaAgents')
+  assert.ok(rpcCalls.some((c) => c.method === 'panel.listOrcaAgentModels'), 'modal should request panel.listOrcaAgentModels')
+  assert.ok(rpcCalls.some((c) => c.method === 'panel.saveAgentLaunchPref'), 'selecting a model should persist pref to worker disk store')
+})
+
+test('sessions and doctor skill governance tabs render dedicated skill action menus', async () => {
+  const vm = await import('node:vm')
+  const makeStubEl = (): Record<string, unknown> => ({
+    innerHTML: '',
+    value: '',
+    checked: false,
+    dataset: {},
+    style: {},
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false } },
+    addEventListener() {},
+    focus() {},
+    select() {},
+    setAttribute() {},
+    querySelector() { return null },
+    querySelectorAll() { return [] },
+    closest() { return null },
+    getBoundingClientRect() { return { left: 0, top: 0, width: 100, height: 28, right: 100, bottom: 28 } },
+  })
+  const domStub = makeStubEl()
+  const ctx: Record<string, unknown> = {
+    window: {
+      orca: { locale: 'zh-CN', plugin: { request: async () => ({}) }, storage: { set: async () => {} } },
+      innerWidth: 800,
+      innerHeight: 600,
+      addEventListener() {},
+    },
+    document: {
+      documentElement: { lang: 'zh-CN' },
+      activeElement: null,
+      getElementById: () => domStub,
+      querySelectorAll: () => [],
+      createElement: () => makeStubEl(),
+      addEventListener() {},
+    },
+    navigator: { language: 'zh-CN' },
+    requestAnimationFrame: (fn: () => void) => fn(),
+    setTimeout,
+    clearTimeout,
+    Date,
+    Math,
+    JSON,
+    Array,
+    Object,
+    Set,
+    Map,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Error,
+    Promise,
+    console,
+  }
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/capabilities.js',
+    'src/panel/core/api.js',
+    'src/panel/core/navigation.js',
+    'src/panel/core/agent-launch.js',
+    'src/panel/tabs/sessions.js',
+    'src/panel/tabs/doctor.js',
+  ]
+  const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+  const wfBody = makeStubEl()
+  const hostBody = makeStubEl()
+  const docBody = makeStubEl()
+  const runFn = vm.runInNewContext(
+    `(function(wfBody, hostBody, docBody) {
+      ${combined}
+      function loadActiveTab() {}
+      function renderBody() {}
+      function renderTabs() {}
+      function refreshAll() {}
+      function loadActivityTasks() {}
+      function renderHeader() {}
+      state.status = { state: 'connected', version: '0.12.0', apiVersion: 1, capabilities: ['sessions', 'doctor', 'kb'], workspace: { path: '/repo' } };
+      state.sessionTier = 'workflow';
+      state.wfDetail = { id: 'ew-demo', loading: false, error: null, data: { id: 'ew-demo', status: 'active', current_step: 'plan', objective: 'Ship feature', steps: [], runs: [] } };
+      renderSessionsTab(wfBody, { workflow: { sessions: [{ id: 'ew-demo', status: 'active', current_step: 'plan', objective: 'Ship feature' }] }, host: { sessions: [] } }, {});
+      state.sessionTier = 'host';
+      state.hostDetail = { session: 'sess-host-123', host: 'agy', loading: false, error: null, page: 1, data: { total: 2, entries: [{ role: 'user', content: 'hi' }] } };
+      renderSessionsTab(hostBody, { workflow: { sessions: [] }, host: { sessions: [{ session: 'sess-host-123', host: 'agy', message_count: 2 }] } }, {});
+      state.doctorSection = 'skills';
+      state.skillStatus = { bundle_version: '0.12.0', targets: [{ skills: [{ name: 'ew-knowledge', installed_version: '0.3.0', status: 'up_to_date' }] }] };
+      state.skillLearnings = { entry: '.evolve/skills/ew-knowledge/SKILL.md', data: { total: 12, inline: 10, observed_runs: 8, consolidate_recommended: true, reasons: ['too many inline learnings'] }, error: null };
+      state.skillValidate = { total: 5, passed: 4, failed: 1, failedResults: [{ command: 'ew-knowledge', error: 'broken link' }] };
+      renderDoctorTab(docBody, { storage: { hasEvolveDir: true }, model: {} }, {});
+    })`,
+    ctx,
+  ) as (w: unknown, h: unknown, d: unknown) => void
+  runFn(wfBody, hostBody, docBody)
+
+  assert.ok(String(wfBody.innerHTML).includes('data-skill-launch="wf-resume"'), 'active workflow session should render ew-orchestrate resume launch button')
+  assert.ok(String(hostBody.innerHTML).includes('data-skill-launch="host-evolve"'), 'host session detail should render /workflow-evolve launch button')
+  assert.ok(String(docBody.innerHTML).includes('data-skill-launch="doctor-skill-evolve"'), 'skill governance should render /workflow-evolve launch button')
+  assert.ok(String(docBody.innerHTML).includes('data-skill-launch="doctor-skill-consolidate"'), 'skill learnings with consolidate_recommended should render ew-skill-design consolidate button')
+  assert.ok(String(docBody.innerHTML).includes('data-skill-launch="doctor-skill-val-fix"'), 'failed skill validation should render ew-skill-design fix button')
+})
+
+test('panel.listOrcaAgents, panel.listOrcaAgentModels, panel.launchOrcaAgent, OMP roles, and disk prefs work end-to-end', async () => {
+  const tmpDir = mkdtempSync(resolve(tmpdir(), 'evolve-orca-cli-'))
+  const fakeCli = resolve(tmpDir, 'fake-orca.mjs')
+  const fakeOmpCli = resolve(tmpDir, 'fake-omp.mjs')
+  const prefFile = resolve(tmpDir, 'agent-launch-pref.json')
+  const launchArgsLog = resolve(tmpDir, 'launch-args.json')
+  writeFileSync(
+    fakeCli,
+    `import { writeFileSync } from 'node:fs';
+const args = process.argv.slice(2);
+if (args[0] === 'agent' && args[1] === 'installed') {
+  process.stdout.write(JSON.stringify({ ok: true, result: { agents: [{ id: 'claude', name: 'Claude', default: true }, { id: 'omp', name: 'OMP', default: false }, { id: 'antigravity', name: 'Antigravity', default: false }] } }));
+} else if (args[0] === 'agent' && args[1] === 'models') {
+  const agentIdx = args.indexOf('--agent');
+  const reqAgent = agentIdx >= 0 ? args[agentIdx + 1] : '';
+  if (reqAgent === 'omp') {
+    process.stdout.write(JSON.stringify({ ok: true, result: { agent: 'omp', models: [
+      { id: 'deepseek/deepseek-flash', label: 'DeepSeek-V4.1-Flash', isDefault: false, efforts: [] },
+      { id: 'cch-openai-resp/gpt-6-astra', label: 'gpt-6-astra', isDefault: false, efforts: [] },
+      { id: 'magpie/blueneo/gpt-6-luna', label: 'GPT-6 Luna · blueneo', isDefault: false, efforts: [] },
+    ] } }));
+  } else {
+    process.stdout.write(JSON.stringify({ ok: true, result: { agent: 'antigravity', models: [{ id: 'gemini-4-neon', label: 'Gemini 4 Neon', isDefault: false, efforts: [{ value: 'high', label: 'High' }] }] } }));
+  }
+} else if (args[0] === 'agent' && args[1] === 'launch') {
+  writeFileSync(${JSON.stringify(launchArgsLog)}, JSON.stringify(args), 'utf8');
+  process.stdout.write(JSON.stringify({ ok: true, result: { outcome: { kind: 'chat', sessionId: 'sess-999' }, receipt: { detail: 'opened in chat' } } }));
+} else {
+  process.exit(1);
+}
+`,
+    'utf8',
+  )
+  writeFileSync(
+    fakeOmpCli,
+    `const args = process.argv.slice(2);
+if (args[0] === 'config' && args[1] === 'get' && args[2] === 'modelRoles') {
+  process.stdout.write(JSON.stringify({
+    key: 'modelRoles',
+    value: {
+      plan: 'cch-openai-resp/gpt-6-astra:medium',
+      default: 'deepseek/deepseek-flash:max',
+      gemini: 'magpie/agy-cli/gemini-4-neon:high',
+    },
+  }));
+} else {
+  process.exit(1);
+}
+`,
+    'utf8',
+  )
+
+  // Verify YAML fallback parser directly
+  const parsedYamlRoles = main.parseOmpModelRolesYaml(`
+theme:
+  dark: titanium
+modelRoles:
+  smol: magpie/z-api-x-aio/deepseek-v4.1-flash:max
+  plan: "cch-openai-resp/gpt-6-astra:medium" # inline comment
+  default: magpie/cch-chat/glm-5.4:max
+defaultThinkingLevel: auto
+`)
+  assert.deepEqual(parsedYamlRoles, {
+    smol: 'magpie/z-api-x-aio/deepseek-v4.1-flash:max',
+    plan: 'cch-openai-resp/gpt-6-astra:medium',
+    default: 'magpie/cch-chat/glm-5.4:max',
+  })
+
+  const host = mockHost({
+    settings: { evolveBin: `"${process.execPath}" "${fakeCli}"` },
+    results: {
+      'workspace.readContext': { workspaceId: 'ws-local', branch: 'main', displayName: 'local-repo', terminals: [] },
+      'workspace.list': {
+        workspaces: [{ id: 'ws-local', kind: 'worktree', name: 'local-repo', path: repoRoot, branch: 'main', hostId: 'local' }],
+        truncated: false,
+      },
+    },
+  })
+  const worker = await mountWorker(main, { host })
+  const prevCmd = process.env.ORCA_CLI_COMMAND
+  const prevOmpCmd = process.env.OMP_CLI_COMMAND
+  const prevPrefFile = process.env.EVOLVE_ORCA_PREF_FILE
+  process.env.ORCA_CLI_COMMAND = `"${process.execPath}" "${fakeCli}"`
+  process.env.OMP_CLI_COMMAND = `"${process.execPath}" "${fakeOmpCli}"`
+  process.env.EVOLVE_ORCA_PREF_FILE = prefFile
+  try {
+    const listed = (await worker.request('panel.listOrcaAgents', { force: true })) as {
+      available: boolean
+      reason?: string
+      agents: Array<{ id: string; name: string; default: boolean }>
+    }
+    assert.equal(listed.available, true, `listOrcaAgents failed: ${listed.reason ?? ''}`)
+    assert.equal(listed.agents.length, 3)
+    assert.equal(listed.agents[0]?.id, 'claude')
+
+    const models = (await worker.request('panel.listOrcaAgentModels', { agent: 'antigravity', force: true })) as {
+      available: boolean
+      reason?: string
+      models: Array<{ id: string; provider?: string }>
+    }
+    assert.equal(models.available, true, `listOrcaAgentModels failed: ${models.reason ?? ''}`)
+    assert.equal(models.models[0]?.id, 'gemini-4-neon')
+    assert.equal(models.models[0]?.provider, undefined)
+
+    const ompModels = (await worker.request('panel.listOrcaAgentModels', { agent: 'omp', force: true })) as {
+      available: boolean
+      reason?: string
+      models: Array<{ id: string; label: string; provider?: string; role?: string; launchModel?: string; targetThinking?: string }>
+    }
+    assert.equal(ompModels.available, true, `listOrcaAgentModels(omp) failed: ${ompModels.reason ?? ''}`)
+    // Roles prepended with default first
+    assert.equal(ompModels.models[0]?.id, 'role:default')
+    assert.equal(ompModels.models[0]?.role, 'default')
+    assert.equal(ompModels.models[0]?.launchModel, 'deepseek/deepseek-flash:max')
+    assert.equal(ompModels.models[0]?.label, 'DeepSeek-V4.1-Flash')
+    assert.equal(ompModels.models[0]?.targetThinking, 'max')
+    assert.equal(ompModels.models[1]?.id, 'role:plan')
+    assert.equal(ompModels.models[1]?.provider, 'cch-openai-resp')
+    assert.equal(ompModels.models[1]?.targetThinking, 'medium')
+    assert.equal(ompModels.models[2]?.id, 'role:gemini')
+    assert.equal(ompModels.models[2]?.launchModel, 'magpie/agy-cli/gemini-4-neon:high')
+    // Regular provider-prefixed models follow
+    const regularDeepseek = ompModels.models.find((m) => m.id === 'deepseek/deepseek-flash')
+    assert.equal(regularDeepseek?.provider, 'deepseek')
+    const regularMagpie = ompModels.models.find((m) => m.id === 'magpie/blueneo/gpt-6-luna')
+    assert.equal(regularMagpie?.provider, 'magpie')
+
+    // Launching OMP with role:plan resolves to exact selector
+    const launchedRole = (await worker.request('panel.launchOrcaAgent', {
+      agent: 'omp',
+      prompt: 'Curate conflicts with plan role',
+      model: 'role:plan',
+      surface: 'terminal',
+    })) as { launched: boolean }
+    assert.equal(launchedRole.launched, true)
+    const loggedArgs = JSON.parse(readFileSync(launchArgsLog, 'utf8')) as string[]
+    assert.equal(loggedArgs[loggedArgs.indexOf('--model') + 1], 'cch-openai-resp/gpt-6-astra:medium')
+
+    const launched = (await worker.request('panel.launchOrcaAgent', {
+      agent: 'antigravity',
+      prompt: 'Curate conflicts',
+      model: 'gemini-4-neon',
+      effort: 'high',
+      surface: 'chat',
+    })) as { launched: boolean; surface?: string; sessionId?: string }
+    assert.equal(launched.launched, true)
+    assert.equal(launched.surface, 'chat')
+    assert.equal(launched.sessionId, 'sess-999')
+
+    // Durable disk preference persists across worker restarts
+    const saved = (await worker.request('panel.saveAgentLaunchPref', {
+      agent: 'omp',
+      model: 'role:plan',
+      surface: 'terminal',
+      focus: false,
+      modelByAgent: {
+        omp: { model: 'role:plan', label: 'plan → cch-openai-resp / gpt-6-astra · medium', launchModel: 'cch-openai-resp/gpt-6-astra:medium' },
+      },
+    })) as { saved: boolean }
+    assert.equal(saved.saved, true)
+    await worker.deactivate()
+
+    const worker2 = await mountWorker(main, { host })
+    try {
+      const loadedPref = (await worker2.request('panel.getAgentLaunchPref', undefined)) as {
+        agent?: string
+        model?: string
+        surface?: string
+        focus?: boolean
+        modelByAgent?: Record<string, { model: string; launchModel?: string }>
+      } | null
+      assert.equal(loadedPref?.agent, 'omp')
+      assert.equal(loadedPref?.model, 'role:plan')
+      assert.equal(loadedPref?.surface, 'terminal')
+      assert.equal(loadedPref?.focus, false)
+      assert.equal(loadedPref?.modelByAgent?.omp?.launchModel, 'cch-openai-resp/gpt-6-astra:medium')
+    } finally {
+      await worker2.deactivate()
+    }
+  } finally {
+    if (prevCmd === undefined) delete process.env.ORCA_CLI_COMMAND
+    else process.env.ORCA_CLI_COMMAND = prevCmd
+    if (prevOmpCmd === undefined) delete process.env.OMP_CLI_COMMAND
+    else process.env.OMP_CLI_COMMAND = prevOmpCmd
+    if (prevPrefFile === undefined) delete process.env.EVOLVE_ORCA_PREF_FILE
+    else process.env.EVOLVE_ORCA_PREF_FILE = prevPrefFile
+    await worker.deactivate()
+    rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('renderTelemetryTab filters resolved conflicts by default and supports resolved history toggle', async () => {
+  const vm = await import('node:vm')
+  const makeStubEl = () => {
+    const attrs = new Map<string, string>()
+    const listeners = new Map<string, Array<(e?: unknown) => void>>()
+    return {
+      innerHTML: '',
+      value: '',
+      checked: false,
+      disabled: false,
+      hidden: false,
+      textContent: '',
+      dataset: {} as Record<string, string>,
+      style: {},
+      classList: { toggle() {}, add() {}, remove() {}, contains() { return false } },
+      setAttribute(k: string, v: string) { attrs.set(k, v) },
+      removeAttribute(k: string) { attrs.delete(k) },
+      getAttribute(k: string) { return attrs.get(k) ?? null },
+      addEventListener(type: string, fn: (e?: unknown) => void) {
+        const list = listeners.get(type) ?? []
+        list.push(fn)
+        listeners.set(type, list)
+      },
+      click() {
+        for (const fn of [...(listeners.get('click') ?? [])]) fn({ target: this, preventDefault() {}, stopPropagation() {} })
+      },
+      resetListeners() {
+        listeners.clear()
+      },
+      querySelector() { return null },
+      querySelectorAll() { return [] },
+      getBoundingClientRect() { return { left: 0, top: 0, width: 100, height: 20, bottom: 20 } },
+      closest() { return null },
+      matches() { return false },
+    }
+  }
+  const resolvedToggleBtn = makeStubEl()
+  const ctx: Record<string, unknown> = {
+    window: { orca: { locale: 'zh-CN' }, addEventListener() {}, innerWidth: 800, innerHeight: 600 },
+    navigator: { language: 'zh-CN' },
+    document: {
+      documentElement: { lang: 'zh-CN' },
+      getElementById(id: string) {
+        if (id === 'btn-tel-graph-resolved') return resolvedToggleBtn
+        return makeStubEl()
+      },
+      addEventListener() {},
+      activeElement: null,
+    },
+    requestAnimationFrame(fn: () => void) { fn() },
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    Date,
+    Math,
+    JSON,
+    Array,
+    Object,
+    Set,
+    Map,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Error,
+    Promise,
+    URLSearchParams,
+    console,
+  }
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/capabilities.js',
+    'src/panel/core/api.js',
+    'src/panel/core/navigation.js',
+    'src/panel/core/charts.js',
+    'src/panel/core/agent-launch.js',
+    'src/panel/tabs/telemetry.js',
+  ]
+  const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+  const telBody = makeStubEl()
+  const result = vm.runInNewContext(
+    `(function(telBody) {
+      ${combined}
+      function loadActiveTab() {}
+      function renderTabs() {}
+      function refreshAll() {}
+      function loadActivityTasks() {}
+      const payload = {
+        analytics: { queries: { total: 4, zero_hit_total: 0, top_queries: [] } },
+        lint: {
+          freshness: { wiki_avg: 0.9, episodic_avg: 0.8 },
+          summary: { p0: 0, p1: 0, p2: 0 },
+          findings: [],
+        },
+        conflicts: [
+          {
+            conflict_id: 'c-merged',
+            left_id: 'candidate:aaa:11111111',
+            right_id: 'entries/entry-20b81f3571',
+            left_kind: 'candidate',
+            right_kind: 'wiki',
+            relation: 'conflict',
+            reason: 'old conflict reason',
+            resolution_rationale: '已并入 entry-20b81f3571 第三节',
+            status: 'resolved_merged',
+          },
+          {
+            conflict_id: 'c-dismissed',
+            left_id: 'candidate:bbb:22222222',
+            right_id: 'entries/entry-22936d9616',
+            left_kind: 'candidate',
+            right_kind: 'wiki',
+            relation: 'overlap',
+            reason: 'duplicate overlap',
+            resolution_rationale: '原文复述，无新增规则',
+            status: 'dismissed',
+          },
+        ],
+        lineage: [],
+      };
+      function renderBody() {
+        document.getElementById('btn-tel-graph-resolved').resetListeners();
+        renderTelemetryTab(telBody, payload, {});
+      }
+      renderBody();
+      const defaultHtml = telBody.innerHTML;
+      document.getElementById('btn-tel-graph-resolved').click();
+      const toggledHtml = telBody.innerHTML;
+      return { defaultHtml, toggledHtml, showResolved: state.telemetryShowResolvedConflicts };
+    })`,
+    ctx,
+  )(telBody) as { defaultHtml: string; toggledHtml: string; showResolved: boolean }
+
+  assert.ok(result.defaultHtml.includes('0 未决 · 2 已裁决'), 'default graph badge should separate open and resolved counts')
+  assert.ok(result.defaultHtml.includes('显示已裁决历史 (2)'), 'default graph toolbar should offer resolved history toggle')
+  assert.ok(result.defaultHtml.includes('当前无未决冲突'), 'default graph should display empty-open state when only resolved history exists')
+  assert.equal(result.defaultHtml.includes('data-jump-triage-conflicts="1"'), false, 'default graph should not show Resolve jump when no open conflicts exist')
+  assert.equal(result.defaultHtml.includes('<svg class="cg-graph-svg"'), false, 'default graph should not draw resolved edges until toggled')
+
+  assert.equal(result.showResolved, true, 'clicking resolved toggle should enable resolved history')
+  assert.ok(result.toggledHtml.includes('<svg class="cg-graph-svg"'), 'toggled graph should draw resolved edges')
+  assert.ok(result.toggledHtml.includes('已裁决候选 (2)'), 'toggled graph should label resolved-only candidates clearly')
+  assert.ok(result.toggledHtml.includes('已合并') && result.toggledHtml.includes('已忽略'), 'toggled grouped list should show resolved status pills')
+  assert.ok(result.toggledHtml.includes('已并入 entry-20b81f3571 第三节'), 'toggled grouped list should show resolution rationale')
+  assert.equal(result.toggledHtml.includes('data-jump-triage-conflicts="1"'), false, 'resolved-only groups should not render Resolve action button')
+})
+
+test('manual refresh button shows loading feedback and bypasses cache', async () => {
+  const vm = await import('node:vm')
+  const makeStubEl = () => {
+    const attrs = new Map<string, string>()
+    const listeners = new Map<string, Array<(e?: unknown) => void>>()
+    return {
+      innerHTML: '',
+      value: '',
+      checked: false,
+      disabled: false,
+      hidden: false,
+      textContent: '',
+      className: '',
+      dataset: {} as Record<string, string>,
+      style: {},
+      classList: { toggle() {}, add() {}, remove() {}, contains() { return false } },
+      setAttribute(k: string, v: string) { attrs.set(k, v) },
+      removeAttribute(k: string) { attrs.delete(k) },
+      getAttribute(k: string) { return attrs.get(k) ?? null },
+      addEventListener(type: string, fn: (e?: unknown) => void) {
+        const list = listeners.get(type) ?? []
+        list.push(fn)
+        listeners.set(type, list)
+      },
+      querySelector() { return null },
+      querySelectorAll() { return [] },
+      getBoundingClientRect() { return { left: 0, top: 0, width: 100, height: 20, bottom: 20 } },
+      closest() { return null },
+      matches() { return false },
+    }
+  }
+  const elements = new Map<string, ReturnType<typeof makeStubEl>>()
+  const getEl = (id: string) => {
+    let el = elements.get(id)
+    if (!el) {
+      el = makeStubEl()
+      elements.set(id, el)
+    }
+    return el
+  }
+  const requests: Array<{ method: string; payload: unknown }> = []
+  let resolveTelemetry: (() => void) | null = null
+  const telemetryGate = new Promise<void>((r) => { resolveTelemetry = r })
+  const ctx: Record<string, unknown> = {
+    window: {
+      orca: {
+        locale: 'zh-CN',
+        plugin: {
+          on() {},
+          async request(method: string, payload?: unknown) {
+            requests.push({ method, payload })
+            if (method === 'panel.bootstrap') {
+              return {
+                status: { state: 'connected', version: '0.12.0', apiVersion: 1, capabilities: ['telemetry'], workspace: { path: '/repo', name: 'repo' } },
+                snapshot: {},
+                fresh: {},
+              }
+            }
+            if (method === 'panel.listTasks') return { tasks: [] }
+            if (method === 'panel.request') {
+              const p = payload as { path?: string }
+              if (p?.path === '/api/v1/telemetry') {
+                await telemetryGate
+                return { status: 200, data: { analytics: { queries: { total: 0, zero_hit_total: 0, top_queries: [] } }, lint: { freshness: { wiki_avg: 1, episodic_avg: 1 }, summary: { p0: 0, p1: 0, p2: 0 }, findings: [] }, conflicts: [], lineage: [] } }
+              }
+              return { status: 200, data: { counts: { pendingChanges: 0, openConflicts: 0, openReminders: 0, pendingCloseouts: 0, unharvestedSessions: 0, constraints: 0, references: 0, episodic: 0, lintP0: 0, lintP1: 0, lintP2: 0, workflowSessionsOpen: 0, managedAgentsActive: 0, hostSessions: 0 } } }
+            }
+            return {}
+          },
+        },
+        settings: { get: async () => null },
+        storage: { get: async () => null, set: async () => {} },
+      },
+      addEventListener() {},
+      innerWidth: 800,
+      innerHeight: 600,
+    },
+    navigator: { language: 'zh-CN' },
+    document: {
+      documentElement: { lang: 'zh-CN' },
+      getElementById: getEl,
+      addEventListener() {},
+      querySelectorAll() { return [] },
+      activeElement: null,
+    },
+    requestAnimationFrame(fn: () => void) { fn() },
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    Date,
+    Math,
+    JSON,
+    Array,
+    Object,
+    Set,
+    Map,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Error,
+    Promise,
+    URLSearchParams,
+    console,
+    clearRequests() { requests.length = 0 },
+  }
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/capabilities.js',
+    'src/panel/core/api.js',
+    'src/panel/core/navigation.js',
+    'src/panel/core/charts.js',
+    'src/panel/core/agent-launch.js',
+    'src/panel/tabs/telemetry.js',
+    'src/panel/main.js',
+  ]
+  const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+  const runAsync = vm.runInNewContext(
+    `(async function() {
+      function renderTriageTab() {}
+      function renderKbTab() {}
+      function renderSessionsTab() {}
+      function renderCodeGraphTab() {}
+      function renderDoctorTab() {}
+      function loadActivityTasks() { return Promise.resolve(); }
+      function openActivityDrawer() {}
+      function closeActivityDrawer() {}
+      function applyActivitySnapshot() {}
+      function openCommandBar() {}
+      function closeCommandBar() {}
+      function runCommandBarSearch() {}
+      function getCmdFlatItems() { return []; }
+      function renderCommandBarList() {}
+      function selectCmdItem() {}
+      ${combined}
+      state.tab = 'telemetry';
+      state.status = { state: 'connected', version: '0.12.0', apiVersion: 1, capabilities: ['telemetry'], workspace: { path: '/repo', name: 'repo' } };
+      clearRequests();
+      const p = refreshAll(true, { checkStatus: true, manual: true });
+      const btn = document.getElementById('btn-refresh');
+      const during = { disabled: btn.disabled, text: btn.textContent, busy: btn.getAttribute('aria-busy') };
+      return { p, during, getAfter: () => ({ disabled: btn.disabled, text: btn.textContent, busy: btn.getAttribute('aria-busy') }) };
+    })`,
+    ctx,
+  ) as () => Promise<{ p: Promise<void>; during: { disabled: boolean; text: string; busy: string | null }; getAfter: () => { disabled: boolean; text: string; busy: string | null } }>
+
+  const handle = await runAsync()
+  assert.equal(handle.during.disabled, true, 'refresh button should disable while refreshing')
+  assert.equal(handle.during.text, '刷新中…', 'refresh button should display loading label')
+  assert.equal(handle.during.busy, 'true', 'refresh button should set aria-busy while refreshing')
+  resolveTelemetry!()
+  await handle.p
+  const after = handle.getAfter()
+  assert.equal(after.disabled, false, 'refresh button should re-enable after completion')
+  assert.equal(after.text, '已刷新', 'refresh button should display refreshed feedback')
+  assert.equal(after.busy, null, 'refresh button should clear aria-busy after completion')
+  const telReqs = requests.filter((r) => r.method === 'panel.request' && (r.payload as { path?: string })?.path === '/api/v1/telemetry')
+  assert.ok(telReqs.some((r) => (r.payload as { bypassCache?: boolean })?.bypassCache === true), 'manual refresh should bypass HTTP cache')
+})
+
+test('panel surfaces remote search backend empty warning, telemetry imbalance/zero-hit alerts, and harvest dedup guardrail', async () => {
+  const vm = await import('node:vm')
+  const makeStubEl = () => ({
+    innerHTML: '',
+    value: '',
+    checked: false,
+    disabled: false,
+    hidden: false,
+    textContent: '',
+    dataset: {},
+    style: {},
+    classList: { toggle() {}, add() {}, remove() {}, contains() { return false } },
+    setAttribute() {},
+    removeAttribute() {},
+    addEventListener() {},
+    querySelector() { return null },
+    querySelectorAll() { return [] },
+    getBoundingClientRect() { return { left: 0, top: 0, width: 100, height: 20, bottom: 20 } },
+    closest() { return null },
+    matches() { return false },
+  })
+  const ctx: Record<string, unknown> = {
+    window: { orca: { locale: 'zh-CN' }, addEventListener() {}, innerWidth: 800, innerHeight: 600 },
+    navigator: { language: 'zh-CN' },
+    document: {
+      documentElement: { lang: 'zh-CN' },
+      getElementById() { return makeStubEl() },
+      addEventListener() {},
+      activeElement: null,
+    },
+    requestAnimationFrame(fn: () => void) { fn() },
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    Date,
+    Math,
+    JSON,
+    Array,
+    Object,
+    Set,
+    Map,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Error,
+    Promise,
+    URLSearchParams,
+    console,
+  }
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/capabilities.js',
+    'src/panel/core/api.js',
+    'src/panel/core/navigation.js',
+    'src/panel/core/charts.js',
+    'src/panel/core/agent-launch.js',
+    'src/panel/tabs/kb.js',
+    'src/panel/tabs/telemetry.js',
+    'src/panel/tabs/triage.js',
+  ]
+  const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+  const kbBody = makeStubEl()
+  const telBody = makeStubEl()
+  const out = vm.runInNewContext(
+    `(function(kbBody, telBody) {
+      ${combined}
+      function loadActiveTab() {}
+      function renderBody() {}
+      function renderTabs() {}
+      function refreshAll() {}
+      function loadActivityTasks() {}
+      state.kbQuery = 'Orca';
+      state.kbSearchBackend = { configured: 'openviking', active: 'openviking' };
+      renderKbTab(kbBody, { results: [] }, { constraints: 1, references: 1, episodic: 227 });
+      renderTelemetryTab(telBody, {
+        analytics: { queries: { total: 4, zero_hit_total: 4, top_queries: [] } },
+        lint: { freshness: { wiki_avg: 0.9, episodic_avg: 0.8 }, summary: { p0: 0, p1: 0, p2: 0 }, findings: [] },
+        conflicts: [],
+        lineage: [],
+      }, { constraints: 1, references: 1, episodic: 227 });
+      const remPrompt = buildRemindersPrompt([
+        { id: 'r1', kind: 'closeout_candidate', host: 'agy', session_id: 'cc6e04d4', summary: 'fix summary' },
+      ], 'all');
+      return { kbHtml: kbBody.innerHTML, telHtml: telBody.innerHTML, remPrompt };
+    })`,
+    ctx,
+  )(kbBody, telBody) as { kbHtml: string; telHtml: string; remPrompt: string }
+
+  assert.ok(out.kbHtml.includes('data-kb-backend-warn="1"') && out.kbHtml.includes('openviking') && out.kbHtml.includes('229'), 'KB search should warn when non-local backend returns 0 while local KB has entries')
+  assert.ok(out.telHtml.includes('data-tel-imbalance-warn="1"') && out.telHtml.includes('227') && out.telHtml.includes('Wiki 2'), 'Telemetry should warn on severe episodic vs Wiki imbalance')
+  assert.ok(out.telHtml.includes('data-tel-zero-hit-warn="1"') && out.telHtml.includes('4/4'), 'Telemetry should warn when 100% of queries are zero-hit')
+  assert.ok(out.remPrompt.includes('全量重扫') && out.remPrompt.includes('kb add'), 'Reminder triage prompt should include full-rescan dedup guardrail')
+})
+
+test('P0/P1/P2: multi-scope Agent launch composer, click-only menus, and Cmd+K quick Skill actions', async () => {
+  const vm = await import('node:vm')
+  const byId = new Map<string, Record<string, unknown>>()
+  const makeStubEl = (id = ''): Record<string, unknown> => {
+    const el: Record<string, unknown> = {
+      id,
+      innerHTML: '',
+      textContent: '',
+      value: '',
+      hidden: true,
+      checked: false,
+      disabled: false,
+      dataset: {},
+      style: {},
+      classList: { add() {}, remove() {}, toggle() {}, contains() { return false } },
+      addEventListener() {},
+      focus() {},
+      select() {},
+      setAttribute() {},
+      querySelector() { return null },
+      querySelectorAll() { return [] },
+      closest() { return null },
+      getBoundingClientRect() { return { left: 0, top: 0, width: 100, height: 28, right: 100, bottom: 28 } },
+    }
+    if (id) byId.set(id, el)
+    return el
+  }
+  const fallbackEl = makeStubEl('fallback')
+  makeStubEl('agent-launch-backdrop')
+  makeStubEl('agent-launch-title')
+  makeStubEl('agent-launch-body')
+  makeStubEl('cmd-backdrop')
+  makeStubEl('cmd-input')
+  makeStubEl('cmd-list')
+
+  const ctx: Record<string, unknown> = {
+    window: {
+      orca: {
+        locale: 'zh-CN',
+        plugin: {
+          request: async (method: string) => {
+            if (method === 'panel.listOrcaAgents') return { available: true, agents: [{ id: 'claude', name: 'Claude', default: true }] }
+            if (method === 'panel.listOrcaAgentModels') return { available: true, models: [] }
+            return {}
+          },
+        },
+        storage: { set: async () => {} },
+      },
+      innerWidth: 800,
+      innerHeight: 600,
+      addEventListener() {},
+    },
+    document: {
+      documentElement: { lang: 'zh-CN' },
+      activeElement: null,
+      getElementById: (id: string) => byId.get(id) || fallbackEl,
+      querySelectorAll: () => [],
+      createElement: () => makeStubEl(),
+      addEventListener() {},
+    },
+    navigator: { language: 'zh-CN' },
+    requestAnimationFrame: (fn: () => void) => fn(),
+    setTimeout,
+    clearTimeout,
+    Date,
+    Math,
+    JSON,
+    Array,
+    Object,
+    Set,
+    Map,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Error,
+    Promise,
+    console,
+  }
+
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/capabilities.js',
+    'src/panel/core/api.js',
+    'src/panel/core/navigation.js',
+    'src/panel/core/command-bar.js',
+    'src/panel/core/agent-launch.js',
+    'src/panel/tabs/triage.js',
+    'src/panel/tabs/telemetry.js',
+    'src/panel/tabs/doctor.js',
+  ]
+  const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+
+  const res = vm.runInNewContext(
+    `(function() {
+      ${combined}
+      function loadActiveTab() {}
+      function renderBody() {}
+      function renderTabs() {}
+      function refreshAll() {}
+      function loadActivityTasks() {}
+      state.status = { state: 'connected', version: '0.12.0', apiVersion: 1, capabilities: ['kb', 'triage', 'telemetry'], workspace: { path: '/repo' } };
+      state.agentLaunch.agentsLoaded = true;
+      state.agentLaunch.agentsAvailable = true;
+      state.agentLaunch.agents = [{ id: 'claude', name: 'Claude', default: true }];
+      state.agentLaunch.selectedAgent = 'claude';
+      const triageData = {
+        harvests: [{ closeoutId: 'c1', sessionId: 's1', candidates: [{ id: 'cand1', title: 'Rule A', candidate_kind: 'constraint' }] }],
+        pendingChanges: [{ change_id: 'chg1', entry: 'entries/rule-a', scope: 'project', op: 'update', state: 'pending' }],
+        conflicts: [{ conflict_id: 'conf1', left_id: 'candidate:c1:cand1', right_id: 'entries/rule-a', relation: 'conflict', status: 'open' }],
+        reminders: [
+          { id: 'r1', kind: 'closeout_candidate', host: 'agy', session_id: 's1', summary: 'Closeout summary' },
+          { id: 'r2', kind: 'evolve_signal', host: 'agy', session_id: 's2', summary: 'Skill defect signal' },
+        ],
+      };
+      state.data.triage = triageData;
+
+      // 1. Unified default selection selects knowledge scopes and leaves evolve_signal unchecked by default
+      openTriageCompositeLaunchModal(triageData, 'default');
+      const defaultSelected = state.agentLaunch.scopeOptions.filter((o) => o.selected).map((o) => o.id);
+      const defaultPrompt = state.agentLaunch.prompt;
+      const defaultModalHtml = String(document.getElementById('agent-launch-body').innerHTML);
+
+      // 2. Narrowing to closeout reminders alone produces dedicated closeout prompt without /workflow-evolve
+      state.agentLaunch.scopeOptions.forEach((o) => { o.selected = o.id === 'reminders_closeout'; });
+      recomputeLaunchScopePrompt();
+      const closeoutOnlyPrompt = state.agentLaunch.prompt;
+
+      // 3. Clearing all scopes empties prompt and warns user
+      state.agentLaunch.scopeOptions.forEach((o) => { o.selected = false; });
+      recomputeLaunchScopePrompt();
+      renderLaunchAgentModal();
+      const emptyScopeHtml = String(document.getElementById('agent-launch-body').innerHTML);
+
+      // 4. Telemetry multi-scope composer combines lint + zero_hits + freshness
+      openTelemetryCurateLaunchModal({
+        lint: { summary: { p0: 1, p1: 0, p2: 0 }, findings: [{ severity: 'P0', category: 'stale', message: 'Stale rule' }] },
+        analytics: { queries: { top_queries: [{ query: 'missing-topic', count: 3, zero_hits: 3 }] } },
+        conflicts: [],
+      }, 'all');
+      const telSelected = state.agentLaunch.scopeOptions.filter((o) => o.selected).map((o) => o.id);
+      const telPrompt = state.agentLaunch.prompt;
+
+      // 5. Cmd+K empty state lists quick Skill actions with live triage badge, and keyword filter matches Notion export
+      state.cmdBar.query = '';
+      renderCommandBarList();
+      const cmdEmptyHtml = String(document.getElementById('cmd-list').innerHTML);
+      state.cmdBar.query = 'notion';
+      state.cmdBar.kbHits = [];
+      state.cmdBar.codeHits = [];
+      renderCommandBarList();
+      const cmdNotionHtml = String(document.getElementById('cmd-list').innerHTML);
+      selectCmdItem(0);
+      const exportScopeIds = state.agentLaunch.scopeOptions.map((o) => o.id);
+      const exportPrompt = state.agentLaunch.prompt;
+
+      return {
+        defaultSelected,
+        defaultPrompt,
+        defaultModalHtml,
+        closeoutOnlyPrompt,
+        emptyScopeHtml,
+        telSelected,
+        telPrompt,
+        cmdEmptyHtml,
+        cmdNotionHtml,
+        exportScopeIds,
+        exportPrompt,
+      };
+    })()`,
+    ctx,
+  ) as {
+    defaultSelected: string[]
+    defaultPrompt: string
+    defaultModalHtml: string
+    closeoutOnlyPrompt: string
+    emptyScopeHtml: string
+    telSelected: string[]
+    telPrompt: string
+    cmdEmptyHtml: string
+    cmdNotionHtml: string
+    exportScopeIds: string[]
+    exportPrompt: string
+  }
+
+  assert.deepEqual(Array.from(res.defaultSelected), ['candidates', 'conflicts', 'changes', 'reminders_closeout'], 'unified triage should pre-select knowledge scopes while keeping evolve_signal opt-in')
+  assert.ok(res.defaultPrompt.includes('ew-knowledge + ew-knowledge-curate') && res.defaultPrompt.includes('收尾候选提醒') && res.defaultPrompt.includes('知识冲突裁决'), 'multi-scope prompt should compose ordered governance stages')
+  assert.ok(res.defaultModalHtml.includes('data-launch-scope-id="reminders_evolve"') && res.defaultModalHtml.includes('id="agent-launch-scope-all"'), 'launch modal should render interactive scope chips and select-all action')
+  assert.ok(res.closeoutOnlyPrompt.includes('closeout_candidate') && !res.closeoutOnlyPrompt.includes('/workflow-evolve'), 'closeout-only reminder scope should omit /workflow-evolve')
+  assert.ok(res.emptyScopeHtml.includes('agent-scope-empty') && res.emptyScopeHtml.includes('id="agent-launch-submit" disabled'), 'deselecting all scopes should show warning and disable launch button')
+  assert.deepEqual(Array.from(res.telSelected), ['lint', 'zero_hits', 'freshness'], 'telemetry curate should pre-select lint, zero_hits, and freshness')
+  assert.ok(res.telPrompt.includes('missing-topic') && res.telPrompt.includes('Stale rule'), 'telemetry composite prompt should include selected findings and zero-hit queries')
+  assert.ok(res.cmdEmptyHtml.includes('data-cmd-action="quick-triage-all"') && res.cmdEmptyHtml.includes('data-cmd-action="quick-kb-export"'), 'Cmd+K empty state should render quick Skill actions')
+  assert.ok(res.cmdNotionHtml.includes('data-cmd-action="quick-kb-export"') && !res.cmdNotionHtml.includes('data-cmd-action="quick-openviking"'), 'Cmd+K query should filter quick Skill actions by keywords')
+  assert.deepEqual(Array.from(res.exportScopeIds), ['notion', 'local_bundle', 'custom_exporter'], 'selecting Notion export from Cmd+K should open multi-scope export launch modal')
+  assert.ok(res.exportPrompt.includes('--target notion --dry-run'), 'export modal prompt should guide dry-run Notion sync')
+
+  // P1 check: ensure hover pointerenter auto-open is removed from skill action menus
+  const agentLaunchSrc = readFileSync(resolve(repoRoot, 'src/panel/core/agent-launch.js'), 'utf8')
+  const triageSrc = readFileSync(resolve(repoRoot, 'src/panel/tabs/triage.js'), 'utf8')
+  assert.equal(agentLaunchSrc.includes('pointerenter'), false, 'skill menus should not auto-open on hover pointerenter')
+  assert.equal(triageSrc.includes('pointerenter'), false, 'triage conflict menu should not auto-open on hover pointerenter')
+})
+
+test('renderTriageTab separates pending/done closeout jobs and provides status filter toggle', async () => {
+  const vm = await import('node:vm')
+  const makeStubEl = () => ({
+    innerHTML: '',
+    value: '',
+    checked: false,
+    disabled: false,
+    hidden: false,
+    textContent: '',
+    dataset: {} as Record<string, string>,
+    style: {} as Record<string, string>,
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    addEventListener() {},
+    querySelectorAll: () => [],
+    querySelector: () => null,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+  })
+  const domStub = makeStubEl()
+  const ctx = {
+    window: {
+      orca: { locale: 'zh-CN', plugin: { request: async () => ({}), on() {} } },
+      innerWidth: 1200,
+      innerHeight: 800,
+      addEventListener() {},
+    },
+    document: {
+      documentElement: { lang: 'zh-CN' },
+      activeElement: null,
+      getElementById: () => domStub,
+      querySelectorAll: () => [],
+      createElement: () => makeStubEl(),
+      addEventListener() {},
+    },
+    navigator: { language: 'zh-CN' },
+    requestAnimationFrame: (fn: () => void) => fn(),
+    setTimeout,
+    clearTimeout,
+    Date,
+    Math,
+    JSON,
+    Array,
+    Object,
+    Set,
+    Map,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Error,
+    Promise,
+    console,
+  }
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/capabilities.js',
+    'src/panel/core/api.js',
+    'src/panel/core/navigation.js',
+    'src/panel/core/activity.js',
+    'src/panel/core/agent-launch.js',
+    'src/panel/tabs/triage.js',
+  ]
+  const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+  const body = makeStubEl()
+  const result = vm.runInNewContext(
+    `(function(body) {
+      ${combined}
+      function loadActiveTab() {}
+      function renderBody() {}
+      function renderTabs() {}
+      function refreshAll() {}
+      function loadActivityTasks() {}
+      function renderHeader() {}
+      state.status = { state: 'connected', version: '0.12.0', apiVersion: 1, capabilities: ['triage', 'kb'], workspace: { path: '/repo' } };
+
+      // Case 1: Mixed pending + done closeouts
+      const mixedData = {
+        pendingChanges: [],
+        conflicts: [],
+        reminders: [],
+        unharvested: [],
+        hookJobs: [],
+        harvests: [],
+        closeoutJobs: [
+          { receipt_id: 'r-done-1', session_id: 'sess-done-1', state: 'done', attempts: 2 },
+          { receipt_id: 'r-pend-1', session_id: 'sess-pend-1', state: 'pending', attempts: 1 },
+          { receipt_id: 'r-fail-1', session_id: 'sess-fail-1', state: 'failed', attempts: 3, last_error: 'timeout' },
+        ],
+      };
+      state.data.triage = mixedData;
+      const activeJobs = getActiveCloseoutJobs();
+
+      state.triageFilter = 'all';
+      state.closeoutFilter = 'pending';
+      renderTriageTab(body, mixedData, { pendingChanges: 0, unharvestedSessions: 0, pendingCloseouts: 2, openConflicts: 0, openReminders: 0 });
+      const mixedPendingHtml = String(body.innerHTML);
+
+      state.closeoutFilter = 'done';
+      renderTriageTab(body, mixedData, { pendingChanges: 0, unharvestedSessions: 0, pendingCloseouts: 2, openConflicts: 0, openReminders: 0 });
+      const mixedDoneHtml = String(body.innerHTML);
+
+      state.closeoutFilter = 'all';
+      renderTriageTab(body, mixedData, { pendingChanges: 0, unharvestedSessions: 0, pendingCloseouts: 2, openConflicts: 0, openReminders: 0 });
+      const mixedAllHtml = String(body.innerHTML);
+
+      // Case 2: Only completed closeouts (0 pending)
+      const doneOnlyData = {
+        pendingChanges: [],
+        conflicts: [],
+        reminders: [],
+        unharvested: [],
+        hookJobs: [],
+        harvests: [],
+        closeoutJobs: [
+          { receipt_id: 'r-done-a', session_id: 'sess-done-a', state: 'done', attempts: 1 },
+          { receipt_id: 'r-done-b', session_id: 'sess-done-b', state: 'done', attempts: 2 },
+        ],
+      };
+      state.triageFilter = 'all';
+      state.closeoutFilter = 'pending';
+      renderTriageTab(body, doneOnlyData, { pendingChanges: 0, unharvestedSessions: 0, pendingCloseouts: 0, openConflicts: 0, openReminders: 0 });
+      const doneOnlyAllTabHtml = String(body.innerHTML);
+
+      state.triageFilter = 'ops';
+      renderTriageTab(body, doneOnlyData, { pendingChanges: 0, unharvestedSessions: 0, pendingCloseouts: 0, openConflicts: 0, openReminders: 0 });
+      const doneOnlyOpsPendingHtml = String(body.innerHTML);
+
+      state.closeoutFilter = 'done';
+      renderTriageTab(body, doneOnlyData, { pendingChanges: 0, unharvestedSessions: 0, pendingCloseouts: 0, openConflicts: 0, openReminders: 0 });
+      const doneOnlyOpsDoneHtml = String(body.innerHTML);
+
+      return {
+        activeJobIds: activeJobs.map((j) => j.session_id),
+        mixedPendingHtml,
+        mixedDoneHtml,
+        mixedAllHtml,
+        doneOnlyAllTabHtml,
+        doneOnlyOpsPendingHtml,
+        doneOnlyOpsDoneHtml,
+      };
+    })`,
+    ctx,
+  )(body) as {
+    activeJobIds: string[]
+    mixedPendingHtml: string
+    mixedDoneHtml: string
+    mixedAllHtml: string
+    doneOnlyAllTabHtml: string
+    doneOnlyOpsPendingHtml: string
+    doneOnlyOpsDoneHtml: string
+  }
+
+  assert.deepEqual(Array.from(result.activeJobIds), ['sess-pend-1', 'sess-fail-1'], 'getActiveCloseoutJobs should exclude completed jobs')
+
+  // Mixed pending + done
+  assert.ok(result.mixedPendingHtml.includes('全部 (2)'), 'totalPending should count only pending/failed closeouts, excluding done')
+  assert.ok(result.mixedPendingHtml.includes('提醒/作业 (2/3)'), 'ops chip should show pending/total when completed closeouts exist')
+  assert.ok(result.mixedPendingHtml.includes('data-closeout-filter="pending"') && result.mixedPendingHtml.includes('未完成 (2)'), 'closeout section should render pending filter chip')
+  assert.ok(result.mixedPendingHtml.includes('data-closeout-filter="done"') && result.mixedPendingHtml.includes('已完成 (1)'), 'closeout section should render done filter chip')
+  assert.ok(result.mixedPendingHtml.includes('sess-pend-1') && result.mixedPendingHtml.includes('sess-fail-1'), 'default pending filter should display unfinished closeouts')
+  assert.equal(result.mixedPendingHtml.includes('sess-done-1'), false, 'default pending filter should hide done closeouts')
+
+  assert.ok(result.mixedDoneHtml.includes('sess-done-1'), 'done filter should display completed closeouts')
+  assert.equal(result.mixedDoneHtml.includes('sess-pend-1'), false, 'done filter should hide pending closeouts')
+
+  assert.ok(result.mixedAllHtml.includes('sess-pend-1') && result.mixedAllHtml.includes('sess-done-1'), 'all filter should display both pending and completed closeouts')
+
+  // Done-only closeouts
+  assert.ok(result.doneOnlyAllTabHtml.includes('全部 (0)'), 'done-only closeouts should contribute 0 to totalPending')
+  assert.ok(result.doneOnlyAllTabHtml.includes('提醒/作业 (0/2)'), 'ops chip should indicate 2 completed closeouts are available under Ops')
+  assert.equal(result.doneOnlyAllTabHtml.includes('data-triage-sec="closeouts"'), false, 'default All tab should hide completed-only closeout queue card')
+
+  assert.ok(result.doneOnlyOpsPendingHtml.includes('data-triage-sec="closeouts"'), 'Ops tab should show closeout card so completed history remains accessible')
+  assert.ok(result.doneOnlyOpsPendingHtml.includes('id="btn-harvest-pending" disabled'), 'Harvest All button should be disabled when 0 pending closeouts exist')
+  assert.equal(result.doneOnlyOpsPendingHtml.includes('sess-done-a'), false, 'Ops tab with default pending filter should not show completed rows until switched')
+  assert.ok(result.doneOnlyOpsPendingHtml.includes('可切换到「已完成」查看 2 条历史记录'), 'Ops tab pending empty state should hint switching to Completed')
+
+  assert.ok(result.doneOnlyOpsDoneHtml.includes('sess-done-a') && result.doneOnlyOpsDoneHtml.includes('sess-done-b'), 'switching to Completed in Ops tab should display completed closeouts')
 })

@@ -21,16 +21,19 @@ function renderKnowledgeLineageSvg(lineage, conflicts, filterMode = 'all') {
     for (const c of conflicts) {
       if (c && c.left_id && c.right_id) {
         const rel = String(c.relation || 'conflict').toLowerCase();
-        const kind = rel === 'overlap' ? 'overlap' : 'conflict';
+        const st = String(c.status || '').toLowerCase();
+        const isResolved = Boolean(st && st !== 'open' && st !== 'contested');
+        const kind = isResolved ? 'resolved' : (rel === 'overlap' ? 'overlap' : 'conflict');
         rawEdges.push({
           from: String(c.left_id),
           to: String(c.right_id),
           kind,
-          label: tRel(kind),
-          reason: String(c.reason || ''),
+          label: isResolved ? (tStatus(st) || tr('已裁决', 'Resolved')) : tRel(kind),
+          reason: String(isResolved ? (c.resolution_rationale || c.reason || '') : (c.reason || '')),
           leftKind: String(c.left_kind || ''),
           rightKind: String(c.right_kind || ''),
           isConflict: true,
+          isResolved,
         });
       }
     }
@@ -42,8 +45,9 @@ function renderKnowledgeLineageSvg(lineage, conflicts, filterMode = 'all') {
   const inDeg = new Map();
   const outDeg = new Map();
   const nodeSeverity = new Map();
+  const nodeHasActiveConflict = new Set();
   const kindCounts = new Map();
-  const severityRank = { conflict: 5, overlap: 4, supersedes: 3, promotes_to: 2, consolidates: 2, promotes_tier: 2 };
+  const severityRank = { conflict: 5, overlap: 4, supersedes: 3, promotes_to: 2, consolidates: 2, promotes_tier: 2, resolved: 0.5 };
 
   for (const e of rawEdges) {
     kindCounts.set(e.kind, (kindCounts.get(e.kind) || 0) + 1);
@@ -63,6 +67,10 @@ function renderKnowledgeLineageSvg(lineage, conflicts, filterMode = 'all') {
     outDeg.set(e.from, (outDeg.get(e.from) || 0) + 1);
     inDeg.set(e.to, (inDeg.get(e.to) || 0) + 1);
     const rank = severityRank[e.kind] || 1;
+    if (e.isConflict && !e.isResolved) {
+      nodeHasActiveConflict.add(e.from);
+      nodeHasActiveConflict.add(e.to);
+    }
     for (const nid of [e.from, e.to]) {
       const cur = nodeSeverity.get(nid);
       if (!cur || rank > cur.rank) nodeSeverity.set(nid, { kind: e.kind, rank });
@@ -150,6 +158,7 @@ function renderKnowledgeLineageSvg(lineage, conflicts, filterMode = 'all') {
   const colorFor = (kind) => {
     if (kind === 'conflict') return '#ef4444';
     if (kind === 'overlap') return '#f59e0b';
+    if (kind === 'resolved') return '#64748b';
     if (kind === 'promotes_to') return '#22c55e';
     if (kind === 'supersedes') return '#f59e0b';
     if (kind === 'consolidates') return '#a78bfa';
@@ -164,10 +173,13 @@ function renderKnowledgeLineageSvg(lineage, conflicts, filterMode = 'all') {
     const p1 = pos.get(e.from);
     const p2 = pos.get(e.to);
     const stroke = colorFor(e.kind);
-    const dashed = e.kind === 'conflict' || e.kind === 'overlap';
-    const dashAttr = dashed ? ' stroke-dasharray="4 3"' : '';
-    const opacity = e.kind === 'conflict' ? '0.82' : (e.kind === 'overlap' ? '0.62' : '0.78');
-    const width = e.kind === 'conflict' ? '1.6' : '1.35';
+    const dashAttr = e.kind === 'resolved'
+      ? ' stroke-dasharray="2 3"'
+      : (e.kind === 'conflict' || e.kind === 'overlap' ? ' stroke-dasharray="4 3"' : '');
+    const opacity = e.kind === 'conflict'
+      ? '0.82'
+      : (e.kind === 'overlap' ? '0.62' : (e.kind === 'resolved' ? '0.45' : '0.78'));
+    const width = e.kind === 'conflict' ? '1.6' : (e.kind === 'resolved' ? '1.15' : '1.35');
     let pathD = '';
     let labelX = 0;
     let labelY = 0;
@@ -218,10 +230,17 @@ function renderKnowledgeLineageSvg(lineage, conflicts, filterMode = 'all') {
     const maxUnits = hasMid ? (showCount ? 14 : 18) : (showCount ? 23 : 28);
     const displayLabel = truncateVisual(meta ? meta.label : id, maxUnits);
     const fontFamily = meta && !meta.isFallbackHash ? 'var(--font-sans)' : 'var(--font-mono)';
-    const clickAttrs = meta && meta.isCandidate
-      ? 'data-jump-triage-conflicts="1"'
+    const isCandidate = Boolean(meta && meta.isCandidate);
+    const hasActiveConflict = nodeHasActiveConflict.has(id);
+    const clickAttrs = isCandidate
+      ? (hasActiveConflict ? 'data-jump-triage-conflicts="1"' : '')
       : `data-lint-target="${escapeHtml(id)}" data-lint-scope="${escapeHtml(state.telemetryScope || 'local')}"`;
-    const tooltip = `${meta ? meta.label : id}${meta && meta.label !== id ? `\n${id}` : ''}\n${tr(`关联 ${deg} 条关系`, `${deg} relation(s)`)}${meta && meta.isCandidate ? `\n${tr('点击前往「待处理 → 冲突」裁决', 'Click to resolve in Inbox → Conflicts')}` : `\n${tr('点击查看知识详情', 'Click to inspect entry')}`}`;
+    const actionHint = isCandidate
+      ? (hasActiveConflict
+        ? tr('点击前往「待处理 → 冲突」裁决', 'Click to resolve in Inbox → Conflicts')
+        : tr('已裁决历史候选（见下方按目标分组）', 'Resolved historical candidate (see grouped list below)'))
+      : tr('点击查看知识详情', 'Click to inspect entry');
+    const tooltip = `${meta ? meta.label : id}${meta && meta.label !== id ? `\n${id}` : ''}\n${tr(`关联 ${deg} 条关系`, `${deg} relation(s)`)}\n${actionHint}`;
     return `<g class="cg-node" ${clickAttrs}>
       <title>${escapeHtml(tooltip)}</title>
       <rect x="${pt.x}" y="${pt.y}" width="${colW}" height="${nodeH}" rx="6" fill="var(--card)" stroke="var(--border)" stroke-width="1" />
@@ -235,8 +254,9 @@ function renderKnowledgeLineageSvg(lineage, conflicts, filterMode = 'all') {
   const nodesSvg = [...leftNodes, ...midNodes, ...rightNodes].map(renderNodeBox).join('');
 
   const leftAllCandidates = leftAll.length > 0 && leftAll.every((id) => id.startsWith('candidate:'));
+  const leftAllResolvedOnly = leftAllCandidates && leftAll.every((id) => !nodeHasActiveConflict.has(id));
   const leftHeader = leftAllCandidates
-    ? `${tr('冲突候选', 'Candidates')} (${leftAll.length})`
+    ? `${leftAllResolvedOnly ? tr('已裁决候选', 'Resolved Candidates') : tr('冲突候选', 'Candidates')} (${leftAll.length})`
     : `${tr('来源节点', 'Sources')} (${leftAll.length})`;
   const rightHeader = `${tr('受影响目标', 'Targets')} (${rightAll.length})`;
   const midHeader = `${tr('中转节点', 'Intermediate')} (${midAll.length})`;
@@ -244,6 +264,7 @@ function renderKnowledgeLineageSvg(lineage, conflicts, filterMode = 'all') {
   const legendDefs = [
     { key: 'conflict', label: tRel('conflict'), color: '#ef4444', dashed: true },
     { key: 'overlap', label: tRel('overlap'), color: '#f59e0b', dashed: true },
+    { key: 'resolved', label: tr('已裁决', 'Resolved'), color: '#64748b', dashed: true },
     { key: 'promotes_to', label: tRel('promotes_to'), color: '#22c55e', dashed: false },
     { key: 'supersedes', label: tRel('supersedes'), color: '#f59e0b', dashed: false },
     { key: 'consolidates', label: tRel('consolidates'), color: '#a78bfa', dashed: false },

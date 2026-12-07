@@ -238,6 +238,29 @@ function renderKbTab(body, d, counts) {
 
   const pag = state.kbPagination;
   const ctxSum = state.kbContextSummary;
+  const localKbTotal = counts
+    ? (Number(counts.constraints) || 0) + (Number(counts.references) || 0) + (Number(counts.episodic) || 0)
+    : 0;
+  const activeSearchBackend = state.kbQuery && state.kbSearchBackend && state.kbSearchBackend.active
+    ? String(state.kbSearchBackend.active)
+    : '';
+  const remoteSearchEmptyWarnHtml = (
+    state.kbQuery
+    && visibleItems.length === 0
+    && activeSearchBackend
+    && activeSearchBackend !== 'local'
+    && localKbTotal > 0
+  )
+    ? `<div class="notice warn" data-kb-backend-warn="1">
+        <div style="min-width:0;flex:1;">
+          <div style="font-weight:600;margin-bottom:2px;">${tr(`检索后端 (${escapeHtml(activeSearchBackend)}) 返回 0 条结果`, `Search backend (${escapeHtml(activeSearchBackend)}) returned 0 hits`)}</div>
+          <div class="muted">${tr(
+            `本地知识库当前仍有 ${localKbTotal} 条记录未命中；请检查外部检索后端是否已完成同步，或切换回本地检索模式。`,
+            `Local store still holds ${localKbTotal} record(s); verify external search backend sync or switch back to local retrieval.`,
+          )}</div>
+        </div>
+      </div>`
+    : '';
   const showTierControls = (state.kbKind === 'all' || state.kbKind === 'episodic') && isFeatureSupported('kbTierFilter');
   const topicList = Array.isArray(state.kbTopics) ? state.kbTopics : [];
   const sortedTopics = [...topicList].sort((a, b) => (Number(b && b.total) || 0) - (Number(a && a.total) || 0));
@@ -286,6 +309,58 @@ function renderKbTab(body, d, counts) {
   };
   const activeTopicDisplay = state.kbTopic ? formatTopicLabel(state.kbTopic, 22) : '';
   const showTopicPicker = showTierControls && !state.kbWithinFuzzyId && (sortedTopics.length > 0 || Boolean(state.kbTopic));
+  const kbViewSummaryParts = [
+    tScope(state.kbScope || 'local'),
+    tStatus(state.kbStatus || 'active'),
+    state.kbKind && state.kbKind !== 'all' ? tKind(state.kbKind) : tr('全部类型', 'All kinds'),
+    state.kbTopic ? `${tr('主题', 'Topic')}:${shortLabel(state.kbTopic, 18)}` : '',
+    state.kbQuery ? `${tr('词', 'Q')}:"${shortLabel(state.kbQuery, 16)}"` : '',
+  ].filter(Boolean);
+  const kbScopeSummaryText = kbViewSummaryParts.join(' · ');
+  const buildKbCuratePrompt = () => {
+    const sampleItems = visibleItems.slice(0, 18).map((item) => {
+      const itemId = String(item.rawId || item.id || '');
+      const headline = shortLabel(formatKbTitle(item).replace(/\s+/g, ' '), 72);
+      const kindTag = String(item.type || item.kind || item.storageKind || 'kb');
+      const tierTag = item.tier ? `/${item.tier}` : '';
+      return `- ${itemId} [${kindTag}${tierTag}] ${headline}`;
+    });
+    const more = Math.max(0, visibleItems.length - sampleItems.length);
+    if (state.lang === 'en') {
+      return [
+        `Use ew-knowledge / ew-knowledge-curate to govern and clean up the current Knowledge Base view (${kbScopeSummaryText}).`,
+        `Filters: scope=${state.kbScope || 'local'}, status=${state.kbStatus || 'active'}, kind=${state.kbKind || 'all'}, tier=${state.kbTier || 'top'}${state.kbTopic ? `, topic=${state.kbTopic}` : ''}${state.kbQuery ? `, query="${state.kbQuery}"` : ''}${state.kbWithinFuzzyId ? `, withinFuzzy=${state.kbWithinFuzzyId}` : ''}.`,
+        '',
+        sampleItems.length ? `Current page sample (${visibleItems.length} shown):` : 'No items currently listed under this filter.',
+        ...sampleItems,
+        more ? `- (+${more} more on this page)` : '',
+        '',
+        'Steps:',
+        '1. Inspect the relevant entries (`evolve kb get <id> --resolved` / `evolve search`) and check for stale, duplicate, overly fragmented, or `needs_review` items.',
+        '2. Propose concrete governance actions: merge/update Wiki entries via `evolve kb propose` (never write `wiki/entries/` directly), deprecate obsolete memories, or consolidate noisy episodic records.',
+        '3. Present a concise review table and wait for my confirmation before applying any changes.',
+      ].filter(Boolean).join('\n');
+    }
+    return [
+      `请按 ew-knowledge 与 ew-knowledge-curate 技能治理当前知识库视图（${kbScopeSummaryText}）。`,
+      `当前筛选条件：scope=${state.kbScope || 'local'}，status=${state.kbStatus || 'active'}，kind=${state.kbKind || 'all'}，tier=${state.kbTier || 'top'}${state.kbTopic ? `，topic=${state.kbTopic}` : ''}${state.kbQuery ? `，query="${state.kbQuery}"` : ''}${state.kbWithinFuzzyId ? `，withinFuzzy=${state.kbWithinFuzzyId}` : ''}。`,
+      '',
+      sampleItems.length ? `当前页条目样本（本页 ${visibleItems.length} 条）：` : '当前筛选下暂无条目。',
+      ...sampleItems,
+      more ? `- （本页另有 ${more} 条）` : '',
+      '',
+      '请按以下步骤执行：',
+      '1. 按需读取相关条目原文（`evolve kb get <id> --resolved` / `evolve search`），识别重复、过时、漂移或待复核（`needs_review`）的内容；',
+      '2. 整理治理建议：需要修订或合并到 Wiki 的生成 `evolve kb propose` 提案（严禁直接写 `wiki/entries/`），过时/冗余记忆标记退役或建议聚簇整理；',
+      '3. 先给我输出精简治理清单，等我确认后再执行写入、应用或退役操作。',
+    ].filter(Boolean).join('\n');
+  };
+  const kbCurateBtnHtml = renderSkillActionButton({
+    id: 'kb-curate',
+    label: tr('治理知识', 'Curate'),
+    variant: 'primary',
+    tip: tr(`拉起 Agent 按 ew-knowledge / curate 治理当前视图（${kbScopeSummaryText}）`, `Launch Agent to curate current KB view (${kbScopeSummaryText})`),
+  });
   body.innerHTML = `
     ${renderNoticeBanner()}
     <div class="kb-filters">
@@ -329,6 +404,7 @@ function renderKbTab(body, d, counts) {
           ].map((k) => `<button type="button" class="chip ${state.kbKind === k.id ? 'active' : ''}" data-kb-kind="${k.id}">${k.label}</button>`).join('')}
         </div>
         <div class="field-row">
+          ${kbCurateBtnHtml}
           <button class="btn sm" type="button" id="btn-new-episodic">${tr('+ 新建记忆', '+ Memory')}</button>
           <button class="btn sm" type="button" id="btn-new-wiki">${tr('+ 提议 Wiki', '+ Wiki')}</button>
         </div>
@@ -372,6 +448,7 @@ function renderKbTab(body, d, counts) {
       </div>` : ''}
     </div>
     ${ctxSum ? `<div class="ctx-summary">${tr('上下文门禁', 'Context Gate')}: ${ctxSum.constraints} ${tKind('constraint')} / ${ctxSum.references} ${tKind('reference')} / ${ctxSum.episodic} ${tKind('episodic')}${ctxSum.notice ? ` · ${escapeHtml(ctxSum.notice)}` : ''}</div>` : ''}
+    ${remoteSearchEmptyWarnHtml}
     ${stagedHtml}
     ${createFormHtml}
     ${fallbackDetailHtml}
@@ -433,6 +510,15 @@ function renderKbTab(body, d, counts) {
     </div>`;
 
   bindNoticeClose();
+  bindSkillActionButtons(body, {
+    'kb-curate': () => {
+      openLaunchAgentModal({
+        title: tr('Agent 治理知识库', 'Curate Knowledge Base w/ Agent'),
+        scopeLabel: `${kbScopeSummaryText}（${tr(`本页 ${visibleItems.length} 条`, `${visibleItems.length} shown`)}）`,
+        prompt: buildKbCuratePrompt(),
+      });
+    },
+  });
   $('kb-form').addEventListener('submit', (e) => {
     e.preventDefault();
     state.kbQuery = $('kb-input').value.trim();

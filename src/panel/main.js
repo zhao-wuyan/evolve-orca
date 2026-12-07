@@ -9,6 +9,22 @@ function tabBadge(id) {
   return 0;
 }
 
+function renderRefreshButton() {
+  const btn = $('btn-refresh');
+  if (!btn) return;
+  if (state.refreshing) {
+    btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
+    btn.textContent = tr('刷新中…', 'Refreshing…');
+    return;
+  }
+  btn.disabled = false;
+  btn.removeAttribute('aria-busy');
+  btn.textContent = state.refreshFeedback === 'ok'
+    ? tr('已刷新', 'Refreshed')
+    : tr('刷新', 'Refresh');
+}
+
 function renderHeader() {
   const st = state.status;
   const dot = $('status-dot');
@@ -22,6 +38,7 @@ function renderHeader() {
   } else {
     br.hidden = true;
   }
+  renderRefreshButton();
 }
 
 function renderTabs() {
@@ -45,7 +62,7 @@ function renderTabs() {
         renderBody();
         return;
       }
-      void loadActiveTab();
+      void loadActiveTab({ force: Boolean(state.tabDirty[nextTab] && state.data[nextTab]) });
     });
   });
 }
@@ -76,6 +93,7 @@ let prefetchGen = 0;
 let prefetchTimer = null;
 let sseMutationTimer = null;
 let persistSnapshotTimer = null;
+let refreshFeedbackTimer = null;
 
 function getCurrentWsPath() {
   return (state.status && state.status.workspace && state.status.workspace.path) || activeWsPath || '';
@@ -495,6 +513,9 @@ async function loadActiveTab(opts = {}) {
         });
         if (getCurrentWsPath() !== reqWs) return;
         state.kbPagination = null;
+        state.kbSearchBackend = (res && res.knowledge_backend && typeof res.knowledge_backend === 'object')
+          ? res.knowledge_backend
+          : null;
         if (mode === 'context') {
           const cList = Array.isArray(res && res.constraints) ? res.constraints : [];
           const rList = Array.isArray(res && res.references) ? res.references : [];
@@ -515,6 +536,7 @@ async function loadActiveTab(opts = {}) {
         }
       } else {
         state.kbContextSummary = null;
+        state.kbSearchBackend = null;
         const listed = await api('GET', '/api/v1/kb/list', {
           ...reqExtra,
           query: { ...kbParams, status: state.kbStatus || 'active' },
@@ -626,94 +648,139 @@ async function loadActiveTab(opts = {}) {
 }
 
 async function refreshAll(force = false, opts = {}) {
-  cancelIdlePrefetch();
-  if (force) {
-    markAllTabsDirty();
-    state.skillLearningsCache = {};
-    state.exportersLoaded = false;
-    state.kbTopics = null;
-    state.kbTopicsScope = '';
+  const isManual = Boolean(opts && opts.manual);
+  if (isManual && state.refreshing) return;
+  if (isManual) {
+    if (refreshFeedbackTimer) {
+      clearTimeout(refreshFeedbackTimer);
+      refreshFeedbackTimer = null;
+    }
+    state.refreshing = true;
+    state.refreshFeedback = '';
+    renderRefreshButton();
   }
-  const hasExplicitStatus = Boolean(opts && opts.status);
-  const needStatusCheck = !hasExplicitStatus && (
-    !state.status
-    || state.status.state !== 'connected'
-    || Boolean(opts && opts.checkStatus)
-  );
-  let bootstrapFresh = { overviewFresh: false, activeTabFresh: false };
-  if (hasExplicitStatus) {
-    state.status = opts.status;
-  } else if (needStatusCheck) {
-    try {
-      const boot = await window.orca.plugin.request('panel.bootstrap');
-      if (boot && boot.status) {
-        state.status = boot.status;
-        bootstrapFresh = applyBootstrapSnapshot(boot, force);
-      } else {
-        state.status = await window.orca.plugin.request('panel.status');
+  try {
+    cancelIdlePrefetch();
+    if (force) {
+      markAllTabsDirty();
+      state.skillLearningsCache = {};
+      state.exportersLoaded = false;
+      state.kbTopics = null;
+      state.kbTopicsScope = '';
+    }
+    const hasExplicitStatus = Boolean(opts && opts.status);
+    const needStatusCheck = !hasExplicitStatus && (
+      !state.status
+      || state.status.state !== 'connected'
+      || Boolean(opts && opts.checkStatus)
+    );
+    let bootstrapFresh = { overviewFresh: false, activeTabFresh: false };
+    if (hasExplicitStatus) {
+      state.status = opts.status;
+    } else if (needStatusCheck) {
+      try {
+        const boot = await window.orca.plugin.request('panel.bootstrap');
+        if (boot && boot.status) {
+          state.status = boot.status;
+          bootstrapFresh = applyBootstrapSnapshot(boot, force);
+        } else {
+          state.status = await window.orca.plugin.request('panel.status');
+        }
+      } catch {
+        try {
+          state.status = await window.orca.plugin.request('panel.status');
+        } catch (err) {
+          state.error = err instanceof Error ? err.message : String(err);
+        }
       }
-    } catch {
-      state.status = await window.orca.plugin.request('panel.status');
+    }
+    const wsPath = (state.status && state.status.workspace && state.status.workspace.path) || '';
+    if (wsPath) activeWsPath = wsPath;
+    sanitizeUnsupportedFeatureState();
+    renderHeader();
+
+    if (!state.status || state.status.state !== 'connected') {
+      state.overview = null;
+      renderTabs();
+      renderBody();
+      return;
+    }
+
+    if (wsPath && !state.data[state.tab]) {
+      hydrateWorkspaceSnapshot(wsPath);
+    }
+
+    renderTabs();
+    if (state.data[state.tab]) {
+      renderBody();
+    }
+    void loadActivityTasks();
+
+    const overviewPromise = bootstrapFresh.overviewFresh
+      ? Promise.resolve()
+      : api('GET', '/api/v1/overview', force ? { bypassCache: true } : {})
+          .then((ov) => {
+            if (getCurrentWsPath() !== wsPath) return;
+            state.overview = ov;
+            renderTabs();
+            if (state.tab === 'triage' && state.data.triage && !isInteractiveFormActive()) {
+              renderBody();
+            }
+          })
+          .catch(() => {
+            if (getCurrentWsPath() !== wsPath) return;
+            if (!state.overview) {
+              state.overview = null;
+              renderTabs();
+            }
+          });
+
+    const tabPromise = bootstrapFresh.activeTabFresh
+      ? Promise.resolve()
+      : loadActiveTab({ force });
+    await Promise.allSettled([overviewPromise, tabPromise]);
+    if (getCurrentWsPath() !== wsPath) return;
+    state.lastRefreshFinishedAt = Date.now();
+    schedulePersistSnapshot();
+    scheduleIdlePrefetch(wsPath);
+  } finally {
+    if (isManual) {
+      state.refreshing = false;
+      state.refreshFeedback = state.error ? '' : 'ok';
+      renderRefreshButton();
+      if (state.refreshFeedback === 'ok') {
+        refreshFeedbackTimer = setTimeout(() => {
+          refreshFeedbackTimer = null;
+          state.refreshFeedback = '';
+          renderRefreshButton();
+        }, 1200);
+      }
     }
   }
-  const wsPath = (state.status && state.status.workspace && state.status.workspace.path) || '';
-  if (wsPath) activeWsPath = wsPath;
-  sanitizeUnsupportedFeatureState();
-  renderHeader();
-
-  if (!state.status || state.status.state !== 'connected') {
-    state.overview = null;
-    renderTabs();
-    renderBody();
-    return;
-  }
-
-  if (wsPath && !state.data[state.tab]) {
-    hydrateWorkspaceSnapshot(wsPath);
-  }
-
-  renderTabs();
-  if (state.data[state.tab]) {
-    renderBody();
-  }
-  void loadActivityTasks();
-
-  const overviewPromise = bootstrapFresh.overviewFresh
-    ? Promise.resolve()
-    : api('GET', '/api/v1/overview', force ? { bypassCache: true } : {})
-        .then((ov) => {
-          if (getCurrentWsPath() !== wsPath) return;
-          state.overview = ov;
-          renderTabs();
-          if (state.tab === 'triage' && state.data.triage && !isInteractiveFormActive()) {
-            renderBody();
-          }
-        })
-        .catch(() => {
-          if (getCurrentWsPath() !== wsPath) return;
-          if (!state.overview) {
-            state.overview = null;
-            renderTabs();
-          }
-        });
-
-  const tabPromise = bootstrapFresh.activeTabFresh
-    ? Promise.resolve()
-    : loadActiveTab({ force });
-  await Promise.allSettled([overviewPromise, tabPromise]);
-  if (getCurrentWsPath() !== wsPath) return;
-  state.lastRefreshFinishedAt = Date.now();
-  schedulePersistSnapshot();
-  scheduleIdlePrefetch(wsPath);
 }
 
 async function reconnect() {
+  const retryBtn = $('btn-retry');
+  if (retryBtn) {
+    retryBtn.disabled = true;
+    retryBtn.textContent = tr('重连中…', 'Reconnecting…');
+  }
   markAllTabsDirty();
-  const nextStatus = await window.orca.plugin.request('panel.reconnect', {});
-  await refreshAll(true, { status: nextStatus });
+  try {
+    const nextStatus = await window.orca.plugin.request('panel.reconnect', {});
+    await refreshAll(true, { status: nextStatus });
+  } catch (err) {
+    state.status = {
+      ...(state.status || {}),
+      state: 'error',
+      error: err instanceof Error ? err.message : String(err),
+    };
+    renderHeader();
+    renderBody();
+  }
 }
 
-$('btn-refresh').addEventListener('click', () => void refreshAll(true));
+$('btn-refresh').addEventListener('click', () => void refreshAll(true, { checkStatus: true, manual: true }));
 $('btn-activity').addEventListener('click', () => {
   if (state.activity.open) closeActivityDrawer();
   else openActivityDrawer();
@@ -761,11 +828,27 @@ $('cmd-input').addEventListener('keydown', (e) => {
     selectCmdItem(state.cmdBar.activeIndex);
   }
 });
+const agentLaunchCloseBtn = $('agent-launch-close');
+if (agentLaunchCloseBtn) {
+  agentLaunchCloseBtn.addEventListener('click', closeLaunchAgentModal);
+}
+const agentLaunchBackdrop = $('agent-launch-backdrop');
+if (agentLaunchBackdrop) {
+  agentLaunchBackdrop.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget && !state.agentLaunch.launching) closeLaunchAgentModal();
+  });
+}
 document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
     if (state.cmdBar.open) closeCommandBar();
     else openCommandBar();
+  } else if (e.key === 'Escape' && state.agentLaunch && state.agentLaunch.open) {
+    if (state.agentLaunch.modelDropdownOpen) {
+      closeModelDropdown(true);
+    } else if (!state.agentLaunch.launching) {
+      closeLaunchAgentModal();
+    }
   } else if (e.key === 'Escape' && state.activity.open) {
     closeActivityDrawer();
   } else if (e.key === 'Escape' && state.cmdBar.open) {
@@ -774,15 +857,32 @@ document.addEventListener('keydown', (e) => {
     state.kbTopicDropdownOpen = false;
     state.kbTopicFilter = '';
     renderBody();
+  } else if (e.key === 'Escape') {
+    closeAllSkillActionMenus(null);
   }
 });
 document.addEventListener('click', (e) => {
+  if (typeof document.querySelectorAll === 'function') {
+    const insideSkillMenu = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-skill-menu]') : null;
+    if (!insideSkillMenu) closeAllSkillActionMenus(null);
+  }
+  if (state.agentLaunch && state.agentLaunch.modelDropdownOpen) {
+    const modelPicker = $('agent-launch-model-picker');
+    if (!modelPicker || typeof modelPicker.contains !== 'function' || !e.target || !modelPicker.contains(e.target)) {
+      closeModelDropdown(false);
+    }
+  }
   if (!state.kbTopicDropdownOpen) return;
   const picker = $('kb-topic-picker');
   if (picker && typeof picker.contains === 'function' && e.target && picker.contains(e.target)) return;
   state.kbTopicDropdownOpen = false;
   state.kbTopicFilter = '';
   renderBody();
+});
+window.addEventListener('resize', () => {
+  if (state.agentLaunch && state.agentLaunch.open && state.agentLaunch.modelDropdownOpen) {
+    positionModelPopover();
+  }
 });
 
 window.orca.plugin.on('backend.status', (next) => {
@@ -804,6 +904,7 @@ window.orca.plugin.on('workspace.switched', (nextWs) => {
   state.kbFormMode = null;
   state.kbStagedChange = null;
   state.kbContextSummary = null;
+  state.kbSearchBackend = null;
   state.kbPage = 1;
   state.codeOverview = null;
   state.codePathFilter = '';
@@ -828,7 +929,16 @@ window.orca.plugin.on('workspace.switched', (nextWs) => {
   state.hostDetail = null;
   state.hostSearchResults = null;
   state.exportResult = null;
+  state.telemetryShowResolvedConflicts = false;
+  state.closeoutFilter = 'pending';
   state.triageOpen = { diffId: null, publishKey: null, routeKey: null, conflictId: null };
+  state.conflictItemCache = {};
+  state.conflictView.collapsedGroups = {};
+  state.conflictView.confirmBatchKey = null;
+  state.conflictView.batchBusy = false;
+  state.conflictView.batchProgress = '';
+  state.agentLaunch.modelsCache = {};
+  if (state.agentLaunch.open) closeLaunchAgentModal();
   if (nextPath) {
     if (state.status && nextWs) {
       state.status = { ...state.status, workspace: nextWs };
@@ -887,7 +997,7 @@ window.orca.plugin.on('panel.command', (payload) => {
     renderTabs();
     void refreshAll();
   } else if (cmd === 'refresh') {
-    void refreshAll(true, { checkStatus: true });
+    void refreshAll(true, { checkStatus: true, manual: true });
   }
 });
 
@@ -905,6 +1015,7 @@ applyStaticI18n();
       savedTelemetryLayout,
       savedTelemetryCollapsed,
       savedSnapshots,
+      savedAgentLaunchPref,
     ] = await Promise.all([
       hasSettings ? window.orca.settings.get('language').catch(() => null) : Promise.resolve(null),
       hasStorage ? window.orca.storage.get('uiLanguage').catch(() => null) : Promise.resolve(null),
@@ -914,6 +1025,7 @@ applyStaticI18n();
       hasStorage ? window.orca.storage.get('telemetryLayout').catch(() => null) : Promise.resolve(null),
       hasStorage ? window.orca.storage.get('telemetryCollapsed').catch(() => null) : Promise.resolve(null),
       hasStorage ? window.orca.storage.get(SNAPSHOT_STORAGE_KEY).catch(() => null) : Promise.resolve(null),
+      hasStorage ? window.orca.storage.get('orcaAgentLaunchPref').catch(() => null) : Promise.resolve(null),
     ]);
 
     let savedLang = settingLang;
@@ -941,6 +1053,8 @@ applyStaticI18n();
       state.telemetryLayout = normalizeModuleLayout(savedTelemetryLayout, TELEMETRY_MODULE_DEFAULTS, savedTelemetryCollapsed);
       if (state.tab === 'telemetry' && state.data.telemetry) renderBody();
     }
+
+    await hydrateAgentLaunchPrefFromStores(savedAgentLaunchPref);
 
     if (savedSnapshots && typeof savedSnapshots === 'object' && !Array.isArray(savedSnapshots)) {
       persistedSnapshots = savedSnapshots;

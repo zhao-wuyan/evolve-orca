@@ -1,3 +1,24 @@
+function buildProjectSkillEvolvePrompt() {
+  if (state.lang === 'en') {
+    return [
+      'Run /workflow-evolve to review recent run history, reminders, and knowledge signals for this project.',
+      '',
+      'Steps:',
+      '1. Collect incremental signals from host histories, reminders, and memory (`evolve kb reminders`, recent sessions).',
+      '2. Identify confirmed Skill or workflow defects (separate from ordinary code bugs) and propose minimal Skill modifications or new deterministic checks.',
+      '3. Present your findings and wait for my explicit approval before modifying any Skill package.',
+    ].join('\n');
+  }
+  return [
+    '请运行 /workflow-evolve 对当前项目做一轮 Skill 自我演进评估。',
+    '',
+    '请按以下步骤执行：',
+    '1. 收集近期宿主会话历史、提醒信号与工作记忆中的演进线索；',
+    '2. 筛选出真正属于 Skill 或流程缺陷的问题（排除普通代码/测试排错），提出最小化的 Skill 改进或新增确定性检查方案；',
+    '3. 先输出诊断与变更建议，等我明确批准后再修改任何 Skill 文件并执行校验。',
+  ].join('\n');
+}
+
 function renderDoctorTab(body, d, counts) {
   const st = state.status;
   const storage = (d && d.storage) || null;
@@ -41,6 +62,19 @@ function renderDoctorTab(body, d, counts) {
     const dirtyCmds = Array.isArray(skVal && skVal.dirtyCommands)
       ? skVal.dirtyCommands
       : ((skVal && Array.isArray(skVal.results)) ? skVal.results.filter((r) => r.result && r.result.working_tree_dirty).map((r) => r.command) : []);
+    const skillEvolveBtnHtml = renderSkillActionButton({
+      id: 'doctor-skill-evolve',
+      label: tr('Skill 演进', 'Evolve'),
+      variant: 'primary',
+      tip: tr('拉起 Agent 按 /workflow-evolve 收集运行历史与信号并评估 Skill 改进方案', 'Launch Agent to run /workflow-evolve across recent run history and signals'),
+    });
+    const skillValFixBtnHtml = failedVals.length ? renderSkillActionButton({
+      id: 'doctor-skill-val-fix',
+      label: tr('修复校验', 'Fix'),
+      badge: failedVals.length,
+      badgeTone: 'err',
+      tip: tr('拉起 Agent 按 ew-skill-design 修复失败的 Skill 契约与链接', 'Launch Agent to repair failed skill contracts via ew-skill-design'),
+    }) : '';
 
     return `
       ${state.skillError ? `<div class="err-box">${escapeHtml(state.skillError)}</div>` : ''}
@@ -51,6 +85,7 @@ function renderDoctorTab(body, d, counts) {
           <div style="display:flex;gap:4px;align-items:center;">
             ${state.skillCachedFlags.status ? `<span class="pill">${tr('已缓存', 'Cached')}</span>` : ''}
             ${skStatus && skStatus.bundle_version ? `<span class="pill">v${escapeHtml(skStatus.bundle_version)}</span>` : ''}
+            ${skillEvolveBtnHtml}
             <button class="btn sm" type="button" id="btn-skill-refresh" ${state.skillLoading ? 'disabled' : ''}>${state.skillLoading ? tr('刷新中…', 'Refreshing…') : tr('强制刷新', 'Force Refresh')}</button>
           </div>
         </div>
@@ -86,6 +121,11 @@ function renderDoctorTab(body, d, counts) {
                   <span class="pill">${tr('内联', 'Inline')} ${skLearn.data.inline ?? 0}</span>
                   <span class="pill">${tr('观测运行', 'Observed runs')} ${skLearn.data.observed_runs ?? 0}</span>
                   <span class="pill ${skLearn.data.consolidate_recommended ? 'warn' : 'ok'}">${skLearn.data.consolidate_recommended ? tr('建议整合', 'Consolidate') : tr('健康', 'Healthy')}</span>
+                  ${skLearn.data.consolidate_recommended ? renderSkillActionButton({
+                    id: 'doctor-skill-consolidate',
+                    label: tr('整合经验', 'Consolidate'),
+                    tip: tr(`按 ew-skill-design 整合 ${sk.name} 中膨胀的内联学习条目并重新校验`, `Consolidate bloated inline learnings in ${sk.name} via ew-skill-design`),
+                  }) : ''}
                 </div>
                 ${Array.isArray(skLearn.data.reasons) && skLearn.data.reasons.length ? `<div class="muted">${escapeHtml(skLearn.data.reasons.join('；'))}</div>` : ''}
                 ${Array.isArray(skLearn.data.learnings) && skLearn.data.learnings.length ? skLearn.data.learnings.slice(0, 8).map((lr) => `<div class="mono muted">• ${escapeHtml(lr.id || lr.title || JSON.stringify(lr).slice(0, 120))}</div>`).join('') : `<div class="muted">${tr('当前无内联学习条目', 'No inline learnings yet')}</div>`}
@@ -120,6 +160,7 @@ function renderDoctorTab(body, d, counts) {
           <span class="card-title">${tr('Skill 契约校验', 'Skill Validation')} ${helpIcon(tr('运行 evolve skill validate --all --working-tree（worker 侧自动瘦身与指纹缓存），检查所有已提交 Skill 包的 frontmatter、必读链接与工作区脏状态。', 'Runs evolve skill validate --all --working-tree (slimmed & fingerprint-cached in worker).'))}</span>
           <div style="display:flex;gap:4px;align-items:center;">
             ${state.skillCachedFlags.validate ? `<span class="pill">${tr('已缓存', 'Cached')}</span>` : ''}
+            ${skillValFixBtnHtml}
             <button class="btn sm primary" type="button" id="btn-skill-validate" ${busyVal ? 'disabled' : ''}>${busyVal ? tr('校验中…', 'Validating…') : (skVal ? tr('重新校验', 'Re-validate') : tr('运行全量校验', 'Validate All'))}</button>
           </div>
         </div>
@@ -507,6 +548,77 @@ function renderDoctorTab(body, d, counts) {
       }
     });
   }
+  const buildSkillConsolidatePrompt = () => {
+    const entry = (state.skillLearnings && state.skillLearnings.entry) || '';
+    const dLearn = (state.skillLearnings && state.skillLearnings.data) || {};
+    const reasons = Array.isArray(dLearn.reasons) ? dLearn.reasons.join('; ') : '';
+    if (state.lang === 'en') {
+      return [
+        `Use the ew-skill-design skill to consolidate bloated inline learnings in \`${entry}\`.`,
+        reasons ? `Triggers: ${reasons}` : '',
+        `Stats: total=${dLearn.total ?? 0}, inline=${dLearn.inline ?? 0}, observed_runs=${dLearn.observed_runs ?? 0}.`,
+        '',
+        'Review inline learnings, fold durable rules cleanly into the Skill instructions/references, present the diff plan for my approval, and run `evolve skill validate` after applying.',
+      ].filter(Boolean).join('\n');
+    }
+    return [
+      `请按 ew-skill-design 技能整合 \`${entry}\` 中膨胀的内联学习条目。`,
+      reasons ? `触发原因：${reasons}` : '',
+      `统计信息：总条目=${dLearn.total ?? 0}，内联=${dLearn.inline ?? 0}，观测运行=${dLearn.observed_runs ?? 0}。`,
+      '',
+      '请先审查所有内联学习条目，将可复用规则精炼归入 Skill 正文或 references，输出变更方案等我确认后再落盘并运行 `evolve skill validate` 校验。',
+    ].filter(Boolean).join('\n');
+  };
+  const buildSkillValFixPrompt = () => {
+    const skValNow = state.skillValidate;
+    const failed = Array.isArray(skValNow && skValNow.failedResults)
+      ? skValNow.failedResults
+      : ((skValNow && Array.isArray(skValNow.results)) ? skValNow.results.filter((r) => !r.ok) : []);
+    const lines = failed.slice(0, 12).map((r) => `- ${r.command}: ${r.error || 'validation failed'}`);
+    if (state.lang === 'en') {
+      return [
+        `Use the ew-skill-design skill to fix ${failed.length} failed Skill contract validation check(s).`,
+        '',
+        'Failed checks:',
+        ...lines,
+        '',
+        'Inspect each failing Skill package (`SKILL.md`, frontmatter, required links, contract schema), propose minimal fixes for my approval, and re-run `evolve skill validate --all --working-tree` to verify.',
+      ].join('\n');
+    }
+    return [
+      `请按 ew-skill-design 技能修复当前项目的 ${failed.length} 项 Skill 契约校验失败。`,
+      '',
+      '失败项列表：',
+      ...lines,
+      '',
+      '请逐一检查失败的 Skill 包（`SKILL.md`、frontmatter、必读链接、契约字段），先列出修复方案等我确认后再修改，并用 `evolve skill validate --all --working-tree` 复验通过。',
+    ].join('\n');
+  };
+  bindSkillActionButtons(body, {
+    'doctor-skill-evolve': () => {
+      openLaunchAgentModal({
+        title: tr('Agent 执行 /workflow-evolve', 'Run /workflow-evolve w/ Agent'),
+        scopeLabel: tr('项目 Skill 自我演进（/workflow-evolve）', 'Project Skill evolution (/workflow-evolve)'),
+        prompt: buildProjectSkillEvolvePrompt(),
+      });
+    },
+    'doctor-skill-consolidate': () => {
+      const entry = (state.skillLearnings && state.skillLearnings.entry) || 'SKILL.md';
+      openLaunchAgentModal({
+        title: tr('Agent 整合 Skill 经验', 'Consolidate Skill Learnings w/ Agent'),
+        scopeLabel: `${entry}（ew-skill-design）`,
+        prompt: buildSkillConsolidatePrompt(),
+      });
+    },
+    'doctor-skill-val-fix': () => {
+      openLaunchAgentModal({
+        title: tr('Agent 修复 Skill 契约校验', 'Fix Skill Validation w/ Agent'),
+        scopeLabel: tr('Skill 契约校验失败项（ew-skill-design）', 'Failed skill validation checks (ew-skill-design)'),
+        prompt: buildSkillValFixPrompt(),
+      });
+    },
+  });
+
   body.querySelectorAll('[data-skill-learnings]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const entry = btn.dataset.skillLearnings;

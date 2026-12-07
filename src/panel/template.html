@@ -30,7 +30,7 @@
     <div id="cmd-backdrop" class="modal-backdrop" hidden>
       <div class="cmd-modal" role="dialog" aria-modal="true" aria-label="跨源统一搜索">
         <div class="cmd-head">
-          <input id="cmd-input" class="input" type="search" placeholder="搜索 Wiki、记忆或代码图谱符号… (↑↓选择 · Enter打开 · Esc关闭)" />
+          <input id="cmd-input" class="input" type="search" placeholder="搜索 Wiki、代码图谱或快捷 Skill 动作… (↑↓选择 · Enter执行 · Esc关闭)" />
           <button id="cmd-close" class="btn sm" type="button">Esc</button>
         </div>
         <div id="cmd-list" class="cmd-list">
@@ -49,6 +49,15 @@
           </div>
         </div>
         <div id="activity-list" class="activity-list"></div>
+      </div>
+    </div>
+    <div id="agent-launch-backdrop" class="modal-backdrop" hidden>
+      <div class="agent-launch-modal" role="dialog" aria-modal="true" aria-label="新 Agent 解决">
+        <div class="cmd-head" style="justify-content:space-between;">
+          <span id="agent-launch-title" class="card-title">新 Agent 解决</span>
+          <button id="agent-launch-close" class="btn sm" type="button">Esc</button>
+        </div>
+        <div id="agent-launch-body" class="agent-launch-body"></div>
       </div>
     </div>
     <div id="floating-tooltip" class="floating-tooltip" role="tooltip" hidden></div>
