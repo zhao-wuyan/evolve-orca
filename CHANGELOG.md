@@ -16,5 +16,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Upstream contract drift checker (`scripts/check-upstream-sync.mjs`) and modular panel builder (`scripts/build-panel.mjs`).
 - Release validation helper (`scripts/release.mjs`) and automated tag-based GitHub Release workflow.
 
+### Changed
+- Optimize panel loading, workspace switching, and backend round-trips via concurrent GET deduplication/domain-scoped cache invalidation, idle tab prefetching, persisted workspace snapshots, and direct Windows Node shim launching.
+
 ### Fixed
 - Format watched background harvest task completion notices into human-readable bilingual summaries instead of leaking raw CLI JSON or internal log lines into the notice banner.
