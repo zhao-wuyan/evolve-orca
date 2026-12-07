@@ -137,7 +137,7 @@ function renderCodeGraphTab(body, d, counts) {
               <button class="icon-btn" type="button" data-cg-toggle-mod="${id}" title="${collapsed ? tr('展开模块', 'Expand') : tr('收起模块', 'Collapse')}" aria-label="${collapsed ? tr('展开模块', 'Expand') : tr('收起模块', 'Collapse')}">${CG_CHEVRON_SVG}</button>
             </div>
           </div>
-          ${collapsed ? '' : `<div class="cg-mod-body">${mod.bodyHtml}</div>`}
+          <div class="cg-mod-body"${collapsed ? ' hidden' : ''}>${mod.bodyHtml}</div>
         </div>`;
       }).join('')
     : '';
@@ -253,9 +253,30 @@ function renderCodeGraphTab(body, d, counts) {
       if (e.target && e.target.closest && e.target.closest('.help-tip')) return;
       const id = el.dataset.cgToggleMod;
       if (!id) return;
-      state.codeLayout.collapsed[id] = !state.codeLayout.collapsed[id];
+      const isCollapsed = !state.codeLayout.collapsed[id];
+      state.codeLayout.collapsed[id] = isCollapsed;
       saveCodeLayout();
-      renderBody();
+      const card = body.querySelector(`.cg-mod[data-cg-mod="${id}"]`);
+      if (card) {
+        card.classList.toggle('collapsed', isCollapsed);
+        const modBody = card.querySelector(':scope > .cg-mod-body');
+        if (modBody) {
+          modBody.hidden = isCollapsed;
+          modBody.classList.remove('cg-expanding');
+          if (!isCollapsed) {
+            modBody.classList.add('cg-expanding');
+            modBody.addEventListener('animationend', () => modBody.classList.remove('cg-expanding'), { once: true });
+          }
+        }
+        const trigger = card.querySelector('.cg-mod-trigger[data-cg-toggle-mod]');
+        if (trigger) trigger.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
+        const btn = card.querySelector('button[data-cg-toggle-mod]');
+        if (btn) {
+          const label = isCollapsed ? tr('展开模块', 'Expand') : tr('收起模块', 'Collapse');
+          btn.title = label;
+          btn.setAttribute('aria-label', label);
+        }
+      }
     });
   });
   body.querySelectorAll('[data-cg-move]').forEach((btn) => {

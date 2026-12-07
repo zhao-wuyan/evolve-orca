@@ -199,11 +199,13 @@ html, body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
+.body > * { flex-shrink: 0; }
 
 .card {
   background: var(--card);

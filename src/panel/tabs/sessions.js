@@ -389,6 +389,31 @@ function renderSessionsTab(body, d, counts) {
       const nextTier = btn.dataset.sessionTier || 'workflow';
       if (nextTier === state.sessionTier) return;
       state.sessionTier = nextTier;
+      const hasBase = Boolean(state.data.sessions && !state.tabDirty.sessions);
+      if (hasBase && nextTier === 'workflow') {
+        renderBody();
+        return;
+      }
+      if (hasBase && nextTier === 'host' && !state.hostFilter && !state.hostSignalsOnly) {
+        renderBody();
+        return;
+      }
+      if (hasBase && nextTier === 'managed') {
+        if (state.data.sessions.managed) {
+          renderBody();
+          return;
+        }
+        renderBody();
+        void api('GET', '/api/v1/sessions/managed')
+          .then((managed) => {
+            if (managed && state.data.sessions) {
+              state.data.sessions.managed = managed;
+              if (state.tab === 'sessions' && state.sessionTier === 'managed') renderBody();
+            }
+          })
+          .catch(() => {});
+        return;
+      }
       void loadActiveTab();
     });
   });

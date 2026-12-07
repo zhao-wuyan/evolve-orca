@@ -61,9 +61,253 @@ function renderDisconnected() {
   $('btn-retry').addEventListener('click', () => void reconnect());
 }
 
+const SNAPSHOT_STORAGE_KEY = 'panelSnapshotsV1';
+const SNAPSHOT_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_MEM_WORKSPACES = 4;
+const MAX_STORED_WORKSPACES = 3;
+
+const workspaceMemoryCache = new Map();
+let persistedSnapshots = {};
+let activeWsPath = '';
+let tabLoadSeq = 0;
+let prefetchGen = 0;
+let prefetchTimer = null;
+let sseMutationTimer = null;
+let persistSnapshotTimer = null;
+
+function getCurrentWsPath() {
+  return (state.status && state.status.workspace && state.status.workspace.path) || activeWsPath || '';
+}
+
+function saveWorkspaceToMemory(wsPath) {
+  if (!wsPath) return;
+  if (workspaceMemoryCache.has(wsPath)) workspaceMemoryCache.delete(wsPath);
+  workspaceMemoryCache.set(wsPath, {
+    overview: state.overview,
+    data: { ...state.data },
+    wikiChanges: Array.isArray(state.wikiChanges) ? [...state.wikiChanges] : [],
+    codeOverview: state.codeOverview,
+    exportersLoaded: state.exportersLoaded,
+    savedAt: Date.now(),
+  });
+  while (workspaceMemoryCache.size > MAX_MEM_WORKSPACES) {
+    const oldest = workspaceMemoryCache.keys().next().value;
+    if (oldest !== undefined) workspaceMemoryCache.delete(oldest);
+  }
+}
+
+function hydrateWorkspaceSnapshot(wsPath) {
+  if (!wsPath) return false;
+  const mem = workspaceMemoryCache.get(wsPath);
+  const src = mem || (persistedSnapshots && persistedSnapshots[wsPath]);
+  if (!src || typeof src !== 'object') return false;
+  if (typeof src.savedAt === 'number' && Date.now() - src.savedAt > SNAPSHOT_TTL_MS) return false;
+  let restored = false;
+  if (!state.overview && src.overview) {
+    state.overview = src.overview;
+    restored = true;
+  }
+  const srcData = src.data && typeof src.data === 'object' ? src.data : null;
+  if (srcData) {
+    for (const key of ['triage', 'kb', 'telemetry', 'exporters', 'sessions', 'codegraph', 'doctor']) {
+      if (!state.data[key] && srcData[key]) {
+        state.data[key] = srcData[key];
+        restored = true;
+      }
+    }
+  }
+  if ((!state.wikiChanges || !state.wikiChanges.length) && Array.isArray(src.wikiChanges)) {
+    state.wikiChanges = src.wikiChanges;
+  }
+  if (!state.codeOverview && src.codeOverview) {
+    state.codeOverview = src.codeOverview;
+    if (!state.data.codegraph) state.data.codegraph = [];
+    restored = true;
+  }
+  if (src.exportersLoaded && Array.isArray(state.data.exporters)) {
+    state.exportersLoaded = true;
+  }
+  return restored;
+}
+
+function buildPersistableSnapshot() {
+  const data = {};
+  if (state.data.triage) data.triage = state.data.triage;
+  if (state.data.kb && !state.kbQuery && (state.kbPage || 1) === 1 && state.kbScope === 'local' && state.kbKind === 'all' && state.kbStatus === 'active') {
+    data.kb = state.data.kb;
+  }
+  if (state.data.sessions && !state.sessionAllProjects) data.sessions = state.data.sessions;
+  if (state.data.telemetry && state.telemetryScope === 'local' && !state.telemetrySince) data.telemetry = state.data.telemetry;
+  if (state.data.exporters) data.exporters = state.data.exporters;
+  if (state.data.doctor) data.doctor = state.data.doctor;
+  if (state.codeOverview) data.codegraph = [];
+  return {
+    overview: state.overview || null,
+    data,
+    wikiChanges: Array.isArray(state.wikiChanges) ? state.wikiChanges.slice(0, 30) : [],
+    codeOverview: state.codeOverview || null,
+    exportersLoaded: Boolean(state.exportersLoaded),
+    savedAt: Date.now(),
+  };
+}
+
+function schedulePersistSnapshot() {
+  const wsPath = getCurrentWsPath();
+  if (!wsPath) return;
+  saveWorkspaceToMemory(wsPath);
+  if (persistSnapshotTimer) clearTimeout(persistSnapshotTimer);
+  persistSnapshotTimer = setTimeout(() => {
+    persistSnapshotTimer = null;
+    try {
+      if (!window.orca || !window.orca.storage || typeof window.orca.storage.set !== 'function') return;
+      const curPath = getCurrentWsPath();
+      if (!curPath) return;
+      const next = { ...(persistedSnapshots || {}) };
+      next[curPath] = buildPersistableSnapshot();
+      const entries = Object.entries(next)
+        .filter(([, v]) => v && typeof v.savedAt === 'number' && Date.now() - v.savedAt <= SNAPSHOT_TTL_MS)
+        .sort((a, b) => (b[1].savedAt || 0) - (a[1].savedAt || 0))
+        .slice(0, MAX_STORED_WORKSPACES);
+      persistedSnapshots = Object.fromEntries(entries);
+      void window.orca.storage.set(SNAPSHOT_STORAGE_KEY, persistedSnapshots).catch(() => {});
+    } catch {}
+  }, 800);
+}
+
+function cancelIdlePrefetch() {
+  prefetchGen += 1;
+  if (prefetchTimer) {
+    clearTimeout(prefetchTimer);
+    prefetchTimer = null;
+  }
+}
+
+function scheduleIdlePrefetch(wsPath) {
+  if (!wsPath || !state.status || state.status.state !== 'connected') return;
+  cancelIdlePrefetch();
+  const gen = prefetchGen;
+  prefetchTimer = setTimeout(() => {
+    prefetchTimer = null;
+    void runIdlePrefetch(wsPath, gen);
+  }, 180);
+}
+
+async function prefetchOneTab(tabId, wsPath, gen) {
+  if (gen !== prefetchGen || getCurrentWsPath() !== wsPath) return;
+  if (!state.status || state.status.state !== 'connected') return;
+  try {
+    if (tabId === 'kb') {
+      if (state.data.kb && !state.tabDirty.kb) return;
+      if (state.kbQuery || (state.kbPage || 1) !== 1) return;
+      const listed = await api('GET', '/api/v1/kb/list', {
+        query: {
+          scope: state.kbScope || 'local',
+          limit: 40,
+          page: 1,
+          status: state.kbStatus || 'active',
+          ...(state.kbKind && state.kbKind !== 'all' ? { kind: state.kbKind } : {}),
+        },
+      });
+      if (gen !== prefetchGen || getCurrentWsPath() !== wsPath) return;
+      state.data.kb = listed;
+      state.kbPagination = (listed && listed.pagination) || null;
+      state.tabDirty.kb = false;
+    } else if (tabId === 'triage') {
+      if (state.data.triage && !state.tabDirty.triage) return;
+      const [triageRes, changesRes] = await Promise.allSettled([
+        api('GET', '/api/v1/triage'),
+        api('GET', '/api/v1/wiki/changes', { query: { scope: 'project' } }),
+      ]);
+      if (gen !== prefetchGen || getCurrentWsPath() !== wsPath) return;
+      if (triageRes.status === 'fulfilled') {
+        state.data.triage = triageRes.value;
+        state.wikiChanges = changesRes.status === 'fulfilled' && Array.isArray(changesRes.value)
+          ? changesRes.value
+          : [];
+        state.tabDirty.triage = false;
+      }
+    } else if (tabId === 'sessions') {
+      if (state.data.sessions && !state.tabDirty.sessions) return;
+      const sess = await api('GET', '/api/v1/sessions', {
+        query: {
+          ...(state.sessionAllProjects ? { allProjects: true } : {}),
+          limit: 40,
+        },
+      });
+      if (gen !== prefetchGen || getCurrentWsPath() !== wsPath) return;
+      state.data.sessions = sess || {};
+      state.tabDirty.sessions = false;
+    } else if (tabId === 'doctor') {
+      if (state.data.doctor && !state.tabDirty.doctor) return;
+      const doc = await api('GET', '/api/v1/doctor');
+      if (gen !== prefetchGen || getCurrentWsPath() !== wsPath) return;
+      state.data.doctor = doc;
+      state.tabDirty.doctor = false;
+    } else if (tabId === 'codegraph') {
+      if (state.codeOverview && !state.tabDirty.codegraph) return;
+      const ov = await api('GET', '/api/v1/code/overview');
+      if (gen !== prefetchGen || getCurrentWsPath() !== wsPath) return;
+      state.codeOverview = ov;
+      if (!state.data.codegraph) state.data.codegraph = [];
+      state.tabDirty.codegraph = false;
+    } else if (tabId === 'telemetry') {
+      if (state.data.telemetry && !state.tabDirty.telemetry) return;
+      const tasks = [
+        api('GET', '/api/v1/telemetry', { query: { scope: state.telemetryScope || 'local' } }),
+        state.exportersLoaded ? Promise.resolve(null) : api('GET', '/api/v1/exporters'),
+      ];
+      const [telRes, expRes] = await Promise.allSettled(tasks);
+      if (gen !== prefetchGen || getCurrentWsPath() !== wsPath) return;
+      if (telRes.status === 'fulfilled') {
+        state.data.telemetry = telRes.value;
+        state.tabDirty.telemetry = false;
+      }
+      if (expRes.status === 'fulfilled' && expRes.value) {
+        state.data.exporters = Array.isArray(expRes.value)
+          ? expRes.value
+          : (Array.isArray(expRes.value.exporters) ? expRes.value.exporters : []);
+        state.exportersLoaded = true;
+      }
+    }
+    if (state.tab === tabId && !isInteractiveFormActive()) {
+      renderBody();
+    }
+    schedulePersistSnapshot();
+  } catch {
+    // Best-effort prefetch; errors surface when the user opens the tab
+  }
+}
+
+async function runIdlePrefetch(wsPath, gen) {
+  const priority = ['kb', 'triage', 'sessions', 'doctor', 'codegraph', 'telemetry'].filter((id) => id !== state.tab);
+  for (let i = 0; i < priority.length; i += 2) {
+    if (gen !== prefetchGen || getCurrentWsPath() !== wsPath) return;
+    if (isInteractiveFormActive()) return;
+    const batch = priority.slice(i, i + 2);
+    await Promise.allSettled(batch.map((tabId) => prefetchOneTab(tabId, wsPath, gen)));
+    if (i + 2 < priority.length) {
+      await new Promise((r) => setTimeout(r, 60));
+    }
+  }
+}
+
 function renderBody() {
   const body = $('body');
-  if (!state.status || state.status.state !== 'connected') {
+  if (!state.status) {
+    if (state.data[state.tab]) {
+      const d = state.data[state.tab];
+      const counts = state.overview && state.overview.counts;
+      if (state.tab === 'triage') { renderTriageTab(body, d, counts); return; }
+      if (state.tab === 'kb') { renderKbTab(body, d, counts); return; }
+      if (state.tab === 'telemetry') { renderTelemetryTab(body, d, counts); return; }
+      if (state.tab === 'sessions') { renderSessionsTab(body, d, counts); return; }
+      if (state.tab === 'codegraph') { renderCodeGraphTab(body, d, counts); return; }
+      if (state.tab === 'doctor') { renderDoctorTab(body, d, counts); return; }
+    }
+    body.innerHTML = `<div class="empty">${tr('正在连接本机 Evolve 服务…', 'Connecting to local Evolve backend…')}</div>`;
+    return;
+  }
+  if (state.status.state !== 'connected') {
     renderDisconnected();
     return;
   }
@@ -74,7 +318,7 @@ function renderBody() {
     </div>`;
     return;
   }
-  if (state.loading && !state.data[state.tab]) {
+  if (!state.data[state.tab] && (state.loading || state.tabDirty[state.tab])) {
     body.innerHTML = `<div class="empty">${tr('加载中…', 'Loading…')}</div>`;
     return;
   }
@@ -90,33 +334,44 @@ function renderBody() {
   if (state.tab === 'doctor') { renderDoctorTab(body, d, counts); return; }
 }
 
-async function loadActiveTab() {
+async function loadActiveTab(opts = {}) {
   if (!state.status || state.status.state !== 'connected') {
     renderBody();
     return;
   }
-  state.loading = true;
+  const reqTab = state.tab;
+  const reqWs = getCurrentWsPath();
+  const force = Boolean(opts && opts.force);
+  const seq = ++tabLoadSeq;
+  const reqExtra = force ? { bypassCache: true } : {};
+
   state.error = null;
+  if (!state.data[reqTab]) {
+    state.loading = true;
+  }
   renderBody();
   try {
-    if (state.tab === 'triage') {
+    if (reqTab === 'triage') {
       const [triageRes, changesRes] = await Promise.allSettled([
-        api('GET', '/api/v1/triage'),
-        api('GET', '/api/v1/wiki/changes', { query: { scope: 'project' } }),
+        api('GET', '/api/v1/triage', reqExtra),
+        api('GET', '/api/v1/wiki/changes', { ...reqExtra, query: { scope: 'project' } }),
       ]);
+      if (getCurrentWsPath() !== reqWs) return;
       if (triageRes.status === 'rejected') throw triageRes.reason;
       state.data.triage = triageRes.value;
       state.wikiChanges = changesRes.status === 'fulfilled' && Array.isArray(changesRes.value)
         ? changesRes.value
         : [];
-    } else if (state.tab === 'kb') {
+    } else if (reqTab === 'kb') {
       const kbParams = { scope: state.kbScope, limit: 40, page: state.kbPage || 1 };
       if (state.kbKind && state.kbKind !== 'all') kbParams.kind = state.kbKind;
       if (state.kbQuery) {
         const mode = state.kbSearchMode === 'context' ? 'context' : 'merged';
         const res = await api('GET', '/api/v1/kb/search', {
+          ...reqExtra,
           query: { ...kbParams, q: state.kbQuery, mode, from: 'kb' },
         });
+        if (getCurrentWsPath() !== reqWs) return;
         state.kbPagination = null;
         if (mode === 'context') {
           const cList = Array.isArray(res && res.constraints) ? res.constraints : [];
@@ -139,46 +394,54 @@ async function loadActiveTab() {
       } else {
         state.kbContextSummary = null;
         const listed = await api('GET', '/api/v1/kb/list', {
+          ...reqExtra,
           query: { ...kbParams, status: state.kbStatus || 'active' },
         });
+        if (getCurrentWsPath() !== reqWs) return;
         state.data.kb = listed;
         state.kbPagination = (listed && listed.pagination) || null;
       }
-    } else if (state.tab === 'telemetry') {
+    } else if (reqTab === 'telemetry') {
       const sinceIso = state.telemetrySince === '7d'
         ? new Date(Date.now() - 7 * 86400_000).toISOString()
         : state.telemetrySince === '30d'
         ? new Date(Date.now() - 30 * 86400_000).toISOString()
         : undefined;
+      const needExporters = !state.exportersLoaded || force;
       const [telRes, expRes] = await Promise.allSettled([
         api('GET', '/api/v1/telemetry', {
+          ...reqExtra,
           query: {
             scope: state.telemetryScope || 'local',
             ...(sinceIso ? { since: sinceIso } : {}),
           },
         }),
-        api('GET', '/api/v1/exporters'),
+        needExporters ? api('GET', '/api/v1/exporters', reqExtra) : Promise.resolve(null),
       ]);
+      if (getCurrentWsPath() !== reqWs) return;
       if (telRes.status === 'rejected') throw telRes.reason;
       state.data.telemetry = telRes.value;
-      if (expRes.status === 'fulfilled') {
+      if (needExporters && expRes.status === 'fulfilled' && expRes.value) {
         state.data.exporters = Array.isArray(expRes.value)
           ? expRes.value
           : (expRes.value && Array.isArray(expRes.value.exporters) ? expRes.value.exporters : []);
+        state.exportersLoaded = true;
       }
-    } else if (state.tab === 'sessions') {
+    } else if (reqTab === 'sessions') {
       const tasks = [
         api('GET', '/api/v1/sessions', {
+          ...reqExtra,
           query: {
             ...(state.sessionAllProjects ? { allProjects: true } : {}),
             limit: 40,
           },
         }),
         state.sessionTier === 'managed'
-          ? api('GET', '/api/v1/sessions/managed').catch(() => null)
+          ? api('GET', '/api/v1/sessions/managed', reqExtra).catch(() => null)
           : Promise.resolve(null),
         state.sessionTier === 'host' && (state.hostFilter || state.hostSignalsOnly)
           ? api('GET', '/api/v1/sessions/host', {
+              ...reqExtra,
               query: {
                 ...(state.hostFilter ? { host: state.hostFilter } : {}),
                 ...(state.hostSignalsOnly ? { signalsOnly: true } : {}),
@@ -189,6 +452,7 @@ async function loadActiveTab() {
           : Promise.resolve(null),
       ];
       const [sessRes, managedRes, hostFilterRes] = await Promise.allSettled(tasks);
+      if (getCurrentWsPath() !== reqWs) return;
       if (sessRes.status === 'rejected') throw sessRes.reason;
       const mergedSessions = sessRes.value || {};
       if (managedRes.status === 'fulfilled' && managedRes.value) {
@@ -198,12 +462,13 @@ async function loadActiveTab() {
       state.data.hostSessionsOverride = (hostFilterRes.status === 'fulfilled' && Array.isArray(hostFilterRes.value))
         ? hostFilterRes.value
         : null;
-    } else if (state.tab === 'codegraph') {
-      const needOverview = !state.codeOverview || state.tabDirty.codegraph;
+    } else if (reqTab === 'codegraph') {
+      const needOverview = !state.codeOverview || state.tabDirty.codegraph || force;
       const tasks = [
-        needOverview ? api('GET', '/api/v1/code/overview').catch(() => null) : Promise.resolve(state.codeOverview),
+        needOverview ? api('GET', '/api/v1/code/overview', reqExtra).catch(() => null) : Promise.resolve(state.codeOverview),
         state.codeQuery
           ? api('GET', '/api/v1/code/search', {
+              ...reqExtra,
               query: {
                 q: state.codeQuery,
                 limit: 30,
@@ -213,45 +478,97 @@ async function loadActiveTab() {
           : Promise.resolve([]),
       ];
       const [ovRes, hitsRes] = await Promise.allSettled(tasks);
+      if (getCurrentWsPath() !== reqWs) return;
       state.codeOverview = ovRes.status === 'fulfilled' ? ovRes.value : state.codeOverview;
       state.data.codegraph = hitsRes.status === 'fulfilled' && Array.isArray(hitsRes.value) ? hitsRes.value : [];
-    } else if (state.tab === 'doctor') {
-      state.data.doctor = await api('GET', '/api/v1/doctor');
+    } else if (reqTab === 'doctor') {
+      const doc = await api('GET', '/api/v1/doctor', reqExtra);
+      if (getCurrentWsPath() !== reqWs) return;
+      state.data.doctor = doc;
     }
-    state.tabDirty[state.tab] = false;
+    state.tabDirty[reqTab] = false;
+    schedulePersistSnapshot();
   } catch (err) {
-    state.error = err instanceof Error ? err.message : String(err);
+    if (seq === tabLoadSeq && state.tab === reqTab) {
+      state.error = err instanceof Error ? err.message : String(err);
+    }
   } finally {
-    state.loading = false;
-    renderBody();
+    if (seq === tabLoadSeq && state.tab === reqTab) {
+      state.loading = false;
+      renderBody();
+    }
   }
 }
 
-async function refreshAll(force = false) {
+async function refreshAll(force = false, opts = {}) {
+  cancelIdlePrefetch();
   if (force) {
     markAllTabsDirty();
     state.skillLearningsCache = {};
+    state.exportersLoaded = false;
   }
-  state.status = await window.orca.plugin.request('panel.status');
+  const hasExplicitStatus = Boolean(opts && opts.status);
+  const needStatusCheck = !hasExplicitStatus && (
+    !state.status
+    || state.status.state !== 'connected'
+    || Boolean(opts && opts.checkStatus)
+  );
+  if (hasExplicitStatus) {
+    state.status = opts.status;
+  } else if (needStatusCheck) {
+    state.status = await window.orca.plugin.request('panel.status');
+  }
+  const wsPath = (state.status && state.status.workspace && state.status.workspace.path) || '';
+  if (wsPath) activeWsPath = wsPath;
   renderHeader();
-  if (state.status.state === 'connected') {
-    try {
-      state.overview = await api('GET', '/api/v1/overview');
-    } catch {
-      state.overview = null;
-    }
-  } else {
+
+  if (!state.status || state.status.state !== 'connected') {
     state.overview = null;
+    renderTabs();
+    renderBody();
+    return;
   }
+
+  if (wsPath && !state.data[state.tab]) {
+    const hydrated = hydrateWorkspaceSnapshot(wsPath);
+    if (hydrated) {
+      renderTabs();
+      renderBody();
+    }
+  }
+
   renderTabs();
   void loadActivityTasks();
-  await loadActiveTab();
+
+  const overviewPromise = api('GET', '/api/v1/overview', force ? { bypassCache: true } : {})
+    .then((ov) => {
+      if (getCurrentWsPath() !== wsPath) return;
+      state.overview = ov;
+      renderTabs();
+      if (state.tab === 'triage' && state.data.triage && !isInteractiveFormActive()) {
+        renderBody();
+      }
+    })
+    .catch(() => {
+      if (getCurrentWsPath() !== wsPath) return;
+      if (!state.overview) {
+        state.overview = null;
+        renderTabs();
+      }
+    });
+
+  const tabPromise = loadActiveTab({ force });
+  await Promise.allSettled([overviewPromise, tabPromise]);
+  if (getCurrentWsPath() !== wsPath) return;
+  state.lastRefreshFinishedAt = Date.now();
+  schedulePersistSnapshot();
+  scheduleIdlePrefetch(wsPath);
 }
 
 async function reconnect() {
   markAllTabsDirty();
-  state.status = await window.orca.plugin.request('panel.reconnect', {});
-  await refreshAll(true);
+  const nextStatus = await window.orca.plugin.request('panel.reconnect', {});
+  await refreshAll(true, { status: nextStatus });
 }
 
 $('btn-refresh').addEventListener('click', () => void refreshAll(true));
@@ -319,7 +636,13 @@ window.orca.plugin.on('backend.status', (next) => {
   renderHeader();
   renderBody();
 });
-window.orca.plugin.on('workspace.switched', () => {
+window.orca.plugin.on('workspace.switched', (nextWs) => {
+  cancelIdlePrefetch();
+  const prevPath = getCurrentWsPath();
+  if (prevPath) saveWorkspaceToMemory(prevPath);
+  const nextPath = (nextWs && nextWs.path) || '';
+  activeWsPath = nextPath;
+  state.overview = null;
   state.data = {};
   state.wikiChanges = [];
   state.notice = null;
@@ -346,12 +669,23 @@ window.orca.plugin.on('workspace.switched', () => {
   state.skillLearningsCache = {};
   state.skillCachedFlags = { status: false, links: false, validate: false };
   state.skillError = null;
+  state.exportersLoaded = false;
   markAllTabsDirty();
   state.hostDetail = null;
   state.hostSearchResults = null;
   state.exportResult = null;
   state.triageOpen = { diffId: null, publishKey: null, routeKey: null, conflictId: null };
-  void refreshAll(true);
+  if (nextPath) {
+    if (state.status && nextWs) {
+      state.status = { ...state.status, workspace: nextWs };
+      renderHeader();
+    }
+    if (hydrateWorkspaceSnapshot(nextPath)) {
+      renderTabs();
+      renderBody();
+    }
+  }
+  void refreshAll(true, { checkStatus: true });
 });
 window.orca.plugin.on('panel.event', (payload) => {
   if (payload && payload.event === 'task') {
@@ -370,13 +704,25 @@ window.orca.plugin.on('panel.event', (payload) => {
     }
     return;
   }
-  markAllTabsDirty();
+  markDirtyForMutation(payload && payload.data);
   if (isInteractiveFormActive()) {
     state.sseRefreshPending = true;
     return;
   }
   state.sseRefreshPending = false;
-  void refreshAll(false);
+  if (sseMutationTimer) clearTimeout(sseMutationTimer);
+  sseMutationTimer = setTimeout(() => {
+    sseMutationTimer = null;
+    if (isInteractiveFormActive()) {
+      state.sseRefreshPending = true;
+      return;
+    }
+    const now = Date.now();
+    if (now - state.lastLocalMutationAt < 1200 && state.lastRefreshFinishedAt >= state.lastLocalMutationAt) {
+      return;
+    }
+    void refreshAll(false);
+  }, 350);
 });
 window.orca.plugin.on('panel.command', (payload) => {
   const cmd = payload && payload.command;
@@ -387,7 +733,7 @@ window.orca.plugin.on('panel.command', (payload) => {
     renderTabs();
     void refreshAll();
   } else if (cmd === 'refresh') {
-    void refreshAll();
+    void refreshAll(true, { checkStatus: true });
   }
 });
 
@@ -395,13 +741,19 @@ const CODE_MODULE_DEFAULTS = ['summary', 'deps', 'hubs'];
 applyStaticI18n();
 (async () => {
   try {
-    let savedLang = null;
-    if (window.orca && window.orca.settings && typeof window.orca.settings.get === 'function') {
-      savedLang = await window.orca.settings.get('language').catch(() => null);
-    }
-    if ((!savedLang || savedLang === 'auto') && window.orca && window.orca.storage && typeof window.orca.storage.get === 'function') {
-      const stLang = await window.orca.storage.get('uiLanguage').catch(() => null);
-      if (stLang === 'zh-CN' || stLang === 'en' || stLang === 'auto') savedLang = stLang;
+    const hasSettings = Boolean(window.orca && window.orca.settings && typeof window.orca.settings.get === 'function');
+    const hasStorage = Boolean(window.orca && window.orca.storage && typeof window.orca.storage.get === 'function');
+    const [settingLang, storedLang, savedLayout, savedTriageCollapsed, savedSnapshots] = await Promise.all([
+      hasSettings ? window.orca.settings.get('language').catch(() => null) : Promise.resolve(null),
+      hasStorage ? window.orca.storage.get('uiLanguage').catch(() => null) : Promise.resolve(null),
+      hasStorage ? window.orca.storage.get('codeGraphLayout').catch(() => null) : Promise.resolve(null),
+      hasStorage ? window.orca.storage.get('triageCollapsed').catch(() => null) : Promise.resolve(null),
+      hasStorage ? window.orca.storage.get(SNAPSHOT_STORAGE_KEY).catch(() => null) : Promise.resolve(null),
+    ]);
+
+    let savedLang = settingLang;
+    if ((!savedLang || savedLang === 'auto') && (storedLang === 'zh-CN' || storedLang === 'en' || storedLang === 'auto')) {
+      savedLang = storedLang;
     }
     if (savedLang === 'zh-CN' || savedLang === 'en' || savedLang === 'auto') {
       state.langPref = savedLang;
@@ -409,32 +761,37 @@ applyStaticI18n();
       applyStaticI18n();
       renderTabs();
     }
-  } catch {}
-  try {
-    if (window.orca && window.orca.storage && typeof window.orca.storage.get === 'function') {
-      const saved = await window.orca.storage.get('codeGraphLayout');
-      if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
-        const rawOrder = Array.isArray(saved.order) ? saved.order.filter((id) => CODE_MODULE_DEFAULTS.includes(id)) : [];
-        const order = [...new Set([...rawOrder, ...CODE_MODULE_DEFAULTS])];
-        const collapsed = {};
-        if (saved.collapsed && typeof saved.collapsed === 'object' && !Array.isArray(saved.collapsed)) {
-          for (const id of CODE_MODULE_DEFAULTS) {
-            if (saved.collapsed[id]) collapsed[id] = true;
-          }
+
+    if (savedLayout && typeof savedLayout === 'object' && !Array.isArray(savedLayout)) {
+      const rawOrder = Array.isArray(savedLayout.order) ? savedLayout.order.filter((id) => CODE_MODULE_DEFAULTS.includes(id)) : [];
+      const order = [...new Set([...rawOrder, ...CODE_MODULE_DEFAULTS])];
+      const collapsed = {};
+      if (savedLayout.collapsed && typeof savedLayout.collapsed === 'object' && !Array.isArray(savedLayout.collapsed)) {
+        for (const id of CODE_MODULE_DEFAULTS) {
+          if (savedLayout.collapsed[id]) collapsed[id] = true;
         }
-        state.codeLayout = { order, collapsed };
-        if (state.tab === 'codegraph') renderBody();
       }
-      const savedTriageCollapsed = await window.orca.storage.get('triageCollapsed');
-      if (savedTriageCollapsed && typeof savedTriageCollapsed === 'object' && !Array.isArray(savedTriageCollapsed)) {
-        const nextCollapsed = {};
-        for (const [k, v] of Object.entries(savedTriageCollapsed)) {
-          if (v) nextCollapsed[k] = true;
-        }
-        state.triageCollapsed = nextCollapsed;
-        if (state.tab === 'triage') renderBody();
+      state.codeLayout = { order, collapsed };
+      if (state.tab === 'codegraph' && state.codeOverview) renderBody();
+    }
+
+    if (savedTriageCollapsed && typeof savedTriageCollapsed === 'object' && !Array.isArray(savedTriageCollapsed)) {
+      const nextCollapsed = {};
+      for (const [k, v] of Object.entries(savedTriageCollapsed)) {
+        if (v) nextCollapsed[k] = true;
+      }
+      state.triageCollapsed = nextCollapsed;
+      if (state.tab === 'triage' && state.data.triage) renderBody();
+    }
+
+    if (savedSnapshots && typeof savedSnapshots === 'object' && !Array.isArray(savedSnapshots)) {
+      persistedSnapshots = savedSnapshots;
+      const wsPath = getCurrentWsPath();
+      if (wsPath && !state.data[state.tab] && hydrateWorkspaceSnapshot(wsPath)) {
+        renderTabs();
+        renderBody();
       }
     }
   } catch {}
 })();
-void refreshAll();
+void refreshAll(false, { checkStatus: true });

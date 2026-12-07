@@ -45,7 +45,7 @@ function renderTriageTab(body, d, counts) {
           <button class="icon-btn" type="button" data-triage-toggle-sec="${secId}" data-tip="${tip}" aria-label="${tip}">${TRIAGE_CHEVRON_SVG}</button>
         </div>
       </div>
-      ${collapsed ? '' : `<div class="cg-mod-body">${innerHtml}</div>`}
+      <div class="cg-mod-body"${collapsed ? ' hidden' : ''}>${innerHtml}</div>
     </div>`;
   };
 
@@ -325,30 +325,70 @@ function renderTriageTab(body, d, counts) {
       }
     } catch {}
   };
+  const syncToggleAllButton = () => {
+    const toggleBtn = $('btn-triage-toggle-all');
+    if (!toggleBtn) return;
+    const allCollapsedNow = visibleSectionIds.length > 0
+      && visibleSectionIds.every((id) => Boolean(state.triageCollapsed && state.triageCollapsed[id]));
+    toggleBtn.textContent = allCollapsedNow ? tr('全部展开', 'Expand All') : tr('全部收起', 'Collapse All');
+    toggleBtn.dataset.tip = allCollapsedNow
+      ? tr('展开当前显示的所有卡片模块', 'Expand all visible cards')
+      : tr('收起当前显示的所有卡片模块，方便浏览下方内容', 'Collapse all visible cards');
+  };
+  const applySectionCollapsedDom = (secId, isCollapsed) => {
+    const card = body.querySelector(`.cg-mod[data-triage-sec="${secId}"]`);
+    if (!card) return;
+    card.classList.toggle('collapsed', isCollapsed);
+    const modBody = card.querySelector(':scope > .cg-mod-body');
+    if (modBody) {
+      modBody.hidden = isCollapsed;
+      modBody.classList.remove('cg-expanding');
+      if (!isCollapsed) {
+        modBody.classList.add('cg-expanding');
+        modBody.addEventListener('animationend', () => modBody.classList.remove('cg-expanding'), { once: true });
+      }
+    }
+    const trigger = card.querySelector('.cg-mod-trigger[data-triage-toggle-sec]');
+    if (trigger) trigger.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
+    const iconBtn = card.querySelector('button[data-triage-toggle-sec]');
+    if (iconBtn) {
+      const tip = isCollapsed ? tr('展开此模块', 'Expand section') : tr('收起此模块', 'Collapse section');
+      iconBtn.dataset.tip = tip;
+      iconBtn.setAttribute('aria-label', tip);
+    }
+  };
   body.querySelectorAll('[data-triage-toggle-sec]').forEach((el) => {
     el.addEventListener('click', (e) => {
       if (e.target && e.target.closest && e.target.closest('.help-tip')) return;
       const secId = el.dataset.triageToggleSec;
       if (!secId) return;
       const next = { ...(state.triageCollapsed || {}) };
-      if (next[secId]) delete next[secId];
-      else next[secId] = true;
+      const willCollapse = !next[secId];
+      if (willCollapse) next[secId] = true;
+      else delete next[secId];
       state.triageCollapsed = next;
       saveTriageCollapsed();
-      renderBody();
+      if (typeof hideTooltip === 'function') hideTooltip();
+      applySectionCollapsedDom(secId, willCollapse);
+      syncToggleAllButton();
     });
   });
   const toggleAllBtn = $('btn-triage-toggle-all');
   if (toggleAllBtn) {
     toggleAllBtn.addEventListener('click', () => {
+      const allCollapsedNow = visibleSectionIds.length > 0
+        && visibleSectionIds.every((id) => Boolean(state.triageCollapsed && state.triageCollapsed[id]));
+      const targetCollapsed = !allCollapsedNow;
       const next = { ...(state.triageCollapsed || {}) };
       for (const secId of visibleSectionIds) {
-        if (allVisibleCollapsed) delete next[secId];
-        else next[secId] = true;
+        if (targetCollapsed) next[secId] = true;
+        else delete next[secId];
+        applySectionCollapsedDom(secId, targetCollapsed);
       }
       state.triageCollapsed = next;
       saveTriageCollapsed();
-      renderBody();
+      if (typeof hideTooltip === 'function') hideTooltip();
+      syncToggleAllButton();
     });
   }
   body.querySelectorAll('[data-triage-filter]').forEach((btn) => {

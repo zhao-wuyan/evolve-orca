@@ -67,6 +67,9 @@ const state = {
   triageOpen: { diffId: null, publishKey: null, routeKey: null, conflictId: null },
   triageCollapsed: {},
   sseRefreshPending: false,
+  lastRefreshFinishedAt: 0,
+  lastLocalMutationAt: 0,
+  exportersLoaded: false,
 };
 
 const $ = (id) => document.getElementById(id);

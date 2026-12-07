@@ -45,12 +45,110 @@ function readNormalized(filePath) {
   return readFileSync(filePath, 'utf8').replace(/\r\n/g, '\n').trimEnd()
 }
 
-function indentBlock(text, spaces) {
-  const pad = ' '.repeat(spaces)
-  return text
+export function compactCss(css) {
+  return css
+    .replace(/\/\*[\s\S]*?\*\//g, '')
     .split('\n')
-    .map((line) => (line.length ? pad + line : ''))
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
     .join('\n')
+}
+
+export function compactJs(js) {
+  const lines = js.split('\n')
+  const out = []
+  let inTemplateText = false
+  let inBlockComment = false
+  const templateBraceStack = []
+
+  for (const rawLine of lines) {
+    const insideMultilineTemplate = inTemplateText || templateBraceStack.length > 0
+    if (insideMultilineTemplate) {
+      out.push(rawLine)
+    } else {
+      let trimmed = rawLine.trim()
+      if (inBlockComment) {
+        const endIdx = trimmed.indexOf('*/')
+        if (endIdx === -1) continue
+        trimmed = trimmed.slice(endIdx + 2).trim()
+        inBlockComment = false
+      }
+      if (!trimmed) continue
+      if (trimmed.startsWith('//')) continue
+      if (trimmed.startsWith('/*')) {
+        const endIdx = trimmed.indexOf('*/', 2)
+        if (endIdx === -1) {
+          inBlockComment = true
+          continue
+        }
+        trimmed = trimmed.slice(endIdx + 2).trim()
+        if (!trimmed) continue
+      }
+      out.push(trimmed)
+    }
+
+    // Track nested template literals (${...}) safely across lines
+    let inSingle = false
+    let inDouble = false
+    let escaped = false
+    for (let i = 0; i < rawLine.length; i += 1) {
+      const ch = rawLine[i]
+      const next = rawLine[i + 1]
+      if (escaped) {
+        escaped = false
+        continue
+      }
+      if (ch === '\\') {
+        escaped = true
+        continue
+      }
+      if (inTemplateText) {
+        if (ch === '`') {
+          inTemplateText = false
+        } else if (ch === '$' && next === '{') {
+          templateBraceStack.push(0)
+          inTemplateText = false
+          i += 1
+        }
+        continue
+      }
+      if (inSingle) {
+        if (ch === "'") inSingle = false
+        continue
+      }
+      if (inDouble) {
+        if (ch === '"') inDouble = false
+        continue
+      }
+      if (ch === '/' && next === '/') break
+      if (ch === '/' && next === '*') {
+        const endIdx = rawLine.indexOf('*/', i + 2)
+        if (endIdx === -1) {
+          inBlockComment = true
+          break
+        }
+        i = endIdx + 1
+        continue
+      }
+      if (ch === "'") {
+        inSingle = true
+      } else if (ch === '"') {
+        inDouble = true
+      } else if (ch === '`') {
+        inTemplateText = true
+      } else if (ch === '{' && templateBraceStack.length > 0) {
+        templateBraceStack[templateBraceStack.length - 1] += 1
+      } else if (ch === '}' && templateBraceStack.length > 0) {
+        if (templateBraceStack[templateBraceStack.length - 1] === 0) {
+          templateBraceStack.pop()
+          inTemplateText = true
+        } else {
+          templateBraceStack[templateBraceStack.length - 1] -= 1
+        }
+      }
+    }
+  }
+  return out.join('\n')
 }
 
 export function buildPanelHtml(repoRoot = DEFAULT_ROOT) {
@@ -61,17 +159,11 @@ export function buildPanelHtml(repoRoot = DEFAULT_ROOT) {
     throw new Error('src/panel/template.html must contain /* @STYLES */ and /* @SCRIPTS */ markers')
   }
 
-  const styles = STYLE_FILES.map((rel) => {
-    const css = readNormalized(resolve(repoRoot, rel))
-    return `    /* === ${rel} === */\n${indentBlock(css, 4)}`
-  }).join('\n\n')
+  const styles = STYLE_FILES.map((rel) => compactCss(readNormalized(resolve(repoRoot, rel)))).join('\n')
 
-  const innerScripts = SCRIPT_FILES.map((rel) => {
-    const js = readNormalized(resolve(repoRoot, rel))
-    return `      // === ${rel} ===\n${indentBlock(js, 6)}`
-  }).join('\n\n')
+  const innerScripts = SCRIPT_FILES.map((rel) => compactJs(readNormalized(resolve(repoRoot, rel)))).join('\n')
 
-  const wrappedScript = `    (() => {\n      'use strict';\n\n${innerScripts}\n    })();`
+  const wrappedScript = `(() => {\n'use strict';\n${innerScripts}\n})();`
 
   // Validate compiled JS syntax before emitting panel.html
   new vm.Script(wrappedScript, { filename: 'panel.html' })

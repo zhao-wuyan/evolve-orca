@@ -836,7 +836,7 @@ test('harvest-pending runs pending sessions serially with per-session timeout re
     assert.match(recordedCalls[2] ?? '', /^kb harvest session sess-b --root /)
     await worker.deactivate()
   } finally {
-    rmSync(tmpRoot, { recursive: true, force: true })
+    rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   }
 })
 
@@ -999,4 +999,230 @@ test('release.mjs validates manifest/tag/changelog consistency and computes SemV
   const mismatchCheck = releaseMod.validateReleaseState(repoRoot, { tag: 'v9.9.9' })
   assert.equal(mismatchCheck.ok, false)
   assert.ok(mismatchCheck.errors.some((e) => /does not match/i.test(e)))
+})
+
+test('parseWindowsCmdNodeShim unwraps npm/mise Node shims directly and falls back safely for non-node batch files', () => {
+  const shim = `@SETLOCAL
+@SET NODE_PATH=%~dp0..;%~dp0..\\.mise\\node_modules
+@IF EXIST "%~dp0\\node.exe" (
+  "%~dp0\\node.exe" "%~dp0\\..\\dist\\workflow-cli.js" %*
+) ELSE (
+  node "%~dp0\\..\\dist\\workflow-cli.js" %*
+)`
+  const cmdPath = resolve(repoRoot, '.tmp-bin', 'evolve.cmd')
+  const expectedScript = resolve(repoRoot, 'dist', 'workflow-cli.js')
+  const expectedLocalNode = resolve(repoRoot, '.tmp-bin', 'node.exe')
+
+  const withLocalNode = main.parseWindowsCmdNodeShim(cmdPath, shim, (p) => p === expectedScript || p === expectedLocalNode)
+  assert.ok(withLocalNode)
+  assert.equal(withLocalNode?.command, expectedLocalNode)
+  assert.deepEqual(withLocalNode?.prefixArgs, [expectedScript])
+  assert.match(withLocalNode?.extraEnv?.NODE_PATH ?? '', /\.mise[\\/]node_modules/)
+
+  const withSystemNode = main.parseWindowsCmdNodeShim(cmdPath, shim, (p) => p === expectedScript)
+  assert.equal(withSystemNode?.command, 'node')
+  assert.deepEqual(withSystemNode?.prefixArgs, [expectedScript])
+
+  assert.equal(main.parseWindowsCmdNodeShim(cmdPath, shim, () => false), null)
+  assert.equal(main.parseWindowsCmdNodeShim(cmdPath, '@echo off\necho hello\n', () => true), null)
+})
+
+test('worker HTTP GET cache deduplicates concurrent in-flight requests, serves warm cache, and invalidates on POST', async () => {
+  assert.equal(main.getHttpCacheTtlMs('/api/v1/exporters'), 300_000)
+  assert.equal(main.getHttpCacheTtlMs('/api/v1/overview'), 3_000)
+  assert.equal(main.getHttpCacheTtlMs('/api/v1/telemetry', { syncLint: true }), 0)
+
+  const tmpRoot = mkdtempSync(resolve(tmpdir(), 'evolve-orca-httpcache-'))
+  try {
+    const mockServerCli = resolve(tmpRoot, 'mock-ui.mjs')
+    writeFileSync(
+      mockServerCli,
+      `
+        import { createServer } from 'node:http';
+        const token = process.env.EVOLVE_PANEL_TOKEN || '';
+        const hits = {};
+        const server = createServer((req, res) => {
+          const url = new URL(req.url || '/', 'http://127.0.0.1');
+          const key = req.method + ' ' + url.pathname;
+          hits[key] = (hits[key] || 0) + 1;
+          if (req.headers['x-evolve-token'] !== token && url.searchParams.get('token') !== token) {
+            res.writeHead(401, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'unauthorized' }));
+            return;
+          }
+          if (url.pathname === '/api/v1/events') {
+            res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+            res.write(': connected\\n\\n');
+            return;
+          }
+          if (url.pathname === '/api/v1/health') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true, version: '0.10.0-test', apiVersion: 1, capabilities: ['kb'] }));
+            return;
+          }
+          if (url.pathname === '/api/v1/kb/list') {
+            setTimeout(() => {
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ results: [{ id: 'k1' }], hits: hits[key] }));
+            }, 60);
+            return;
+          }
+          if (url.pathname === '/api/v1/exporters') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ exporters: [{ name: 'json' }], hits: hits[key] }));
+            return;
+          }
+          if (url.pathname === '/api/v1/overview') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ counts: { pendingChanges: 1 }, hits: hits[key] }));
+            return;
+          }
+          if (req.method === 'POST' && url.pathname === '/api/v1/reminders/ack') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ acknowledged: 1, hits: hits[key] }));
+            return;
+          }
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'not found' }));
+        });
+        server.listen(0, '127.0.0.1', () => {
+          const addr = server.address();
+          process.stdout.write(JSON.stringify({ url: 'http://127.0.0.1:' + addr.port, root: process.cwd(), apiVersion: 1 }) + '\\n');
+        });
+      `,
+      'utf8',
+    )
+
+    main.resetWorkerCachesForTest()
+    main.resetTrackedTasksForTest()
+    const host = mockHost({
+      settings: { evolveBin: `"${process.execPath}" "${mockServerCli}"` },
+      results: {
+        'workspace.readContext': {
+          workspaceId: 'ws-cache',
+          branch: 'main',
+          displayName: 'cache-repo',
+          terminals: [],
+        },
+        'workspace.list': {
+          workspaces: [
+            {
+              id: 'ws-cache',
+              kind: 'worktree',
+              name: 'cache-repo',
+              path: tmpRoot,
+              branch: 'main',
+              hostId: 'local',
+            },
+          ],
+          truncated: false,
+        },
+        'statusBar.update': { ok: true },
+      },
+    })
+
+    const worker = await mountWorker(main, { host })
+    const st = await worker.request('panel.status')
+    assert.equal(st.state, 'connected')
+
+    // Overview should only be fetched once (spawnBackend defers fallback sync to panel overview)
+    const ov = await worker.request('panel.request', { method: 'GET', path: '/api/v1/overview' })
+    assert.equal(ov.status, 200)
+    assert.equal((ov.data as { hits?: number }).hits, 1)
+
+    // 3 concurrent GET /api/v1/kb/list share 1 backend call (in-flight dedup)
+    const [r1, r2, r3] = await Promise.all([
+      worker.request('panel.request', { method: 'GET', path: '/api/v1/kb/list', query: { scope: 'local', page: 1 } }),
+      worker.request('panel.request', { method: 'GET', path: '/api/v1/kb/list', query: { scope: 'local', page: 1 } }),
+      worker.request('panel.request', { method: 'GET', path: '/api/v1/kb/list', query: { scope: 'local', page: 1 } }),
+    ])
+    assert.equal((r1.data as { hits?: number }).hits, 1)
+    assert.equal((r2.data as { hits?: number }).hits, 1)
+    assert.equal((r3.data as { hits?: number }).hits, 1)
+
+    // Warm cache hit
+    const warm = await worker.request('panel.request', { method: 'GET', path: '/api/v1/kb/list', query: { scope: 'local', page: 1 } })
+    assert.equal((warm.data as { hits?: number }).hits, 1)
+
+    // bypassCache forces fresh fetch
+    const bypassed = await worker.request('panel.request', {
+      method: 'GET',
+      path: '/api/v1/kb/list',
+      query: { scope: 'local', page: 1 },
+      bypassCache: true,
+    })
+    assert.equal((bypassed.data as { hits?: number }).hits, 2)
+
+    // Static exporters cached across POST mutations
+    const exp1 = await worker.request('panel.request', { method: 'GET', path: '/api/v1/exporters' })
+    assert.equal((exp1.data as { hits?: number }).hits, 1)
+
+    // POST invalidates dynamic read cache but preserves static exporters cache
+    const ack = await worker.request('panel.request', { method: 'POST', path: '/api/v1/reminders/ack', body: {} })
+    assert.equal(ack.status, 200)
+
+    const afterPost = await worker.request('panel.request', { method: 'GET', path: '/api/v1/kb/list', query: { scope: 'local', page: 1 } })
+    assert.equal((afterPost.data as { hits?: number }).hits, 3)
+
+    const exp2 = await worker.request('panel.request', { method: 'GET', path: '/api/v1/exporters' })
+    assert.equal((exp2.data as { hits?: number }).hits, 1)
+
+    await worker.deactivate()
+  } finally {
+    rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+  }
+})
+
+test('panel loading optimizations: domain-scoped mutation dirtying, SWR/prefetch hooks, and compact builder preserve nested templates', async () => {
+  const vm = await import('node:vm')
+  const apiSrc = readFileSync(resolve(repoRoot, 'src/panel/core/api.js'), 'utf8')
+  const ctx: Record<string, unknown> = {
+    state: {
+      tabDirty: { triage: false, kb: false, telemetry: false, sessions: false, codegraph: false, doctor: false },
+    },
+  }
+  vm.runInNewContext(`${apiSrc}\nthis.__markDirtyForMutation = markDirtyForMutation;`, ctx)
+  const markDirty = ctx.__markDirtyForMutation as (data: unknown) => void
+  const dirtyState = (ctx.state as { tabDirty: Record<string, boolean> }).tabDirty
+
+  markDirty({ path: '/api/v1/reminders/ack' })
+  assert.deepEqual(dirtyState, { triage: true, kb: false, telemetry: false, sessions: false, codegraph: false, doctor: false })
+
+  dirtyState.triage = false
+  markDirty({ path: '/api/v1/code/rebuild' })
+  assert.deepEqual(dirtyState, { triage: false, kb: false, telemetry: false, sessions: false, codegraph: true, doctor: false })
+
+  dirtyState.codegraph = false
+  markDirty({ action: 'kb-config' })
+  assert.deepEqual(dirtyState, { triage: false, kb: false, telemetry: false, sessions: false, codegraph: false, doctor: true })
+
+  const { pathToFileURL } = await import('node:url')
+  const buildMod = (await import(pathToFileURL(resolve(repoRoot, 'scripts/build-panel.mjs')).href)) as {
+    compactCss: (css: string) => string
+    compactJs: (js: string) => string
+  }
+  assert.equal(buildMod.compactCss('  /* comment */\n  .a { color: red; }\n\n'), '.a { color: red; }')
+  const nestedSample = [
+    '  // leading comment',
+    '  function demo(ok) {',
+    '    return `<div>',
+    '      ${ok ? `<span>hi</span>` : ""}',
+    '    </div>`;',
+    '  }',
+  ].join('\n')
+  const compacted = buildMod.compactJs(nestedSample)
+  assert.doesNotMatch(compacted, /leading comment/)
+  new vm.Script(compacted)
+
+  const html = readFileSync(resolve(repoRoot, 'panel.html'), 'utf8')
+  for (const needle of [
+    'function scheduleIdlePrefetch(',
+    'function hydrateWorkspaceSnapshot(',
+    'function markDirtyForMutation(',
+    'panelSnapshotsV1',
+    'workspaceMemoryCache',
+    'bypassCache: true',
+  ]) {
+    assert.ok(html.includes(needle), `panel.html missing loading optimization hook: ${needle}`)
+  }
 })

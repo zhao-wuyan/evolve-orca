@@ -46,6 +46,9 @@ async function api(method, path, options = {}) {
   if (options.body && typeof options.body === 'object') {
     payload.body = stripUndefinedDeep(options.body);
   }
+  if (options.bypassCache === true) {
+    payload.bypassCache = true;
+  }
   const reqOpts = typeof options.timeoutMs === 'number' ? { timeoutMs: options.timeoutMs } : undefined;
   const res = reqOpts
     ? await window.orca.plugin.request('panel.request', payload, reqOpts)
@@ -55,6 +58,9 @@ async function api(method, path, options = {}) {
       ? res.data.error
       : `HTTP ${res.status}`;
     throw new Error(String(msg));
+  }
+  if (method === 'POST') {
+    state.lastLocalMutationAt = Date.now();
   }
   return res.data;
 }
@@ -158,4 +164,39 @@ async function runCliJsonAction(payload, timeoutMs = 115000) {
 
 function markAllTabsDirty() {
   state.tabDirty = { triage: true, kb: true, telemetry: true, sessions: true, codegraph: true, doctor: true };
+}
+
+function markDirtyForMutation(data) {
+  const path = data && typeof data === 'object' && typeof data.path === 'string' ? data.path : '';
+  const action = data && typeof data === 'object' && typeof data.action === 'string' ? data.action : '';
+  if (path.startsWith('/api/v1/reminders/') || path.startsWith('/api/v1/hook-jobs/')) {
+    state.tabDirty.triage = true;
+    return;
+  }
+  if (path.startsWith('/api/v1/candidates/') || path.startsWith('/api/v1/wiki/') || path.startsWith('/api/v1/conflicts/')) {
+    state.tabDirty.triage = true;
+    state.tabDirty.kb = true;
+    state.tabDirty.telemetry = true;
+    return;
+  }
+  if (path.startsWith('/api/v1/kb/')) {
+    state.tabDirty.kb = true;
+    state.tabDirty.telemetry = true;
+    state.tabDirty.triage = true;
+    return;
+  }
+  if (path.startsWith('/api/v1/sessions/')) {
+    state.tabDirty.sessions = true;
+    state.tabDirty.triage = true;
+    return;
+  }
+  if (path.startsWith('/api/v1/code/')) {
+    state.tabDirty.codegraph = true;
+    return;
+  }
+  if (path.startsWith('/api/v1/hooks/') || action === 'kb-config') {
+    state.tabDirty.doctor = true;
+    return;
+  }
+  markAllTabsDirty();
 }

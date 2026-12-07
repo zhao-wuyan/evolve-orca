@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, resolve } from 'node:path'
+import { delimiter, dirname, isAbsolute, resolve } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import type {
   BackendStatus,
@@ -34,6 +34,17 @@ const MUTATING_CLI_ACTIONS = new Set(['harvest-pending', 'harvest-session', 'kb-
 const CACHEABLE_CLI_ACTIONS = new Set(['skill-status', 'skill-link-status', 'skill-validate', 'skill-learnings'])
 const CLI_CACHE_TTL_MS = 180_000
 const CLI_CACHE_MAX_ENTRIES = 40
+const HTTP_CACHE_MAX_ENTRIES = 80
+const HTTP_CACHE_STATIC_TTL_MS = 300_000
+const HTTP_CACHE_CODE_TTL_MS = 30_000
+const HTTP_CACHE_DEFAULT_TTL_MS = 5_000
+const HTTP_CACHE_OVERVIEW_TTL_MS = 3_000
+const HTTP_CACHE_SEARCH_TTL_MS = 2_000
+const WORKSPACE_CACHE_TTL_MS = 2_000
+const WARMUP_DELAY_MS = 250
+const STATUS_BAR_DEBOUNCE_MS = 600
+const STATUS_BAR_FALLBACK_DELAY_MS = 1_500
+const CMD_SHIM_CACHE_TTL_MS = 300_000
 const STATUS_BAR_ITEM_ID = 'triage-badge'
 
 interface CachedActionEntry {
@@ -42,8 +53,33 @@ interface CachedActionEntry {
   result: PanelActionResult
 }
 
+interface CachedHttpEntry {
+  cachedAt: number
+  ttlMs: number
+  response: { status: number; data: unknown }
+}
+
+export interface ResolvedCommandSpec {
+  command: string
+  prefixArgs: string[]
+  extraEnv?: Record<string, string>
+}
+
+interface CachedShimSpec {
+  resolvedAt: number
+  spec: ResolvedCommandSpec
+}
+
 const cliActionCache = new Map<string, CachedActionEntry>()
 const inFlightCliActions = new Map<string, Promise<PanelActionResult>>()
+const httpGetCache = new Map<string, CachedHttpEntry>()
+const inFlightHttpGets = new Map<string, Promise<{ status: number; data: unknown }>>()
+const resolvedCommandCache = new Map<string, CachedShimSpec>()
+let lastOverviewSyncedAt = 0
+let workspaceResolvedAt = 0
+let statusBarDebounceTimer: ReturnType<typeof setTimeout> | null = null
+let statusBarFallbackTimer: ReturnType<typeof setTimeout> | null = null
+let warmupTimer: ReturnType<typeof setTimeout> | null = null
 
 const MAX_TRACKED_TASKS = 15
 const MAX_TASK_LOG_LINES = 80
@@ -305,6 +341,55 @@ function setCliCache(key: string, entry: CachedActionEntry): void {
   cliActionCache.set(key, entry)
 }
 
+export function getHttpCacheTtlMs(
+  path: string,
+  query?: Record<string, string | number | boolean | string[] | undefined>,
+): number {
+  if (query && (query.syncLint === true || query.syncLint === 'true')) return 0
+  if (path === '/api/v1/exporters') return HTTP_CACHE_STATIC_TTL_MS
+  if (path === '/api/v1/code/overview' || path === '/api/v1/code/symbol' || path === '/api/v1/code/neighbors') {
+    return HTTP_CACHE_CODE_TTL_MS
+  }
+  if (path === '/api/v1/overview') return HTTP_CACHE_OVERVIEW_TTL_MS
+  if (path === '/api/v1/kb/search' || path === '/api/v1/code/search' || path === '/api/v1/sessions/host/search') {
+    return HTTP_CACHE_SEARCH_TTL_MS
+  }
+  if (path === '/api/v1/health') return 0
+  return HTTP_CACHE_DEFAULT_TTL_MS
+}
+
+function httpCacheKey(root: string, path: string, qs: string): string {
+  return `${root}|${path}${qs}`
+}
+
+function setHttpGetCache(key: string, ttlMs: number, response: { status: number; data: unknown }): void {
+  if (ttlMs <= 0 || response.status < 200 || response.status >= 300) return
+  if (httpGetCache.size >= HTTP_CACHE_MAX_ENTRIES && !httpGetCache.has(key)) {
+    const oldest = httpGetCache.keys().next().value
+    if (oldest !== undefined) httpGetCache.delete(oldest)
+  }
+  httpGetCache.set(key, { cachedAt: Date.now(), ttlMs, response })
+}
+
+export function invalidateHttpGetCache(root?: string | null, includeStatic = false): void {
+  const prefix = root ? `${root}|` : ''
+  for (const key of Array.from(httpGetCache.keys())) {
+    if (prefix && !key.startsWith(prefix)) continue
+    if (!includeStatic && key.endsWith('|/api/v1/exporters')) continue
+    httpGetCache.delete(key)
+  }
+}
+
+export function resetWorkerCachesForTest(): void {
+  httpGetCache.clear()
+  inFlightHttpGets.clear()
+  cliActionCache.clear()
+  inFlightCliActions.clear()
+  resolvedCommandCache.clear()
+  lastOverviewSyncedAt = 0
+  workspaceResolvedAt = 0
+}
+
 export interface TriageCountsSnapshot {
   pendingChanges?: number
   openConflicts?: number
@@ -386,21 +471,56 @@ async function getWorkerLocale(orca: OrcaWorkerApi): Promise<UiLocale> {
   }
 }
 
+function clearStatusBarTimers(): void {
+  if (statusBarDebounceTimer) {
+    clearTimeout(statusBarDebounceTimer)
+    statusBarDebounceTimer = null
+  }
+  if (statusBarFallbackTimer) {
+    clearTimeout(statusBarFallbackTimer)
+    statusBarFallbackTimer = null
+  }
+}
+
+function scheduleStatusBarSync(orca: OrcaWorkerApi, delayMs: number, skipIfSyncedAfter?: number): void {
+  const isFallback = skipIfSyncedAfter !== undefined
+  if (isFallback) {
+    if (statusBarFallbackTimer) clearTimeout(statusBarFallbackTimer)
+    statusBarFallbackTimer = setTimeout(() => {
+      statusBarFallbackTimer = null
+      if (skipIfSyncedAfter !== undefined && lastOverviewSyncedAt >= skipIfSyncedAfter) return
+      void syncStatusBar(orca)
+    }, delayMs)
+    return
+  }
+  if (statusBarDebounceTimer) clearTimeout(statusBarDebounceTimer)
+  const scheduledAt = Date.now()
+  statusBarDebounceTimer = setTimeout(() => {
+    statusBarDebounceTimer = null
+    if (lastOverviewSyncedAt >= scheduledAt) return
+    void syncStatusBar(orca)
+  }, delayMs)
+}
+
 async function syncStatusBar(
   orca: OrcaWorkerApi,
   overviewData?: { counts?: TriageCountsSnapshot } | null,
 ): Promise<StatusBarPayload> {
   let counts = overviewData?.counts ?? null
   const connected = Boolean(activeBackend && activeBackend.child.exitCode === null)
+  if (connected && counts) {
+    lastOverviewSyncedAt = Date.now()
+    if (statusBarFallbackTimer) {
+      clearTimeout(statusBarFallbackTimer)
+      statusBarFallbackTimer = null
+    }
+  }
   if (connected && !counts && activeBackend) {
     try {
-      const res = await fetch(`${activeBackend.url}/api/v1/overview`, {
-        headers: { 'X-Evolve-Token': activeBackend.token },
-        signal: AbortSignal.timeout(5_000),
-      })
-      if (res.ok) {
-        const parsed = (await res.json()) as { counts?: TriageCountsSnapshot }
-        counts = parsed?.counts ?? null
+      const res = await fetchBackendGet(activeBackend, '/api/v1/overview', '', 5_000, false)
+      if (res.status >= 200 && res.status < 300 && res.data && typeof res.data === 'object') {
+        counts = (res.data as { counts?: TriageCountsSnapshot }).counts ?? null
+        lastOverviewSyncedAt = Date.now()
       }
     } catch {
       // Ignore transient overview fetch failure when updating status bar
@@ -491,6 +611,93 @@ export function parseCommandSpec(raw: string | undefined | null): { command: str
     return { command: process.platform === 'win32' ? 'evolve.cmd' : 'evolve', prefixArgs: [] }
   }
   return { command: tokens[0], prefixArgs: tokens.slice(1) }
+}
+
+function findCommandOnPath(cmd: string): string | null {
+  if (isAbsolute(cmd) || /[\\/]/.test(cmd)) {
+    return existsSync(cmd) ? cmd : null
+  }
+  const pathEnv = process.env.PATH || process.env.Path || ''
+  for (const dir of pathEnv.split(delimiter)) {
+    const trimmed = dir.trim().replace(/^"|"$/g, '')
+    if (!trimmed) continue
+    const candidate = resolve(trimmed, cmd)
+    if (existsSync(candidate)) return candidate
+  }
+  return null
+}
+
+export function parseWindowsCmdNodeShim(
+  cmdPath: string,
+  content: string,
+  exists: (p: string) => boolean = existsSync,
+): ResolvedCommandSpec | null {
+  const cmdDir = dirname(cmdPath)
+  const expandDp0 = (raw: string): string =>
+    raw.replace(/%~dp0\\?/gi, `${cmdDir}${cmdDir.endsWith('\\') || cmdDir.endsWith('/') ? '' : '\\'}`)
+
+  const scriptMatch = content.match(/"(%~dp0[^"\r\n]+\.(?:c?m?js))"\s+%\*/i)
+  if (!scriptMatch) return null
+  const scriptPath = resolve(expandDp0(scriptMatch[1]!))
+  if (!exists(scriptPath)) return null
+
+  let nodeBin = 'node'
+  const localNodeMatch = content.match(/"(%~dp0\\?node\.exe)"/i)
+  if (localNodeMatch) {
+    const candidateNode = resolve(expandDp0(localNodeMatch[1]!))
+    if (exists(candidateNode)) nodeBin = candidateNode
+  }
+
+  let extraEnv: Record<string, string> | undefined
+  const nodePathMatch = content.match(/^\s*@?SET\s+"?NODE_PATH=([^"\r\n]+)"?/im)
+  if (nodePathMatch) {
+    const expanded = nodePathMatch[1]!
+      .split(';')
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .map((part) => (/^%~dp0/i.test(part) ? resolve(expandDp0(part)) : part))
+      .join(';')
+    if (expanded) {
+      extraEnv = { NODE_PATH: expanded }
+    }
+  }
+
+  return {
+    command: nodeBin,
+    prefixArgs: [scriptPath],
+    ...(extraEnv ? { extraEnv } : {}),
+  }
+}
+
+export function resolveDirectCommandSpec(raw: string | undefined | null): ResolvedCommandSpec {
+  const base = parseCommandSpec(raw)
+  if (process.platform !== 'win32' || !/\.(?:cmd|bat)$/i.test(base.command)) {
+    return base
+  }
+  const cacheKey = `${base.command}|${base.prefixArgs.join('\0')}`
+  const cached = resolvedCommandCache.get(cacheKey)
+  if (cached && Date.now() - cached.resolvedAt < CMD_SHIM_CACHE_TTL_MS) {
+    return cached.spec
+  }
+  let resolvedSpec: ResolvedCommandSpec = base
+  try {
+    const cmdPath = findCommandOnPath(base.command)
+    if (cmdPath) {
+      const content = readFileSync(cmdPath, 'utf8')
+      const parsed = parseWindowsCmdNodeShim(cmdPath, content)
+      if (parsed) {
+        resolvedSpec = {
+          command: parsed.command,
+          prefixArgs: [...parsed.prefixArgs, ...base.prefixArgs],
+          ...(parsed.extraEnv ? { extraEnv: parsed.extraEnv } : {}),
+        }
+      }
+    }
+  } catch {
+    // Fall back to cmd.exe wrapper if shim cannot be inspected
+  }
+  resolvedCommandCache.set(cacheKey, { resolvedAt: Date.now(), spec: resolvedSpec })
+  return resolvedSpec
 }
 
 function buildQueryString(query?: Record<string, string | number | boolean | string[] | undefined>): string {
@@ -665,7 +872,10 @@ function writeModelApiKeySafely(root: string, scope: 'project' | 'global', rawAp
 async function resolveFocusedWorkspace(orca: OrcaWorkerApi): Promise<WorkspaceSnapshot> {
   try {
     const context = await orca.host.call('workspace.readContext', {})
-    if (!context) return emptyWorkspace()
+    if (!context) {
+      workspaceResolvedAt = Date.now()
+      return emptyWorkspace()
+    }
     let matched: WorkspaceRow | undefined
     if (context.workspaceId) {
       const listed = await orca.host.call('workspace.list', {})
@@ -673,6 +883,7 @@ async function resolveFocusedWorkspace(orca: OrcaWorkerApi): Promise<WorkspaceSn
     }
     const wsPath = matched?.path ?? null
     const hostId = matched?.hostId ?? null
+    workspaceResolvedAt = Date.now()
     return {
       workspaceId: context.workspaceId ?? null,
       name: matched?.name ?? context.displayName ?? null,
@@ -687,11 +898,22 @@ async function resolveFocusedWorkspace(orca: OrcaWorkerApi): Promise<WorkspaceSn
   }
 }
 
+async function getFocusedWorkspace(orca: OrcaWorkerApi, force = false): Promise<WorkspaceSnapshot> {
+  if (!force && activeWorkspace.path && Date.now() - workspaceResolvedAt < WORKSPACE_CACHE_TTL_MS) {
+    return activeWorkspace
+  }
+  activeWorkspace = await resolveFocusedWorkspace(orca)
+  return activeWorkspace
+}
+
 async function stopBackend(): Promise<void> {
   const backend = activeBackend
   activeBackend = null
   startPromise = null
+  clearStatusBarTimers()
   if (!backend) return
+  invalidateHttpGetCache(backend.root, true)
+  inFlightHttpGets.clear()
   backend.sseAbort?.abort()
   backend.sseAbort = null
   if (!backend.child.killed && backend.child.exitCode === null) {
@@ -741,7 +963,8 @@ async function subscribeSse(orca: OrcaWorkerApi, backend: RunningBackend): Promi
         }
         orca.panels.post('panel.event', { event: eventName, data: parsed })
         if (eventName === 'mutation') {
-          void syncStatusBar(orca)
+          invalidateHttpGetCache(backend.root)
+          scheduleStatusBarSync(orca, STATUS_BAR_DEBOUNCE_MS)
         }
       }
       eventName = 'message'
@@ -772,7 +995,7 @@ async function subscribeSse(orca: OrcaWorkerApi, backend: RunningBackend): Promi
 
 async function spawnBackend(orca: OrcaWorkerApi, root: string): Promise<RunningBackend> {
   const rawBin = await orca.settings.get('evolveBin')
-  const { command, prefixArgs } = parseCommandSpec(typeof rawBin === 'string' ? rawBin : '')
+  const { command, prefixArgs, extraEnv } = resolveDirectCommandSpec(typeof rawBin === 'string' ? rawBin : '')
   const token = randomBytes(24).toString('hex')
   const args = [...prefixArgs, 'kb', 'ui', '--root', root, '--port', '0', '--format', 'json']
   const isWinBatch = process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(command)
@@ -781,7 +1004,7 @@ async function spawnBackend(orca: OrcaWorkerApi, root: string): Promise<RunningB
 
   const child = spawn(spawnBin, spawnArgs, {
     cwd: root,
-    env: { ...process.env, [PANEL_TOKEN_ENV]: token },
+    env: { ...process.env, ...(extraEnv ?? {}), [PANEL_TOKEN_ENV]: token },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   })
@@ -870,7 +1093,7 @@ async function spawnBackend(orca: OrcaWorkerApi, root: string): Promise<RunningB
 
   activeBackend = backend
   void subscribeSse(orca, backend)
-  void syncStatusBar(orca)
+  scheduleStatusBarSync(orca, STATUS_BAR_FALLBACK_DELAY_MS, Date.now())
   orca.log(`Evolve panel backend ready (${backend.version ?? 'unknown'}, api v${backend.apiVersion ?? '?'}) for ${backend.root}`)
   return backend
 }
@@ -882,6 +1105,7 @@ async function ensureBackend(orca: OrcaWorkerApi, explicitRoot?: string): Promis
   }
   if (activeBackend && activeBackend.child.exitCode === null) {
     if (activeBackend.root !== targetRoot) {
+      const prevRoot = activeBackend.root
       await fetch(`${activeBackend.url}/api/v1/workspaces/select`, {
         method: 'POST',
         headers: {
@@ -892,6 +1116,7 @@ async function ensureBackend(orca: OrcaWorkerApi, explicitRoot?: string): Promis
         signal: AbortSignal.timeout(5_000),
       }).catch(() => undefined)
       activeBackend.root = targetRoot
+      invalidateHttpGetCache(prevRoot)
     }
     return activeBackend
   }
@@ -901,6 +1126,89 @@ async function ensureBackend(orca: OrcaWorkerApi, explicitRoot?: string): Promis
     })
   }
   return startPromise
+}
+
+function raceWithAbortSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise
+  if (signal.aborted) {
+    return Promise.reject(signal.reason ?? new Error('Request aborted'))
+  }
+  return new Promise<T>((resolvePromise, rejectPromise) => {
+    const onAbort = () => {
+      rejectPromise(signal.reason ?? new Error('Request aborted'))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (val) => {
+        signal.removeEventListener('abort', onAbort)
+        resolvePromise(val)
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort)
+        rejectPromise(err)
+      },
+    )
+  })
+}
+
+async function fetchBackendGet(
+  backend: RunningBackend,
+  path: string,
+  qs: string,
+  timeoutMs: number,
+  bypassCache: boolean,
+  signal?: AbortSignal,
+  query?: Record<string, string | number | boolean | string[] | undefined>,
+): Promise<{ status: number; data: unknown }> {
+  const ttlMs = getHttpCacheTtlMs(path, query)
+  const key = httpCacheKey(backend.root, path, qs)
+
+  if (!bypassCache && ttlMs > 0) {
+    const cached = httpGetCache.get(key)
+    if (cached && Date.now() - cached.cachedAt < cached.ttlMs) {
+      return cached.response
+    }
+    const existingFlight = inFlightHttpGets.get(key)
+    if (existingFlight) {
+      return raceWithAbortSignal(existingFlight, signal)
+    }
+  }
+
+  const flight = (async (): Promise<{ status: number; data: unknown }> => {
+    const res = await fetch(`${backend.url}${path}${qs}`, {
+      method: 'GET',
+      headers: {
+        'X-Evolve-Token': backend.token,
+      },
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    const raw = await res.text()
+    let data: unknown = null
+    if (raw) {
+      try {
+        data = JSON.parse(raw)
+      } catch {
+        data = { raw }
+      }
+    }
+    const response = { status: res.status, data }
+    if (ttlMs > 0 && res.ok) {
+      setHttpGetCache(key, ttlMs, response)
+    } else if (query && (query.syncLint === true || query.syncLint === 'true') && res.ok) {
+      invalidateHttpGetCache(backend.root)
+    }
+    return response
+  })()
+
+  if (ttlMs > 0 && !bypassCache) {
+    inFlightHttpGets.set(key, flight)
+    void flight.finally(() => {
+      if (inFlightHttpGets.get(key) === flight) {
+        inFlightHttpGets.delete(key)
+      }
+    })
+  }
+  return raceWithAbortSignal(flight, signal)
 }
 
 async function proxyHttpRequest(
@@ -919,7 +1227,24 @@ async function proxyHttpRequest(
     path === '/api/v1/code/rebuild'
       ? LONG_REQUEST_TIMEOUT_MS
       : REQUEST_TIMEOUT_MS
-  const isTrackedHttp = method === 'POST' && TRACKED_HTTP_PATHS.has(path)
+
+  if (method === 'GET') {
+    const result = await fetchBackendGet(
+      backend,
+      path,
+      qs,
+      timeoutMs,
+      Boolean(input.bypassCache),
+      signal,
+      input.query,
+    )
+    if (result.status >= 200 && result.status < 300 && path === '/api/v1/overview' && result.data && typeof result.data === 'object') {
+      void syncStatusBar(orca, result.data as { counts?: TriageCountsSnapshot })
+    }
+    return result
+  }
+
+  const isTrackedHttp = TRACKED_HTTP_PATHS.has(path)
   const cancelController = isTrackedHttp ? new AbortController() : null
   let httpTask: TaskSnapshot | null = null
   if (isTrackedHttp) {
@@ -994,8 +1319,8 @@ async function proxyHttpRequest(
     }
     emitTaskSnapshot(orca, backend.root)
   }
-  if (res.ok && method === 'GET' && path === '/api/v1/overview' && data && typeof data === 'object') {
-    void syncStatusBar(orca, data as { counts?: TriageCountsSnapshot })
+  if (res.ok) {
+    invalidateHttpGetCache(backend.root)
   }
   return { status: res.status, data }
 }
@@ -1003,6 +1328,7 @@ async function proxyHttpRequest(
 export interface SpawnCliOptions {
   command: string
   prefixArgs?: string[]
+  extraEnv?: Record<string, string>
   cliArgs: string[]
   cwd: string
   signal: AbortSignal
@@ -1053,6 +1379,7 @@ export function spawnEvolveSubprocess(options: SpawnCliOptions): Promise<SpawnCl
   const {
     command,
     prefixArgs = [],
+    extraEnv,
     cliArgs,
     cwd,
     signal,
@@ -1079,7 +1406,7 @@ export function spawnEvolveSubprocess(options: SpawnCliOptions): Promise<SpawnCl
 
     const child = spawn(spawnBin, spawnArgs, {
       cwd,
-      env: { ...process.env },
+      env: { ...process.env, ...(extraEnv ?? {}) },
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     })
@@ -1360,7 +1687,7 @@ async function runEvolveCliAction(
   }
 
   const rawBin = await orca.settings.get('evolveBin')
-  const { command, prefixArgs } = parseCommandSpec(typeof rawBin === 'string' ? rawBin : '')
+  const { command, prefixArgs, extraEnv } = resolveDirectCommandSpec(typeof rawBin === 'string' ? rawBin : '')
 
   const cliContext =
     input.action === 'harvest-session'
@@ -1408,6 +1735,7 @@ async function runEvolveCliAction(
   const runPromise = spawnEvolveSubprocess({
     command,
     prefixArgs,
+    extraEnv,
     cliArgs,
     cwd: root,
     signal,
@@ -1501,8 +1829,9 @@ async function runEvolveCliAction(
   }
 
   if (result.ok && MUTATING_CLI_ACTIONS.has(input.action)) {
+    invalidateHttpGetCache(root)
     orca.panels.post('panel.event', { event: 'mutation', data: { action: input.action } })
-    void syncStatusBar(orca)
+    scheduleStatusBarSync(orca, STATUS_BAR_DEBOUNCE_MS)
   }
   return result
 }
@@ -1517,7 +1846,7 @@ async function runSerialHarvestPending(
   harvestOverrides?: { timeoutMs?: number; batchCompare?: boolean },
 ): Promise<void> {
   const rawBin = await orca.settings.get('evolveBin')
-  const { command, prefixArgs } = parseCommandSpec(typeof rawBin === 'string' ? rawBin : '')
+  const { command, prefixArgs, extraEnv } = resolveDirectCommandSpec(typeof rawBin === 'string' ? rawBin : '')
 
   let cancelActiveChild: ((reason: string) => void) | null = null
   let cancelledReason: string | null = null
@@ -1555,6 +1884,7 @@ async function runSerialHarvestPending(
     const probe = await spawnEvolveSubprocess({
       command,
       prefixArgs,
+      extraEnv,
       cliArgs: ['kb', 'closeouts', '--root', root],
       cwd: root,
       signal: controller.signal,
@@ -1620,6 +1950,7 @@ async function runSerialHarvestPending(
       const res = await spawnEvolveSubprocess({
         command,
         prefixArgs,
+        extraEnv,
         cliArgs: sessionArgs,
         cwd: root,
         signal: controller.signal,
@@ -1711,8 +2042,9 @@ async function runSerialHarvestPending(
   }
   emitTaskSnapshot(orca, root)
   if (succeeded > 0) {
+    invalidateHttpGetCache(root)
     orca.panels.post('panel.event', { event: 'mutation', data: { action: 'harvest-pending' } })
-    void syncStatusBar(orca)
+    scheduleStatusBarSync(orca, STATUS_BAR_DEBOUNCE_MS)
   }
 }
 
@@ -1790,9 +2122,9 @@ async function startBackgroundCliAction(
 
 export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('panel.status', async () => {
-    activeWorkspace = await resolveFocusedWorkspace(orca)
-    if (activeWorkspace.remoteReason || !activeWorkspace.path) {
-      return buildStatus('disconnected', activeWorkspace.remoteReason)
+    const ws = await getFocusedWorkspace(orca, !activeBackend)
+    if (ws.remoteReason || !ws.path) {
+      return buildStatus('disconnected', ws.remoteReason)
     }
     try {
       await ensureBackend(orca)
@@ -1826,7 +2158,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('panel.request', async (input, { signal }) => {
     if (!activeWorkspace.path) {
-      activeWorkspace = await resolveFocusedWorkspace(orca)
+      await getFocusedWorkspace(orca, true)
     }
     return proxyHttpRequest(orca, input, signal)
   })
@@ -1903,7 +2235,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     }
     orca.panels.post('workspace.switched', next)
-    void syncStatusBar(orca)
+    scheduleStatusBarSync(orca, STATUS_BAR_FALLBACK_DELAY_MS, Date.now())
   })
 
   orca.commands.register('evolve.refreshStatus', async () => {
@@ -1924,9 +2256,27 @@ export default function activate(orca: OrcaWorkerApi): void {
     orca.panels.post('panel.command', { command: 'quick-search' })
     return 'Opened Evolve Studio quick search.'
   })
+
+  if (warmupTimer) clearTimeout(warmupTimer)
+  warmupTimer = setTimeout(() => {
+    warmupTimer = null
+    if (activeBackend || startPromise || trackedTasks.length > 0) return
+    void (async () => {
+      const ws = await getFocusedWorkspace(orca, false)
+      if (!ws.path || ws.remoteReason || activeBackend || startPromise || trackedTasks.length > 0) return
+      await ensureBackend(orca, ws.path)
+    })().catch(() => {
+      // Warmup is best-effort; panel.status surfaces actionable errors on demand
+    })
+  }, WARMUP_DELAY_MS)
 }
 
 export async function deactivate(): Promise<void> {
+  if (warmupTimer) {
+    clearTimeout(warmupTimer)
+    warmupTimer = null
+  }
+  clearStatusBarTimers()
   for (const cancel of Array.from(runningTaskCancels.values())) {
     try {
       cancel()
@@ -1936,4 +2286,6 @@ export async function deactivate(): Promise<void> {
   }
   runningTaskCancels.clear()
   await stopBackend()
+  httpGetCache.clear()
+  inFlightHttpGets.clear()
 }

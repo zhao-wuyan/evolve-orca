@@ -22,6 +22,7 @@ export interface PanelProxyRequest {
   path: string
   query?: Record<string, string | number | boolean | string[] | undefined>
   body?: Record<string, unknown>
+  bypassCache?: boolean
 }
 
 export interface PanelProxyResponse {

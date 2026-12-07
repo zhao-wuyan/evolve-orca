@@ -69,7 +69,7 @@
 @media (prefers-reduced-motion: reduce) {
   .row-expand { animation: none; }
   .row-chevron { transition: none; }
-  .cg-mod-body { animation: none; }
+  .cg-mod-body.cg-expanding { animation: none; }
 }
 .cg-mod { transition: border-color 140ms ease, opacity 140ms ease; }
 .cg-mod.collapsed { padding: 8px 12px; gap: 0; }
@@ -133,10 +133,13 @@
 .icon-btn:disabled { opacity: 0.25; cursor: default; }
 .cg-mod.collapsed .row-chevron { transform: rotate(0deg); }
 .cg-mod:not(.collapsed) .row-chevron { transform: rotate(180deg); color: var(--fg); }
+.cg-mod.collapsed > .cg-mod-body { display: none; }
 .cg-mod-body {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.cg-mod-body.cg-expanding {
   animation: rowExpandIn 140ms ease-out;
 }
 
