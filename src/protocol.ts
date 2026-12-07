@@ -17,6 +17,34 @@ export interface BackendStatus {
   error: string | null
 }
 
+export interface PanelBootstrapSnapshot {
+  overview?: unknown
+  triage?: unknown
+  wikiChanges?: unknown
+  kb?: unknown
+  sessions?: unknown
+  telemetry?: unknown
+  exporters?: unknown
+  codeOverview?: unknown
+  doctor?: unknown
+}
+
+export interface PanelBootstrapFreshFlags {
+  overview?: boolean
+  triage?: boolean
+  kb?: boolean
+  sessions?: boolean
+  telemetry?: boolean
+  codegraph?: boolean
+  doctor?: boolean
+}
+
+export interface PanelBootstrapPayload {
+  status: BackendStatus
+  snapshot: PanelBootstrapSnapshot
+  fresh: PanelBootstrapFreshFlags
+}
+
 export interface PanelProxyRequest {
   method: 'GET' | 'POST'
   path: string
@@ -48,6 +76,16 @@ export type PanelCliAction =
       clearModel?: boolean
     }
   | { action: 'kb-doctor-llm' }
+  | {
+      action: 'kb-consolidate'
+      scope?: 'project' | 'global'
+      mode?: 'auto' | 'extractive' | 'llm'
+      dryRun?: boolean
+      forceFold?: boolean
+      minCluster?: number
+      maxFuzzyParents?: number
+    }
+  | { action: 'kb-topics'; scope?: 'local' | 'project' | 'global'; force?: boolean }
   | { action: 'skill-status'; force?: boolean }
   | { action: 'skill-link-status'; force?: boolean }
   | { action: 'skill-link-apply' }
@@ -67,7 +105,7 @@ export interface PanelCommandPayload {
 }
 
 export interface TaskResultSummary {
-  kind: 'harvest-pending' | 'harvest-session'
+  kind: 'harvest-pending' | 'harvest-session' | 'kb-consolidate'
   processed?: number
   total?: number
   candidates?: number
@@ -75,6 +113,13 @@ export interface TaskResultSummary {
   alreadyRunning?: boolean
   skipped?: boolean
   sessionId?: string
+  dryRun?: boolean
+  mode?: string
+  fuzzyCreated?: number
+  fuzzyUpdated?: number
+  foldedMembers?: number
+  demotedToWarm?: number
+  skippedConflicts?: number
 }
 
 export interface TaskSnapshot {
@@ -121,6 +166,7 @@ export interface PanelTasksSnapshot {
 declare module 'orca' {
   interface PluginRequests {
     'panel.status': { output: BackendStatus }
+    'panel.bootstrap': { output: PanelBootstrapPayload }
     'panel.request': { input: PanelProxyRequest; output: PanelProxyResponse }
     'panel.runAction': { input: PanelCliAction; output: PanelActionResult }
     'panel.startAction': { input: PanelCliAction; output: { taskId: string; started: boolean } }

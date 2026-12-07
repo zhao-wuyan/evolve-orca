@@ -1029,7 +1029,7 @@ test('parseWindowsCmdNodeShim unwraps npm/mise Node shims directly and falls bac
 
 test('worker HTTP GET cache deduplicates concurrent in-flight requests, serves warm cache, and invalidates on POST', async () => {
   assert.equal(main.getHttpCacheTtlMs('/api/v1/exporters'), 300_000)
-  assert.equal(main.getHttpCacheTtlMs('/api/v1/overview'), 3_000)
+  assert.equal(main.getHttpCacheTtlMs('/api/v1/overview'), 15_000)
   assert.equal(main.getHttpCacheTtlMs('/api/v1/telemetry', { syncLint: true }), 0)
 
   const tmpRoot = mkdtempSync(resolve(tmpdir(), 'evolve-orca-httpcache-'))
@@ -1157,9 +1157,19 @@ test('worker HTTP GET cache deduplicates concurrent in-flight requests, serves w
     const exp1 = await worker.request('panel.request', { method: 'GET', path: '/api/v1/exporters' })
     assert.equal((exp1.data as { hits?: number }).hits, 1)
 
-    // POST invalidates dynamic read cache but preserves static exporters cache
+    // panel.bootstrap returns warm Worker-resident snapshots with fresh=true
+    const bootFresh = await worker.request('panel.bootstrap')
+    assert.equal(bootFresh.status.state, 'connected')
+    assert.equal(bootFresh.fresh.overview, true)
+    assert.ok(bootFresh.snapshot.overview)
+
+    // POST marks dynamic read cache stale (retaining SWR snapshot for bootstrap) while preserving static exporters
     const ack = await worker.request('panel.request', { method: 'POST', path: '/api/v1/reminders/ack', body: {} })
     assert.equal(ack.status, 200)
+
+    const bootStale = await worker.request('panel.bootstrap')
+    assert.equal(bootStale.fresh.overview, false)
+    assert.ok(bootStale.snapshot.overview, 'bootstrap should still serve stale SWR snapshot immediately after mutation')
 
     const afterPost = await worker.request('panel.request', { method: 'GET', path: '/api/v1/kb/list', query: { scope: 'local', page: 1 } })
     assert.equal((afterPost.data as { hits?: number }).hits, 3)
@@ -1218,11 +1228,291 @@ test('panel loading optimizations: domain-scoped mutation dirtying, SWR/prefetch
   for (const needle of [
     'function scheduleIdlePrefetch(',
     'function hydrateWorkspaceSnapshot(',
+    'function applyBootstrapSnapshot(',
     'function markDirtyForMutation(',
+    "plugin.request('panel.bootstrap')",
     'panelSnapshotsV1',
     'workspaceMemoryCache',
     'bypassCache: true',
   ]) {
     assert.ok(html.includes(needle), `panel.html missing loading optimization hook: ${needle}`)
   }
+})
+
+test('v0.11/v0.12 memory tiers, consolidate, and topics CLI actions and panel hooks', () => {
+  assert.deepEqual(
+    main.buildCliActionArgs(
+      {
+        action: 'kb-consolidate',
+        scope: 'project',
+        mode: 'extractive',
+        dryRun: true,
+        forceFold: true,
+        minCluster: 4,
+        maxFuzzyParents: 2,
+      },
+      '/repo',
+    ),
+    [
+      'kb',
+      'consolidate',
+      '--root',
+      '/repo',
+      '--scope',
+      'project',
+      '--mode',
+      'extractive',
+      '--format',
+      'json',
+      '--dry-run',
+      '--force-fold',
+      '--min-cluster',
+      '4',
+      '--max-fuzzy-parents',
+      '2',
+    ],
+  )
+  assert.throws(
+    () => main.buildCliActionArgs({ action: 'kb-consolidate', mode: 'bogus' as 'auto' }, '/repo'),
+    /Invalid consolidate mode/,
+  )
+  assert.throws(
+    () => main.buildCliActionArgs({ action: 'kb-consolidate', minCluster: 1 }, '/repo'),
+    /minCluster/,
+  )
+  assert.deepEqual(
+    main.buildCliActionArgs({ action: 'kb-topics', scope: 'local' }, '/repo'),
+    ['kb', 'topics', '--root', '/repo', '--scope', 'local', '--format', 'json'],
+  )
+
+  const summary = main.summarizeConsolidateOutput(
+    JSON.stringify({
+      dry_run: true,
+      mode: 'auto',
+      effective_mode: 'extractive',
+      summary: {
+        fuzzy_created: 2,
+        fuzzy_updated: 1,
+        members_folded: 7,
+        demoted_to_warm: 3,
+        skipped_conflicts: 1,
+      },
+    }),
+  )
+  assert.deepEqual(summary, {
+    kind: 'kb-consolidate',
+    dryRun: true,
+    mode: 'extractive',
+    fuzzyCreated: 2,
+    fuzzyUpdated: 1,
+    foldedMembers: 7,
+    demotedToWarm: 3,
+    skippedConflicts: 1,
+  })
+
+  const html = readFileSync(resolve(repoRoot, 'panel.html'), 'utf8')
+  for (const needle of [
+    'renderMemoryTierBar',
+    'data-kb-tier',
+    'data-kb-topic',
+    'data-drill-fuzzy',
+    'data-lint-consolidate',
+    'kb-consolidate',
+    'kb-topics',
+    'consolidates',
+    'promotes_tier',
+    'includeMembers: true',
+  ]) {
+    assert.ok(html.includes(needle), `panel.html missing v0.11/v0.12 memory tier hook: ${needle}`)
+  }
+})
+
+test('renderKbTab and renderTelemetryTab execute cleanly without runtime ReferenceError on tiered/fuzzy data', async () => {
+  const vm = await import('node:vm')
+  const makeStubEl = () => ({
+    innerHTML: '',
+    value: '',
+    checked: false,
+    disabled: false,
+    hidden: false,
+    textContent: '',
+    dataset: {},
+    style: {},
+    classList: { toggle() {}, add() {}, remove() {}, contains() { return false } },
+    addEventListener() {},
+    querySelector() { return null },
+    querySelectorAll() { return [] },
+    getBoundingClientRect() { return { left: 0, top: 0, width: 100, height: 20, bottom: 20 } },
+    closest() { return null },
+    matches() { return false },
+  })
+  const domStub = makeStubEl()
+  const ctx: Record<string, unknown> = {
+    window: { orca: { locale: 'zh-CN' }, addEventListener() {}, innerWidth: 800, innerHeight: 600 },
+    navigator: { language: 'zh-CN' },
+    document: {
+      documentElement: { lang: 'zh-CN' },
+      getElementById() { return makeStubEl() },
+      addEventListener() {},
+      activeElement: null,
+    },
+    requestAnimationFrame(fn: () => void) { fn() },
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    Date,
+    Math,
+    JSON,
+    Array,
+    Object,
+    Set,
+    Map,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Error,
+    Promise,
+    URLSearchParams,
+    console,
+  }
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/api.js',
+    'src/panel/core/navigation.js',
+    'src/panel/core/charts.js',
+    'src/panel/tabs/kb.js',
+    'src/panel/tabs/telemetry.js',
+  ]
+  const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+  const kbBody = makeStubEl()
+  const telBody = makeStubEl()
+  const runFn = vm.runInNewContext(
+    `(function(kbBody, telBody) {
+      ${combined}
+      function supportsMemoryTiers() { return true; }
+      function loadActiveTab() {}
+      function renderBody() {}
+      function renderTabs() {}
+      function refreshAll() {}
+      function loadActivityTasks() {}
+      state.kbTopics = [
+        { topic: 'sqlite-wal', total: 4, hot: 1, warm: 0, fuzzy: 1, deep: 2, keywords: ['sqlite'], fuzzyIds: ['fuzzy-abc123'] },
+        { topic: '演进事实-d5f10711-c497-42b7-8858-525a23617fc6-上游', total: 1, hot: 1, warm: 0, fuzzy: 0, deep: 0, keywords: [], fuzzyIds: [] },
+      ];
+      state.kbTopicDropdownOpen = true;
+      state.kbDetail = {
+        loading: false,
+        error: null,
+        id: 'fuzzy-abc123',
+        data: {
+          record: {
+            id: 'fuzzy-abc123',
+            rawId: 'fuzzy-abc123',
+            kind: 'episodic',
+            storageKind: 'memory',
+            scope: 'project',
+            status: 'active',
+            title: 'fuzzy:sqlite-wal',
+            tier: 'fuzzy',
+            recordKind: 'fuzzy',
+            topic: 'sqlite-wal',
+            tags: ['sqlite', 'wal'],
+            fuzzyMemberCount: 2,
+            fuzzyMembers: [{ memberId: 'mem-1', state: 'folded', member: { tier: 'deep', content: 'Use WAL mode' } }],
+            content: 'SQLite WAL outline',
+            sources: [],
+          },
+          sources: [],
+          history: [],
+          backlinks: [],
+          lineage: {
+            supersedes: [],
+            superseded_by: [],
+            merges: [],
+            merged_into: [],
+            promotes_to: [],
+            promoted_from: [],
+            consolidates: [{ from_id: 'fuzzy-abc123', to_id: 'mem-1', relation: 'consolidates' }],
+            consolidated_into: [],
+            tier_promotions: [],
+            conflicts: [],
+          },
+        },
+      };
+      renderKbTab(kbBody, {
+        results: [
+          {
+            id: 'fuzzy-abc123',
+            rawId: 'fuzzy-abc123',
+            kind: 'episodic',
+            storageKind: 'memory',
+            scope: 'project',
+            status: 'active',
+            title: 'fuzzy:sqlite-wal',
+            tier: 'fuzzy',
+            recordKind: 'fuzzy',
+            topic: 'sqlite-wal',
+            fuzzyMemberCount: 2,
+            expandedMembers: [{ id: 'mem-1', rawId: 'mem-1', tier: 'deep', content: 'Use WAL mode' }],
+            content: 'SQLite WAL outline',
+          },
+          {
+            id: 'mem-hot-1',
+            rawId: 'mem-hot-1',
+            kind: 'episodic',
+            storageKind: 'memory',
+            scope: 'project',
+            status: 'active',
+            title: 'verified_fix',
+            tier: 'hot',
+            recordKind: 'atomic',
+            content: 'Verify hot memory renders cleanly',
+          },
+        ],
+      }, {});
+      state.data.kb = {
+        results: [
+          { id: 'entries/entry-22936d9616', rawId: 'entries/entry-22936d9616', kind: 'constraint', title: '插件架构与平台硬约束' },
+        ],
+      };
+      renderTelemetryTab(telBody, {
+        analytics: { queries: { total: 10, zero_hit_total: 1, top_queries: [] } },
+        lint: {
+          freshness: { wiki_avg: 0.9, episodic_avg: 0.7 },
+          summary: { p0: 0, p1: 0, p2: 1, episodic_total: 4, episodic_hot: 1, episodic_warm: 0, episodic_fuzzy: 1, episodic_deep: 2 },
+          findings: [{ category: 'consolidation_candidate', severity: 'P2', evidence: '3 cold memories', targets: ['mem-1'] }],
+        },
+        conflicts: [
+          {
+            conflict_id: 'c-1',
+            left_id: 'candidate:46f977be:bbc615e6',
+            right_id: 'entries/entry-22936d9616',
+            left_kind: 'candidate',
+            right_kind: 'wiki',
+            relation: 'overlap',
+            reason: 'Harvest candidate (constraint) overlap with entries/entry-22936d9616',
+            status: 'open',
+          },
+        ],
+        lineage: [{ from_id: 'fuzzy-abc123', to_id: 'mem-1', relation: 'consolidates' }],
+      }, {});
+    })`,
+    { ...ctx, domStub },
+  ) as (kb: unknown, tel: unknown) => void
+  runFn(kbBody, telBody)
+  assert.ok(kbBody.innerHTML.includes('sqlite-wal'), 'renderKbTab should render fuzzy topic')
+  assert.ok(kbBody.innerHTML.includes('id="kb-topic-trigger"'), 'renderKbTab should render compact topic picker trigger')
+  assert.ok(kbBody.innerHTML.includes('id="kb-topic-search"'), 'renderKbTab should render searchable topic dropdown when open')
+  assert.ok(kbBody.innerHTML.includes('演进事实-上游'), 'renderKbTab should strip embedded UUIDs from topic display labels')
+  assert.ok(kbBody.innerHTML.includes('data-kb-tier="fuzzy"'), 'renderKbTab should render tier filter chips')
+  assert.ok(kbBody.innerHTML.includes('data-drill-fuzzy="fuzzy-abc123"'), 'renderKbTab should render fuzzy drill-down button')
+  assert.ok(telBody.innerHTML.includes('data-lint-consolidate="dry"'), 'renderTelemetryTab should render consolidate quick action')
+  assert.ok(telBody.innerHTML.includes('插件架构与平台硬约束'), 'renderTelemetryTab graph should resolve target Wiki title')
+  assert.ok(telBody.innerHTML.includes('约束候选 #c615e6'), 'renderTelemetryTab graph should render distinct candidate fallback labels')
+  assert.ok(telBody.innerHTML.includes('data-jump-triage-conflicts="1"'), 'renderTelemetryTab should provide jump-to-resolve conflict action')
+  assert.ok(telBody.innerHTML.includes('data-tel-toggle-sec="queries"') && telBody.innerHTML.includes('id="btn-tel-toggle-all"'), 'renderTelemetryTab should render collapsible module sections and toggle-all control')
+  assert.ok(telBody.innerHTML.includes('data-tel-move="queries"') && telBody.innerHTML.includes('draggable="true"'), 'renderTelemetryTab should render reorderable module controls matching CodeGraph')
 })

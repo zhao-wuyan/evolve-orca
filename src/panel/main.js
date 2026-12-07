@@ -38,6 +38,8 @@ function renderTabs() {
     btn.addEventListener('click', () => {
       const nextTab = btn.dataset.tab;
       state.tab = nextTab;
+      state.kbTopicDropdownOpen = false;
+      state.kbTopicFilter = '';
       renderTabs();
       if (!state.tabDirty[nextTab] && state.data[nextTab]) {
         renderBody();
@@ -133,21 +135,90 @@ function hydrateWorkspaceSnapshot(wsPath) {
 function buildPersistableSnapshot() {
   const data = {};
   if (state.data.triage) data.triage = state.data.triage;
-  if (state.data.kb && !state.kbQuery && (state.kbPage || 1) === 1 && state.kbScope === 'local' && state.kbKind === 'all' && state.kbStatus === 'active') {
-    data.kb = state.data.kb;
+  if (state.data.kb && !state.kbQuery && (state.kbPage || 1) === 1 && state.kbScope === 'local' && state.kbKind === 'all' && state.kbStatus === 'active' && state.kbTier === 'top' && !state.kbTopic && !state.kbWithinFuzzyId) {
+    const rawResults = Array.isArray(state.data.kb.results) ? state.data.kb.results : [];
+    data.kb = {
+      ...state.data.kb,
+      results: rawResults.slice(0, 20).map((it) => ({
+        ...it,
+        content: typeof it.content === 'string' ? it.content.slice(0, 240) : it.content,
+        snippet: typeof it.snippet === 'string' ? it.snippet.slice(0, 200) : it.snippet,
+      })),
+    };
   }
-  if (state.data.sessions && !state.sessionAllProjects) data.sessions = state.data.sessions;
-  if (state.data.telemetry && state.telemetryScope === 'local' && !state.telemetrySince) data.telemetry = state.data.telemetry;
   if (state.data.exporters) data.exporters = state.data.exporters;
   if (state.data.doctor) data.doctor = state.data.doctor;
   if (state.codeOverview) data.codegraph = [];
-  return {
+  const snap = {
     overview: state.overview || null,
     data,
-    wikiChanges: Array.isArray(state.wikiChanges) ? state.wikiChanges.slice(0, 30) : [],
+    wikiChanges: Array.isArray(state.wikiChanges) ? state.wikiChanges.slice(0, 15).map((ch) => ({
+      ...ch,
+      before: typeof ch.before === 'string' ? ch.before.slice(0, 400) : ch.before,
+      after: typeof ch.after === 'string' ? ch.after.slice(0, 400) : ch.after,
+    })) : [],
     codeOverview: state.codeOverview || null,
     exportersLoaded: Boolean(state.exportersLoaded),
     savedAt: Date.now(),
+  };
+  try {
+    if (JSON.stringify(snap).length > 48_000) {
+      delete snap.data.kb;
+      snap.wikiChanges = [];
+      snap.codeOverview = null;
+    }
+    if (JSON.stringify(snap).length > 48_000) {
+      delete snap.data.triage;
+    }
+  } catch {}
+  return snap;
+}
+
+function applyBootstrapSnapshot(boot, force) {
+  if (!boot || typeof boot !== 'object') return { overviewFresh: false, activeTabFresh: false };
+  const snap = boot.snapshot && typeof boot.snapshot === 'object' ? boot.snapshot : {};
+  const fresh = boot.fresh && typeof boot.fresh === 'object' ? boot.fresh : {};
+  if (snap.overview) {
+    state.overview = snap.overview;
+  }
+  if (snap.triage) {
+    state.data.triage = snap.triage;
+    if (!force && fresh.triage) state.tabDirty.triage = false;
+  }
+  if (Array.isArray(snap.wikiChanges)) {
+    state.wikiChanges = snap.wikiChanges;
+  }
+  if (snap.kb && !state.kbQuery && (state.kbPage || 1) === 1 && state.kbScope === 'local' && state.kbKind === 'all' && state.kbStatus === 'active') {
+    state.data.kb = snap.kb;
+    state.kbPagination = (snap.kb && snap.kb.pagination) || null;
+    if (!force && fresh.kb) state.tabDirty.kb = false;
+  }
+  if (snap.sessions && !state.sessionAllProjects) {
+    state.data.sessions = snap.sessions;
+    if (!force && fresh.sessions) state.tabDirty.sessions = false;
+  }
+  if (snap.telemetry && state.telemetryScope === 'local' && !state.telemetrySince) {
+    state.data.telemetry = snap.telemetry;
+    if (!force && fresh.telemetry) state.tabDirty.telemetry = false;
+  }
+  if (snap.exporters) {
+    state.data.exporters = Array.isArray(snap.exporters)
+      ? snap.exporters
+      : (Array.isArray(snap.exporters.exporters) ? snap.exporters.exporters : []);
+    state.exportersLoaded = true;
+  }
+  if (snap.codeOverview) {
+    state.codeOverview = snap.codeOverview;
+    if (!state.data.codegraph) state.data.codegraph = [];
+    if (!force && fresh.codegraph) state.tabDirty.codegraph = false;
+  }
+  if (snap.doctor) {
+    state.data.doctor = snap.doctor;
+    if (!force && fresh.doctor) state.tabDirty.doctor = false;
+  }
+  return {
+    overviewFresh: Boolean(!force && fresh.overview && snap.overview),
+    activeTabFresh: Boolean(!force && fresh[state.tab] && state.data[state.tab]),
   };
 }
 
@@ -269,7 +340,7 @@ async function prefetchOneTab(tabId, wsPath, gen) {
         state.exportersLoaded = true;
       }
     }
-    if (state.tab === tabId && !isInteractiveFormActive()) {
+    if ((state.tab === tabId || (state.tab === 'telemetry' && (tabId === 'kb' || tabId === 'triage'))) && !isInteractiveFormActive()) {
       renderBody();
     }
     schedulePersistSnapshot();
@@ -334,6 +405,62 @@ function renderBody() {
   if (state.tab === 'doctor') { renderDoctorTab(body, d, counts); return; }
 }
 
+let kbTopicsLoadingScope = '';
+
+function supportsMemoryTiers() {
+  const caps = (state.status && Array.isArray(state.status.capabilities)) ? state.status.capabilities : [];
+  if (caps.includes('kb-tiers')) return true;
+  if (state.overview && state.overview.counts && state.overview.counts.episodicByTier) return true;
+  const tel = state.data && state.data.telemetry;
+  if (tel && tel.lint && tel.lint.summary && typeof tel.lint.summary.episodic_hot === 'number') return true;
+  const ver = (state.overview && state.overview.version) || (state.status && state.status.version) || '';
+  const m = String(ver).match(/^(\d+)\.(\d+)/);
+  if (m) {
+    const major = Number(m[1]);
+    const minor = Number(m[2]);
+    if (major > 0 || minor >= 11) return true;
+  }
+  const items = state.data && state.data.kb && Array.isArray(state.data.kb.results) ? state.data.kb.results : [];
+  return items.some((it) => it && (it.tier || it.recordKind || it.topic));
+}
+
+async function loadKbTopics(scope, force = false) {
+  const targetScope = scope || 'local';
+  if (!force && state.kbTopicsScope === targetScope && Array.isArray(state.kbTopics)) return;
+  if (kbTopicsLoadingScope === targetScope) return;
+  if (!supportsMemoryTiers()) return;
+  kbTopicsLoadingScope = targetScope;
+  const reqWs = getCurrentWsPath();
+  try {
+    let topics = null;
+    try {
+      const res = await api('GET', '/api/v1/kb/topics', {
+        ...(force ? { bypassCache: true } : {}),
+        query: { scope: targetScope },
+      });
+      if (res && Array.isArray(res.topics)) topics = res.topics;
+    } catch {
+      // Older panel server without /api/v1/kb/topics: fall back to CLI kb topics on v0.11+
+      try {
+        const cliRes = await runCliJsonAction({ action: 'kb-topics', scope: targetScope, ...(force ? { force: true } : {}) }, 20000);
+        if (cliRes && cliRes.data && Array.isArray(cliRes.data.topics)) {
+          topics = cliRes.data.topics;
+        }
+      } catch {
+        topics = [];
+      }
+    }
+    if (getCurrentWsPath() !== reqWs) return;
+    state.kbTopics = Array.isArray(topics) ? topics : [];
+    state.kbTopicsScope = targetScope;
+    if (state.tab === 'kb' && !isInteractiveFormActive()) {
+      renderBody();
+    }
+  } finally {
+    if (kbTopicsLoadingScope === targetScope) kbTopicsLoadingScope = '';
+  }
+}
+
 async function loadActiveTab(opts = {}) {
   if (!state.status || state.status.state !== 'connected') {
     renderBody();
@@ -365,11 +492,26 @@ async function loadActiveTab(opts = {}) {
     } else if (reqTab === 'kb') {
       const kbParams = { scope: state.kbScope, limit: 40, page: state.kbPage || 1 };
       if (state.kbKind && state.kbKind !== 'all') kbParams.kind = state.kbKind;
+      if (state.kbWithinFuzzyId) {
+        kbParams.withinFuzzyId = state.kbWithinFuzzyId;
+      } else if (state.kbTier && state.kbTier !== 'top') {
+        kbParams.tier = state.kbTier;
+      }
+      if (state.kbTopic) kbParams.topic = state.kbTopic;
+      if (state.kbKind === 'all' || state.kbKind === 'episodic') {
+        void loadKbTopics(state.kbScope, force);
+      }
       if (state.kbQuery) {
         const mode = state.kbSearchMode === 'context' ? 'context' : 'merged';
         const res = await api('GET', '/api/v1/kb/search', {
           ...reqExtra,
-          query: { ...kbParams, q: state.kbQuery, mode, from: 'kb' },
+          query: {
+            ...kbParams,
+            q: state.kbQuery,
+            mode,
+            from: 'kb',
+            ...(state.kbExpandFuzzy && !state.kbWithinFuzzyId ? { expandFuzzy: true } : {}),
+          },
         });
         if (getCurrentWsPath() !== reqWs) return;
         state.kbPagination = null;
@@ -506,6 +648,8 @@ async function refreshAll(force = false, opts = {}) {
     markAllTabsDirty();
     state.skillLearningsCache = {};
     state.exportersLoaded = false;
+    state.kbTopics = null;
+    state.kbTopicsScope = '';
   }
   const hasExplicitStatus = Boolean(opts && opts.status);
   const needStatusCheck = !hasExplicitStatus && (
@@ -513,10 +657,21 @@ async function refreshAll(force = false, opts = {}) {
     || state.status.state !== 'connected'
     || Boolean(opts && opts.checkStatus)
   );
+  let bootstrapFresh = { overviewFresh: false, activeTabFresh: false };
   if (hasExplicitStatus) {
     state.status = opts.status;
   } else if (needStatusCheck) {
-    state.status = await window.orca.plugin.request('panel.status');
+    try {
+      const boot = await window.orca.plugin.request('panel.bootstrap');
+      if (boot && boot.status) {
+        state.status = boot.status;
+        bootstrapFresh = applyBootstrapSnapshot(boot, force);
+      } else {
+        state.status = await window.orca.plugin.request('panel.status');
+      }
+    } catch {
+      state.status = await window.orca.plugin.request('panel.status');
+    }
   }
   const wsPath = (state.status && state.status.workspace && state.status.workspace.path) || '';
   if (wsPath) activeWsPath = wsPath;
@@ -530,34 +685,37 @@ async function refreshAll(force = false, opts = {}) {
   }
 
   if (wsPath && !state.data[state.tab]) {
-    const hydrated = hydrateWorkspaceSnapshot(wsPath);
-    if (hydrated) {
-      renderTabs();
-      renderBody();
-    }
+    hydrateWorkspaceSnapshot(wsPath);
   }
 
   renderTabs();
+  if (state.data[state.tab]) {
+    renderBody();
+  }
   void loadActivityTasks();
 
-  const overviewPromise = api('GET', '/api/v1/overview', force ? { bypassCache: true } : {})
-    .then((ov) => {
-      if (getCurrentWsPath() !== wsPath) return;
-      state.overview = ov;
-      renderTabs();
-      if (state.tab === 'triage' && state.data.triage && !isInteractiveFormActive()) {
-        renderBody();
-      }
-    })
-    .catch(() => {
-      if (getCurrentWsPath() !== wsPath) return;
-      if (!state.overview) {
-        state.overview = null;
-        renderTabs();
-      }
-    });
+  const overviewPromise = bootstrapFresh.overviewFresh
+    ? Promise.resolve()
+    : api('GET', '/api/v1/overview', force ? { bypassCache: true } : {})
+        .then((ov) => {
+          if (getCurrentWsPath() !== wsPath) return;
+          state.overview = ov;
+          renderTabs();
+          if (state.tab === 'triage' && state.data.triage && !isInteractiveFormActive()) {
+            renderBody();
+          }
+        })
+        .catch(() => {
+          if (getCurrentWsPath() !== wsPath) return;
+          if (!state.overview) {
+            state.overview = null;
+            renderTabs();
+          }
+        });
 
-  const tabPromise = loadActiveTab({ force });
+  const tabPromise = bootstrapFresh.activeTabFresh
+    ? Promise.resolve()
+    : loadActiveTab({ force });
   await Promise.allSettled([overviewPromise, tabPromise]);
   if (getCurrentWsPath() !== wsPath) return;
   state.lastRefreshFinishedAt = Date.now();
@@ -628,7 +786,19 @@ document.addEventListener('keydown', (e) => {
     closeActivityDrawer();
   } else if (e.key === 'Escape' && state.cmdBar.open) {
     closeCommandBar();
+  } else if (e.key === 'Escape' && state.kbTopicDropdownOpen) {
+    state.kbTopicDropdownOpen = false;
+    state.kbTopicFilter = '';
+    renderBody();
   }
+});
+document.addEventListener('click', (e) => {
+  if (!state.kbTopicDropdownOpen) return;
+  const picker = $('kb-topic-picker');
+  if (picker && typeof picker.contains === 'function' && e.target && picker.contains(e.target)) return;
+  state.kbTopicDropdownOpen = false;
+  state.kbTopicFilter = '';
+  renderBody();
 });
 
 window.orca.plugin.on('backend.status', (next) => {
@@ -737,17 +907,28 @@ window.orca.plugin.on('panel.command', (payload) => {
   }
 });
 
-const CODE_MODULE_DEFAULTS = ['summary', 'deps', 'hubs'];
 applyStaticI18n();
 (async () => {
   try {
     const hasSettings = Boolean(window.orca && window.orca.settings && typeof window.orca.settings.get === 'function');
     const hasStorage = Boolean(window.orca && window.orca.storage && typeof window.orca.storage.get === 'function');
-    const [settingLang, storedLang, savedLayout, savedTriageCollapsed, savedSnapshots] = await Promise.all([
+    const [
+      settingLang,
+      storedLang,
+      savedLayout,
+      savedTriageLayout,
+      savedTriageCollapsed,
+      savedTelemetryLayout,
+      savedTelemetryCollapsed,
+      savedSnapshots,
+    ] = await Promise.all([
       hasSettings ? window.orca.settings.get('language').catch(() => null) : Promise.resolve(null),
       hasStorage ? window.orca.storage.get('uiLanguage').catch(() => null) : Promise.resolve(null),
       hasStorage ? window.orca.storage.get('codeGraphLayout').catch(() => null) : Promise.resolve(null),
+      hasStorage ? window.orca.storage.get('triageLayout').catch(() => null) : Promise.resolve(null),
       hasStorage ? window.orca.storage.get('triageCollapsed').catch(() => null) : Promise.resolve(null),
+      hasStorage ? window.orca.storage.get('telemetryLayout').catch(() => null) : Promise.resolve(null),
+      hasStorage ? window.orca.storage.get('telemetryCollapsed').catch(() => null) : Promise.resolve(null),
       hasStorage ? window.orca.storage.get(SNAPSHOT_STORAGE_KEY).catch(() => null) : Promise.resolve(null),
     ]);
 
@@ -763,25 +944,18 @@ applyStaticI18n();
     }
 
     if (savedLayout && typeof savedLayout === 'object' && !Array.isArray(savedLayout)) {
-      const rawOrder = Array.isArray(savedLayout.order) ? savedLayout.order.filter((id) => CODE_MODULE_DEFAULTS.includes(id)) : [];
-      const order = [...new Set([...rawOrder, ...CODE_MODULE_DEFAULTS])];
-      const collapsed = {};
-      if (savedLayout.collapsed && typeof savedLayout.collapsed === 'object' && !Array.isArray(savedLayout.collapsed)) {
-        for (const id of CODE_MODULE_DEFAULTS) {
-          if (savedLayout.collapsed[id]) collapsed[id] = true;
-        }
-      }
-      state.codeLayout = { order, collapsed };
+      state.codeLayout = normalizeModuleLayout(savedLayout, CODE_MODULE_DEFAULTS);
       if (state.tab === 'codegraph' && state.codeOverview) renderBody();
     }
 
-    if (savedTriageCollapsed && typeof savedTriageCollapsed === 'object' && !Array.isArray(savedTriageCollapsed)) {
-      const nextCollapsed = {};
-      for (const [k, v] of Object.entries(savedTriageCollapsed)) {
-        if (v) nextCollapsed[k] = true;
-      }
-      state.triageCollapsed = nextCollapsed;
+    if (savedTriageLayout || savedTriageCollapsed) {
+      state.triageLayout = normalizeModuleLayout(savedTriageLayout, TRIAGE_MODULE_DEFAULTS, savedTriageCollapsed);
       if (state.tab === 'triage' && state.data.triage) renderBody();
+    }
+
+    if (savedTelemetryLayout || savedTelemetryCollapsed) {
+      state.telemetryLayout = normalizeModuleLayout(savedTelemetryLayout, TELEMETRY_MODULE_DEFAULTS, savedTelemetryCollapsed);
+      if (state.tab === 'telemetry' && state.data.telemetry) renderBody();
     }
 
     if (savedSnapshots && typeof savedSnapshots === 'object' && !Array.isArray(savedSnapshots)) {

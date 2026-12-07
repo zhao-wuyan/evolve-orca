@@ -131,6 +131,7 @@ function isInteractiveFormActive() {
   if (state.kbFormMode || state.kbStagedChange) return true;
   if (state.modelFormOpen) return true;
   if (state.kbDetail && (state.kbDetail.editing || state.kbDetail.confirmDelete)) return true;
+  if (state.kbTopicDropdownOpen) return true;
   if (state.cmdBar && state.cmdBar.open) return true;
   return false;
 }
@@ -179,10 +180,12 @@ function markDirtyForMutation(data) {
     state.tabDirty.telemetry = true;
     return;
   }
-  if (path.startsWith('/api/v1/kb/')) {
+  if (path.startsWith('/api/v1/kb/') || action === 'kb-consolidate') {
     state.tabDirty.kb = true;
     state.tabDirty.telemetry = true;
     state.tabDirty.triage = true;
+    state.kbTopics = null;
+    state.kbTopicsScope = '';
     return;
   }
   if (path.startsWith('/api/v1/sessions/')) {

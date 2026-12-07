@@ -69,14 +69,12 @@ function renderCodeGraphTab(body, d, counts) {
     }
   }
 
-  const CG_CHEVRON_SVG = '<svg class="row-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"/></svg>';
   const modDefs = {};
   if (ov && ov.indexed) {
     modDefs.summary = {
       id: 'summary',
-      title: tr('代码图谱总览', 'CodeGraph Overview'),
-      tip: tr('直接只读聚合本地 CodeGraph SQLite 索引（无后台轮询、无重解析开销）。支持点击标题折叠或拖拽/箭头调整模块顺序。', 'Reads local CodeGraph SQLite index directly. Drag or use arrows to reorder cards.'),
-      badge: `${ov.stats.files} ${tr('文件', 'files')} · ${ov.stats.symbols} ${tr('符号', 'symbols')}`,
+      titleHtml: `${escapeHtml(tr('代码图谱总览', 'CodeGraph Overview'))} ${helpIcon(tr('直接只读聚合本地 CodeGraph SQLite 索引（无后台轮询、无重解析开销）。支持点击标题折叠或拖拽/箭头调整模块顺序。', 'Reads local CodeGraph SQLite index directly. Drag or use arrows to reorder cards.'))}`,
+      controlsHtml: `<span class="pill">${escapeHtml(`${ov.stats.files} ${tr('文件', 'files')} · ${ov.stats.symbols} ${tr('符号', 'symbols')}`)}</span>`,
       bodyHtml: `
         <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;">
           <div class="metric"><div class="metric-label">${tr('文件数', 'Files')}</div><div class="metric-val">${ov.stats.files}</div></div>
@@ -92,18 +90,16 @@ function renderCodeGraphTab(body, d, counts) {
     if (ov.fileEdges && ov.fileEdges.length) {
       modDefs.deps = {
         id: 'deps',
-        title: tr('模块依赖拓扑图', 'File Dependencies'),
-        tip: tr('展示工作区跨文件调用/引用权重最高的模块关系，点击文件节点可筛选该文件内的符号。', 'Shows highest-weight cross-file dependencies. Click a file node to filter its symbols.'),
-        badge: `${ov.fileEdges.length} ${tr('边', 'edges')}`,
+        titleHtml: `${escapeHtml(tr('模块依赖拓扑图', 'File Dependencies'))} ${helpIcon(tr('展示工作区跨文件调用/引用权重最高的模块关系，点击文件节点可筛选该文件内的符号。', 'Shows highest-weight cross-file dependencies. Click a file node to filter its symbols.'))}`,
+        controlsHtml: `<span class="pill">${escapeHtml(`${ov.fileEdges.length} ${tr('边', 'edges')}`)}</span>`,
         bodyHtml: renderFileDepGraphSvg(ov.files, ov.fileEdges),
       };
     }
     if (ov.hubs && ov.hubs.length) {
       modDefs.hubs = {
         id: 'hubs',
-        title: tr('核心热点符号', 'Core Hub Symbols'),
-        tip: tr('按被引用/被调用次数排序的核心符号，点击即可展开多跳交互调用图。', 'Most referenced symbols ranked by callers. Click to explore call graph.'),
-        badge: String(ov.hubs.length),
+        titleHtml: `${escapeHtml(tr('核心热点符号', 'Core Hub Symbols'))} ${helpIcon(tr('按被引用/被调用次数排序的核心符号，点击即可展开多跳交互调用图。', 'Most referenced symbols ranked by callers. Click to explore call graph.'))}`,
+        controlsHtml: `<span class="pill">${escapeHtml(String(ov.hubs.length))}</span>`,
         bodyHtml: ov.hubs.map((h) => `<div class="row-item clickable" data-symbol-id="${escapeHtml(h.id)}" data-symbol-file="${escapeHtml(h.filePath || '')}">
           <div class="row-main">
             <div class="row-body">
@@ -119,28 +115,12 @@ function renderCodeGraphTab(body, d, counts) {
       };
     }
   }
-  const visibleModIds = state.codeLayout.order.filter((id) => Boolean(modDefs[id]));
-  const overviewHtml = visibleModIds.length
-    ? visibleModIds.map((id, idx) => {
-        const mod = modDefs[id];
-        const collapsed = Boolean(state.codeLayout.collapsed && state.codeLayout.collapsed[id]);
-        return `<div class="card cg-mod ${collapsed ? 'collapsed' : ''}" data-cg-mod="${id}" draggable="true">
-          <div class="cg-mod-head">
-            <div class="cg-mod-trigger" data-cg-toggle-mod="${id}" aria-expanded="${collapsed ? 'false' : 'true'}">
-              <span class="cg-grip" title="${tr('拖拽可调整模块顺序', 'Drag to reorder')}" aria-hidden="true">⋮⋮</span>
-              <span class="card-title">${escapeHtml(mod.title)} ${helpIcon(mod.tip)}</span>
-            </div>
-            <div class="cg-mod-controls">
-              <span class="pill">${escapeHtml(mod.badge)}</span>
-              <button class="icon-btn" type="button" data-cg-move="${id}" data-cg-dir="-1" title="${tr('上移模块', 'Move up')}" aria-label="${tr('上移模块', 'Move up')}" ${idx === 0 ? 'disabled' : ''}>↑</button>
-              <button class="icon-btn" type="button" data-cg-move="${id}" data-cg-dir="1" title="${tr('下移模块', 'Move down')}" aria-label="${tr('下移模块', 'Move down')}" ${idx === visibleModIds.length - 1 ? 'disabled' : ''}>↓</button>
-              <button class="icon-btn" type="button" data-cg-toggle-mod="${id}" title="${collapsed ? tr('展开模块', 'Expand') : tr('收起模块', 'Collapse')}" aria-label="${collapsed ? tr('展开模块', 'Expand') : tr('收起模块', 'Collapse')}">${CG_CHEVRON_SVG}</button>
-            </div>
-          </div>
-          <div class="cg-mod-body"${collapsed ? ' hidden' : ''}>${mod.bodyHtml}</div>
-        </div>`;
-      }).join('')
-    : '';
+  const { visibleIds: visibleModIds, html: overviewHtml } = renderReorderableModules(modDefs, state.codeLayout, {
+    modAttr: 'cg-mod',
+    toggleAttr: 'cg-toggle-mod',
+    moveAttr: 'cg-move',
+    dirAttr: 'cg-dir',
+  });
 
   const renderHitsList = () => {
     if (!hits.length) {
@@ -238,105 +218,12 @@ function renderCodeGraphTab(body, d, counts) {
       void loadActiveTab();
     });
   }
-  const saveCodeLayout = () => {
-    try {
-      if (window.orca && window.orca.storage && typeof window.orca.storage.set === 'function') {
-        void window.orca.storage.set('codeGraphLayout', {
-          order: [...state.codeLayout.order],
-          collapsed: { ...state.codeLayout.collapsed },
-        }).catch(() => {});
-      }
-    } catch {}
-  };
-  body.querySelectorAll('[data-cg-toggle-mod]').forEach((el) => {
-    el.addEventListener('click', (e) => {
-      if (e.target && e.target.closest && e.target.closest('.help-tip')) return;
-      const id = el.dataset.cgToggleMod;
-      if (!id) return;
-      const isCollapsed = !state.codeLayout.collapsed[id];
-      state.codeLayout.collapsed[id] = isCollapsed;
-      saveCodeLayout();
-      const card = body.querySelector(`.cg-mod[data-cg-mod="${id}"]`);
-      if (card) {
-        card.classList.toggle('collapsed', isCollapsed);
-        const modBody = card.querySelector(':scope > .cg-mod-body');
-        if (modBody) {
-          modBody.hidden = isCollapsed;
-          modBody.classList.remove('cg-expanding');
-          if (!isCollapsed) {
-            modBody.classList.add('cg-expanding');
-            modBody.addEventListener('animationend', () => modBody.classList.remove('cg-expanding'), { once: true });
-          }
-        }
-        const trigger = card.querySelector('.cg-mod-trigger[data-cg-toggle-mod]');
-        if (trigger) trigger.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
-        const btn = card.querySelector('button[data-cg-toggle-mod]');
-        if (btn) {
-          const label = isCollapsed ? tr('展开模块', 'Expand') : tr('收起模块', 'Collapse');
-          btn.title = label;
-          btn.setAttribute('aria-label', label);
-        }
-      }
-    });
-  });
-  body.querySelectorAll('[data-cg-move]').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const id = btn.dataset.cgMove;
-      const dir = Number(btn.dataset.cgDir);
-      const visIdx = visibleModIds.indexOf(id);
-      const targetVisIdx = visIdx + dir;
-      if (visIdx < 0 || targetVisIdx < 0 || targetVisIdx >= visibleModIds.length) return;
-      const otherId = visibleModIds[targetVisIdx];
-      const order = [...state.codeLayout.order];
-      const a = order.indexOf(id);
-      const b = order.indexOf(otherId);
-      if (a >= 0 && b >= 0) {
-        order[a] = otherId;
-        order[b] = id;
-        state.codeLayout.order = order;
-        saveCodeLayout();
-        renderBody();
-      }
-    });
-  });
-  let draggedModId = null;
-  body.querySelectorAll('.cg-mod[data-cg-mod]').forEach((cardEl) => {
-    cardEl.addEventListener('dragstart', (e) => {
-      draggedModId = cardEl.dataset.cgMod;
-      cardEl.classList.add('dragging');
-      if (e.dataTransfer) {
-        e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('text/plain', draggedModId || '');
-      }
-    });
-    cardEl.addEventListener('dragend', () => {
-      draggedModId = null;
-      cardEl.classList.remove('dragging');
-      body.querySelectorAll('.cg-mod.drag-over').forEach((n) => n.classList.remove('drag-over'));
-    });
-    cardEl.addEventListener('dragover', (e) => {
-      if (!draggedModId || draggedModId === cardEl.dataset.cgMod) return;
-      e.preventDefault();
-      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-      cardEl.classList.add('drag-over');
-    });
-    cardEl.addEventListener('dragleave', () => {
-      cardEl.classList.remove('drag-over');
-    });
-    cardEl.addEventListener('drop', (e) => {
-      e.preventDefault();
-      cardEl.classList.remove('drag-over');
-      const targetId = cardEl.dataset.cgMod;
-      if (!draggedModId || !targetId || draggedModId === targetId) return;
-      const order = state.codeLayout.order.filter((x) => x !== draggedModId);
-      const insertAt = order.indexOf(targetId);
-      if (insertAt < 0) return;
-      order.splice(insertAt, 0, draggedModId);
-      state.codeLayout.order = order;
-      saveCodeLayout();
-      renderBody();
-    });
+  bindReorderableModules(body, visibleModIds, state.codeLayout, {
+    modAttr: 'cg-mod',
+    toggleAttr: 'cg-toggle-mod',
+    moveAttr: 'cg-move',
+    dirAttr: 'cg-dir',
+    storageKey: 'codeGraphLayout',
   });
   const runRebuild = async (mode) => {
     state.runningKey = 'cg-rebuild';

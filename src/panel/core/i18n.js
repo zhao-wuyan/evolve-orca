@@ -59,11 +59,39 @@ const ENUM_MAP = {
     ineffective: ['无效', 'Ineffective'],
     not_applicable: ['不适用', 'N/A'],
     conflict: ['冲突', 'Conflict'],
+    folded: ['已折叠', 'Folded'],
+    promoted: ['已升温', 'Promoted'],
+    detached: ['已分离', 'Detached'],
+  },
+  tier: {
+    top: ['顶层活跃', 'Top Active'],
+    hot: ['热记忆', 'Hot'],
+    warm: ['温记忆', 'Warm'],
+    fuzzy: ['模糊摘要', 'Fuzzy'],
+    deep: ['深层折叠', 'Deep'],
+    all: ['全部层级', 'All Tiers'],
+  },
+  lintCat: {
+    consolidation_candidate: ['可聚簇整理', 'Consolidation Candidate'],
+    stale_knowledge: ['知识陈旧', 'Stale Knowledge'],
+    conflict: ['内容冲突', 'Conflict'],
+    potential_conflict: ['潜在冲突', 'Potential Conflict'],
+    exact_duplicate: ['完全重复', 'Exact Duplicate'],
+    subset_duplicate: ['子集重复', 'Subset Duplicate'],
+    needs_review: ['待复核', 'Needs Review'],
+    bloated_memory: ['记忆过长', 'Bloated Memory'],
+    broken_wikilink: ['失效链接', 'Broken Wikilink'],
+    orphan_page: ['孤立页面', 'Orphan Page'],
+    stale_code_anchor: ['代码锚点失效', 'Stale Code Anchor'],
+    exposure_concentration: ['曝光过度集中', 'Exposure Concentration'],
+    negative_feedback: ['负向反馈', 'Negative Feedback'],
   },
   kind: {
     constraint: ['约束', 'Constraint'],
     reference: ['参考', 'Reference'],
     episodic: ['记忆', 'Episodic'],
+    fuzzy: ['模糊记忆', 'Fuzzy'],
+    atomic: ['原子记忆', 'Atomic'],
     wiki: ['Wiki', 'Wiki'],
     memory: ['记忆', 'Memory'],
     candidate: ['候选', 'Candidate'],
@@ -86,6 +114,8 @@ const ENUM_MAP = {
     supersedes: ['取代', 'Supersedes'],
     merges: ['合并', 'Merges'],
     splits: ['拆分', 'Splits'],
+    consolidates: ['聚簇折叠', 'Consolidates'],
+    promotes_tier: ['层级升温', 'Tier Promotion'],
     conflict: ['冲突', 'Conflict'],
     overlap: ['重叠', 'Overlap'],
     independent: ['独立', 'Independent'],
@@ -143,3 +173,5 @@ const tEpiType = (v) => tEnum('epiType', v);
 const tRoute = (v) => tEnum('route', v);
 const tVerdict = (v) => tEnum('verdict', v);
 const tMode = (v) => tEnum('mode', v);
+const tTier = (v) => tEnum('tier', v);
+const tLintCat = (v) => tEnum('lintCat', v);

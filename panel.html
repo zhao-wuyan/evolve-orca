@@ -356,6 +356,16 @@ transition: background 120ms ease;
 .cg-mod-body > .row-item:not(.clickable):not(.accordion):last-child { padding-bottom: 0; }
 .card:has(> .row-item.clickable:last-child),
 .card:has(> .row-item.accordion:last-child) { padding-bottom: 4px; }
+.card-foot {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 8px;
+padding-top: 8px;
+border-top: 1px solid var(--border);
+flex-wrap: wrap;
+}
+.card > .row-item + .card-foot { margin-top: -8px; }
 .metrics > .row-item {
 border: 1px solid var(--border);
 border-radius: var(--r-ctrl);
@@ -719,6 +729,355 @@ cursor: pointer;
 transition: background 120ms ease;
 }
 .link-chip:hover { background: var(--accent); }
+.kb-filters {
+display: flex;
+flex-direction: column;
+gap: 7px;
+}
+.kb-subbar {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 8px;
+flex-wrap: wrap;
+padding-top: 6px;
+border-top: 1px solid var(--border);
+}
+.kb-tier-group {
+display: inline-flex;
+align-items: center;
+gap: 6px;
+flex-wrap: wrap;
+min-width: 0;
+}
+.kb-filter-label {
+font-size: 10.5px;
+color: var(--muted-fg);
+white-space: nowrap;
+flex-shrink: 0;
+}
+.tier-pills {
+display: inline-flex;
+align-items: center;
+gap: 2px;
+padding: 2px;
+border-radius: var(--r-ctrl);
+background: var(--card);
+border: 1px solid var(--border);
+flex-wrap: wrap;
+}
+.tier-pill {
+appearance: none;
+display: inline-flex;
+align-items: center;
+height: 20px;
+padding: 0 7px;
+border: 1px solid transparent;
+border-radius: calc(var(--r-ctrl) - 2px);
+background: transparent;
+color: var(--muted-fg);
+font: inherit;
+font-size: 11px;
+font-weight: 500;
+cursor: pointer;
+white-space: nowrap;
+transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.tier-pill:hover {
+color: var(--fg);
+background: var(--muted);
+}
+.tier-pill.active {
+color: var(--fg);
+background: var(--accent);
+border-color: var(--border);
+}
+.tier-pill:focus-visible,
+.topic-trigger:focus-visible,
+.topic-clear:focus-visible {
+outline: 2px solid var(--ring);
+outline-offset: 1px;
+}
+.kb-subbar-right {
+display: inline-flex;
+align-items: center;
+gap: 6px;
+margin-left: auto;
+min-width: 0;
+flex-wrap: wrap;
+}
+.topic-picker {
+position: relative;
+display: inline-flex;
+align-items: center;
+min-width: 0;
+max-width: 100%;
+}
+.topic-trigger {
+appearance: none;
+display: inline-flex;
+align-items: center;
+gap: 5px;
+height: 24px;
+max-width: 200px;
+padding: 0 7px;
+border: 1px solid var(--border);
+border-radius: var(--r-ctrl);
+background: var(--card);
+color: var(--muted-fg);
+font: inherit;
+font-size: 11px;
+font-weight: 500;
+cursor: pointer;
+min-width: 0;
+transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.topic-trigger:hover {
+color: var(--fg);
+background: var(--muted);
+}
+.topic-trigger.open,
+.topic-picker.has-value .topic-trigger {
+color: var(--fg);
+background: var(--accent);
+border-color: var(--muted-fg);
+}
+.topic-picker.has-value .topic-trigger {
+border-top-right-radius: 0;
+border-bottom-right-radius: 0;
+}
+.topic-trigger-prefix {
+color: var(--muted-fg);
+flex-shrink: 0;
+}
+.topic-trigger-label {
+overflow: hidden;
+text-overflow: ellipsis;
+white-space: nowrap;
+min-width: 0;
+color: var(--fg);
+}
+.topic-trigger:not(.open):not(.active-val) .topic-trigger-label {
+color: inherit;
+}
+.topic-trigger-count {
+font-family: var(--font-mono);
+font-size: 10px;
+color: var(--muted-fg);
+font-variant-numeric: tabular-nums;
+flex-shrink: 0;
+}
+.topic-caret {
+width: 12px;
+height: 12px;
+flex-shrink: 0;
+color: var(--muted-fg);
+transition: transform 140ms ease;
+}
+.topic-trigger.open .topic-caret {
+transform: rotate(180deg);
+color: var(--fg);
+}
+.topic-clear {
+appearance: none;
+display: inline-flex;
+align-items: center;
+justify-content: center;
+width: 22px;
+height: 24px;
+padding: 0;
+border: 1px solid var(--muted-fg);
+border-left: none;
+border-radius: 0 var(--r-ctrl) var(--r-ctrl) 0;
+background: var(--accent);
+color: var(--muted-fg);
+font-size: 13px;
+line-height: 1;
+cursor: pointer;
+flex-shrink: 0;
+transition: background 120ms ease, color 120ms ease;
+}
+.topic-clear:hover {
+color: var(--fg);
+background: var(--muted);
+}
+.topic-popover {
+position: absolute;
+top: calc(100% + 4px);
+right: 0;
+z-index: 400;
+width: min(340px, calc(100vw - 24px));
+background: var(--popover);
+color: var(--popover-fg);
+border: 1px solid var(--border);
+border-radius: var(--r-panel);
+box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+display: flex;
+flex-direction: column;
+overflow: hidden;
+}
+.topic-popover.align-left {
+left: 0;
+right: auto;
+}
+.topic-popover-head {
+padding: 6px;
+border-bottom: 1px solid var(--border);
+}
+.topic-popover-head .input {
+height: 26px;
+font-size: 11.5px;
+}
+.topic-popover-list {
+max-height: 260px;
+overflow-y: auto;
+padding: 4px;
+display: flex;
+flex-direction: column;
+gap: 2px;
+}
+.topic-option {
+appearance: none;
+width: 100%;
+text-align: left;
+border: 1px solid transparent;
+border-radius: var(--r-ctrl);
+background: transparent;
+color: var(--fg);
+padding: 6px 8px;
+display: flex;
+align-items: flex-start;
+justify-content: space-between;
+gap: 8px;
+cursor: pointer;
+font: inherit;
+font-size: 11.5px;
+line-height: 1.38;
+transition: background 100ms ease, border-color 100ms ease;
+}
+.topic-option:hover,
+.topic-option:focus-visible {
+background: var(--muted);
+outline: none;
+}
+.topic-option.active {
+background: var(--accent);
+border-color: var(--border);
+}
+.topic-option-main {
+display: flex;
+flex-direction: column;
+gap: 2px;
+min-width: 0;
+flex: 1;
+}
+.topic-option-name {
+word-break: break-word;
+}
+.topic-option-meta {
+font-family: var(--font-mono);
+font-size: 10px;
+color: var(--muted-fg);
+}
+.topic-option-count {
+font-family: var(--font-mono);
+font-size: 10.5px;
+line-height: 1.25;
+padding: 1px 5px;
+border-radius: var(--r-badge);
+background: var(--muted);
+color: var(--muted-fg);
+font-variant-numeric: tabular-nums;
+flex-shrink: 0;
+margin-top: 1px;
+}
+.topic-option.active .topic-option-count {
+color: var(--fg);
+}
+.topic-empty {
+padding: 12px 8px;
+text-align: center;
+font-size: 11px;
+color: var(--muted-fg);
+}
+.graph-groups {
+display: flex;
+flex-direction: column;
+gap: 6px;
+margin-top: 2px;
+}
+.graph-group {
+border: 1px solid var(--border);
+border-radius: var(--r-ctrl);
+background: var(--bg);
+overflow: hidden;
+}
+.graph-group > summary {
+list-style: none;
+cursor: pointer;
+padding: 7px 9px;
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 8px;
+transition: background 120ms ease;
+}
+.graph-group > summary::-webkit-details-marker { display: none; }
+.graph-group > summary:hover { background: var(--muted); }
+.graph-group-title {
+display: flex;
+align-items: center;
+gap: 6px;
+min-width: 0;
+flex: 1;
+font-size: 11.5px;
+font-weight: 500;
+color: var(--fg);
+}
+.graph-group-title::before {
+content: '▸';
+font-size: 10px;
+color: var(--muted-fg);
+flex-shrink: 0;
+transition: transform 140ms ease;
+}
+.graph-group[open] > summary .graph-group-title::before { transform: rotate(90deg); }
+.graph-group-title-text {
+overflow: hidden;
+text-overflow: ellipsis;
+white-space: nowrap;
+min-width: 0;
+}
+.graph-group-aside {
+display: inline-flex;
+align-items: center;
+gap: 5px;
+flex-shrink: 0;
+}
+.graph-group-list {
+border-top: 1px dashed var(--border);
+padding: 4px 9px 7px;
+display: flex;
+flex-direction: column;
+gap: 4px;
+}
+.graph-group-item {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 8px;
+padding: 4px 0;
+border-top: 1px solid var(--border);
+font-size: 11px;
+}
+.graph-group-item:first-child { border-top: none; }
+.graph-group-item-main {
+min-width: 0;
+flex: 1;
+display: flex;
+flex-direction: column;
+gap: 1px;
+}
 .drawer-card {
 background: var(--card);
 border: 1px solid var(--border);
@@ -851,8 +1210,8 @@ height: auto;
 display: block;
 }
 .cg-node { cursor: pointer; }
-.cg-node rect { transition: fill 120ms ease, stroke 120ms ease; }
-.cg-node:not(.cg-node-center):hover rect { fill: var(--accent); stroke: var(--primary); }
+.cg-node rect:first-of-type { transition: fill 120ms ease, stroke 120ms ease; }
+.cg-node:not(.cg-node-center):hover rect:first-of-type { fill: var(--accent); stroke: var(--muted-fg); }
 .cg-node-center { cursor: default; }
 .health-bars {
 display: flex;
@@ -893,10 +1252,10 @@ overflow-y: auto;
 white-space: pre;
 }
 .touch-search-label { display: none; }
-.btn, .tab, .chip, .link-chip, .cg-crumb, .help-tip, .row-item.clickable, .cmd-item {
+.btn, .tab, .chip, .tier-pill, .topic-trigger, .topic-clear, .topic-option, .link-chip, .cg-crumb, .help-tip, .row-item.clickable, .cmd-item {
 touch-action: manipulation;
 }
-.tabs, .cg-graph-wrap, .diff-box, .code-preview, .detail-body, .body, .cmd-list {
+.tabs, .cg-graph-wrap, .diff-box, .code-preview, .detail-body, .body, .cmd-list, .topic-popover-list {
 -webkit-overflow-scrolling: touch;
 }
 @media (pointer: coarse) {
@@ -906,6 +1265,10 @@ touch-action: manipulation;
 .btn.sm { min-height: 32px; padding: 0 10px; font-size: 12px; }
 .tab { min-height: 34px; padding: 0 10px; font-size: 12.5px; }
 .chip { min-height: 32px; padding: 0 10px; font-size: 12px; }
+.tier-pill { min-height: 28px; padding: 0 9px; font-size: 12px; }
+.topic-trigger { min-height: 32px; padding: 0 10px; font-size: 12px; }
+.topic-clear { min-height: 32px; width: 28px; font-size: 15px; }
+.topic-option { padding: 8px 10px; font-size: 12.5px; }
 .link-chip, .cg-crumb { min-height: 28px; padding: 2px 8px; font-size: 11.5px; }
 .help-tip { width: 22px; height: 22px; font-size: 11px; }
 .icon-btn { width: 30px; height: 30px; font-size: 13px; }
@@ -923,6 +1286,8 @@ padding: 10px 10px calc(16px + env(safe-area-inset-bottom, 0px));
 gap: 10px;
 }
 .card, .drawer-card { padding: 10px; }
+.kb-subbar-right { margin-left: 0; }
+.topic-trigger { max-width: 190px; }
 .card-head { flex-wrap: wrap; row-gap: 6px; }
 .row-head { flex-wrap: wrap; row-gap: 6px; }
 .cg-graph-svg { min-width: 340px; }
@@ -1247,11 +1612,39 @@ helpful: ['有帮助', 'Helpful'],
 ineffective: ['无效', 'Ineffective'],
 not_applicable: ['不适用', 'N/A'],
 conflict: ['冲突', 'Conflict'],
+folded: ['已折叠', 'Folded'],
+promoted: ['已升温', 'Promoted'],
+detached: ['已分离', 'Detached'],
+},
+tier: {
+top: ['顶层活跃', 'Top Active'],
+hot: ['热记忆', 'Hot'],
+warm: ['温记忆', 'Warm'],
+fuzzy: ['模糊摘要', 'Fuzzy'],
+deep: ['深层折叠', 'Deep'],
+all: ['全部层级', 'All Tiers'],
+},
+lintCat: {
+consolidation_candidate: ['可聚簇整理', 'Consolidation Candidate'],
+stale_knowledge: ['知识陈旧', 'Stale Knowledge'],
+conflict: ['内容冲突', 'Conflict'],
+potential_conflict: ['潜在冲突', 'Potential Conflict'],
+exact_duplicate: ['完全重复', 'Exact Duplicate'],
+subset_duplicate: ['子集重复', 'Subset Duplicate'],
+needs_review: ['待复核', 'Needs Review'],
+bloated_memory: ['记忆过长', 'Bloated Memory'],
+broken_wikilink: ['失效链接', 'Broken Wikilink'],
+orphan_page: ['孤立页面', 'Orphan Page'],
+stale_code_anchor: ['代码锚点失效', 'Stale Code Anchor'],
+exposure_concentration: ['曝光过度集中', 'Exposure Concentration'],
+negative_feedback: ['负向反馈', 'Negative Feedback'],
 },
 kind: {
 constraint: ['约束', 'Constraint'],
 reference: ['参考', 'Reference'],
 episodic: ['记忆', 'Episodic'],
+fuzzy: ['模糊记忆', 'Fuzzy'],
+atomic: ['原子记忆', 'Atomic'],
 wiki: ['Wiki', 'Wiki'],
 memory: ['记忆', 'Memory'],
 candidate: ['候选', 'Candidate'],
@@ -1274,6 +1667,8 @@ promotes_to: ['晋升', 'Promotes'],
 supersedes: ['取代', 'Supersedes'],
 merges: ['合并', 'Merges'],
 splits: ['拆分', 'Splits'],
+consolidates: ['聚簇折叠', 'Consolidates'],
+promotes_tier: ['层级升温', 'Tier Promotion'],
 conflict: ['冲突', 'Conflict'],
 overlap: ['重叠', 'Overlap'],
 independent: ['独立', 'Independent'],
@@ -1328,6 +1723,11 @@ const tEpiType = (v) => tEnum('epiType', v);
 const tRoute = (v) => tEnum('route', v);
 const tVerdict = (v) => tEnum('verdict', v);
 const tMode = (v) => tEnum('mode', v);
+const tTier = (v) => tEnum('tier', v);
+const tLintCat = (v) => tEnum('lintCat', v);
+const CODE_MODULE_DEFAULTS = ['summary', 'deps', 'hubs'];
+const TRIAGE_MODULE_DEFAULTS = ['unharvested', 'closeouts', 'candidates', 'changes', 'appliedChanges', 'conflicts', 'reminders', 'hookJobs'];
+const TELEMETRY_MODULE_DEFAULTS = ['overview', 'consolidate', 'queries', 'lint', 'graph', 'export'];
 const state = {
 langPref: 'auto',
 lang: resolveUiLang('auto'),
@@ -1339,7 +1739,7 @@ triageFilter: 'all',
 wikiChanges: [],
 codeQuery: '',
 codeOverview: null,
-codeLayout: { order: ['summary', 'deps', 'hubs'], collapsed: {} },
+codeLayout: { order: [...CODE_MODULE_DEFAULTS], collapsed: {} },
 codeDepth: 1,
 codePathFilter: '',
 codeGroupByFile: true,
@@ -1348,6 +1748,8 @@ codeBreadcrumbs: [],
 telemetryScope: 'local',
 telemetrySince: '',
 telemetryGraphFilter: 'all',
+consolidateMode: 'auto',
+consolidateForceFold: false,
 exportResult: null,
 sessionTier: 'workflow',
 sessionAllProjects: false,
@@ -1381,6 +1783,15 @@ kbSearchMode: 'merged',
 kbScope: 'local',
 kbKind: 'all',
 kbStatus: 'active',
+kbTier: 'top',
+kbTopic: '',
+kbTopicDropdownOpen: false,
+kbTopicFilter: '',
+kbWithinFuzzyId: '',
+kbWithinFuzzyLabel: '',
+kbExpandFuzzy: false,
+kbTopics: null,
+kbTopicsScope: '',
 kbPage: 1,
 kbPagination: null,
 kbContextSummary: null,
@@ -1395,7 +1806,8 @@ error: null,
 notice: null,
 runningKey: null,
 triageOpen: { diffId: null, publishKey: null, routeKey: null, conflictId: null },
-triageCollapsed: {},
+triageLayout: { order: [...TRIAGE_MODULE_DEFAULTS], collapsed: {} },
+telemetryLayout: { order: [...TELEMETRY_MODULE_DEFAULTS], collapsed: {} },
 sseRefreshPending: false,
 lastRefreshFinishedAt: 0,
 lastLocalMutationAt: 0,
@@ -1648,6 +2060,7 @@ if (t && (t.publishKey || t.routeKey || t.conflictId)) return true;
 if (state.kbFormMode || state.kbStagedChange) return true;
 if (state.modelFormOpen) return true;
 if (state.kbDetail && (state.kbDetail.editing || state.kbDetail.confirmDelete)) return true;
+if (state.kbTopicDropdownOpen) return true;
 if (state.cmdBar && state.cmdBar.open) return true;
 return false;
 }
@@ -1692,10 +2105,12 @@ state.tabDirty.kb = true;
 state.tabDirty.telemetry = true;
 return;
 }
-if (path.startsWith('/api/v1/kb/')) {
+if (path.startsWith('/api/v1/kb/') || action === 'kb-consolidate') {
 state.tabDirty.kb = true;
 state.tabDirty.telemetry = true;
 state.tabDirty.triage = true;
+state.kbTopics = null;
+state.kbTopicsScope = '';
 return;
 }
 if (path.startsWith('/api/v1/sessions/')) {
@@ -1819,7 +2234,7 @@ if (switchingTab && !state.data.kb) {
 void loadActiveTab();
 }
 try {
-const query = { id, resolved: true };
+const query = { id, resolved: true, includeMembers: true };
 if (scope) query.scope = scope;
 if (kind) query.kind = kind;
 const detail = await api('GET', '/api/v1/kb/item', { query });
@@ -1848,6 +2263,341 @@ const s = String(str || '');
 if (s.length <= maxLen) return s;
 return `${s.slice(0, maxLen - 1)}…`;
 }
+function formatTopicLabel(topic, maxLen) {
+const raw = String(topic || '').trim();
+if (!raw) return '';
+const cleaned = raw
+.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '')
+.replace(/-{2,}/g, '-')
+.replace(/^-+|-+$/g, '')
+.trim();
+const display = cleaned || raw;
+return typeof maxLen === 'number' && maxLen > 0 ? shortLabel(display, maxLen) : display;
+}
+function truncateVisual(str, maxUnits) {
+const text = String(str || '');
+if (!text || !maxUnits) return text;
+let units = 0;
+let out = '';
+for (const ch of text) {
+const code = ch.codePointAt(0) || 0;
+const w = code > 0x2e7f ? 1.85 : 1;
+if (units + w > maxUnits) {
+return `${out.trimEnd()}…`;
+}
+units += w;
+out += ch;
+}
+return text;
+}
+function buildKnowledgeLabelIndex() {
+const map = new Map();
+const kbItems = state && state.data && state.data.kb && Array.isArray(state.data.kb.results)
+? state.data.kb.results
+: [];
+for (const item of kbItems) {
+if (!item || typeof item !== 'object') continue;
+const title = formatKbTitle(item);
+if (!title) continue;
+const meta = {
+title,
+kind: item.kind || item.storageKind || 'kb',
+isCandidate: false,
+};
+const rawId = item.rawId ? String(item.rawId) : '';
+const id = item.id ? String(item.id) : '';
+if (id) map.set(id, meta);
+if (rawId) {
+map.set(rawId, meta);
+if (rawId.startsWith('entries/')) map.set(rawId.slice('entries/'.length), meta);
+else if (item.kind === 'constraint' || item.kind === 'reference' || item.storageKind === 'wiki') {
+map.set(`entries/${rawId}`, meta);
+}
+}
+}
+const harvests = state && state.data && state.data.triage && Array.isArray(state.data.triage.harvests)
+? state.data.triage.harvests
+: [];
+for (const h of harvests) {
+if (!h || !Array.isArray(h.candidates)) continue;
+const closeoutId = String(h.closeoutId || '');
+for (const cand of h.candidates) {
+if (!cand || typeof cand !== 'object') continue;
+const cid = String(cand.id || cand.candidate_id || '');
+if (!cid) continue;
+const rawTitle = String(cand.title || cand.content || '').replace(/\s+/g, ' ').trim();
+const title = rawTitle ? shortLabel(rawTitle, 72) : '';
+if (!title) continue;
+const meta = {
+title,
+kind: String(cand.candidate_kind || 'candidate'),
+isCandidate: true,
+};
+if (closeoutId) map.set(`candidate:${closeoutId}:${cid}`, meta);
+map.set(`candidate:${cid}`, meta);
+map.set(cid, meta);
+}
+}
+return map;
+}
+function resolveKnowledgeNodeMeta(rawId, hint = {}, index = null) {
+const id = String(rawId || '');
+const lookup = index || buildKnowledgeLabelIndex();
+const hit = lookup.get(id) || (id.startsWith('entries/') ? lookup.get(id.slice('entries/'.length)) : null);
+if (hit && hit.title) {
+return {
+id,
+label: hit.title,
+kind: hit.kind,
+kindLabel: tKind(hit.kind) || '',
+isCandidate: Boolean(hit.isCandidate || id.startsWith('candidate:')),
+isFallbackHash: false,
+};
+}
+if (id.startsWith('candidate:')) {
+const parts = id.split(':');
+const tail = (parts[2] || parts[1] || id).slice(-6);
+const reasonMatch = String(hint && hint.reason ? hint.reason : '').match(/Harvest candidate \(([^)]+)\)/i);
+const subKind = reasonMatch ? reasonMatch[1].trim() : (hint && hint.kind && hint.kind !== 'candidate' ? hint.kind : '');
+const subLabel = subKind ? tKind(subKind) : '';
+const prefix = subLabel && subLabel !== subKind
+? tr(`${subLabel}候选`, `${subLabel} cand`)
+: tr('提炼候选', 'Candidate');
+return {
+id,
+label: `${prefix} #${tail}`,
+kind: subKind || 'candidate',
+kindLabel: subLabel || tKind('candidate'),
+isCandidate: true,
+isFallbackHash: true,
+};
+}
+if (id.startsWith('entries/')) {
+return {
+id,
+label: id.slice('entries/'.length),
+kind: 'wiki',
+kindLabel: 'Wiki',
+isCandidate: false,
+isFallbackHash: true,
+};
+}
+const kind = (hint && hint.kind) || '';
+return {
+id,
+label: id,
+kind,
+kindLabel: kind ? tKind(kind) : '',
+isCandidate: false,
+isFallbackHash: /^[0-9a-f-]{16,}$/i.test(id),
+};
+}
+const MOD_CHEVRON_SVG = '<svg class="row-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"/></svg>';
+function normalizeModuleLayout(saved, defaults, legacyCollapsed = null) {
+const rawOrder = saved && typeof saved === 'object' && Array.isArray(saved.order)
+? saved.order.filter((id) => defaults.includes(id))
+: [];
+const order = [...new Set([...rawOrder, ...defaults])];
+const collapsed = {};
+const srcCollapsed = (saved && typeof saved === 'object' && saved.collapsed && typeof saved.collapsed === 'object' && !Array.isArray(saved.collapsed))
+? saved.collapsed
+: (legacyCollapsed && typeof legacyCollapsed === 'object' && !Array.isArray(legacyCollapsed) ? legacyCollapsed : null);
+if (srcCollapsed) {
+for (const id of defaults) {
+if (srcCollapsed[id]) collapsed[id] = true;
+}
+}
+return { order, collapsed };
+}
+function renderReorderableModules(modDefs, layout, opts) {
+const { modAttr, toggleAttr, moveAttr, dirAttr } = opts;
+const baseOrder = Array.isArray(layout && layout.order) ? layout.order : [];
+const extraIds = Object.keys(modDefs || {}).filter((id) => !baseOrder.includes(id));
+const fullOrder = [...baseOrder, ...extraIds];
+if (layout && extraIds.length) layout.order = fullOrder;
+const visibleIds = fullOrder.filter((id) => Boolean(modDefs && modDefs[id]));
+const html = visibleIds.map((id, idx) => {
+const mod = modDefs[id];
+const collapsed = Boolean(layout && layout.collapsed && layout.collapsed[id]);
+const tip = collapsed ? tr('展开此模块', 'Expand section') : tr('收起此模块', 'Collapse section');
+const tag = mod.tag || 'div';
+const extraAttrs = mod.extraAttrs ? ` ${mod.extraAttrs}` : '';
+return `<${tag}${extraAttrs} class="card cg-mod ${collapsed ? 'collapsed' : ''}" data-${modAttr}="${id}" draggable="true">
+      <div class="cg-mod-head">
+        <div class="cg-mod-trigger" data-${toggleAttr}="${id}" aria-expanded="${collapsed ? 'false' : 'true'}">
+          <span class="cg-grip" title="${tr('拖拽可调整模块顺序', 'Drag to reorder')}" aria-hidden="true">⋮⋮</span>
+          <span class="card-title">${mod.titleHtml}</span>
+        </div>
+        <div class="cg-mod-controls">
+          ${mod.controlsHtml || ''}
+          <button class="icon-btn" type="button" data-${moveAttr}="${id}" data-${dirAttr}="-1" title="${tr('上移模块', 'Move up')}" aria-label="${tr('上移模块', 'Move up')}" ${idx === 0 ? 'disabled' : ''}>↑</button>
+          <button class="icon-btn" type="button" data-${moveAttr}="${id}" data-${dirAttr}="1" title="${tr('下移模块', 'Move down')}" aria-label="${tr('下移模块', 'Move down')}" ${idx === visibleIds.length - 1 ? 'disabled' : ''}>↓</button>
+          <button class="icon-btn" type="button" data-${toggleAttr}="${id}" data-tip="${tip}" aria-label="${tip}">${MOD_CHEVRON_SVG}</button>
+        </div>
+      </div>
+      <div class="cg-mod-body"${collapsed ? ' hidden' : ''}>${mod.bodyHtml}</div>
+    </${tag}>`;
+}).join('');
+return { visibleIds, html };
+}
+function bindReorderableModules(body, visibleIds, layout, opts) {
+const { modAttr, toggleAttr, moveAttr, dirAttr, storageKey, toggleAllBtnId } = opts;
+const toCamel = (attr) => attr.replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+const modKey = toCamel(modAttr);
+const toggleKey = toCamel(toggleAttr);
+const moveKey = toCamel(moveAttr);
+const dirKey = toCamel(dirAttr);
+const saveLayout = () => {
+try {
+if (window.orca && window.orca.storage && typeof window.orca.storage.set === 'function') {
+void window.orca.storage.set(storageKey, {
+order: [...layout.order],
+collapsed: { ...layout.collapsed },
+}).catch(() => {});
+}
+} catch {}
+};
+const syncToggleAllButton = () => {
+if (!toggleAllBtnId) return;
+const toggleBtn = $(toggleAllBtnId);
+if (!toggleBtn) return;
+const allCollapsedNow = visibleIds.length > 0
+&& visibleIds.every((id) => Boolean(layout.collapsed && layout.collapsed[id]));
+toggleBtn.textContent = allCollapsedNow ? tr('全部展开', 'Expand All') : tr('全部收起', 'Collapse All');
+toggleBtn.dataset.tip = allCollapsedNow
+? tr('展开当前显示的所有卡片模块', 'Expand all visible cards')
+: tr('收起当前显示的所有卡片模块，方便浏览下方内容', 'Collapse all visible cards');
+};
+const applyCollapsedDom = (id, isCollapsed) => {
+const card = body.querySelector(`.cg-mod[data-${modAttr}="${id}"]`);
+if (!card) return;
+card.classList.toggle('collapsed', isCollapsed);
+const modBody = card.querySelector(':scope > .cg-mod-body');
+if (modBody) {
+modBody.hidden = isCollapsed;
+modBody.classList.remove('cg-expanding');
+if (!isCollapsed) {
+modBody.classList.add('cg-expanding');
+modBody.addEventListener('animationend', () => modBody.classList.remove('cg-expanding'), { once: true });
+}
+}
+const trigger = card.querySelector(`.cg-mod-trigger[data-${toggleAttr}]`);
+if (trigger) trigger.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
+const iconBtn = card.querySelector(`button[data-${toggleAttr}]`);
+if (iconBtn) {
+const tip = isCollapsed ? tr('展开此模块', 'Expand section') : tr('收起此模块', 'Collapse section');
+iconBtn.dataset.tip = tip;
+iconBtn.setAttribute('aria-label', tip);
+}
+};
+body.querySelectorAll(`[data-${toggleAttr}]`).forEach((el) => {
+el.addEventListener('click', (e) => {
+if (e.target && e.target.closest && e.target.closest('.help-tip')) return;
+const id = el.dataset[toggleKey];
+if (!id) return;
+const nextCollapsed = { ...(layout.collapsed || {}) };
+const willCollapse = !nextCollapsed[id];
+if (willCollapse) nextCollapsed[id] = true;
+else delete nextCollapsed[id];
+layout.collapsed = nextCollapsed;
+saveLayout();
+if (typeof hideTooltip === 'function') hideTooltip();
+applyCollapsedDom(id, willCollapse);
+syncToggleAllButton();
+});
+});
+if (toggleAllBtnId) {
+const toggleAllBtn = $(toggleAllBtnId);
+if (toggleAllBtn) {
+toggleAllBtn.addEventListener('click', () => {
+const allCollapsedNow = visibleIds.length > 0
+&& visibleIds.every((id) => Boolean(layout.collapsed && layout.collapsed[id]));
+const targetCollapsed = !allCollapsedNow;
+const nextCollapsed = { ...(layout.collapsed || {}) };
+for (const id of visibleIds) {
+if (targetCollapsed) nextCollapsed[id] = true;
+else delete nextCollapsed[id];
+applyCollapsedDom(id, targetCollapsed);
+}
+layout.collapsed = nextCollapsed;
+saveLayout();
+if (typeof hideTooltip === 'function') hideTooltip();
+syncToggleAllButton();
+});
+}
+}
+body.querySelectorAll(`[data-${moveAttr}]`).forEach((btn) => {
+btn.addEventListener('click', (e) => {
+e.stopPropagation();
+const id = btn.dataset[moveKey];
+const dir = Number(btn.dataset[dirKey]);
+const visIdx = visibleIds.indexOf(id);
+const targetVisIdx = visIdx + dir;
+if (visIdx < 0 || targetVisIdx < 0 || targetVisIdx >= visibleIds.length) return;
+const otherId = visibleIds[targetVisIdx];
+const order = [...layout.order];
+const a = order.indexOf(id);
+const b = order.indexOf(otherId);
+if (a >= 0 && b >= 0) {
+order[a] = otherId;
+order[b] = id;
+layout.order = order;
+saveLayout();
+if (typeof hideTooltip === 'function') hideTooltip();
+renderBody();
+}
+});
+});
+let draggedId = null;
+body.querySelectorAll(`.cg-mod[data-${modAttr}]`).forEach((cardEl) => {
+cardEl.addEventListener('pointerdown', (e) => {
+const inHead = Boolean(e.target && e.target.closest && e.target.closest('.cg-mod-head'));
+const onInteractive = Boolean(e.target && e.target.closest && e.target.closest('button, input, select, textarea, a, .help-tip'));
+cardEl._allowModDrag = inHead && !onInteractive;
+});
+cardEl.addEventListener('dragstart', (e) => {
+if (cardEl._allowModDrag === false) {
+e.preventDefault();
+return;
+}
+draggedId = cardEl.dataset[modKey];
+cardEl.classList.add('dragging');
+if (e.dataTransfer) {
+e.dataTransfer.effectAllowed = 'move';
+e.dataTransfer.setData('text/plain', draggedId || '');
+}
+});
+cardEl.addEventListener('dragend', () => {
+draggedId = null;
+cardEl._allowModDrag = undefined;
+cardEl.classList.remove('dragging');
+body.querySelectorAll('.cg-mod.drag-over').forEach((n) => n.classList.remove('drag-over'));
+});
+cardEl.addEventListener('dragover', (e) => {
+if (!draggedId || draggedId === cardEl.dataset[modKey]) return;
+e.preventDefault();
+if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+cardEl.classList.add('drag-over');
+});
+cardEl.addEventListener('dragleave', () => {
+cardEl.classList.remove('drag-over');
+});
+cardEl.addEventListener('drop', (e) => {
+e.preventDefault();
+cardEl.classList.remove('drag-over');
+const targetId = cardEl.dataset[modKey];
+if (!draggedId || !targetId || draggedId === targetId) return;
+const order = layout.order.filter((x) => x !== draggedId);
+const insertAt = order.indexOf(targetId);
+if (insertAt < 0) return;
+order.splice(insertAt, 0, draggedId);
+layout.order = order;
+saveLayout();
+if (typeof hideTooltip === 'function') hideTooltip();
+renderBody();
+});
+});
+}
 const GENERIC_EPISODIC_TITLES = new Set([
 'verified_fix',
 'work_fact',
@@ -1857,10 +2607,15 @@ const GENERIC_EPISODIC_TITLES = new Set([
 'correction',
 'preference',
 'episodic',
+'fuzzy_summary',
 ]);
 function formatKbTitle(item) {
 if (!item) return '';
 const rawTitle = String(item.title || '').trim();
+if (rawTitle && /^fuzzy:(.+)$/i.test(rawTitle)) {
+const topicPart = rawTitle.replace(/^fuzzy:/i, '').trim();
+if (topicPart) return topicPart;
+}
 if (rawTitle && !GENERIC_EPISODIC_TITLES.has(rawTitle.toLowerCase())) {
 return rawTitle;
 }
@@ -1925,15 +2680,20 @@ renderBody();
 }
 }
 function renderKnowledgeLineageSvg(lineage, conflicts, filterMode = 'all') {
-const edges = [];
+const rawEdges = [];
 if (filterMode !== 'conflicts' && Array.isArray(lineage)) {
 for (const e of lineage) {
 if (e && e.from_id && e.to_id) {
-edges.push({
+const kind = String(e.relation || 'lineage');
+rawEdges.push({
 from: String(e.from_id),
 to: String(e.to_id),
-label: String(e.relation || 'lineage'),
-kind: String(e.relation || 'lineage'),
+kind,
+label: tRel(kind),
+reason: String(e.reason || ''),
+leftKind: '',
+rightKind: '',
+isConflict: false,
 });
 }
 }
@@ -1941,92 +2701,249 @@ kind: String(e.relation || 'lineage'),
 if (filterMode !== 'lineage' && Array.isArray(conflicts)) {
 for (const c of conflicts) {
 if (c && c.left_id && c.right_id) {
-edges.push({
+const rel = String(c.relation || 'conflict').toLowerCase();
+const kind = rel === 'overlap' ? 'overlap' : 'conflict';
+rawEdges.push({
 from: String(c.left_id),
 to: String(c.right_id),
-label: c.status === 'open' || c.status === 'contested' ? 'conflict' : `conflict(${c.status})`,
-kind: 'conflict',
+kind,
+label: tRel(kind),
+reason: String(c.reason || ''),
+leftKind: String(c.left_kind || ''),
+rightKind: String(c.right_kind || ''),
+isConflict: true,
 });
 }
 }
 }
-if (!edges.length) return '';
-const edgeList = edges.slice(0, 18);
-const nodeSet = new Set();
-for (const e of edgeList) {
-nodeSet.add(e.from);
-nodeSet.add(e.to);
-}
-const nodeIds = Array.from(nodeSet).slice(0, 12);
-if (nodeIds.length < 2) return '';
-const W = 540;
-const H = nodeIds.length <= 4 ? 160 : 226;
-const cx = Math.round(W / 2);
-const cy = Math.round(H / 2);
-const rx = nodeIds.length <= 4 ? 176 : 194;
-const ry = nodeIds.length <= 4 ? 52 : 84;
-const nodeW = 136;
-const nodeH = 24;
-const pos = new Map();
-if (nodeIds.length === 2) {
-pos.set(nodeIds[0], { x: Math.round(W * 0.25), y: cy });
-pos.set(nodeIds[1], { x: Math.round(W * 0.75), y: cy });
+if (!rawEdges.length) return '';
+const edgeMap = new Map();
+const nodeHints = new Map();
+const inDeg = new Map();
+const outDeg = new Map();
+const nodeSeverity = new Map();
+const kindCounts = new Map();
+const severityRank = { conflict: 5, overlap: 4, supersedes: 3, promotes_to: 2, consolidates: 2, promotes_tier: 2 };
+for (const e of rawEdges) {
+kindCounts.set(e.kind, (kindCounts.get(e.kind) || 0) + 1);
+const key = `${e.from}\0${e.to}\0${e.kind}`;
+const prev = edgeMap.get(key);
+if (prev) {
+prev.count += 1;
 } else {
-nodeIds.forEach((id, i) => {
-const angle = -Math.PI / 2 + (2 * Math.PI * i) / nodeIds.length;
-pos.set(id, {
-x: Math.round(cx + rx * Math.cos(angle)),
-y: Math.round(cy + ry * Math.sin(angle)),
+edgeMap.set(key, { ...e, count: 1 });
+}
+if (!nodeHints.has(e.from) || e.leftKind || e.reason) {
+nodeHints.set(e.from, { kind: e.leftKind, reason: e.reason });
+}
+if (!nodeHints.has(e.to) || e.rightKind) {
+nodeHints.set(e.to, { kind: e.rightKind, reason: '' });
+}
+outDeg.set(e.from, (outDeg.get(e.from) || 0) + 1);
+inDeg.set(e.to, (inDeg.get(e.to) || 0) + 1);
+const rank = severityRank[e.kind] || 1;
+for (const nid of [e.from, e.to]) {
+const cur = nodeSeverity.get(nid);
+if (!cur || rank > cur.rank) nodeSeverity.set(nid, { kind: e.kind, rank });
+}
+}
+const uniqueEdges = Array.from(edgeMap.values());
+const allNodes = Array.from(new Set(uniqueEdges.flatMap((e) => [e.from, e.to])));
+if (allNodes.length < 2) return '';
+const scoreNode = (id) => {
+const deg = (inDeg.get(id) || 0) + (outDeg.get(id) || 0);
+const sev = (nodeSeverity.get(id) && nodeSeverity.get(id).rank) || 0;
+return sev * 1000 + deg;
+};
+let leftAll = [];
+let midAll = [];
+let rightAll = [];
+for (const id of allNodes) {
+const i = inDeg.get(id) || 0;
+const o = outDeg.get(id) || 0;
+if (o > 0 && i === 0) leftAll.push(id);
+else if (i > 0 && o === 0) rightAll.push(id);
+else midAll.push(id);
+}
+if (!leftAll.length && !rightAll.length) {
+midAll.sort((a, b) => scoreNode(b) - scoreNode(a));
+const half = Math.ceil(midAll.length / 2);
+leftAll = midAll.slice(0, half);
+rightAll = midAll.slice(half);
+midAll = [];
+} else {
+if (!leftAll.length && midAll.length) { leftAll = midAll; midAll = []; }
+if (!rightAll.length && midAll.length) { rightAll = midAll; midAll = []; }
+}
+leftAll.sort((a, b) => scoreNode(b) - scoreNode(a));
+midAll.sort((a, b) => scoreNode(b) - scoreNode(a));
+rightAll.sort((a, b) => scoreNode(b) - scoreNode(a));
+const MAX_COL = 7;
+const leftNodes = leftAll.slice(0, MAX_COL);
+const midNodes = midAll.slice(0, MAX_COL);
+const rightNodes = rightAll.slice(0, MAX_COL);
+const hiddenLeft = Math.max(0, leftAll.length - leftNodes.length);
+const hiddenRight = Math.max(0, rightAll.length - rightNodes.length);
+const hiddenMid = Math.max(0, midAll.length - midNodes.length);
+const hasMid = midNodes.length > 0;
+const W = 540;
+const colW = hasMid ? 152 : 228;
+const leftX = 8;
+const midX = 194;
+const rightX = W - colW - 8;
+const nodeH = 30;
+const rowGap = 7;
+const rowPitch = nodeH + rowGap;
+const topY = 26;
+const hasFooter = hiddenLeft > 0 || hiddenRight > 0 || hiddenMid > 0;
+const bottomPad = hasFooter ? 24 : 12;
+const maxRows = Math.max(1, leftNodes.length, midNodes.length, rightNodes.length);
+const bodyH = maxRows * rowPitch - rowGap;
+const H = topY + bodyH + bottomPad;
+const pos = new Map();
+const placeCol = (ids, x, colIdx) => {
+const colH = ids.length ? ids.length * rowPitch - rowGap : 0;
+const startY = Math.round(topY + (bodyH - colH) / 2);
+ids.forEach((id, i) => {
+const y = startY + i * rowPitch;
+pos.set(id, { x, y, midY: y + nodeH / 2, col: colIdx });
 });
-});
+};
+placeCol(leftNodes, leftX, 0);
+if (hasMid) placeCol(midNodes, midX, 1);
+placeCol(rightNodes, rightX, hasMid ? 2 : 1);
+const labelIndex = buildKnowledgeLabelIndex();
+const metaMap = new Map();
+for (const id of [...leftNodes, ...midNodes, ...rightNodes]) {
+metaMap.set(id, resolveKnowledgeNodeMeta(id, nodeHints.get(id) || {}, labelIndex));
 }
 const colorFor = (kind) => {
 if (kind === 'conflict') return '#ef4444';
+if (kind === 'overlap') return '#f59e0b';
 if (kind === 'promotes_to') return '#22c55e';
 if (kind === 'supersedes') return '#f59e0b';
+if (kind === 'consolidates') return '#a78bfa';
+if (kind === 'promotes_tier') return '#14b8a6';
 return '#60a5fa';
 };
-const edgesSvg = edgeList
-.filter((e) => pos.has(e.from) && pos.has(e.to))
-.map((e, idx) => {
+const visibleEdges = uniqueEdges.filter((e) => pos.has(e.from) && pos.has(e.to));
+const showInlineLabels = visibleEdges.length <= 3;
+const edgesSvg = visibleEdges.map((e) => {
 const p1 = pos.get(e.from);
 const p2 = pos.get(e.to);
-const offset = (idx % 2 === 0 ? -1 : 1) * 14;
-const mx = Math.round((p1.x + p2.x) / 2);
-const my = Math.round((p1.y + p2.y) / 2 + offset);
 const stroke = colorFor(e.kind);
-const dash = e.kind === 'conflict' ? ' stroke-dasharray="4 3"' : '';
+const dashed = e.kind === 'conflict' || e.kind === 'overlap';
+const dashAttr = dashed ? ' stroke-dasharray="4 3"' : '';
+const opacity = e.kind === 'conflict' ? '0.82' : (e.kind === 'overlap' ? '0.62' : '0.78');
+const width = e.kind === 'conflict' ? '1.6' : '1.35';
+let pathD = '';
+let labelX = 0;
+let labelY = 0;
+if (p1.col < p2.col) {
+const x1 = p1.x + colW;
+const x2 = p2.x - 4;
+const cx = Math.round((x1 + x2) / 2);
+pathD = `M ${x1} ${p1.midY} C ${cx} ${p1.midY}, ${cx} ${p2.midY}, ${x2} ${p2.midY}`;
+labelX = cx;
+labelY = Math.round((p1.midY + p2.midY) / 2);
+} else if (p1.col > p2.col) {
+const x1 = p1.x;
+const x2 = p2.x + colW + 4;
+const cx = Math.round((x1 + x2) / 2);
+pathD = `M ${x1} ${p1.midY} C ${cx} ${p1.midY}, ${cx} ${p2.midY}, ${x2} ${p2.midY}`;
+labelX = cx;
+labelY = Math.round((p1.midY + p2.midY) / 2);
+} else {
+const sideX = p1.col === 0 ? p1.x + colW + 20 : p1.x - 20;
+const startX = p1.col === 0 ? p1.x + colW : p1.x;
+pathD = `M ${startX} ${p1.midY} C ${sideX} ${p1.midY}, ${sideX} ${p2.midY}, ${startX} ${p2.midY}`;
+labelX = sideX;
+labelY = Math.round((p1.midY + p2.midY) / 2);
+}
+const mFrom = metaMap.get(e.from);
+const mTo = metaMap.get(e.to);
+const tip = `${mFrom ? mFrom.label : e.from} → ${mTo ? mTo.label : e.to} (${e.label})${e.reason ? `\n${e.reason}` : ''}`;
+const inlineLabel = showInlineLabels
+? `<rect x="${labelX - 24}" y="${labelY - 8}" width="48" height="15" rx="4" fill="var(--bg)" stroke="${stroke}" stroke-opacity="0.45" stroke-width="0.8" />
+         <text x="${labelX}" y="${labelY + 2.5}" text-anchor="middle" fill="${stroke}" font-size="9.5" font-family="var(--font-sans)">${escapeHtml(shortLabel(e.label, 8))}</text>`
+: '';
 return `<g>
-        <path d="M ${p1.x} ${p1.y} Q ${mx} ${my}, ${p2.x} ${p2.y}" fill="none" stroke="${stroke}" stroke-opacity="0.78" stroke-width="1.5"${dash} marker-end="url(#kb-lin-arrow)" />
-        <text x="${mx}" y="${my - 2}" text-anchor="middle" fill="${stroke}" font-size="9.5" font-family="var(--font-mono)">${escapeHtml(shortLabel(e.label, 14))}</text>
-      </g>`;
-}).join('');
-const nodesSvg = nodeIds.map((id) => {
-const pt = pos.get(id);
-const x = Math.max(6, Math.min(W - nodeW - 6, pt.x - Math.round(nodeW / 2)));
-const y = Math.max(6, Math.min(H - nodeH - 6, pt.y - Math.round(nodeH / 2)));
-return `<g class="cg-node" data-lint-target="${escapeHtml(id)}" data-lint-scope="${escapeHtml(state.telemetryScope || 'local')}">
-      <title>${escapeHtml(id)}</title>
-      <rect x="${x}" y="${y}" width="${nodeW}" height="${nodeH}" rx="5" fill="var(--card)" stroke="var(--border)" stroke-width="1" />
-      <text x="${x + nodeW / 2}" y="${y + 15.5}" text-anchor="middle" fill="var(--fg)" font-size="10.5" font-family="var(--font-mono)">${escapeHtml(shortLabel(id, 18))}</text>
+      <title>${escapeHtml(tip)}</title>
+      <path d="${pathD}" fill="none" stroke="${stroke}" stroke-opacity="${opacity}" stroke-width="${width}"${dashAttr} marker-end="url(#kb-lin-arrow)" />
+      ${inlineLabel}
     </g>`;
 }).join('');
+const renderNodeBox = (id) => {
+const pt = pos.get(id);
+const meta = metaMap.get(id);
+const deg = (inDeg.get(id) || 0) + (outDeg.get(id) || 0);
+const sev = nodeSeverity.get(id);
+const accent = sev ? colorFor(sev.kind) : 'var(--primary)';
+const showCount = deg > 1 || pt.col === (hasMid ? 2 : 1);
+const countText = String(deg);
+const countBoxW = showCount ? Math.max(20, countText.length * 7 + 10) : 0;
+const maxUnits = hasMid ? (showCount ? 14 : 18) : (showCount ? 23 : 28);
+const displayLabel = truncateVisual(meta ? meta.label : id, maxUnits);
+const fontFamily = meta && !meta.isFallbackHash ? 'var(--font-sans)' : 'var(--font-mono)';
+const clickAttrs = meta && meta.isCandidate
+? 'data-jump-triage-conflicts="1"'
+: `data-lint-target="${escapeHtml(id)}" data-lint-scope="${escapeHtml(state.telemetryScope || 'local')}"`;
+const tooltip = `${meta ? meta.label : id}${meta && meta.label !== id ? `\n${id}` : ''}\n${tr(`关联 ${deg} 条关系`, `${deg} relation(s)`)}${meta && meta.isCandidate ? `\n${tr('点击前往「待处理 → 冲突」裁决', 'Click to resolve in Inbox → Conflicts')}` : `\n${tr('点击查看知识详情', 'Click to inspect entry')}`}`;
+return `<g class="cg-node" ${clickAttrs}>
+      <title>${escapeHtml(tooltip)}</title>
+      <rect x="${pt.x}" y="${pt.y}" width="${colW}" height="${nodeH}" rx="6" fill="var(--card)" stroke="var(--border)" stroke-width="1" />
+      <rect x="${pt.x + 1}" y="${pt.y + 4}" width="3" height="${nodeH - 8}" rx="1.5" fill="${accent}" />
+      <text x="${pt.x + 11}" y="${pt.y + 19}" text-anchor="start" fill="var(--fg)" font-size="11" font-family="${fontFamily}">${escapeHtml(displayLabel)}</text>
+      ${showCount ? `<rect x="${pt.x + colW - countBoxW - 6}" y="${pt.y + 7}" width="${countBoxW}" height="16" rx="4" fill="var(--muted)" />
+        <text x="${pt.x + colW - countBoxW / 2 - 6}" y="${pt.y + 18.5}" text-anchor="middle" fill="var(--muted-fg)" font-size="10" font-family="var(--font-mono)">${countText}</text>` : ''}
+    </g>`;
+};
+const nodesSvg = [...leftNodes, ...midNodes, ...rightNodes].map(renderNodeBox).join('');
+const leftAllCandidates = leftAll.length > 0 && leftAll.every((id) => id.startsWith('candidate:'));
+const leftHeader = leftAllCandidates
+? `${tr('冲突候选', 'Candidates')} (${leftAll.length})`
+: `${tr('来源节点', 'Sources')} (${leftAll.length})`;
+const rightHeader = `${tr('受影响目标', 'Targets')} (${rightAll.length})`;
+const midHeader = `${tr('中转节点', 'Intermediate')} (${midAll.length})`;
+const legendDefs = [
+{ key: 'conflict', label: tRel('conflict'), color: '#ef4444', dashed: true },
+{ key: 'overlap', label: tRel('overlap'), color: '#f59e0b', dashed: true },
+{ key: 'promotes_to', label: tRel('promotes_to'), color: '#22c55e', dashed: false },
+{ key: 'supersedes', label: tRel('supersedes'), color: '#f59e0b', dashed: false },
+{ key: 'consolidates', label: tRel('consolidates'), color: '#a78bfa', dashed: false },
+{ key: 'promotes_tier', label: tRel('promotes_tier'), color: '#14b8a6', dashed: false },
+];
+const activeLegends = legendDefs.filter((l) => (kindCounts.get(l.key) || 0) > 0);
+const otherCount = Array.from(kindCounts.entries())
+.filter(([k]) => !legendDefs.some((l) => l.key === k))
+.reduce((sum, [, n]) => sum + n, 0);
+if (otherCount > 0) {
+activeLegends.push({ key: 'other', label: tr('合并/拆分', 'Merges/Splits'), color: '#60a5fa', dashed: false, count: otherCount });
+}
 return `<div class="cg-graph-wrap">
-    <svg class="cg-graph-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="知识血缘与冲突关系图">
+    <svg class="cg-graph-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${tr('知识血缘与冲突关系图', 'Knowledge lineage and conflict graph')}">
       <defs>
-        <marker id="kb-lin-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-          <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--muted-fg)" fill-opacity="0.8" />
+        <marker id="kb-lin-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+          <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--muted-fg)" fill-opacity="0.72" />
         </marker>
       </defs>
+      <text x="${leftX + 4}" y="15" text-anchor="start" fill="var(--muted-fg)" font-size="10.5">${escapeHtml(leftHeader)}</text>
+      ${hasMid ? `<text x="${midX + 4}" y="15" text-anchor="start" fill="var(--muted-fg)" font-size="10.5">${escapeHtml(midHeader)}</text>` : ''}
+      <text x="${rightX + 4}" y="15" text-anchor="start" fill="var(--muted-fg)" font-size="10.5">${escapeHtml(rightHeader)}</text>
       ${edgesSvg}
       ${nodesSvg}
+      ${hiddenLeft > 0 ? `<text x="${leftX + 4}" y="${H - 7}" text-anchor="start" fill="var(--muted-fg)" font-size="10">${escapeHtml(tr(`+${hiddenLeft} 更多来源（见下方按目标分组）`, `+${hiddenLeft} more sources (see grouped list below)`))}</text>` : ''}
+      ${hiddenRight > 0 ? `<text x="${rightX + colW - 4}" y="${H - 7}" text-anchor="end" fill="var(--muted-fg)" font-size="10">+${hiddenRight} ${tr('更多目标', 'more targets')}</text>` : ''}
     </svg>
   </div>
-  <div class="chip-bar" style="gap:8px;font-size:10.5px;color:var(--muted-fg);">
-    <span style="display:inline-flex;align-items:center;gap:4px;"><span style="width:8px;height:2px;background:#22c55e;display:inline-block;"></span>${tRel('promotes_to')}</span>
-    <span style="display:inline-flex;align-items:center;gap:4px;"><span style="width:8px;height:2px;background:#f59e0b;display:inline-block;"></span>${tRel('supersedes')}</span>
-    <span style="display:inline-flex;align-items:center;gap:4px;"><span style="width:8px;height:2px;background:#60a5fa;display:inline-block;"></span>${tr('合并/拆分', 'Merges/Splits')}</span>
-    <span style="display:inline-flex;align-items:center;gap:4px;"><span style="width:8px;height:2px;border-top:2px dashed #ef4444;display:inline-block;"></span>${tRel('conflict')}</span>
+  <div class="chip-bar" style="gap:10px;font-size:10.5px;color:var(--muted-fg);">
+    ${activeLegends.map((l) => {
+      const cnt = typeof l.count === 'number' ? l.count : (kindCounts.get(l.key) || 0);
+      const swatch = l.dashed
+        ? `width:12px;height:0;border-top:2px dashed ${l.color};display:inline-block;`
+        : `width:10px;height:2px;background:${l.color};display:inline-block;`;
+      return `<span style="display:inline-flex;align-items:center;gap:4px;"><span style="${swatch}"></span>${escapeHtml(l.label)} <span class="mono">${cnt}</span></span>`;
+    }).join('')}
   </div>`;
 }
 function renderKindDistributionSvg(kindCounts) {
@@ -2230,6 +3147,45 @@ return `<div class="health-bars" role="img" aria-label="${tr('知识健康度分
     </div>`).join('')}
   </div>`;
 }
+function renderMemoryTierBar(summary) {
+if (!summary || typeof summary.episodic_hot !== 'number') return '';
+const items = [
+{ key: 'hot', label: tTier('hot'), count: summary.episodic_hot || 0, color: '#22c55e' },
+{ key: 'warm', label: tTier('warm'), count: summary.episodic_warm || 0, color: '#f59e0b' },
+{ key: 'fuzzy', label: tTier('fuzzy'), count: summary.episodic_fuzzy || 0, color: '#a78bfa' },
+{ key: 'deep', label: tTier('deep'), count: summary.episodic_deep || 0, color: '#64748b' },
+];
+const total = items.reduce((acc, it) => acc + it.count, 0);
+if (total <= 0) return '';
+const barW = 340;
+let cursor = 0;
+const nonZero = items.filter((it) => it.count > 0);
+const rects = nonZero.map((seg, idx) => {
+const isLast = idx === nonZero.length - 1;
+const rawW = isLast ? Math.max(0, barW - cursor) : Math.max(4, Math.round((seg.count / total) * barW));
+const x = cursor;
+const w = Math.max(0, Math.min(rawW, barW - x));
+cursor += w;
+return `<rect x="${x}" y="0" width="${w}" height="8" fill="${seg.color}"><title>${escapeHtml(seg.label)}: ${seg.count}</title></rect>`;
+}).join('');
+const legend = items.map((seg) =>
+`<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--muted-fg);">
+      <span style="width:7px;height:7px;border-radius:2px;background:${seg.color};display:inline-block;"></span>
+      ${escapeHtml(seg.label)} <span class="mono">${seg.count}</span>
+    </span>`
+).join('');
+return `<div style="display:flex;flex-direction:column;gap:6px;margin-top:8px;padding-top:8px;border-top:1px solid var(--border);">
+    <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;">
+      <span class="muted">${tr('记忆四层分布', 'Memory Tier Distribution')}</span>
+      <span class="mono muted">${total} ${tr('条记忆', 'memories')}</span>
+    </div>
+    <svg class="chart-svg" viewBox="0 0 ${barW} 8" preserveAspectRatio="none" role="img" aria-label="${tr('记忆四层分布', 'Memory tier distribution')}" style="width:100%;height:8px;border-radius:4px;overflow:hidden;">
+      <rect x="0" y="0" width="${barW}" height="8" fill="var(--muted)"></rect>
+      ${rects}
+    </svg>
+    <div class="chip-bar" style="gap:10px;">${legend}</div>
+  </div>`;
+}
 let cmdDebounceTimer = null;
 function getCmdFlatItems() {
 const items = [];
@@ -2398,6 +3354,9 @@ const map = {
 'harvest-session': ['提炼会话知识', 'Harvest Session'],
 'kb-doctor-llm': ['外部模型连通探测', 'LLM Connectivity Probe'],
 'kb-config': ['保存模型配置', 'Save Model Config'],
+'kb-consolidate': ['记忆聚簇整理', 'Consolidate Memories'],
+'kb-topics': ['加载动态主题', 'Load Memory Topics'],
+'kb/consolidate': ['记忆聚簇整理', 'Consolidate Memories'],
 'skill-status': ['检查 Skill 状态', 'Check Skill Status'],
 'skill-link-status': ['检查 Skill 宿主链接', 'Check Skill Links'],
 'skill-link-apply': ['同步修复 Skill 链接', 'Apply Skill Links'],
@@ -2422,7 +3381,7 @@ return tr('宿主 Hook 记忆提取进程', 'Host Hook Memory Worker');
 return String(id || 'worker');
 }
 function isLlmTask(action) {
-return action === 'harvest-pending' || action === 'harvest-session' || action === 'kb-doctor-llm' || action === 'sessions/host/harvest';
+return action === 'harvest-pending' || action === 'harvest-session' || action === 'kb-doctor-llm' || action === 'kb-consolidate' || action === 'kb/consolidate' || action === 'sessions/host/harvest';
 }
 function getActiveCloseoutJobs() {
 const triage = state.data && state.data.triage;
@@ -2863,6 +3822,37 @@ detail: candidates > 0
 : tr('已完成提炼，未产生新的知识候选。', 'Harvest completed with no new knowledge candidates.'),
 };
 }
+if (res && res.kind === 'kb-consolidate') {
+const created = Number(res.fuzzyCreated) || 0;
+const updated = Number(res.fuzzyUpdated) || 0;
+const folded = Number(res.foldedMembers) || 0;
+const demoted = Number(res.demotedToWarm) || 0;
+const skipped = Number(res.skippedConflicts) || 0;
+const modeTxt = res.mode ? ` (${res.mode})` : '';
+if (res.dryRun) {
+return {
+tone: 'ok',
+title: tr(`${label} 预演完成${modeTxt}`, `${label} dry-run complete${modeTxt}`),
+detail: tr(
+`预计新建 ${created} / 更新 ${updated} 条模糊记忆，折叠 ${folded} 条冷记忆，降温 ${demoted} 条至温层${skipped ? `，隔离 ${skipped} 条冲突记忆` : ''}（未写入变更）。`,
+`Preview: +${created} / ~${updated} fuzzy summaries, ${folded} folded to deep, ${demoted} demoted to warm${skipped ? `, ${skipped} conflicts isolated` : ''} (no changes written).`,
+),
+};
+}
+return {
+tone: 'ok',
+title: tr(`${label} 完成${modeTxt}`, `${label} complete${modeTxt}`),
+detail: created || updated || folded || demoted
+? tr(
+`新建 ${created} / 更新 ${updated} 条模糊记忆，折叠 ${folded} 条冷记忆至深层，降温 ${demoted} 条至温层${skipped ? `，隔离 ${skipped} 条冲突记忆` : ''}。`,
+`Created ${created} / updated ${updated} fuzzy summaries, folded ${folded} to deep, demoted ${demoted} to warm${skipped ? `, ${skipped} conflicts isolated` : ''}.`,
+)
+: tr(
+`当前没有达到聚簇折叠阈值的冷记忆${skipped ? `（已隔离 ${skipped} 条冲突记忆）` : ''}。`,
+`No cold memories reached the consolidation threshold${skipped ? ` (${skipped} conflicts isolated)` : ''}.`,
+),
+};
+}
 const readableLogs = (Array.isArray(t.logs) ? t.logs : []).filter((line) => !looksLikeRawJsonOrLog(line));
 const detail = readableLogs.length
 ? readableLogs.slice(-2).join('\n').slice(0, 200)
@@ -2955,24 +3945,9 @@ const projectId = (state.overview && state.overview.projectId) || pathBase || (s
 const formatRecommendedCmd = (cmd) => (projectId ? String(cmd || '').replace(/<project-id>/g, projectId) : String(cmd || ''));
 const tipJumpWorkflow = tr('跳转到「会话 → 工作流」，查看该会话的步骤时间线、Run 证据与产物', 'Jump to Sessions → Workflow to inspect steps, runs, and artifacts');
 const tipJumpHost = tr('跳转到「会话 → 宿主历史」，查看对话正文并可直接一键提炼知识候选', 'Jump to Sessions → Host to read this transcript and harvest candidates');
-const TRIAGE_CHEVRON_SVG = '<svg class="row-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"/></svg>';
-const visibleSectionIds = [];
-const renderTriageSection = (secId, titleHtml, controlsHtml, innerHtml) => {
-visibleSectionIds.push(secId);
-const collapsed = Boolean(state.triageCollapsed && state.triageCollapsed[secId]);
-const tip = collapsed ? tr('展开此模块', 'Expand section') : tr('收起此模块', 'Collapse section');
-return `<div class="card cg-mod ${collapsed ? 'collapsed' : ''}" data-triage-sec="${secId}">
-      <div class="cg-mod-head">
-        <div class="cg-mod-trigger" data-triage-toggle-sec="${secId}" aria-expanded="${collapsed ? 'false' : 'true'}">
-          <span class="card-title">${titleHtml}</span>
-        </div>
-        <div class="cg-mod-controls">
-          ${controlsHtml}
-          <button class="icon-btn" type="button" data-triage-toggle-sec="${secId}" data-tip="${tip}" aria-label="${tip}">${TRIAGE_CHEVRON_SVG}</button>
-        </div>
-      </div>
-      <div class="cg-mod-body"${collapsed ? ' hidden' : ''}>${innerHtml}</div>
-    </div>`;
+const modDefs = {};
+const addTriageSection = (secId, titleHtml, controlsHtml, bodyHtml) => {
+modDefs[secId] = { id: secId, titleHtml, controlsHtml, bodyHtml };
 };
 const renderWikiChangeRow = (ch) => {
 const showDiff = state.triageOpen.diffId === ch.id;
@@ -3000,8 +3975,8 @@ const activeTasks = (state.activity && Array.isArray(state.activity.tasks)) ? st
 const bgHarvestPendingRunning = activeTasks.some((t) => t.status === 'running' && t.action === 'harvest-pending');
 const isBgSessionHarvestRunning = (sid) =>
 bgHarvestPendingRunning || activeTasks.some((t) => t.status === 'running' && t.action === 'harvest-session' && t.context === `session=${sid}`);
-const sectionsHtml = [
-showOps && unharvested.length ? renderTriageSection(
+if (showOps && unharvested.length) {
+addTriageSection(
 'unharvested',
 `${tr('未提炼会话', 'Unharvested Sessions')} ${helpIcon(tr('已完结但尚未提炼经验教训的工作流会话。点击「提炼」会在后台运行 evolve kb harvest session 生成待审知识候选，不会直接改代码或 Wiki。', 'Completed workflow sessions not yet harvested. Click Harvest to extract knowledge candidates in background.'))}`,
 `<span class="pill warn">${unharvested.length}</span>`,
@@ -3023,8 +3998,10 @@ return `<div class="row-item">
           </div>
         </div>`;
 }).join(''),
-) : '',
-showOps && closeoutJobs.length ? renderTriageSection(
+);
+}
+if (showOps && closeoutJobs.length) {
+addTriageSection(
 'closeouts',
 `${tr('收尾任务队列', 'Closeout Queue')} ${helpIcon(tr('执行 session complete 后自动生成的后台知识收尾任务队列。点击「全部提炼」会在后台运行 evolve kb harvest pending（不受 2 分钟 RPC 超时限制）。', 'Background closeout queue created by session complete. Click Harvest All to run evolve kb harvest pending in background.'))}`,
 `<button class="btn primary sm" type="button" id="btn-harvest-pending" ${state.runningKey || bgHarvestPendingRunning ? 'disabled' : ''} data-tip="${tr('在后台按会话串行提炼待收尾任务（单步空闲超时默认 5 分钟，随模型 timeoutMs 自动放宽并重置），点击顶栏「运行中」可查看实时日志与中止。', 'Harvest pending sessions serially in background (5m default idle timeout per step, scales with model timeoutMs & auto-resets); open Tasks drawer for live logs or cancel.')}">${state.runningKey === 'pending' || bgHarvestPendingRunning ? tr('后台执行中…', 'Running…') : tr('全部提炼', 'Harvest All')}</button>
@@ -3042,8 +4019,10 @@ closeoutJobs.map((cl) => `<div class="row-item">
         </div>
         ${cl.last_error ? `<div class="err-box">${escapeHtml(cl.last_error)}</div>` : ''}
       </div>`).join(''),
-) : '',
-showHarvests && harvestCandidates.length ? renderTriageSection(
+);
+}
+if (showHarvests && harvestCandidates.length) {
+addTriageSection(
 'candidates',
 `${tr('提炼候选', 'Harvest Candidates')} ${helpIcon(tr('从已完成会话中提炼出的经验、规则或 Wiki 建议草案，经审核决定发布到 Wiki 或路由至 Skill 改进。', 'Candidates extracted from completed sessions ready to publish or route.'))}`,
 `<span class="pill">${harvestCandidates.length}</span>`,
@@ -3112,20 +4091,26 @@ return `<div class="row-item">
           </form>` : ''}
         </div>`;
 }).join(''),
-) : '',
-showChanges && changes.length ? renderTriageSection(
+);
+}
+if (showChanges && changes.length) {
+addTriageSection(
 'changes',
 `${tr('待应用 Wiki 变更', 'Pending Wiki Changes')} ${helpIcon(tr('由 kb propose 生成的 Wiki 文件变更提案，带 SHA-256 基线校验，核对红绿 Diff 后点击「应用变更」正式写入。', 'Governed Wiki proposals with SHA-256 baseline check. Review diff before applying.'))}`,
 `<span class="pill warn">${changes.length}</span>`,
 changes.map(renderWikiChangeRow).join(''),
-) : '',
-tf === 'changes' && appliedChanges.length ? renderTriageSection(
+);
+}
+if (tf === 'changes' && appliedChanges.length) {
+addTriageSection(
 'appliedChanges',
 tr('已应用 Wiki 变更历史', 'Applied Wiki Changes'),
 `<span class="pill ok">${appliedChanges.length}</span>`,
 appliedChanges.slice(0, 20).map(renderWikiChangeRow).join(''),
-) : '',
-showConflicts && conflicts.length ? renderTriageSection(
+);
+}
+if (showConflicts && conflicts.length) {
+addTriageSection(
 'conflicts',
 `${tr('知识冲突', 'Knowledge Conflicts')} ${helpIcon(tr('检测到内容矛盾的两条知识记录，需要人工决定取代、合并或忽略。', 'Conflicting knowledge records awaiting supersede, merge, or dismiss.'))}`,
 `<span class="pill err">${conflicts.length}</span>`,
@@ -3170,8 +4155,10 @@ return `<div class="row-item">
           </form>` : ''}
         </div>`;
 }).join(''),
-) : '',
-showOps && reminders.length ? renderTriageSection(
+);
+}
+if (showOps && reminders.length) {
+addTriageSection(
 'reminders',
 `${tr('待处理提醒', 'Reminders')} ${helpIcon(tr('由宿主 Hook 或会话收尾触发的轻量提醒，点击「确认」即可标记已读。', 'Reminders triggered by host hooks or closeout. Click Ack to dismiss.'))}`,
 `${reminders.length > 1 ? `<button class="btn sm" type="button" id="btn-ack-all-reminders" data-tip="${tr('将当前所有待处理提醒一键标记为已读并从列表移除', 'Acknowledge and dismiss all open reminders')}">${tr('全部确认', 'Ack All')}</button>` : ''}
@@ -3190,8 +4177,10 @@ reminders.map((r) => `<div class="row-item">
           </div>
         </div>
       </div>`).join(''),
-) : '',
-showOps && hookJobs.length ? renderTriageSection(
+);
+}
+if (showOps && hookJobs.length) {
+addTriageSection(
 'hookJobs',
 `${tr('Hook 后台作业', 'Hook Jobs')} ${helpIcon(tr('各 AI 宿主会话结束 Hook 排队的异步提取任务；失败时可单项或一键重试。', 'Async extraction jobs queued by host Stop hooks.'))}`,
 `<button class="btn sm" type="button" id="btn-retry-hooks" data-tip="${tr('将所有失败的 Hook 后台提取任务重新入队执行', 'Re-queue all failed Hook background jobs')}">${tr('重试全部失败', 'Retry Failed')}</button>
@@ -3211,10 +4200,16 @@ hookJobs.map((j) => `<div class="row-item">
         </div>
         ${j.last_error ? `<div class="err-box">${escapeHtml(j.last_error)}</div>` : ''}
       </div>`).join(''),
-) : '',
-].filter(Boolean).join('');
+);
+}
+const { visibleIds: visibleSectionIds, html: sectionsHtml } = renderReorderableModules(modDefs, state.triageLayout, {
+modAttr: 'triage-sec',
+toggleAttr: 'triage-toggle-sec',
+moveAttr: 'triage-move',
+dirAttr: 'triage-dir',
+});
 const allVisibleCollapsed = visibleSectionIds.length > 0
-&& visibleSectionIds.every((id) => Boolean(state.triageCollapsed && state.triageCollapsed[id]));
+&& visibleSectionIds.every((id) => Boolean(state.triageLayout.collapsed && state.triageLayout.collapsed[id]));
 body.innerHTML = `
     ${renderNoticeBanner()}
     ${counts ? `<div class="metrics">
@@ -3238,79 +4233,14 @@ body.innerHTML = `
     ${sectionsHtml}
     ${visibleCount === 0 ? `<div class="empty">${tf === 'all' ? tr('当前工作区一切整洁，暂无待处理条目', 'Workspace is all clear — no pending items') : tr('当前分类下暂无条目', 'No items in this category')}</div>` : ''}`;
 bindNoticeClose();
-const saveTriageCollapsed = () => {
-try {
-if (window.orca && window.orca.storage && typeof window.orca.storage.set === 'function') {
-void window.orca.storage.set('triageCollapsed', state.triageCollapsed).catch(() => {});
-}
-} catch {}
-};
-const syncToggleAllButton = () => {
-const toggleBtn = $('btn-triage-toggle-all');
-if (!toggleBtn) return;
-const allCollapsedNow = visibleSectionIds.length > 0
-&& visibleSectionIds.every((id) => Boolean(state.triageCollapsed && state.triageCollapsed[id]));
-toggleBtn.textContent = allCollapsedNow ? tr('全部展开', 'Expand All') : tr('全部收起', 'Collapse All');
-toggleBtn.dataset.tip = allCollapsedNow
-? tr('展开当前显示的所有卡片模块', 'Expand all visible cards')
-: tr('收起当前显示的所有卡片模块，方便浏览下方内容', 'Collapse all visible cards');
-};
-const applySectionCollapsedDom = (secId, isCollapsed) => {
-const card = body.querySelector(`.cg-mod[data-triage-sec="${secId}"]`);
-if (!card) return;
-card.classList.toggle('collapsed', isCollapsed);
-const modBody = card.querySelector(':scope > .cg-mod-body');
-if (modBody) {
-modBody.hidden = isCollapsed;
-modBody.classList.remove('cg-expanding');
-if (!isCollapsed) {
-modBody.classList.add('cg-expanding');
-modBody.addEventListener('animationend', () => modBody.classList.remove('cg-expanding'), { once: true });
-}
-}
-const trigger = card.querySelector('.cg-mod-trigger[data-triage-toggle-sec]');
-if (trigger) trigger.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
-const iconBtn = card.querySelector('button[data-triage-toggle-sec]');
-if (iconBtn) {
-const tip = isCollapsed ? tr('展开此模块', 'Expand section') : tr('收起此模块', 'Collapse section');
-iconBtn.dataset.tip = tip;
-iconBtn.setAttribute('aria-label', tip);
-}
-};
-body.querySelectorAll('[data-triage-toggle-sec]').forEach((el) => {
-el.addEventListener('click', (e) => {
-if (e.target && e.target.closest && e.target.closest('.help-tip')) return;
-const secId = el.dataset.triageToggleSec;
-if (!secId) return;
-const next = { ...(state.triageCollapsed || {}) };
-const willCollapse = !next[secId];
-if (willCollapse) next[secId] = true;
-else delete next[secId];
-state.triageCollapsed = next;
-saveTriageCollapsed();
-if (typeof hideTooltip === 'function') hideTooltip();
-applySectionCollapsedDom(secId, willCollapse);
-syncToggleAllButton();
+bindReorderableModules(body, visibleSectionIds, state.triageLayout, {
+modAttr: 'triage-sec',
+toggleAttr: 'triage-toggle-sec',
+moveAttr: 'triage-move',
+dirAttr: 'triage-dir',
+storageKey: 'triageLayout',
+toggleAllBtnId: 'btn-triage-toggle-all',
 });
-});
-const toggleAllBtn = $('btn-triage-toggle-all');
-if (toggleAllBtn) {
-toggleAllBtn.addEventListener('click', () => {
-const allCollapsedNow = visibleSectionIds.length > 0
-&& visibleSectionIds.every((id) => Boolean(state.triageCollapsed && state.triageCollapsed[id]));
-const targetCollapsed = !allCollapsedNow;
-const next = { ...(state.triageCollapsed || {}) };
-for (const secId of visibleSectionIds) {
-if (targetCollapsed) next[secId] = true;
-else delete next[secId];
-applySectionCollapsedDom(secId, targetCollapsed);
-}
-state.triageCollapsed = next;
-saveTriageCollapsed();
-if (typeof hideTooltip === 'function') hideTooltip();
-syncToggleAllButton();
-});
-}
 body.querySelectorAll('[data-triage-filter]').forEach((btn) => {
 btn.addEventListener('click', () => {
 state.triageFilter = btn.dataset.triageFilter || 'all';
@@ -3608,16 +4538,26 @@ renderLineageRow(tr('合并', 'Merges'), lineage.merges, (r) => r.target_id || r
 renderLineageRow(tr('并入', 'Merged into'), lineage.merged_into, (r) => r.source_id || r.from_id || r.id),
 renderLineageRow(tr('晋升至', 'Promotes to'), lineage.promotes_to, (r) => r.target_id || r.to_id || r.id),
 renderLineageRow(tr('晋升自', 'Promoted from'), lineage.promoted_from, (r) => r.source_id || r.from_id || r.id),
+renderLineageRow(tr('聚簇折叠成员', 'Consolidates'), lineage.consolidates, (r) => r.target_id || r.to_id || r.id),
+renderLineageRow(tr('归属模糊记忆', 'Consolidated into'), lineage.consolidated_into, (r) => r.source_id || r.from_id || r.id),
+renderLineageRow(tr('层级升温', 'Tier promotions'), lineage.tier_promotions, (r) => (r.to_id === recId ? r.from_id : r.to_id) || r.id),
 renderLineageRow(tr('关联冲突', 'Conflicts'), lineage.conflicts, (r) => r.right_id === recId ? r.left_id : (r.right_id || r.left_id)),
 ].filter(Boolean).join('');
+const isFuzzy = rec.recordKind === 'fuzzy' || rec.tier === 'fuzzy';
+const fuzzyMembers = Array.isArray(rec.fuzzyMembers) ? rec.fuzzyMembers : [];
+const parentFuzzyIds = Array.isArray(rec.parentFuzzyIds) ? rec.parentFuzzyIds : [];
 return `
       <div class="card-head">
         <div class="meta-line" style="flex:1;">
-          <span class="pill ${statusPillClass(rec.status)}">${escapeHtml(tKind(rec.kind || rec.storageKind || 'kb'))}</span>
-          <span>${escapeHtml([tScope(rec.scope || 'project'), tStatus(rec.status || 'active'), tEpiType(rec.type), rec.scene, rec.version ? `v${rec.version}` : ''].filter(Boolean).join(' · '))}</span>
+          <span class="pill ${statusPillClass(rec.status)}">${escapeHtml(isFuzzy ? tKind('fuzzy') : tKind(rec.kind || rec.storageKind || 'kb'))}</span>
+          ${rec.tier ? `<span class="pill">${escapeHtml(tTier(rec.tier))}</span>` : ''}
+          ${rec.topic ? `<span class="pill" data-tip="${escapeHtml(rec.topic)}">${escapeHtml(formatTopicLabel(rec.topic, 28))}</span>` : ''}
+          <span>${escapeHtml([tScope(rec.scope || 'project'), tStatus(rec.status || 'active'), tEpiType(rec.type), rec.scene, rec.synthesisMode ? `mode:${rec.synthesisMode}` : '', rec.version ? `v${rec.version}` : ''].filter(Boolean).join(' · '))}</span>
           ${(rec.categories || []).map((cat) => `<span class="pill">${escapeHtml(cat)}</span>`).join('')}
+          ${(rec.tags || []).map((tg) => `<span class="pill">#${escapeHtml(tg)}</span>`).join('')}
         </div>
         <div style="display:flex;gap:4px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end;">
+          ${isFuzzy ? `<button class="btn sm primary" type="button" data-drill-fuzzy="${escapeHtml(recId)}" data-drill-label="${escapeHtml(formatKbTitle(rec))}">${tr('簇内下钻', 'Drill Down')}</button>` : ''}
           ${isEpisodic ? `<button class="btn sm" type="button" id="btn-kb-edit">${detail.editing ? tr('取消编辑', 'Cancel') : tr('编辑', 'Edit')}</button>` : ''}
           ${isEpisodic ? `<button class="btn sm danger" type="button" id="btn-kb-del-toggle">${tr('删除', 'Delete')}</button>` : ''}
           ${!isEpisodic && rec.scope === 'project' ? `<button class="btn sm ghost" type="button" data-open-file="wiki/${escapeHtml(recId)}.md">${tr('打开文件', 'Open File')}</button>` : ''}
@@ -3642,6 +4582,10 @@ return `
           </select>
           <input class="input" name="scene" placeholder="${tr('场景（如 debug / execute）', 'Scene (e.g. debug / execute)')}" value="${escapeHtml(rec.scene || '')}" />
         </div>
+        <div class="field-row">
+          <input class="input" name="topic" placeholder="${tr('动态主题（可选，留空自动分类）', 'Topic (optional, auto-classified if blank)')}" value="${escapeHtml(rec.topic || '')}" style="flex:1;" />
+          <input class="input" name="tags" placeholder="${tr('标签（逗号分隔，可选）', 'Tags (comma-separated, optional)')}" value="${escapeHtml((rec.tags || []).join(', '))}" style="flex:1;" />
+        </div>
         <div><label class="field-label">${tr('来源证据（留空保持现有，逗号分隔）', 'Evidence sources (leave blank to keep, comma-separated)')}</label><input class="input" name="sources" value="${escapeHtml((rec.sources || []).join(', '))}" /></div>
         <div class="field-row" style="justify-content:flex-end;">
           <button class="btn sm" type="button" id="btn-kb-edit-cancel">${tr('取消', 'Cancel')}</button>
@@ -3656,6 +4600,27 @@ return `
         <button class="btn sm" type="button" data-kb-feedback="not_applicable">${tr('不适用', 'N/A')}</button>
         <button class="btn sm danger" type="button" data-kb-feedback="conflict">${tr('冲突', 'Conflict')}</button>
       </div>
+      ${fuzzyMembers.length ? `<div class="lineage-grid">
+        <div class="muted">${tr('折叠成员记忆', 'Folded Member Memories')} (${fuzzyMembers.length}):</div>
+        ${fuzzyMembers.map((m) => {
+          const mRec = m.member || {};
+          const preview = String(mRec.content || mRec.snippet || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+          return `<div class="row-item" style="padding:4px 0;">
+            <div class="chip-bar" style="gap:4px;align-items:center;">
+              <button type="button" class="link-chip" data-open-kb="${escapeHtml(m.memberId)}">${escapeHtml(String(m.memberId).slice(0, 16))}</button>
+              <span class="pill">${escapeHtml(tStatus(m.state || 'folded'))}</span>
+              ${mRec.tier ? `<span class="pill">${escapeHtml(tTier(mRec.tier))}</span>` : ''}
+            </div>
+            ${preview ? `<div class="muted clamp-2" style="font-size:11px;margin-top:2px;">${escapeHtml(preview)}</div>` : ''}
+          </div>`;
+        }).join('')}
+      </div>` : ''}
+      ${parentFuzzyIds.length ? `<div class="lineage-grid">
+        <div class="field-row">
+          <span class="muted">${tr('归属模糊记忆', 'Parent Fuzzy')}:</span>
+          ${parentFuzzyIds.map((fid) => `<button type="button" class="link-chip" data-open-kb="${escapeHtml(fid)}">${escapeHtml(String(fid).slice(0, 22))}</button>`).join('')}
+        </div>
+      </div>` : ''}
       ${backlinks.length ? `<div class="lineage-grid">
         <div class="field-row">
           <span class="muted">${tr('反向引用', 'Backlinks')}:</span>
@@ -3727,6 +4692,10 @@ const createFormHtml = state.kbFormMode === 'episodic'
             <option value="global" ${state.kbScope === 'global' ? 'selected' : ''}>${tScope('global')}</option>
           </select>
         </div>
+        <div class="field-row">
+          <input class="input" name="topic" placeholder="${tr('动态主题（可选，留空自动分类）', 'Topic (optional, auto-classified)')}" style="flex:1;" />
+          <input class="input" name="tags" placeholder="${tr('标签（逗号分隔，可选）', 'Tags (comma-separated, optional)')}" style="flex:1;" />
+        </div>
         <div><input class="input" name="evidence" placeholder="${tr('来源证据（逗号分隔，如 file:src/worker.ts）', 'Evidence sources (comma-separated, e.g. file:src/worker.ts)')}" /></div>
         <div class="field-row" style="justify-content:flex-end;">
           <button class="btn sm" type="button" data-close-kb-form>${tr('取消', 'Cancel')}</button>
@@ -3768,57 +4737,151 @@ const createFormHtml = state.kbFormMode === 'episodic'
 : '';
 const pag = state.kbPagination;
 const ctxSum = state.kbContextSummary;
+const showTierControls = (state.kbKind === 'all' || state.kbKind === 'episodic') && supportsMemoryTiers();
+const topicList = Array.isArray(state.kbTopics) ? state.kbTopics : [];
+const sortedTopics = [...topicList].sort((a, b) => (Number(b && b.total) || 0) - (Number(a && a.total) || 0));
+const TOPIC_CARET_SVG = '<svg class="topic-caret" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"/></svg>';
+const formatTopicBreakdown = (tp) => {
+if (!tp || typeof tp !== 'object') return '';
+const parts = [];
+if (tp.hot > 0) parts.push(`${tr('热', 'hot:')}${tp.hot}`);
+if (tp.warm > 0) parts.push(`${tr('温', 'warm:')}${tp.warm}`);
+if (tp.fuzzy > 0) parts.push(`${tr('模糊', 'fuzzy:')}${tp.fuzzy}`);
+if (tp.deep > 0) parts.push(`${tr('深层', 'deep:')}${tp.deep}`);
+return parts.join(' · ');
+};
+const renderTopicOptionsHtml = (filterText) => {
+const q = String(filterText || '').trim().toLowerCase();
+const matched = sortedTopics.filter((tp) => {
+if (!tp || !tp.topic) return false;
+if (!q) return true;
+const raw = String(tp.topic).toLowerCase();
+const label = formatTopicLabel(tp.topic).toLowerCase();
+return raw.includes(q) || label.includes(q);
+});
+const rows = [];
+if (!q) {
+rows.push(`<button type="button" class="topic-option ${!state.kbTopic ? 'active' : ''}" data-kb-topic="" role="option" aria-selected="${!state.kbTopic ? 'true' : 'false'}">
+        <span class="topic-option-main"><span class="topic-option-name">${tr('全部主题', 'All Topics')}</span></span>
+        <span class="topic-option-count">${sortedTopics.length}</span>
+      </button>`);
+}
+for (const tp of matched) {
+const display = formatTopicLabel(tp.topic);
+const breakdown = formatTopicBreakdown(tp);
+const active = state.kbTopic === tp.topic;
+rows.push(`<button type="button" class="topic-option ${active ? 'active' : ''}" data-kb-topic="${escapeHtml(tp.topic)}" title="${escapeHtml(tp.topic)}" role="option" aria-selected="${active ? 'true' : 'false'}">
+        <span class="topic-option-main">
+          <span class="topic-option-name clamp-2">${escapeHtml(display)}</span>
+          ${breakdown ? `<span class="topic-option-meta">${escapeHtml(breakdown)}</span>` : ''}
+        </span>
+        <span class="topic-option-count">${Number(tp.total) || 0}</span>
+      </button>`);
+}
+if (!rows.length) {
+return `<div class="topic-empty">${tr('无匹配主题', 'No matching topics')}</div>`;
+}
+return rows.join('');
+};
+const activeTopicDisplay = state.kbTopic ? formatTopicLabel(state.kbTopic, 22) : '';
+const showTopicPicker = showTierControls && !state.kbWithinFuzzyId && (sortedTopics.length > 0 || Boolean(state.kbTopic));
 body.innerHTML = `
     ${renderNoticeBanner()}
-    <form id="kb-form" class="search-row">
-      <input id="kb-input" class="input" type="search" placeholder="${tr('检索 Wiki 与工作记忆…', 'Search Wiki & episodic memory…')}" value="${escapeHtml(state.kbQuery)}" />
-      <button class="btn" type="submit">${tr('搜索', 'Search')}</button>
-    </form>
-    <div class="toolbar-row">
-      <div class="chip-bar">
-        <button type="button" class="chip ${state.kbSearchMode === 'merged' ? 'active' : ''}" data-kb-mode="merged">${tr('合并排序', 'Merged')}</button>
-        <button type="button" class="chip ${state.kbSearchMode === 'context' ? 'active' : ''}" data-kb-mode="context" data-tip="${tr('模拟 Agent Knowledge Gate：按约束/参考/记忆三层返回当前上下文命中。', 'Simulates Agent Knowledge Gate: returns constraints, references, and episodic hits.')}">${tr('上下文门禁', 'Context Gate')}</button>
+    <div class="kb-filters">
+      <form id="kb-form" class="search-row">
+        <input id="kb-input" class="input" type="search" placeholder="${state.kbWithinFuzzyId ? tr('在此模糊记忆簇内搜索…', 'Search within this fuzzy cluster…') : tr('检索 Wiki 与工作记忆…', 'Search Wiki & episodic memory…')}" value="${escapeHtml(state.kbQuery)}" />
+        <button class="btn" type="submit">${tr('搜索', 'Search')}</button>
+      </form>
+      ${state.kbWithinFuzzyId ? `<div class="notice ok" style="padding:6px 10px;">
+        <div style="flex:1;min-width:0;">
+          <span style="font-weight:600;">${tr('簇内下钻模式', 'Fuzzy Cluster Drill-Down')}:</span>
+          <span class="mono">${escapeHtml(state.kbWithinFuzzyLabel || state.kbWithinFuzzyId)}</span>
+        </div>
+        <button class="btn sm" type="button" id="btn-exit-fuzzy-drill">${tr('退出下钻', 'Exit Drill-Down')}</button>
+      </div>` : ''}
+      <div class="toolbar-row">
+        <div class="chip-bar">
+          <button type="button" class="chip ${state.kbSearchMode === 'merged' ? 'active' : ''}" data-kb-mode="merged">${tr('合并排序', 'Merged')}</button>
+          <button type="button" class="chip ${state.kbSearchMode === 'context' ? 'active' : ''}" data-kb-mode="context" data-tip="${tr('模拟 Agent Knowledge Gate：按约束/参考/记忆三层返回当前上下文命中。', 'Simulates Agent Knowledge Gate: returns constraints, references, and episodic hits.')}">${tr('上下文门禁', 'Context Gate')}</button>
+        </div>
+        <div class="field-row">
+          <select id="kb-status-select" class="select sm" style="width:94px;" aria-label="${tr('条目状态筛选', 'Filter by status')}">
+            <option value="active" ${state.kbStatus === 'active' ? 'selected' : ''}>${tStatus('active')}</option>
+            <option value="needs_review" ${state.kbStatus === 'needs_review' ? 'selected' : ''}>${tStatus('needs_review')}</option>
+            <option value="deprecated" ${state.kbStatus === 'deprecated' ? 'selected' : ''}>${tStatus('deprecated')}</option>
+            <option value="all" ${state.kbStatus === 'all' ? 'selected' : ''}>${tStatus('all')}</option>
+          </select>
+          <select id="kb-scope-select" class="select sm" style="width:94px;" aria-label="${tr('知识库作用域', 'Knowledge scope')}">
+            <option value="local" ${state.kbScope === 'local' ? 'selected' : ''}>${tScope('local')}</option>
+            <option value="project" ${state.kbScope === 'project' ? 'selected' : ''}>${tScope('project')}</option>
+            <option value="global" ${state.kbScope === 'global' ? 'selected' : ''}>${tScope('global')}</option>
+          </select>
+        </div>
       </div>
-      <div class="field-row">
-        <select id="kb-status-select" class="select sm" style="width:94px;" aria-label="${tr('条目状态筛选', 'Filter by status')}">
-          <option value="active" ${state.kbStatus === 'active' ? 'selected' : ''}>${tStatus('active')}</option>
-          <option value="needs_review" ${state.kbStatus === 'needs_review' ? 'selected' : ''}>${tStatus('needs_review')}</option>
-          <option value="deprecated" ${state.kbStatus === 'deprecated' ? 'selected' : ''}>${tStatus('deprecated')}</option>
-          <option value="all" ${state.kbStatus === 'all' ? 'selected' : ''}>${tStatus('all')}</option>
-        </select>
-        <select id="kb-scope-select" class="select sm" style="width:94px;" aria-label="${tr('知识库作用域', 'Knowledge scope')}">
-          <option value="local" ${state.kbScope === 'local' ? 'selected' : ''}>${tScope('local')}</option>
-          <option value="project" ${state.kbScope === 'project' ? 'selected' : ''}>${tScope('project')}</option>
-          <option value="global" ${state.kbScope === 'global' ? 'selected' : ''}>${tScope('global')}</option>
-        </select>
+      <div class="toolbar-row">
+        <div class="chip-bar">
+          ${[
+            { id: 'all', label: tr('全部', 'All') },
+            { id: 'constraint', label: tKind('constraint') },
+            { id: 'reference', label: tKind('reference') },
+            { id: 'episodic', label: tKind('episodic') },
+          ].map((k) => `<button type="button" class="chip ${state.kbKind === k.id ? 'active' : ''}" data-kb-kind="${k.id}">${k.label}</button>`).join('')}
+        </div>
+        <div class="field-row">
+          <button class="btn sm" type="button" id="btn-new-episodic">${tr('+ 新建记忆', '+ Memory')}</button>
+          <button class="btn sm" type="button" id="btn-new-wiki">${tr('+ 提议 Wiki', '+ Wiki')}</button>
+        </div>
       </div>
-    </div>
-    <div class="toolbar-row">
-      <div class="chip-bar">
-        ${[
-          { id: 'all', label: tr('全部', 'All') },
-          { id: 'constraint', label: tKind('constraint') },
-          { id: 'reference', label: tKind('reference') },
-          { id: 'episodic', label: tKind('episodic') },
-        ].map((k) => `<button type="button" class="chip ${state.kbKind === k.id ? 'active' : ''}" data-kb-kind="${k.id}">${k.label}</button>`).join('')}
-      </div>
-      <div class="field-row">
-        <button class="btn sm" type="button" id="btn-new-episodic">${tr('+ 新建记忆', '+ Memory')}</button>
-        <button class="btn sm" type="button" id="btn-new-wiki">${tr('+ 提议 Wiki', '+ Wiki')}</button>
-      </div>
+      ${showTierControls && !state.kbWithinFuzzyId ? `<div class="kb-subbar">
+        <div class="kb-tier-group">
+          <span class="kb-filter-label">${tr('层级', 'Tier')}</span>
+          <div class="tier-pills" role="group" aria-label="${tr('记忆层级筛选', 'Memory tier filter')}">
+            ${[
+              { id: 'top', label: tTier('top') },
+              { id: 'hot', label: tTier('hot') },
+              { id: 'warm', label: tTier('warm') },
+              { id: 'fuzzy', label: tTier('fuzzy') },
+              { id: 'deep', label: tTier('deep') },
+              { id: 'all', label: tTier('all') },
+            ].map((t) => `<button type="button" class="tier-pill ${state.kbTier === t.id ? 'active' : ''}" data-kb-tier="${t.id}" aria-pressed="${state.kbTier === t.id ? 'true' : 'false'}">${t.label}</button>`).join('')}
+          </div>
+        </div>
+        ${(showTopicPicker || state.kbQuery) ? `<div class="kb-subbar-right">
+          ${state.kbQuery ? `<label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap;" data-tip="${tr('搜索命中模糊记忆时自动展开最相关的折叠成员。', 'Automatically expand top matching folded members for fuzzy hits.')}">
+            <input type="checkbox" id="kb-expand-fuzzy" ${state.kbExpandFuzzy ? 'checked' : ''} /> ${tr('展开模糊成员', 'Expand fuzzy')}
+          </label>` : ''}
+          ${showTopicPicker ? `<div id="kb-topic-picker" class="topic-picker ${state.kbTopic ? 'has-value' : ''}">
+            <button type="button" id="kb-topic-trigger" class="topic-trigger ${state.kbTopicDropdownOpen ? 'open' : ''} ${state.kbTopic ? 'active-val' : ''}" aria-haspopup="listbox" aria-expanded="${state.kbTopicDropdownOpen ? 'true' : 'false'}" ${state.kbTopic ? `data-tip="${escapeHtml(state.kbTopic)}"` : ''}>
+              <span class="topic-trigger-prefix">${tr('主题', 'Topic')}</span>
+              <span class="topic-trigger-label">${state.kbTopic ? escapeHtml(activeTopicDisplay) : tr('全部', 'All')}</span>
+              ${!state.kbTopic && sortedTopics.length ? `<span class="topic-trigger-count">${sortedTopics.length}</span>` : ''}
+              ${TOPIC_CARET_SVG}
+            </button>
+            ${state.kbTopic ? `<button type="button" id="kb-topic-clear" class="topic-clear" aria-label="${tr('清除主题筛选', 'Clear topic filter')}" title="${tr('清除主题筛选', 'Clear topic filter')}">×</button>` : ''}
+            ${state.kbTopicDropdownOpen ? `<div id="kb-topic-popover" class="topic-popover" role="listbox" aria-label="${tr('按主题筛选', 'Filter by topic')}">
+              <div class="topic-popover-head">
+                <input id="kb-topic-search" class="input" type="search" placeholder="${tr('搜索主题…', 'Filter topics…')}" value="${escapeHtml(state.kbTopicFilter)}" autocomplete="off" />
+              </div>
+              <div id="kb-topic-list" class="topic-popover-list">
+                ${renderTopicOptionsHtml(state.kbTopicFilter)}
+              </div>
+            </div>` : ''}
+          </div>` : ''}
+        </div>` : ''}
+      </div>` : ''}
     </div>
     ${ctxSum ? `<div class="ctx-summary">${tr('上下文门禁', 'Context Gate')}: ${ctxSum.constraints} ${tKind('constraint')} / ${ctxSum.references} ${tKind('reference')} / ${ctxSum.episodic} ${tKind('episodic')}${ctxSum.notice ? ` · ${escapeHtml(ctxSum.notice)}` : ''}</div>` : ''}
     ${stagedHtml}
     ${createFormHtml}
     ${fallbackDetailHtml}
-    <div class="card">
+    <div class="card" id="kb-items-card">
       <div class="card-head">
         <span class="card-title">${tr('知识条目', 'Knowledge Items')}</span>
         <div style="display:flex;gap:4px;align-items:center;">
           ${pag && (pag.previousPage || pag.nextPage) ? `
-            <button class="btn sm ghost" type="button" id="btn-kb-prev" ${pag.previousPage ? '' : 'disabled'}>${tr('上一页', 'Prev')}</button>
+            <button class="btn sm ghost" type="button" id="btn-kb-prev" data-kb-page-dir="prev" ${pag.previousPage ? '' : 'disabled'}>${tr('上一页', 'Prev')}</button>
             <span class="pill">P${pag.page || state.kbPage}</span>
-            <button class="btn sm ghost" type="button" id="btn-kb-next" ${pag.nextPage ? '' : 'disabled'}>${tr('下一页', 'Next')}</button>
+            <button class="btn sm ghost" type="button" id="btn-kb-next" data-kb-page-dir="next" ${pag.nextPage ? '' : 'disabled'}>${tr('下一页', 'Next')}</button>
           ` : ''}
           <span class="pill">${items.length}</span>
         </div>
@@ -3826,16 +4889,31 @@ body.innerHTML = `
       ${visibleItems.length ? visibleItems.map((item) => {
         const itemId = item.rawId || item.id;
         const headline = formatKbTitle(item);
-        const badge = tEpiType(item.type) || tKind(item.kind || item.storageKind) || 'kb';
+        const isFuzzyItem = item.recordKind === 'fuzzy' || item.tier === 'fuzzy';
+        const badge = isFuzzyItem
+          ? (typeof item.fuzzyMemberCount === 'number' ? `${tKind('fuzzy')} · ${item.fuzzyMemberCount}` : tKind('fuzzy'))
+          : (tEpiType(item.type) || tKind(item.kind || item.storageKind) || 'kb');
+        const tierPill = !isFuzzyItem && (item.tier === 'warm' || item.tier === 'deep')
+          ? `<span class="pill">${escapeHtml(tTier(item.tier))}</span>`
+          : '';
+        const topicPill = item.topic ? `<span class="pill" data-tip="${escapeHtml(item.topic)}">${escapeHtml(formatTopicLabel(item.topic, 18))}</span>` : '';
         const isOpen = matchesKbDetail(itemId);
+        const expandedPreview = !isOpen && Array.isArray(item.expandedMembers) && item.expandedMembers.length
+          ? `<div style="margin-top:4px;padding-left:8px;border-left:2px solid var(--border);">
+              ${item.expandedMembers.slice(0, 3).map((em) => `<div class="muted clamp-2" style="font-size:11px;">↳ <span class="mono">${escapeHtml(String(em.rawId || em.id).slice(0, 12))}</span>: ${escapeHtml(String(em.content || em.snippet || '').slice(0, 100))}</div>`).join('')}
+            </div>`
+          : '';
         return `<div class="row-item accordion ${isOpen ? 'expanded' : ''}">
           <div class="row-main row-toggle" data-kb-id="${escapeHtml(itemId)}" data-kb-scope="${escapeHtml(item.scope || state.kbScope)}" data-kb-kind="${escapeHtml(item.kind || '')}" aria-expanded="${isOpen ? 'true' : 'false'}">
             <div class="row-body">
               <span class="row-title clamp-2">${escapeHtml(headline)}</span>
               ${isOpen ? '' : `<div class="muted clamp-2" style="font-size:11.5px;">${escapeHtml((item.snippet || item.content || '').slice(0, 160))}</div>`}
+              ${expandedPreview}
             </div>
             <div class="row-aside">
-              <span class="pill">${escapeHtml(badge)}</span>
+              <span class="pill ${isFuzzyItem ? 'warn' : ''}">${escapeHtml(badge)}</span>
+              ${tierPill}
+              ${topicPill}
               ${item.scope && item.scope !== 'project' ? `<span class="pill">${escapeHtml(tScope(item.scope))}</span>` : ''}
               ${CHEVRON_SVG}
             </div>
@@ -3843,6 +4921,14 @@ body.innerHTML = `
           ${isOpen ? `<div class="row-expand">${renderKbDetailInner()}</div>` : ''}
         </div>`;
       }).join('') : `<div class="muted">${tr('暂无匹配的知识条目', 'No matching knowledge records')}</div>`}
+      ${pag && (pag.previousPage || pag.nextPage) ? `<div class="card-foot">
+        <span class="muted mono" style="font-size:11px;">${tr(`第 ${pag.page || state.kbPage} 页 · 本页 ${items.length} 条`, `Page ${pag.page || state.kbPage} · ${items.length} items`)}</span>
+        <div style="display:flex;gap:4px;align-items:center;">
+          <button class="btn sm ghost" type="button" data-kb-page-dir="prev" ${pag.previousPage ? '' : 'disabled'}>${tr('上一页', 'Prev')}</button>
+          <span class="pill">P${pag.page || state.kbPage}</span>
+          <button class="btn sm ghost" type="button" data-kb-page-dir="next" ${pag.nextPage ? '' : 'disabled'}>${tr('下一页', 'Next')}</button>
+        </div>
+      </div>` : ''}
     </div>`;
 bindNoticeClose();
 $('kb-form').addEventListener('submit', (e) => {
@@ -3873,30 +4959,152 @@ void loadActiveTab();
 });
 $('kb-scope-select').addEventListener('change', (e) => {
 state.kbScope = e.target.value;
+state.kbTopicDropdownOpen = false;
+state.kbTopicFilter = '';
 state.kbPage = 1;
 void loadActiveTab();
 });
 body.querySelectorAll('[data-kb-kind]').forEach((btn) => {
 btn.addEventListener('click', () => {
 state.kbKind = btn.dataset.kbKind;
+state.kbTopicDropdownOpen = false;
+state.kbTopicFilter = '';
 state.kbPage = 1;
 void loadActiveTab();
 });
 });
-const kbPrevBtn = $('btn-kb-prev');
-if (kbPrevBtn && pag && pag.previousPage) {
-kbPrevBtn.addEventListener('click', () => {
-state.kbPage = pag.previousPage;
+body.querySelectorAll('[data-kb-tier]').forEach((btn) => {
+btn.addEventListener('click', () => {
+state.kbTier = btn.dataset.kbTier || 'top';
+state.kbTopicDropdownOpen = false;
+state.kbTopicFilter = '';
+state.kbPage = 1;
+void loadActiveTab();
+});
+});
+const topicTrigger = $('kb-topic-trigger');
+if (topicTrigger) {
+topicTrigger.addEventListener('click', (e) => {
+e.stopPropagation();
+hideTooltip();
+state.kbTopicDropdownOpen = !state.kbTopicDropdownOpen;
+if (!state.kbTopicDropdownOpen) state.kbTopicFilter = '';
+renderBody();
+});
+}
+const topicClear = $('kb-topic-clear');
+if (topicClear) {
+topicClear.addEventListener('click', (e) => {
+e.stopPropagation();
+hideTooltip();
+state.kbTopic = '';
+state.kbTopicDropdownOpen = false;
+state.kbTopicFilter = '';
+state.kbPage = 1;
 void loadActiveTab();
 });
 }
-const kbNextBtn = $('btn-kb-next');
-if (kbNextBtn && pag && pag.nextPage) {
-kbNextBtn.addEventListener('click', () => {
-state.kbPage = pag.nextPage;
+const topicPopover = $('kb-topic-popover');
+const topicSearch = $('kb-topic-search');
+const topicListEl = $('kb-topic-list');
+if (state.kbTopicDropdownOpen && topicPopover) {
+if (typeof topicPopover.getBoundingClientRect === 'function') {
+const rect = topicPopover.getBoundingClientRect();
+if (rect && rect.left < 8) {
+topicPopover.classList.add('align-left');
+}
+}
+if (topicSearch) {
+if (typeof topicSearch.focus === 'function') {
+requestAnimationFrame(() => topicSearch.focus());
+}
+topicSearch.addEventListener('input', (e) => {
+state.kbTopicFilter = e.target.value || '';
+if (topicListEl) topicListEl.innerHTML = renderTopicOptionsHtml(state.kbTopicFilter);
+});
+topicSearch.addEventListener('keydown', (e) => {
+if (e.key === 'ArrowDown' && topicListEl) {
+e.preventDefault();
+const first = topicListEl.querySelector('[data-kb-topic]');
+if (first && typeof first.focus === 'function') first.focus();
+} else if (e.key === 'Enter' && topicListEl) {
+e.preventDefault();
+const first = topicListEl.querySelector('[data-kb-topic]');
+if (first) first.click();
+}
+});
+}
+if (topicListEl) {
+topicListEl.addEventListener('click', (e) => {
+const btn = e.target && e.target.closest ? e.target.closest('[data-kb-topic]') : null;
+if (!btn) return;
+state.kbTopic = btn.dataset.kbTopic || '';
+state.kbTopicDropdownOpen = false;
+state.kbTopicFilter = '';
+state.kbPage = 1;
+void loadActiveTab();
+});
+topicListEl.addEventListener('keydown', (e) => {
+if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+const opts = Array.from(topicListEl.querySelectorAll('[data-kb-topic]'));
+if (!opts.length) return;
+const idx = opts.indexOf(document.activeElement);
+e.preventDefault();
+if (e.key === 'ArrowDown') {
+const next = opts[(idx + 1 + opts.length) % opts.length];
+if (next && typeof next.focus === 'function') next.focus();
+} else {
+if (idx <= 0 && topicSearch && typeof topicSearch.focus === 'function') {
+topicSearch.focus();
+} else {
+const prev = opts[(idx - 1 + opts.length) % opts.length];
+if (prev && typeof prev.focus === 'function') prev.focus();
+}
+}
+});
+}
+}
+const expandFuzzyCb = $('kb-expand-fuzzy');
+if (expandFuzzyCb) {
+expandFuzzyCb.addEventListener('change', (e) => {
+state.kbExpandFuzzy = Boolean(e.target.checked);
+if (state.kbQuery) void loadActiveTab();
+});
+}
+const exitDrillBtn = $('btn-exit-fuzzy-drill');
+if (exitDrillBtn) {
+exitDrillBtn.addEventListener('click', () => {
+state.kbWithinFuzzyId = '';
+state.kbWithinFuzzyLabel = '';
+state.kbPage = 1;
 void loadActiveTab();
 });
 }
+body.querySelectorAll('[data-drill-fuzzy]').forEach((btn) => {
+btn.addEventListener('click', (e) => {
+e.stopPropagation();
+state.kbWithinFuzzyId = btn.dataset.drillFuzzy || '';
+state.kbWithinFuzzyLabel = btn.dataset.drillLabel || state.kbWithinFuzzyId;
+state.kbDetail = null;
+state.kbPage = 1;
+void loadActiveTab();
+});
+});
+body.querySelectorAll('[data-kb-page-dir]').forEach((btn) => {
+btn.addEventListener('click', () => {
+const dir = btn.dataset.kbPageDir;
+const targetPage = dir === 'prev' ? (pag && pag.previousPage) : (pag && pag.nextPage);
+if (!targetPage) return;
+state.kbPage = targetPage;
+const cardEl = $('kb-items-card');
+if (cardEl && typeof cardEl.scrollIntoView === 'function') {
+cardEl.scrollIntoView({ block: 'start' });
+} else if (body && typeof body.scrollTop === 'number') {
+body.scrollTop = 0;
+}
+void loadActiveTab();
+});
+});
 $('btn-new-episodic').addEventListener('click', () => {
 state.kbStagedChange = null;
 state.kbFormMode = state.kbFormMode === 'episodic' ? null : 'episodic';
@@ -4029,12 +5237,17 @@ if (!content) return;
 const evidenceRaw = String(fd.get('evidence') || '').trim();
 const sources = evidenceRaw ? evidenceRaw.split(',').map((s) => s.trim()).filter(Boolean) : [];
 const sceneVal = String(fd.get('scene') || '').trim();
+const topicVal = String(fd.get('topic') || '').trim();
+const tagsRaw = String(fd.get('tags') || '').trim();
+const tags = tagsRaw ? tagsRaw.split(',').map((s) => s.trim()).filter(Boolean) : [];
 try {
 await api('POST', '/api/v1/kb/episodic', {
 body: {
 content,
 type: String(fd.get('type') || 'work_fact'),
 ...(sceneVal ? { scene: sceneVal } : {}),
+...(topicVal ? { topic: topicVal } : {}),
+...(tags.length ? { tags } : {}),
 scope: String(fd.get('scope') || 'project'),
 ...(sources.length ? { sources } : {}),
 },
@@ -4141,6 +5354,9 @@ const fd = new FormData(editForm);
 const content = String(fd.get('content') || '').trim();
 if (!content) return;
 const sceneVal = String(fd.get('scene') || '').trim();
+const topicVal = String(fd.get('topic') || '').trim();
+const tagsRaw = String(fd.get('tags') || '').trim();
+const tags = tagsRaw ? tagsRaw.split(',').map((s) => s.trim()).filter(Boolean) : [];
 const sourcesRaw = String(fd.get('sources') || '').trim();
 const sources = sourcesRaw ? sourcesRaw.split(',').map((s) => s.trim()).filter(Boolean) : [];
 try {
@@ -4150,6 +5366,8 @@ id: rec.rawId || rec.id,
 content,
 type: String(fd.get('type') || rec.type || 'work_fact'),
 ...(sceneVal ? { scene: sceneVal } : {}),
+...(topicVal ? { topic: topicVal } : {}),
+...(tags.length ? { tags } : {}),
 ...(sources.length ? { sources } : {}),
 layerScope: rec.scope === 'global' ? 'global' : 'project',
 },
@@ -4213,7 +5431,12 @@ scope: rec.scope || state.kbScope,
 },
 });
 state.notice = { tone: 'ok', title: tr(`已记录反馈 (${tStatus(outcome)})`, `Feedback recorded (${tStatus(outcome)})`), detail: rec.title || rec.id };
+if ((outcome === 'adopted' || outcome === 'helpful') && (rec.kind === 'episodic' || rec.storageKind === 'memory')) {
+await openKbItem({ id: rec.rawId || rec.id, scope: rec.scope || state.kbScope, kind: 'episodic' });
+void loadActiveTab();
+} else {
 renderBody();
+}
 } catch (err) {
 state.notice = { tone: 'err', title: tr('记录反馈失败', 'Failed to record feedback'), detail: err instanceof Error ? err.message : String(err) };
 renderBody();
@@ -4234,6 +5457,250 @@ const exporters = Array.isArray(state.data.exporters) && state.data.exporters.le
 : [{ name: 'json', description: 'JSON IR' }, { name: 'markdown', description: 'Markdown bundle' }];
 const busyExp = state.runningKey === 'export';
 const busyLint = state.runningKey === 'sync-lint';
+const hasTierMetrics = Boolean(lint && lint.summary && typeof lint.summary.episodic_hot === 'number');
+const busyConsolidate = (state.activity.tasks || []).some(
+(t) => t.status === 'running' && (t.action === 'kb-consolidate' || t.action === 'kb/consolidate'),
+);
+const startConsolidateTask = async ({ dryRun, forceFold }) => {
+const scope = state.telemetryScope === 'global' ? 'global' : 'project';
+const mode = state.consolidateMode || 'auto';
+const label = dryRun ? tr('记忆聚簇整理预演', 'Consolidate Dry-Run') : tr('记忆聚簇整理', 'Consolidate Memories');
+try {
+const res = await window.orca.plugin.request('panel.startAction', {
+action: 'kb-consolidate',
+scope,
+mode,
+dryRun: Boolean(dryRun),
+forceFold: Boolean(forceFold),
+}, { timeoutMs: 15000 });
+if (res && res.taskId) {
+state.activity.watched[res.taskId] = label;
+}
+state.notice = {
+tone: 'ok',
+title: tr(`已启动${label}`, `Started ${label}`),
+detail: tr(
+`模式: ${mode}${dryRun ? ' · 仅预演（不写入）' : ''}${forceFold ? ' · 强制折叠' : ''}，可在右上角「任务」查看进度。`,
+`Mode: ${mode}${dryRun ? ' · dry-run (no writes)' : ''}${forceFold ? ' · force-fold' : ''}. Track progress in Tasks.`,
+),
+};
+renderBody();
+void loadActivityTasks();
+} catch (err) {
+state.notice = {
+tone: 'err',
+title: tr(`启动${label}失败`, `Failed to start ${label}`),
+detail: err instanceof Error ? err.message : String(err),
+};
+renderBody();
+}
+};
+const labelIndex = (telConflicts.length || telLineage.length) ? buildKnowledgeLabelIndex() : null;
+const renderConflictGroupsHtml = () => {
+if (state.telemetryGraphFilter === 'lineage' || !telConflicts.length) return '';
+const byTarget = new Map();
+for (const c of telConflicts) {
+if (!c || !c.right_id) continue;
+const tid = String(c.right_id);
+let g = byTarget.get(tid);
+if (!g) {
+g = { targetId: tid, rightKind: c.right_kind || '', conflicts: 0, overlaps: 0, items: [] };
+byTarget.set(tid, g);
+}
+const isOverlap = String(c.relation || '').toLowerCase() === 'overlap';
+if (isOverlap) g.overlaps += 1;
+else g.conflicts += 1;
+g.items.push(c);
+}
+const groups = Array.from(byTarget.values()).sort((a, b) => (b.conflicts * 10 + b.overlaps) - (a.conflicts * 10 + a.overlaps));
+if (!groups.length) return '';
+return `<div class="graph-groups">
+      ${groups.slice(0, 8).map((g) => {
+        const tMeta = resolveKnowledgeNodeMeta(g.targetId, { kind: g.rightKind }, labelIndex);
+        return `<details class="graph-group">
+          <summary>
+            <span class="graph-group-title" title="${escapeHtml(`${tMeta.label} (${g.targetId})`)}">
+              <span class="graph-group-title-text">${escapeHtml(tMeta.label)}</span>
+            </span>
+            <span class="graph-group-aside">
+              ${g.conflicts ? `<span class="pill err">${tRel('conflict')} ${g.conflicts}</span>` : ''}
+              ${g.overlaps ? `<span class="pill warn">${tRel('overlap')} ${g.overlaps}</span>` : ''}
+              <button type="button" class="btn sm ghost" data-lint-target="${escapeHtml(g.targetId)}" data-lint-scope="${escapeHtml(state.telemetryScope || 'local')}" data-stop-summary>${tr('查看', 'Open')}</button>
+              <button type="button" class="btn sm" data-jump-triage-conflicts="1" data-stop-summary>${tr('去裁决', 'Resolve')}</button>
+            </span>
+          </summary>
+          <div class="graph-group-list">
+            ${g.items.slice(0, 12).map((c) => {
+              const isOverlap = String(c.relation || '').toLowerCase() === 'overlap';
+              const lMeta = resolveKnowledgeNodeMeta(c.left_id, { kind: c.left_kind, reason: c.reason }, labelIndex);
+              return `<div class="graph-group-item">
+                <div class="graph-group-item-main">
+                  <span class="clamp-2" title="${escapeHtml(c.left_id)}">${escapeHtml(lMeta.label)}</span>
+                  ${c.reason ? `<span class="muted" style="font-size:10.5px;">${escapeHtml(shortLabel(c.reason, 90))}</span>` : ''}
+                </div>
+                <span class="pill ${isOverlap ? 'warn' : 'err'}">${escapeHtml(tRel(isOverlap ? 'overlap' : 'conflict'))}</span>
+              </div>`;
+            }).join('')}
+            ${g.items.length > 12 ? `<div class="muted" style="font-size:10.5px;padding-top:2px;">${tr(`还有 ${g.items.length - 12} 条，点击「去裁决」在待处理中查看全部`, `${g.items.length - 12} more — click Resolve to view all in Inbox`)}</div>` : ''}
+          </div>
+        </details>`;
+      }).join('')}
+    </div>`;
+};
+const modDefs = {};
+const addTelSection = (secId, titleHtml, controlsHtml, bodyHtml, tag = 'div', extraAttrs = '') => {
+modDefs[secId] = { id: secId, titleHtml, controlsHtml, bodyHtml, tag, extraAttrs };
+};
+addTelSection(
+'overview',
+tr('健康度可视化', 'Health Overview'),
+lint && lint.summary ? `<span class="pill">P0:${lint.summary.p0} · P1:${lint.summary.p1} · P2:${lint.summary.p2}</span>` : '<span class="pill">SVG</span>',
+`${lint && analytics
+      ? renderFreshnessChart(lint.freshness.wiki_avg, lint.freshness.episodic_avg, analytics.queries.total, analytics.queries.zero_hit_total)
+      : `<div class="muted">${tr('暂无遥测数据', 'No telemetry data yet')}</div>`}
+    ${hasTierMetrics ? renderMemoryTierBar(lint.summary) : ''}`,
+);
+if (hasTierMetrics) {
+addTelSection(
+'consolidate',
+`${tr('分层记忆聚簇整理', 'Fuzzy Memory Consolidation')} ${helpIcon(tr('将非冲突冷记忆下沉至深层（不删除原文）并合成模糊记忆摘要，支持先预演再执行。', 'Folds non-conflicting cold memories to deep tier without deleting originals and synthesizes fuzzy summary indices.'))}`,
+`<span class="pill">${tScope(state.telemetryScope === 'global' ? 'global' : 'project')}</span>`,
+`<div class="field-row" style="flex-wrap:wrap;justify-content:space-between;gap:6px;">
+        <div class="field-row" style="gap:6px;">
+          <select id="tel-consolidate-mode" class="select sm" style="width:118px;" aria-label="${tr('整理模式', 'Consolidation mode')}">
+            <option value="auto" ${state.consolidateMode === 'auto' ? 'selected' : ''}>${tr('自动 (auto)', 'Auto')}</option>
+            <option value="extractive" ${state.consolidateMode === 'extractive' ? 'selected' : ''}>${tr('抽取式 (无LLM)', 'Extractive')}</option>
+            <option value="llm" ${state.consolidateMode === 'llm' ? 'selected' : ''}>${tr('LLM 精炼', 'LLM')}</option>
+          </select>
+          <label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;white-space:nowrap;" data-tip="${tr('忽略冷却与新鲜度阈值，强制折叠所有符合条件的非冲突记忆。', 'Fold eligible non-conflicting memories regardless of decay threshold.')}">
+            <input type="checkbox" id="tel-consolidate-force" ${state.consolidateForceFold ? 'checked' : ''} /> ${tr('强制折叠', 'Force fold')}
+          </label>
+        </div>
+        <div class="field-row" style="gap:4px;">
+          <button id="btn-consolidate-dry" class="btn sm" type="button" ${busyConsolidate ? 'disabled' : ''}>${busyConsolidate ? tr('整理中…', 'Running…') : tr('预演整理', 'Dry Run')}</button>
+          <button id="btn-consolidate-run" class="btn sm primary" type="button" ${busyConsolidate ? 'disabled' : ''}>${busyConsolidate ? tr('整理中…', 'Running…') : tr('执行聚簇整理', 'Consolidate')}</button>
+        </div>
+      </div>`,
+);
+}
+addTelSection(
+'queries',
+tr('查询热点', 'Top Queries'),
+`<span class="pill">${topQ.length}</span>`,
+topQ.length ? topQ.slice(0, 8).map((q) => `<div class="row-item">
+      <div class="row-main">
+        <div class="row-body"><span class="row-title mono">${escapeHtml(q.query)}</span></div>
+        <div class="row-aside"><span class="pill">${q.count} ${tr('命中', 'hits')} · ${q.zero_hits} ${tr('空命中', 'miss')}</span></div>
+      </div>
+    </div>`).join('') : `<div class="muted">${tr('暂无检索记录', 'No query telemetry yet')}</div>`,
+);
+addTelSection(
+'lint',
+tr('健康告警 Lint', 'Lint Findings'),
+`<span class="pill">${findings.length}</span>`,
+findings.length ? findings.slice(0, 12).map((f) => {
+const targets = Array.isArray(f.targets) ? f.targets : [];
+return `<div class="row-item">
+        <div class="row-main">
+          <div class="row-body">
+            <div class="row-title">${escapeHtml(f.message || f.evidence || targets.join(', '))}</div>
+            <div class="mono muted">${escapeHtml(tLintCat(f.category))}${tLintCat(f.category) !== f.category ? ` · ${escapeHtml(f.category)}` : ''}</div>
+          </div>
+          <div class="row-aside">
+            <span class="pill ${f.severity === 'P0' ? 'err' : 'warn'}">${escapeHtml(f.severity)}</span>
+          </div>
+        </div>
+        ${f.category === 'consolidation_candidate' ? `<div class="chip-bar" style="margin-top:4px;">
+          <button type="button" class="btn sm" data-lint-consolidate="dry" ${busyConsolidate ? 'disabled' : ''}>${tr('预演整理', 'Preview Consolidate')}</button>
+          <button type="button" class="btn sm primary" data-lint-consolidate="run" ${busyConsolidate ? 'disabled' : ''}>${tr('立即聚簇整理', 'Consolidate Now')}</button>
+        </div>` : ''}
+        ${targets.length ? `<div class="chip-bar" style="margin-top:3px;">
+          ${targets.map((tid) => `<button type="button" class="link-chip" data-lint-target="${escapeHtml(tid)}" data-lint-scope="${escapeHtml(f.scope || 'project')}">${tr('查看', 'Open')} ${escapeHtml(String(tid).slice(0, 26))}</button>`).join('')}
+        </div>` : ''}
+      </div>`;
+}).join('') : `<div class="muted">${tr('无异常告警', 'No lint issues')}</div>`,
+);
+if (telConflicts.length || telLineage.length) {
+addTelSection(
+'graph',
+`${tr('知识血缘与冲突图谱', 'Lineage & Conflicts Graph')} ${helpIcon(tr('将知识演化的取代/合并/晋升血缘边与冲突边绘成拓扑图，点击任意节点直达该知识详情。', 'Interactive graph of knowledge lineage and conflict edges. Click any node to inspect.'))}`,
+`<span class="pill">${telLineage.length} ${tr('血缘', 'edges')} · ${telConflicts.length} ${tr('冲突', 'conflicts')}</span>`,
+`<div class="chip-bar">
+        ${[
+          { id: 'all', label: tr('全部关系', 'All') },
+          { id: 'lineage', label: `${tr('血缘边', 'Lineage')} (${telLineage.length})` },
+          { id: 'conflicts', label: `${tr('冲突边', 'Conflicts')} (${telConflicts.length})` },
+        ].map((m) => `<button type="button" class="chip ${state.telemetryGraphFilter === m.id ? 'active' : ''}" data-tel-graph-filter="${m.id}">${m.label}</button>`).join('')}
+      </div>
+      ${renderKnowledgeLineageSvg(telLineage, telConflicts, state.telemetryGraphFilter) || `<div class="muted">${tr('当前过滤下暂无可绘制的节点关系边', 'No graph edges under current filter')}</div>`}
+      ${renderConflictGroupsHtml()}
+      ${state.telemetryGraphFilter !== 'conflicts' && telLineage.length ? `<details class="graph-group">
+        <summary>
+          <span class="graph-group-title"><span class="graph-group-title-text">${tr('血缘边明细', 'Lineage Edges')}</span></span>
+          <span class="graph-group-aside"><span class="pill">${telLineage.length}</span></span>
+        </summary>
+        <div class="graph-group-list">
+          ${telLineage.slice(0, 12).map((edge) => {
+            const fromMeta = resolveKnowledgeNodeMeta(edge.from_id, {}, labelIndex);
+            const toMeta = resolveKnowledgeNodeMeta(edge.to_id, {}, labelIndex);
+            return `<div class="graph-group-item">
+              <div class="chip-bar" style="flex:1;min-width:0;">
+                <button type="button" class="link-chip" data-lint-target="${escapeHtml(edge.from_id)}" data-lint-scope="${escapeHtml(state.telemetryScope)}" title="${escapeHtml(edge.from_id)}">${escapeHtml(shortLabel(fromMeta.label, 24))}</button>
+                <span class="pill">${escapeHtml(tRel(edge.relation))}</span>
+                <button type="button" class="link-chip" data-lint-target="${escapeHtml(edge.to_id)}" data-lint-scope="${escapeHtml(state.telemetryScope)}" title="${escapeHtml(edge.to_id)}">${escapeHtml(shortLabel(toMeta.label, 24))}</button>
+              </div>
+            </div>`;
+          }).join('')}
+        </div>
+      </details>` : ''}`,
+);
+}
+addTelSection(
+'export',
+tr('知识导出', 'Knowledge Export'),
+`<span class="pill">${exporters.length} ${tr('适配器', 'adapters')}</span>`,
+`<div class="field-row">
+      <select class="select" name="target" style="flex:1;">
+        ${exporters.map((ex) => `<option value="${escapeHtml(ex.name)}">${escapeHtml(ex.name)}${ex.description ? ` — ${escapeHtml(ex.description)}` : ''}</option>`).join('')}
+      </select>
+      <select class="select" name="scope" style="width:94px;">
+        <option value="project" ${state.telemetryScope === 'project' ? 'selected' : ''}>${tScope('project')}</option>
+        <option value="local" ${state.telemetryScope === 'local' ? 'selected' : ''}>${tScope('local')}</option>
+        <option value="global" ${state.telemetryScope === 'global' ? 'selected' : ''}>${tScope('global')}</option>
+      </select>
+      <select class="select" name="kind" style="width:94px;">
+        <option value="">${tr('全部类型', 'All kinds')}</option>
+        <option value="constraint">${tKind('constraint')}</option>
+        <option value="reference">${tKind('reference')}</option>
+        <option value="episodic">${tKind('episodic')}</option>
+      </select>
+    </div>
+    <div class="field-row">
+      <input class="input" name="out" placeholder="${tr('可选导出路径（留空则仅返回预览）', 'Optional output path (leave blank for preview)')}" />
+    </div>
+    <div class="field-row" style="justify-content:space-between;">
+      <div class="field-row">
+        <label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;white-space:nowrap;">
+          <input type="checkbox" name="dryRun" checked /> ${tr('仅预演', 'Dry Run')}
+        </label>
+        <label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;white-space:nowrap;">
+          <input type="checkbox" name="includeDeprecated" /> ${tr('含已退役', 'Include deprecated')}
+        </label>
+      </div>
+      <button class="btn primary sm" type="submit" ${busyExp ? 'disabled' : ''}>${busyExp ? tr('导出中…', 'Exporting…') : tr('执行导出', 'Export')}</button>
+    </div>
+    ${state.exportResult ? `<pre class="code-preview" style="max-height:180px;">${escapeHtml(JSON.stringify(state.exportResult, null, 2).slice(0, 4000))}</pre>` : ''}`,
+'form',
+'id="export-form"',
+);
+const { visibleIds: visibleSectionIds, html: sectionsHtml } = renderReorderableModules(modDefs, state.telemetryLayout, {
+modAttr: 'tel-sec',
+toggleAttr: 'tel-toggle-sec',
+moveAttr: 'tel-move',
+dirAttr: 'tel-dir',
+});
+const allVisibleCollapsed = visibleSectionIds.length > 0
+&& visibleSectionIds.every((id) => Boolean(state.telemetryLayout.collapsed && state.telemetryLayout.collapsed[id]));
 body.innerHTML = `
     ${renderNoticeBanner()}
     <div class="toolbar-row">
@@ -4249,105 +5716,21 @@ body.innerHTML = `
           <option value="30d" ${state.telemetrySince === '30d' ? 'selected' : ''}>${tr('近 30 天', 'Last 30d')}</option>
         </select>
       </div>
-      <button id="btn-sync-lint" class="btn sm primary" type="button" ${busyLint ? 'disabled' : ''}>${busyLint ? tr('同步中…', 'Syncing…') : tr('运行体检并同步冲突', 'Run Lint & Sync')}</button>
-    </div>
-    <div class="card">
-      <div class="card-head">
-        <span class="card-title">${tr('健康度可视化', 'Health Overview')}</span>
-        ${lint && lint.summary ? `<span class="pill">P0:${lint.summary.p0} · P1:${lint.summary.p1} · P2:${lint.summary.p2}</span>` : '<span class="pill">SVG</span>'}
-      </div>
-      ${lint && analytics
-        ? renderFreshnessChart(lint.freshness.wiki_avg, lint.freshness.episodic_avg, analytics.queries.total, analytics.queries.zero_hit_total)
-        : `<div class="muted">${tr('暂无遥测数据', 'No telemetry data yet')}</div>`}
-    </div>
-    <div class="card">
-      <div class="card-head"><span class="card-title">${tr('查询热点', 'Top Queries')}</span><span class="pill">${topQ.length}</span></div>
-      ${topQ.length ? topQ.slice(0, 8).map((q) => `<div class="row-item">
-        <div class="row-main">
-          <div class="row-body"><span class="row-title mono">${escapeHtml(q.query)}</span></div>
-          <div class="row-aside"><span class="pill">${q.count} ${tr('命中', 'hits')} · ${q.zero_hits} ${tr('空命中', 'miss')}</span></div>
-        </div>
-      </div>`).join('') : `<div class="muted">${tr('暂无检索记录', 'No query telemetry yet')}</div>`}
-    </div>
-    <div class="card">
-      <div class="card-head"><span class="card-title">${tr('健康告警 Lint', 'Lint Findings')}</span><span class="pill">${findings.length}</span></div>
-      ${findings.length ? findings.slice(0, 12).map((f) => {
-        const targets = Array.isArray(f.targets) ? f.targets : [];
-        return `<div class="row-item">
-          <div class="row-main">
-            <div class="row-body">
-              <div class="row-title">${escapeHtml(f.message || targets.join(', '))}</div>
-              <div class="mono muted">${escapeHtml(f.category)}</div>
-            </div>
-            <div class="row-aside">
-              <span class="pill ${f.severity === 'P0' ? 'err' : 'warn'}">${escapeHtml(f.severity)}</span>
-            </div>
-          </div>
-          ${targets.length ? `<div class="chip-bar" style="margin-top:3px;">
-            ${targets.map((tid) => `<button type="button" class="link-chip" data-lint-target="${escapeHtml(tid)}" data-lint-scope="${escapeHtml(f.scope || 'project')}">${tr('查看', 'Open')} ${escapeHtml(String(tid).slice(0, 26))}</button>`).join('')}
-          </div>` : ''}
-        </div>`;
-      }).join('') : `<div class="muted">${tr('无异常告警', 'No lint issues')}</div>`}
-    </div>
-    ${(telConflicts.length || telLineage.length) ? `<div class="card">
-      <div class="card-head">
-        <span class="card-title">${tr('知识血缘与冲突图谱', 'Lineage & Conflicts Graph')} ${helpIcon(tr('将知识演化的取代/合并/晋升血缘边与冲突边绘成拓扑图，点击任意节点直达该知识详情。', 'Interactive graph of knowledge lineage and conflict edges. Click any node to inspect.'))}</span>
-        <span class="pill">${telLineage.length} ${tr('血缘', 'edges')} · ${telConflicts.length} ${tr('冲突', 'conflicts')}</span>
-      </div>
-      <div class="chip-bar">
-        ${[
-          { id: 'all', label: tr('全部关系', 'All') },
-          { id: 'lineage', label: `${tr('血缘边', 'Lineage')} (${telLineage.length})` },
-          { id: 'conflicts', label: `${tr('冲突边', 'Conflicts')} (${telConflicts.length})` },
-        ].map((m) => `<button type="button" class="chip ${state.telemetryGraphFilter === m.id ? 'active' : ''}" data-tel-graph-filter="${m.id}">${m.label}</button>`).join('')}
-      </div>
-      ${renderKnowledgeLineageSvg(telLineage, telConflicts, state.telemetryGraphFilter) || `<div class="muted">${tr('当前过滤下暂无可绘制的节点关系边', 'No graph edges under current filter')}</div>`}
-      ${telLineage.length ? `<details>
-        <summary class="muted" style="cursor:pointer;font-size:11px;">${tr('展开血缘边明细', 'Show lineage edge list')} (${telLineage.length})</summary>
-        ${telLineage.slice(0, 12).map((edge) => `<div class="row-item">
-          <div class="chip-bar">
-            <button type="button" class="link-chip" data-lint-target="${escapeHtml(edge.from_id)}" data-lint-scope="${escapeHtml(state.telemetryScope)}">${escapeHtml(shortLabel(edge.from_id, 22))}</button>
-            <span class="pill">${escapeHtml(tRel(edge.relation))}</span>
-            <button type="button" class="link-chip" data-lint-target="${escapeHtml(edge.to_id)}" data-lint-scope="${escapeHtml(state.telemetryScope)}">${escapeHtml(shortLabel(edge.to_id, 22))}</button>
-          </div>
-        </div>`).join('')}
-      </details>` : ''}
-    </div>` : ''}
-    <form id="export-form" class="card">
-      <div class="card-head"><span class="card-title">${tr('知识导出', 'Knowledge Export')}</span><span class="pill">${exporters.length} ${tr('适配器', 'adapters')}</span></div>
       <div class="field-row">
-        <select class="select" name="target" style="flex:1;">
-          ${exporters.map((ex) => `<option value="${escapeHtml(ex.name)}">${escapeHtml(ex.name)}${ex.description ? ` — ${escapeHtml(ex.description)}` : ''}</option>`).join('')}
-        </select>
-        <select class="select" name="scope" style="width:94px;">
-          <option value="project" ${state.telemetryScope === 'project' ? 'selected' : ''}>${tScope('project')}</option>
-          <option value="local" ${state.telemetryScope === 'local' ? 'selected' : ''}>${tScope('local')}</option>
-          <option value="global" ${state.telemetryScope === 'global' ? 'selected' : ''}>${tScope('global')}</option>
-        </select>
-        <select class="select" name="kind" style="width:94px;">
-          <option value="">${tr('全部类型', 'All kinds')}</option>
-          <option value="constraint">${tKind('constraint')}</option>
-          <option value="reference">${tKind('reference')}</option>
-          <option value="episodic">${tKind('episodic')}</option>
-        </select>
+        ${visibleSectionIds.length >= 2 ? `<button class="btn sm ghost" type="button" id="btn-tel-toggle-all" data-tip="${allVisibleCollapsed ? tr('展开当前显示的所有卡片模块', 'Expand all visible cards') : tr('收起当前显示的所有卡片模块，方便浏览下方内容', 'Collapse all visible cards')}">${allVisibleCollapsed ? tr('全部展开', 'Expand All') : tr('全部收起', 'Collapse All')}</button>` : ''}
+        <button id="btn-sync-lint" class="btn sm primary" type="button" ${busyLint ? 'disabled' : ''}>${busyLint ? tr('同步中…', 'Syncing…') : tr('运行体检并同步冲突', 'Run Lint & Sync')}</button>
       </div>
-      <div class="field-row">
-        <input class="input" name="out" placeholder="${tr('可选导出路径（留空则仅返回预览）', 'Optional output path (leave blank for preview)')}" />
-      </div>
-      <div class="field-row" style="justify-content:space-between;">
-        <div class="field-row">
-          <label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;white-space:nowrap;">
-            <input type="checkbox" name="dryRun" checked /> ${tr('仅预演', 'Dry Run')}
-          </label>
-          <label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;white-space:nowrap;">
-            <input type="checkbox" name="includeDeprecated" /> ${tr('含已退役', 'Include deprecated')}
-          </label>
-        </div>
-        <button class="btn primary sm" type="submit" ${busyExp ? 'disabled' : ''}>${busyExp ? tr('导出中…', 'Exporting…') : tr('执行导出', 'Export')}</button>
-      </div>
-      ${state.exportResult ? `<pre class="code-preview" style="max-height:180px;">${escapeHtml(JSON.stringify(state.exportResult, null, 2).slice(0, 4000))}</pre>` : ''}
-    </form>`;
+    </div>
+    ${sectionsHtml}`;
 bindNoticeClose();
+bindReorderableModules(body, visibleSectionIds, state.telemetryLayout, {
+modAttr: 'tel-sec',
+toggleAttr: 'tel-toggle-sec',
+moveAttr: 'tel-move',
+dirAttr: 'tel-dir',
+storageKey: 'telemetryLayout',
+toggleAllBtnId: 'btn-tel-toggle-all',
+});
 $('tel-scope-select').addEventListener('change', (e) => {
 state.telemetryScope = e.target.value;
 void loadActiveTab();
@@ -4390,8 +5773,53 @@ renderBody();
 });
 });
 body.querySelectorAll('[data-lint-target]').forEach((btn) => {
-btn.addEventListener('click', () => {
+btn.addEventListener('click', (e) => {
+if (btn.hasAttribute('data-stop-summary')) {
+e.preventDefault();
+e.stopPropagation();
+}
 void openKbItem({ id: btn.dataset.lintTarget, scope: btn.dataset.lintScope || 'project' });
+});
+});
+body.querySelectorAll('[data-jump-triage-conflicts]').forEach((btn) => {
+btn.addEventListener('click', (e) => {
+if (btn.hasAttribute('data-stop-summary')) {
+e.preventDefault();
+e.stopPropagation();
+}
+state.tab = 'triage';
+state.triageFilter = 'conflicts';
+renderTabs();
+void loadActiveTab();
+});
+});
+const consModeSel = $('tel-consolidate-mode');
+if (consModeSel) {
+consModeSel.addEventListener('change', (e) => {
+state.consolidateMode = e.target.value || 'auto';
+});
+}
+const consForceCb = $('tel-consolidate-force');
+if (consForceCb) {
+consForceCb.addEventListener('change', (e) => {
+state.consolidateForceFold = Boolean(e.target.checked);
+});
+}
+const consDryBtn = $('btn-consolidate-dry');
+if (consDryBtn) {
+consDryBtn.addEventListener('click', () => {
+void startConsolidateTask({ dryRun: true, forceFold: state.consolidateForceFold });
+});
+}
+const consRunBtn = $('btn-consolidate-run');
+if (consRunBtn) {
+consRunBtn.addEventListener('click', () => {
+void startConsolidateTask({ dryRun: false, forceFold: state.consolidateForceFold });
+});
+}
+body.querySelectorAll('[data-lint-consolidate]').forEach((btn) => {
+btn.addEventListener('click', () => {
+void startConsolidateTask({ dryRun: btn.dataset.lintConsolidate === 'dry', forceFold: false });
 });
 });
 const expForm = $('export-form');
@@ -4643,7 +6071,14 @@ return `
           <div class="mono muted">${escapeHtml(ent.role || ent.type || 'msg')}${ent.kind ? ` (${escapeHtml(ent.kind)})` : ''} ${ent.timestamp ? `· ${escapeHtml(ent.timestamp)}` : ''}</div>
           <div>${escapeHtml(String(ent.content || ent.text || '').slice(0, 480))}</div>
         </div>`).join('') : `<div class="muted">${tr('无对话正文', 'No transcript messages')}</div>`}
-      </div>`;
+      </div>
+      ${totalPages > 1 ? `<div class="card-foot">
+        <span class="muted mono" style="font-size:11px;">${tr(`第 ${curPage}/${totalPages} 页`, `Page ${curPage}/${totalPages}`)}</span>
+        <div style="display:flex;gap:4px;align-items:center;">
+          <button class="btn sm ghost" type="button" data-host-page="${curPage - 1}" ${curPage <= 1 ? 'disabled' : ''}>${tr('上一页', 'Prev')}</button>
+          <button class="btn sm ghost" type="button" data-host-page="${curPage + 1}" ${curPage >= totalPages ? 'disabled' : ''}>${tr('下一页', 'Next')}</button>
+        </div>
+      </div>` : ''}`;
 };
 const visibleWf = wf.slice(0, 20);
 const visibleHost = host.slice(0, 25);
@@ -5312,14 +6747,12 @@ symbolDetailHtml = `<div class="drawer-card">
       </div>`;
 }
 }
-const CG_CHEVRON_SVG = '<svg class="row-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"/></svg>';
 const modDefs = {};
 if (ov && ov.indexed) {
 modDefs.summary = {
 id: 'summary',
-title: tr('代码图谱总览', 'CodeGraph Overview'),
-tip: tr('直接只读聚合本地 CodeGraph SQLite 索引（无后台轮询、无重解析开销）。支持点击标题折叠或拖拽/箭头调整模块顺序。', 'Reads local CodeGraph SQLite index directly. Drag or use arrows to reorder cards.'),
-badge: `${ov.stats.files} ${tr('文件', 'files')} · ${ov.stats.symbols} ${tr('符号', 'symbols')}`,
+titleHtml: `${escapeHtml(tr('代码图谱总览', 'CodeGraph Overview'))} ${helpIcon(tr('直接只读聚合本地 CodeGraph SQLite 索引（无后台轮询、无重解析开销）。支持点击标题折叠或拖拽/箭头调整模块顺序。', 'Reads local CodeGraph SQLite index directly. Drag or use arrows to reorder cards.'))}`,
+controlsHtml: `<span class="pill">${escapeHtml(`${ov.stats.files} ${tr('文件', 'files')} · ${ov.stats.symbols} ${tr('符号', 'symbols')}`)}</span>`,
 bodyHtml: `
         <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;">
           <div class="metric"><div class="metric-label">${tr('文件数', 'Files')}</div><div class="metric-val">${ov.stats.files}</div></div>
@@ -5335,18 +6768,16 @@ bodyHtml: `
 if (ov.fileEdges && ov.fileEdges.length) {
 modDefs.deps = {
 id: 'deps',
-title: tr('模块依赖拓扑图', 'File Dependencies'),
-tip: tr('展示工作区跨文件调用/引用权重最高的模块关系，点击文件节点可筛选该文件内的符号。', 'Shows highest-weight cross-file dependencies. Click a file node to filter its symbols.'),
-badge: `${ov.fileEdges.length} ${tr('边', 'edges')}`,
+titleHtml: `${escapeHtml(tr('模块依赖拓扑图', 'File Dependencies'))} ${helpIcon(tr('展示工作区跨文件调用/引用权重最高的模块关系，点击文件节点可筛选该文件内的符号。', 'Shows highest-weight cross-file dependencies. Click a file node to filter its symbols.'))}`,
+controlsHtml: `<span class="pill">${escapeHtml(`${ov.fileEdges.length} ${tr('边', 'edges')}`)}</span>`,
 bodyHtml: renderFileDepGraphSvg(ov.files, ov.fileEdges),
 };
 }
 if (ov.hubs && ov.hubs.length) {
 modDefs.hubs = {
 id: 'hubs',
-title: tr('核心热点符号', 'Core Hub Symbols'),
-tip: tr('按被引用/被调用次数排序的核心符号，点击即可展开多跳交互调用图。', 'Most referenced symbols ranked by callers. Click to explore call graph.'),
-badge: String(ov.hubs.length),
+titleHtml: `${escapeHtml(tr('核心热点符号', 'Core Hub Symbols'))} ${helpIcon(tr('按被引用/被调用次数排序的核心符号，点击即可展开多跳交互调用图。', 'Most referenced symbols ranked by callers. Click to explore call graph.'))}`,
+controlsHtml: `<span class="pill">${escapeHtml(String(ov.hubs.length))}</span>`,
 bodyHtml: ov.hubs.map((h) => `<div class="row-item clickable" data-symbol-id="${escapeHtml(h.id)}" data-symbol-file="${escapeHtml(h.filePath || '')}">
           <div class="row-main">
             <div class="row-body">
@@ -5362,28 +6793,12 @@ bodyHtml: ov.hubs.map((h) => `<div class="row-item clickable" data-symbol-id="${
 };
 }
 }
-const visibleModIds = state.codeLayout.order.filter((id) => Boolean(modDefs[id]));
-const overviewHtml = visibleModIds.length
-? visibleModIds.map((id, idx) => {
-const mod = modDefs[id];
-const collapsed = Boolean(state.codeLayout.collapsed && state.codeLayout.collapsed[id]);
-return `<div class="card cg-mod ${collapsed ? 'collapsed' : ''}" data-cg-mod="${id}" draggable="true">
-          <div class="cg-mod-head">
-            <div class="cg-mod-trigger" data-cg-toggle-mod="${id}" aria-expanded="${collapsed ? 'false' : 'true'}">
-              <span class="cg-grip" title="${tr('拖拽可调整模块顺序', 'Drag to reorder')}" aria-hidden="true">⋮⋮</span>
-              <span class="card-title">${escapeHtml(mod.title)} ${helpIcon(mod.tip)}</span>
-            </div>
-            <div class="cg-mod-controls">
-              <span class="pill">${escapeHtml(mod.badge)}</span>
-              <button class="icon-btn" type="button" data-cg-move="${id}" data-cg-dir="-1" title="${tr('上移模块', 'Move up')}" aria-label="${tr('上移模块', 'Move up')}" ${idx === 0 ? 'disabled' : ''}>↑</button>
-              <button class="icon-btn" type="button" data-cg-move="${id}" data-cg-dir="1" title="${tr('下移模块', 'Move down')}" aria-label="${tr('下移模块', 'Move down')}" ${idx === visibleModIds.length - 1 ? 'disabled' : ''}>↓</button>
-              <button class="icon-btn" type="button" data-cg-toggle-mod="${id}" title="${collapsed ? tr('展开模块', 'Expand') : tr('收起模块', 'Collapse')}" aria-label="${collapsed ? tr('展开模块', 'Expand') : tr('收起模块', 'Collapse')}">${CG_CHEVRON_SVG}</button>
-            </div>
-          </div>
-          <div class="cg-mod-body"${collapsed ? ' hidden' : ''}>${mod.bodyHtml}</div>
-        </div>`;
-}).join('')
-: '';
+const { visibleIds: visibleModIds, html: overviewHtml } = renderReorderableModules(modDefs, state.codeLayout, {
+modAttr: 'cg-mod',
+toggleAttr: 'cg-toggle-mod',
+moveAttr: 'cg-move',
+dirAttr: 'cg-dir',
+});
 const renderHitsList = () => {
 if (!hits.length) {
 return `<div class="muted" style="margin-bottom:6px;">${state.codeQuery || state.codePathFilter ? tr('未找到匹配符号', 'No matching symbols') : tr('输入关键词查找，或点击快捷入口探索：', 'Type keywords to search, or pick a quick entry:')}</div>
@@ -5477,105 +6892,12 @@ state.codePathFilter = '';
 void loadActiveTab();
 });
 }
-const saveCodeLayout = () => {
-try {
-if (window.orca && window.orca.storage && typeof window.orca.storage.set === 'function') {
-void window.orca.storage.set('codeGraphLayout', {
-order: [...state.codeLayout.order],
-collapsed: { ...state.codeLayout.collapsed },
-}).catch(() => {});
-}
-} catch {}
-};
-body.querySelectorAll('[data-cg-toggle-mod]').forEach((el) => {
-el.addEventListener('click', (e) => {
-if (e.target && e.target.closest && e.target.closest('.help-tip')) return;
-const id = el.dataset.cgToggleMod;
-if (!id) return;
-const isCollapsed = !state.codeLayout.collapsed[id];
-state.codeLayout.collapsed[id] = isCollapsed;
-saveCodeLayout();
-const card = body.querySelector(`.cg-mod[data-cg-mod="${id}"]`);
-if (card) {
-card.classList.toggle('collapsed', isCollapsed);
-const modBody = card.querySelector(':scope > .cg-mod-body');
-if (modBody) {
-modBody.hidden = isCollapsed;
-modBody.classList.remove('cg-expanding');
-if (!isCollapsed) {
-modBody.classList.add('cg-expanding');
-modBody.addEventListener('animationend', () => modBody.classList.remove('cg-expanding'), { once: true });
-}
-}
-const trigger = card.querySelector('.cg-mod-trigger[data-cg-toggle-mod]');
-if (trigger) trigger.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
-const btn = card.querySelector('button[data-cg-toggle-mod]');
-if (btn) {
-const label = isCollapsed ? tr('展开模块', 'Expand') : tr('收起模块', 'Collapse');
-btn.title = label;
-btn.setAttribute('aria-label', label);
-}
-}
-});
-});
-body.querySelectorAll('[data-cg-move]').forEach((btn) => {
-btn.addEventListener('click', (e) => {
-e.stopPropagation();
-const id = btn.dataset.cgMove;
-const dir = Number(btn.dataset.cgDir);
-const visIdx = visibleModIds.indexOf(id);
-const targetVisIdx = visIdx + dir;
-if (visIdx < 0 || targetVisIdx < 0 || targetVisIdx >= visibleModIds.length) return;
-const otherId = visibleModIds[targetVisIdx];
-const order = [...state.codeLayout.order];
-const a = order.indexOf(id);
-const b = order.indexOf(otherId);
-if (a >= 0 && b >= 0) {
-order[a] = otherId;
-order[b] = id;
-state.codeLayout.order = order;
-saveCodeLayout();
-renderBody();
-}
-});
-});
-let draggedModId = null;
-body.querySelectorAll('.cg-mod[data-cg-mod]').forEach((cardEl) => {
-cardEl.addEventListener('dragstart', (e) => {
-draggedModId = cardEl.dataset.cgMod;
-cardEl.classList.add('dragging');
-if (e.dataTransfer) {
-e.dataTransfer.effectAllowed = 'move';
-e.dataTransfer.setData('text/plain', draggedModId || '');
-}
-});
-cardEl.addEventListener('dragend', () => {
-draggedModId = null;
-cardEl.classList.remove('dragging');
-body.querySelectorAll('.cg-mod.drag-over').forEach((n) => n.classList.remove('drag-over'));
-});
-cardEl.addEventListener('dragover', (e) => {
-if (!draggedModId || draggedModId === cardEl.dataset.cgMod) return;
-e.preventDefault();
-if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-cardEl.classList.add('drag-over');
-});
-cardEl.addEventListener('dragleave', () => {
-cardEl.classList.remove('drag-over');
-});
-cardEl.addEventListener('drop', (e) => {
-e.preventDefault();
-cardEl.classList.remove('drag-over');
-const targetId = cardEl.dataset.cgMod;
-if (!draggedModId || !targetId || draggedModId === targetId) return;
-const order = state.codeLayout.order.filter((x) => x !== draggedModId);
-const insertAt = order.indexOf(targetId);
-if (insertAt < 0) return;
-order.splice(insertAt, 0, draggedModId);
-state.codeLayout.order = order;
-saveCodeLayout();
-renderBody();
-});
+bindReorderableModules(body, visibleModIds, state.codeLayout, {
+modAttr: 'cg-mod',
+toggleAttr: 'cg-toggle-mod',
+moveAttr: 'cg-move',
+dirAttr: 'cg-dir',
+storageKey: 'codeGraphLayout',
 });
 const runRebuild = async (mode) => {
 state.runningKey = 'cg-rebuild';
@@ -6243,6 +7565,8 @@ nav.querySelectorAll('.tab').forEach((btn) => {
 btn.addEventListener('click', () => {
 const nextTab = btn.dataset.tab;
 state.tab = nextTab;
+state.kbTopicDropdownOpen = false;
+state.kbTopicFilter = '';
 renderTabs();
 if (!state.tabDirty[nextTab] && state.data[nextTab]) {
 renderBody();
@@ -6331,21 +7655,89 @@ return restored;
 function buildPersistableSnapshot() {
 const data = {};
 if (state.data.triage) data.triage = state.data.triage;
-if (state.data.kb && !state.kbQuery && (state.kbPage || 1) === 1 && state.kbScope === 'local' && state.kbKind === 'all' && state.kbStatus === 'active') {
-data.kb = state.data.kb;
+if (state.data.kb && !state.kbQuery && (state.kbPage || 1) === 1 && state.kbScope === 'local' && state.kbKind === 'all' && state.kbStatus === 'active' && state.kbTier === 'top' && !state.kbTopic && !state.kbWithinFuzzyId) {
+const rawResults = Array.isArray(state.data.kb.results) ? state.data.kb.results : [];
+data.kb = {
+...state.data.kb,
+results: rawResults.slice(0, 20).map((it) => ({
+...it,
+content: typeof it.content === 'string' ? it.content.slice(0, 240) : it.content,
+snippet: typeof it.snippet === 'string' ? it.snippet.slice(0, 200) : it.snippet,
+})),
+};
 }
-if (state.data.sessions && !state.sessionAllProjects) data.sessions = state.data.sessions;
-if (state.data.telemetry && state.telemetryScope === 'local' && !state.telemetrySince) data.telemetry = state.data.telemetry;
 if (state.data.exporters) data.exporters = state.data.exporters;
 if (state.data.doctor) data.doctor = state.data.doctor;
 if (state.codeOverview) data.codegraph = [];
-return {
+const snap = {
 overview: state.overview || null,
 data,
-wikiChanges: Array.isArray(state.wikiChanges) ? state.wikiChanges.slice(0, 30) : [],
+wikiChanges: Array.isArray(state.wikiChanges) ? state.wikiChanges.slice(0, 15).map((ch) => ({
+...ch,
+before: typeof ch.before === 'string' ? ch.before.slice(0, 400) : ch.before,
+after: typeof ch.after === 'string' ? ch.after.slice(0, 400) : ch.after,
+})) : [],
 codeOverview: state.codeOverview || null,
 exportersLoaded: Boolean(state.exportersLoaded),
 savedAt: Date.now(),
+};
+try {
+if (JSON.stringify(snap).length > 48_000) {
+delete snap.data.kb;
+snap.wikiChanges = [];
+snap.codeOverview = null;
+}
+if (JSON.stringify(snap).length > 48_000) {
+delete snap.data.triage;
+}
+} catch {}
+return snap;
+}
+function applyBootstrapSnapshot(boot, force) {
+if (!boot || typeof boot !== 'object') return { overviewFresh: false, activeTabFresh: false };
+const snap = boot.snapshot && typeof boot.snapshot === 'object' ? boot.snapshot : {};
+const fresh = boot.fresh && typeof boot.fresh === 'object' ? boot.fresh : {};
+if (snap.overview) {
+state.overview = snap.overview;
+}
+if (snap.triage) {
+state.data.triage = snap.triage;
+if (!force && fresh.triage) state.tabDirty.triage = false;
+}
+if (Array.isArray(snap.wikiChanges)) {
+state.wikiChanges = snap.wikiChanges;
+}
+if (snap.kb && !state.kbQuery && (state.kbPage || 1) === 1 && state.kbScope === 'local' && state.kbKind === 'all' && state.kbStatus === 'active') {
+state.data.kb = snap.kb;
+state.kbPagination = (snap.kb && snap.kb.pagination) || null;
+if (!force && fresh.kb) state.tabDirty.kb = false;
+}
+if (snap.sessions && !state.sessionAllProjects) {
+state.data.sessions = snap.sessions;
+if (!force && fresh.sessions) state.tabDirty.sessions = false;
+}
+if (snap.telemetry && state.telemetryScope === 'local' && !state.telemetrySince) {
+state.data.telemetry = snap.telemetry;
+if (!force && fresh.telemetry) state.tabDirty.telemetry = false;
+}
+if (snap.exporters) {
+state.data.exporters = Array.isArray(snap.exporters)
+? snap.exporters
+: (Array.isArray(snap.exporters.exporters) ? snap.exporters.exporters : []);
+state.exportersLoaded = true;
+}
+if (snap.codeOverview) {
+state.codeOverview = snap.codeOverview;
+if (!state.data.codegraph) state.data.codegraph = [];
+if (!force && fresh.codegraph) state.tabDirty.codegraph = false;
+}
+if (snap.doctor) {
+state.data.doctor = snap.doctor;
+if (!force && fresh.doctor) state.tabDirty.doctor = false;
+}
+return {
+overviewFresh: Boolean(!force && fresh.overview && snap.overview),
+activeTabFresh: Boolean(!force && fresh[state.tab] && state.data[state.tab]),
 };
 }
 function schedulePersistSnapshot() {
@@ -6463,7 +7855,7 @@ state.data.exporters = Array.isArray(expRes.value)
 state.exportersLoaded = true;
 }
 }
-if (state.tab === tabId && !isInteractiveFormActive()) {
+if ((state.tab === tabId || (state.tab === 'telemetry' && (tabId === 'kb' || tabId === 'triage'))) && !isInteractiveFormActive()) {
 renderBody();
 }
 schedulePersistSnapshot();
@@ -6522,6 +7914,58 @@ if (state.tab === 'sessions') { renderSessionsTab(body, d, counts); return; }
 if (state.tab === 'codegraph') { renderCodeGraphTab(body, d, counts); return; }
 if (state.tab === 'doctor') { renderDoctorTab(body, d, counts); return; }
 }
+let kbTopicsLoadingScope = '';
+function supportsMemoryTiers() {
+const caps = (state.status && Array.isArray(state.status.capabilities)) ? state.status.capabilities : [];
+if (caps.includes('kb-tiers')) return true;
+if (state.overview && state.overview.counts && state.overview.counts.episodicByTier) return true;
+const tel = state.data && state.data.telemetry;
+if (tel && tel.lint && tel.lint.summary && typeof tel.lint.summary.episodic_hot === 'number') return true;
+const ver = (state.overview && state.overview.version) || (state.status && state.status.version) || '';
+const m = String(ver).match(/^(\d+)\.(\d+)/);
+if (m) {
+const major = Number(m[1]);
+const minor = Number(m[2]);
+if (major > 0 || minor >= 11) return true;
+}
+const items = state.data && state.data.kb && Array.isArray(state.data.kb.results) ? state.data.kb.results : [];
+return items.some((it) => it && (it.tier || it.recordKind || it.topic));
+}
+async function loadKbTopics(scope, force = false) {
+const targetScope = scope || 'local';
+if (!force && state.kbTopicsScope === targetScope && Array.isArray(state.kbTopics)) return;
+if (kbTopicsLoadingScope === targetScope) return;
+if (!supportsMemoryTiers()) return;
+kbTopicsLoadingScope = targetScope;
+const reqWs = getCurrentWsPath();
+try {
+let topics = null;
+try {
+const res = await api('GET', '/api/v1/kb/topics', {
+...(force ? { bypassCache: true } : {}),
+query: { scope: targetScope },
+});
+if (res && Array.isArray(res.topics)) topics = res.topics;
+} catch {
+try {
+const cliRes = await runCliJsonAction({ action: 'kb-topics', scope: targetScope, ...(force ? { force: true } : {}) }, 20000);
+if (cliRes && cliRes.data && Array.isArray(cliRes.data.topics)) {
+topics = cliRes.data.topics;
+}
+} catch {
+topics = [];
+}
+}
+if (getCurrentWsPath() !== reqWs) return;
+state.kbTopics = Array.isArray(topics) ? topics : [];
+state.kbTopicsScope = targetScope;
+if (state.tab === 'kb' && !isInteractiveFormActive()) {
+renderBody();
+}
+} finally {
+if (kbTopicsLoadingScope === targetScope) kbTopicsLoadingScope = '';
+}
+}
 async function loadActiveTab(opts = {}) {
 if (!state.status || state.status.state !== 'connected') {
 renderBody();
@@ -6552,11 +7996,26 @@ state.wikiChanges = changesRes.status === 'fulfilled' && Array.isArray(changesRe
 } else if (reqTab === 'kb') {
 const kbParams = { scope: state.kbScope, limit: 40, page: state.kbPage || 1 };
 if (state.kbKind && state.kbKind !== 'all') kbParams.kind = state.kbKind;
+if (state.kbWithinFuzzyId) {
+kbParams.withinFuzzyId = state.kbWithinFuzzyId;
+} else if (state.kbTier && state.kbTier !== 'top') {
+kbParams.tier = state.kbTier;
+}
+if (state.kbTopic) kbParams.topic = state.kbTopic;
+if (state.kbKind === 'all' || state.kbKind === 'episodic') {
+void loadKbTopics(state.kbScope, force);
+}
 if (state.kbQuery) {
 const mode = state.kbSearchMode === 'context' ? 'context' : 'merged';
 const res = await api('GET', '/api/v1/kb/search', {
 ...reqExtra,
-query: { ...kbParams, q: state.kbQuery, mode, from: 'kb' },
+query: {
+...kbParams,
+q: state.kbQuery,
+mode,
+from: 'kb',
+...(state.kbExpandFuzzy && !state.kbWithinFuzzyId ? { expandFuzzy: true } : {}),
+},
 });
 if (getCurrentWsPath() !== reqWs) return;
 state.kbPagination = null;
@@ -6692,6 +8151,8 @@ if (force) {
 markAllTabsDirty();
 state.skillLearningsCache = {};
 state.exportersLoaded = false;
+state.kbTopics = null;
+state.kbTopicsScope = '';
 }
 const hasExplicitStatus = Boolean(opts && opts.status);
 const needStatusCheck = !hasExplicitStatus && (
@@ -6699,10 +8160,21 @@ const needStatusCheck = !hasExplicitStatus && (
 || state.status.state !== 'connected'
 || Boolean(opts && opts.checkStatus)
 );
+let bootstrapFresh = { overviewFresh: false, activeTabFresh: false };
 if (hasExplicitStatus) {
 state.status = opts.status;
 } else if (needStatusCheck) {
+try {
+const boot = await window.orca.plugin.request('panel.bootstrap');
+if (boot && boot.status) {
+state.status = boot.status;
+bootstrapFresh = applyBootstrapSnapshot(boot, force);
+} else {
 state.status = await window.orca.plugin.request('panel.status');
+}
+} catch {
+state.status = await window.orca.plugin.request('panel.status');
+}
 }
 const wsPath = (state.status && state.status.workspace && state.status.workspace.path) || '';
 if (wsPath) activeWsPath = wsPath;
@@ -6714,15 +8186,16 @@ renderBody();
 return;
 }
 if (wsPath && !state.data[state.tab]) {
-const hydrated = hydrateWorkspaceSnapshot(wsPath);
-if (hydrated) {
+hydrateWorkspaceSnapshot(wsPath);
+}
 renderTabs();
+if (state.data[state.tab]) {
 renderBody();
 }
-}
-renderTabs();
 void loadActivityTasks();
-const overviewPromise = api('GET', '/api/v1/overview', force ? { bypassCache: true } : {})
+const overviewPromise = bootstrapFresh.overviewFresh
+? Promise.resolve()
+: api('GET', '/api/v1/overview', force ? { bypassCache: true } : {})
 .then((ov) => {
 if (getCurrentWsPath() !== wsPath) return;
 state.overview = ov;
@@ -6738,7 +8211,9 @@ state.overview = null;
 renderTabs();
 }
 });
-const tabPromise = loadActiveTab({ force });
+const tabPromise = bootstrapFresh.activeTabFresh
+? Promise.resolve()
+: loadActiveTab({ force });
 await Promise.allSettled([overviewPromise, tabPromise]);
 if (getCurrentWsPath() !== wsPath) return;
 state.lastRefreshFinishedAt = Date.now();
@@ -6807,7 +8282,19 @@ else openCommandBar();
 closeActivityDrawer();
 } else if (e.key === 'Escape' && state.cmdBar.open) {
 closeCommandBar();
+} else if (e.key === 'Escape' && state.kbTopicDropdownOpen) {
+state.kbTopicDropdownOpen = false;
+state.kbTopicFilter = '';
+renderBody();
 }
+});
+document.addEventListener('click', (e) => {
+if (!state.kbTopicDropdownOpen) return;
+const picker = $('kb-topic-picker');
+if (picker && typeof picker.contains === 'function' && e.target && picker.contains(e.target)) return;
+state.kbTopicDropdownOpen = false;
+state.kbTopicFilter = '';
+renderBody();
 });
 window.orca.plugin.on('backend.status', (next) => {
 state.status = next;
@@ -6914,17 +8401,28 @@ void refreshAll();
 void refreshAll(true, { checkStatus: true });
 }
 });
-const CODE_MODULE_DEFAULTS = ['summary', 'deps', 'hubs'];
 applyStaticI18n();
 (async () => {
 try {
 const hasSettings = Boolean(window.orca && window.orca.settings && typeof window.orca.settings.get === 'function');
 const hasStorage = Boolean(window.orca && window.orca.storage && typeof window.orca.storage.get === 'function');
-const [settingLang, storedLang, savedLayout, savedTriageCollapsed, savedSnapshots] = await Promise.all([
+const [
+settingLang,
+storedLang,
+savedLayout,
+savedTriageLayout,
+savedTriageCollapsed,
+savedTelemetryLayout,
+savedTelemetryCollapsed,
+savedSnapshots,
+] = await Promise.all([
 hasSettings ? window.orca.settings.get('language').catch(() => null) : Promise.resolve(null),
 hasStorage ? window.orca.storage.get('uiLanguage').catch(() => null) : Promise.resolve(null),
 hasStorage ? window.orca.storage.get('codeGraphLayout').catch(() => null) : Promise.resolve(null),
+hasStorage ? window.orca.storage.get('triageLayout').catch(() => null) : Promise.resolve(null),
 hasStorage ? window.orca.storage.get('triageCollapsed').catch(() => null) : Promise.resolve(null),
+hasStorage ? window.orca.storage.get('telemetryLayout').catch(() => null) : Promise.resolve(null),
+hasStorage ? window.orca.storage.get('telemetryCollapsed').catch(() => null) : Promise.resolve(null),
 hasStorage ? window.orca.storage.get(SNAPSHOT_STORAGE_KEY).catch(() => null) : Promise.resolve(null),
 ]);
 let savedLang = settingLang;
@@ -6938,24 +8436,16 @@ applyStaticI18n();
 renderTabs();
 }
 if (savedLayout && typeof savedLayout === 'object' && !Array.isArray(savedLayout)) {
-const rawOrder = Array.isArray(savedLayout.order) ? savedLayout.order.filter((id) => CODE_MODULE_DEFAULTS.includes(id)) : [];
-const order = [...new Set([...rawOrder, ...CODE_MODULE_DEFAULTS])];
-const collapsed = {};
-if (savedLayout.collapsed && typeof savedLayout.collapsed === 'object' && !Array.isArray(savedLayout.collapsed)) {
-for (const id of CODE_MODULE_DEFAULTS) {
-if (savedLayout.collapsed[id]) collapsed[id] = true;
-}
-}
-state.codeLayout = { order, collapsed };
+state.codeLayout = normalizeModuleLayout(savedLayout, CODE_MODULE_DEFAULTS);
 if (state.tab === 'codegraph' && state.codeOverview) renderBody();
 }
-if (savedTriageCollapsed && typeof savedTriageCollapsed === 'object' && !Array.isArray(savedTriageCollapsed)) {
-const nextCollapsed = {};
-for (const [k, v] of Object.entries(savedTriageCollapsed)) {
-if (v) nextCollapsed[k] = true;
-}
-state.triageCollapsed = nextCollapsed;
+if (savedTriageLayout || savedTriageCollapsed) {
+state.triageLayout = normalizeModuleLayout(savedTriageLayout, TRIAGE_MODULE_DEFAULTS, savedTriageCollapsed);
 if (state.tab === 'triage' && state.data.triage) renderBody();
+}
+if (savedTelemetryLayout || savedTelemetryCollapsed) {
+state.telemetryLayout = normalizeModuleLayout(savedTelemetryLayout, TELEMETRY_MODULE_DEFAULTS, savedTelemetryCollapsed);
+if (state.tab === 'telemetry' && state.data.telemetry) renderBody();
 }
 if (savedSnapshots && typeof savedSnapshots === 'object' && !Array.isArray(savedSnapshots)) {
 persistedSnapshots = savedSnapshots;

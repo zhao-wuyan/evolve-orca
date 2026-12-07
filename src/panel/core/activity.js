@@ -15,6 +15,9 @@ function taskActionLabel(action) {
     'harvest-session': ['提炼会话知识', 'Harvest Session'],
     'kb-doctor-llm': ['外部模型连通探测', 'LLM Connectivity Probe'],
     'kb-config': ['保存模型配置', 'Save Model Config'],
+    'kb-consolidate': ['记忆聚簇整理', 'Consolidate Memories'],
+    'kb-topics': ['加载动态主题', 'Load Memory Topics'],
+    'kb/consolidate': ['记忆聚簇整理', 'Consolidate Memories'],
     'skill-status': ['检查 Skill 状态', 'Check Skill Status'],
     'skill-link-status': ['检查 Skill 宿主链接', 'Check Skill Links'],
     'skill-link-apply': ['同步修复 Skill 链接', 'Apply Skill Links'],
@@ -41,7 +44,7 @@ function externalLockLabel(id) {
 }
 
 function isLlmTask(action) {
-  return action === 'harvest-pending' || action === 'harvest-session' || action === 'kb-doctor-llm' || action === 'sessions/host/harvest';
+  return action === 'harvest-pending' || action === 'harvest-session' || action === 'kb-doctor-llm' || action === 'kb-consolidate' || action === 'kb/consolidate' || action === 'sessions/host/harvest';
 }
 
 function getActiveCloseoutJobs() {
@@ -503,6 +506,38 @@ function formatWatchedTaskNotice(t, label) {
             `Extracted ${candidates} knowledge candidate(s). Review them in Inbox.`,
           )
         : tr('已完成提炼，未产生新的知识候选。', 'Harvest completed with no new knowledge candidates.'),
+    };
+  }
+
+  if (res && res.kind === 'kb-consolidate') {
+    const created = Number(res.fuzzyCreated) || 0;
+    const updated = Number(res.fuzzyUpdated) || 0;
+    const folded = Number(res.foldedMembers) || 0;
+    const demoted = Number(res.demotedToWarm) || 0;
+    const skipped = Number(res.skippedConflicts) || 0;
+    const modeTxt = res.mode ? ` (${res.mode})` : '';
+    if (res.dryRun) {
+      return {
+        tone: 'ok',
+        title: tr(`${label} 预演完成${modeTxt}`, `${label} dry-run complete${modeTxt}`),
+        detail: tr(
+          `预计新建 ${created} / 更新 ${updated} 条模糊记忆，折叠 ${folded} 条冷记忆，降温 ${demoted} 条至温层${skipped ? `，隔离 ${skipped} 条冲突记忆` : ''}（未写入变更）。`,
+          `Preview: +${created} / ~${updated} fuzzy summaries, ${folded} folded to deep, ${demoted} demoted to warm${skipped ? `, ${skipped} conflicts isolated` : ''} (no changes written).`,
+        ),
+      };
+    }
+    return {
+      tone: 'ok',
+      title: tr(`${label} 完成${modeTxt}`, `${label} complete${modeTxt}`),
+      detail: created || updated || folded || demoted
+        ? tr(
+            `新建 ${created} / 更新 ${updated} 条模糊记忆，折叠 ${folded} 条冷记忆至深层，降温 ${demoted} 条至温层${skipped ? `，隔离 ${skipped} 条冲突记忆` : ''}。`,
+            `Created ${created} / updated ${updated} fuzzy summaries, folded ${folded} to deep, demoted ${demoted} to warm${skipped ? `, ${skipped} conflicts isolated` : ''}.`,
+          )
+        : tr(
+            `当前没有达到聚簇折叠阈值的冷记忆${skipped ? `（已隔离 ${skipped} 条冲突记忆）` : ''}。`,
+            `No cold memories reached the consolidation threshold${skipped ? ` (${skipped} conflicts isolated)` : ''}.`,
+          ),
     };
   }
 

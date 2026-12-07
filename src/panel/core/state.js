@@ -1,3 +1,7 @@
+const CODE_MODULE_DEFAULTS = ['summary', 'deps', 'hubs'];
+const TRIAGE_MODULE_DEFAULTS = ['unharvested', 'closeouts', 'candidates', 'changes', 'appliedChanges', 'conflicts', 'reminders', 'hookJobs'];
+const TELEMETRY_MODULE_DEFAULTS = ['overview', 'consolidate', 'queries', 'lint', 'graph', 'export'];
+
 const state = {
   langPref: 'auto',
   lang: resolveUiLang('auto'),
@@ -9,7 +13,7 @@ const state = {
   wikiChanges: [],
   codeQuery: '',
   codeOverview: null,
-  codeLayout: { order: ['summary', 'deps', 'hubs'], collapsed: {} },
+  codeLayout: { order: [...CODE_MODULE_DEFAULTS], collapsed: {} },
   codeDepth: 1,
   codePathFilter: '',
   codeGroupByFile: true,
@@ -18,6 +22,8 @@ const state = {
   telemetryScope: 'local',
   telemetrySince: '',
   telemetryGraphFilter: 'all',
+  consolidateMode: 'auto',
+  consolidateForceFold: false,
   exportResult: null,
   sessionTier: 'workflow',
   sessionAllProjects: false,
@@ -51,6 +57,15 @@ const state = {
   kbScope: 'local',
   kbKind: 'all',
   kbStatus: 'active',
+  kbTier: 'top',
+  kbTopic: '',
+  kbTopicDropdownOpen: false,
+  kbTopicFilter: '',
+  kbWithinFuzzyId: '',
+  kbWithinFuzzyLabel: '',
+  kbExpandFuzzy: false,
+  kbTopics: null,
+  kbTopicsScope: '',
   kbPage: 1,
   kbPagination: null,
   kbContextSummary: null,
@@ -65,7 +80,8 @@ const state = {
   notice: null,
   runningKey: null,
   triageOpen: { diffId: null, publishKey: null, routeKey: null, conflictId: null },
-  triageCollapsed: {},
+  triageLayout: { order: [...TRIAGE_MODULE_DEFAULTS], collapsed: {} },
+  telemetryLayout: { order: [...TELEMETRY_MODULE_DEFAULTS], collapsed: {} },
   sseRefreshPending: false,
   lastRefreshFinishedAt: 0,
   lastLocalMutationAt: 0,

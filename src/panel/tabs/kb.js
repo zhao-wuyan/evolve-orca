@@ -37,16 +37,26 @@ function renderKbTab(body, d, counts) {
       renderLineageRow(tr('并入', 'Merged into'), lineage.merged_into, (r) => r.source_id || r.from_id || r.id),
       renderLineageRow(tr('晋升至', 'Promotes to'), lineage.promotes_to, (r) => r.target_id || r.to_id || r.id),
       renderLineageRow(tr('晋升自', 'Promoted from'), lineage.promoted_from, (r) => r.source_id || r.from_id || r.id),
+      renderLineageRow(tr('聚簇折叠成员', 'Consolidates'), lineage.consolidates, (r) => r.target_id || r.to_id || r.id),
+      renderLineageRow(tr('归属模糊记忆', 'Consolidated into'), lineage.consolidated_into, (r) => r.source_id || r.from_id || r.id),
+      renderLineageRow(tr('层级升温', 'Tier promotions'), lineage.tier_promotions, (r) => (r.to_id === recId ? r.from_id : r.to_id) || r.id),
       renderLineageRow(tr('关联冲突', 'Conflicts'), lineage.conflicts, (r) => r.right_id === recId ? r.left_id : (r.right_id || r.left_id)),
     ].filter(Boolean).join('');
+    const isFuzzy = rec.recordKind === 'fuzzy' || rec.tier === 'fuzzy';
+    const fuzzyMembers = Array.isArray(rec.fuzzyMembers) ? rec.fuzzyMembers : [];
+    const parentFuzzyIds = Array.isArray(rec.parentFuzzyIds) ? rec.parentFuzzyIds : [];
     return `
       <div class="card-head">
         <div class="meta-line" style="flex:1;">
-          <span class="pill ${statusPillClass(rec.status)}">${escapeHtml(tKind(rec.kind || rec.storageKind || 'kb'))}</span>
-          <span>${escapeHtml([tScope(rec.scope || 'project'), tStatus(rec.status || 'active'), tEpiType(rec.type), rec.scene, rec.version ? `v${rec.version}` : ''].filter(Boolean).join(' · '))}</span>
+          <span class="pill ${statusPillClass(rec.status)}">${escapeHtml(isFuzzy ? tKind('fuzzy') : tKind(rec.kind || rec.storageKind || 'kb'))}</span>
+          ${rec.tier ? `<span class="pill">${escapeHtml(tTier(rec.tier))}</span>` : ''}
+          ${rec.topic ? `<span class="pill" data-tip="${escapeHtml(rec.topic)}">${escapeHtml(formatTopicLabel(rec.topic, 28))}</span>` : ''}
+          <span>${escapeHtml([tScope(rec.scope || 'project'), tStatus(rec.status || 'active'), tEpiType(rec.type), rec.scene, rec.synthesisMode ? `mode:${rec.synthesisMode}` : '', rec.version ? `v${rec.version}` : ''].filter(Boolean).join(' · '))}</span>
           ${(rec.categories || []).map((cat) => `<span class="pill">${escapeHtml(cat)}</span>`).join('')}
+          ${(rec.tags || []).map((tg) => `<span class="pill">#${escapeHtml(tg)}</span>`).join('')}
         </div>
         <div style="display:flex;gap:4px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end;">
+          ${isFuzzy ? `<button class="btn sm primary" type="button" data-drill-fuzzy="${escapeHtml(recId)}" data-drill-label="${escapeHtml(formatKbTitle(rec))}">${tr('簇内下钻', 'Drill Down')}</button>` : ''}
           ${isEpisodic ? `<button class="btn sm" type="button" id="btn-kb-edit">${detail.editing ? tr('取消编辑', 'Cancel') : tr('编辑', 'Edit')}</button>` : ''}
           ${isEpisodic ? `<button class="btn sm danger" type="button" id="btn-kb-del-toggle">${tr('删除', 'Delete')}</button>` : ''}
           ${!isEpisodic && rec.scope === 'project' ? `<button class="btn sm ghost" type="button" data-open-file="wiki/${escapeHtml(recId)}.md">${tr('打开文件', 'Open File')}</button>` : ''}
@@ -71,6 +81,10 @@ function renderKbTab(body, d, counts) {
           </select>
           <input class="input" name="scene" placeholder="${tr('场景（如 debug / execute）', 'Scene (e.g. debug / execute)')}" value="${escapeHtml(rec.scene || '')}" />
         </div>
+        <div class="field-row">
+          <input class="input" name="topic" placeholder="${tr('动态主题（可选，留空自动分类）', 'Topic (optional, auto-classified if blank)')}" value="${escapeHtml(rec.topic || '')}" style="flex:1;" />
+          <input class="input" name="tags" placeholder="${tr('标签（逗号分隔，可选）', 'Tags (comma-separated, optional)')}" value="${escapeHtml((rec.tags || []).join(', '))}" style="flex:1;" />
+        </div>
         <div><label class="field-label">${tr('来源证据（留空保持现有，逗号分隔）', 'Evidence sources (leave blank to keep, comma-separated)')}</label><input class="input" name="sources" value="${escapeHtml((rec.sources || []).join(', '))}" /></div>
         <div class="field-row" style="justify-content:flex-end;">
           <button class="btn sm" type="button" id="btn-kb-edit-cancel">${tr('取消', 'Cancel')}</button>
@@ -85,6 +99,27 @@ function renderKbTab(body, d, counts) {
         <button class="btn sm" type="button" data-kb-feedback="not_applicable">${tr('不适用', 'N/A')}</button>
         <button class="btn sm danger" type="button" data-kb-feedback="conflict">${tr('冲突', 'Conflict')}</button>
       </div>
+      ${fuzzyMembers.length ? `<div class="lineage-grid">
+        <div class="muted">${tr('折叠成员记忆', 'Folded Member Memories')} (${fuzzyMembers.length}):</div>
+        ${fuzzyMembers.map((m) => {
+          const mRec = m.member || {};
+          const preview = String(mRec.content || mRec.snippet || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+          return `<div class="row-item" style="padding:4px 0;">
+            <div class="chip-bar" style="gap:4px;align-items:center;">
+              <button type="button" class="link-chip" data-open-kb="${escapeHtml(m.memberId)}">${escapeHtml(String(m.memberId).slice(0, 16))}</button>
+              <span class="pill">${escapeHtml(tStatus(m.state || 'folded'))}</span>
+              ${mRec.tier ? `<span class="pill">${escapeHtml(tTier(mRec.tier))}</span>` : ''}
+            </div>
+            ${preview ? `<div class="muted clamp-2" style="font-size:11px;margin-top:2px;">${escapeHtml(preview)}</div>` : ''}
+          </div>`;
+        }).join('')}
+      </div>` : ''}
+      ${parentFuzzyIds.length ? `<div class="lineage-grid">
+        <div class="field-row">
+          <span class="muted">${tr('归属模糊记忆', 'Parent Fuzzy')}:</span>
+          ${parentFuzzyIds.map((fid) => `<button type="button" class="link-chip" data-open-kb="${escapeHtml(fid)}">${escapeHtml(String(fid).slice(0, 22))}</button>`).join('')}
+        </div>
+      </div>` : ''}
       ${backlinks.length ? `<div class="lineage-grid">
         <div class="field-row">
           <span class="muted">${tr('反向引用', 'Backlinks')}:</span>
@@ -157,6 +192,10 @@ function renderKbTab(body, d, counts) {
             <option value="global" ${state.kbScope === 'global' ? 'selected' : ''}>${tScope('global')}</option>
           </select>
         </div>
+        <div class="field-row">
+          <input class="input" name="topic" placeholder="${tr('动态主题（可选，留空自动分类）', 'Topic (optional, auto-classified)')}" style="flex:1;" />
+          <input class="input" name="tags" placeholder="${tr('标签（逗号分隔，可选）', 'Tags (comma-separated, optional)')}" style="flex:1;" />
+        </div>
         <div><input class="input" name="evidence" placeholder="${tr('来源证据（逗号分隔，如 file:src/worker.ts）', 'Evidence sources (comma-separated, e.g. file:src/worker.ts)')}" /></div>
         <div class="field-row" style="justify-content:flex-end;">
           <button class="btn sm" type="button" data-close-kb-form>${tr('取消', 'Cancel')}</button>
@@ -199,57 +238,151 @@ function renderKbTab(body, d, counts) {
 
   const pag = state.kbPagination;
   const ctxSum = state.kbContextSummary;
+  const showTierControls = (state.kbKind === 'all' || state.kbKind === 'episodic') && supportsMemoryTiers();
+  const topicList = Array.isArray(state.kbTopics) ? state.kbTopics : [];
+  const sortedTopics = [...topicList].sort((a, b) => (Number(b && b.total) || 0) - (Number(a && a.total) || 0));
+  const TOPIC_CARET_SVG = '<svg class="topic-caret" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"/></svg>';
+  const formatTopicBreakdown = (tp) => {
+    if (!tp || typeof tp !== 'object') return '';
+    const parts = [];
+    if (tp.hot > 0) parts.push(`${tr('热', 'hot:')}${tp.hot}`);
+    if (tp.warm > 0) parts.push(`${tr('温', 'warm:')}${tp.warm}`);
+    if (tp.fuzzy > 0) parts.push(`${tr('模糊', 'fuzzy:')}${tp.fuzzy}`);
+    if (tp.deep > 0) parts.push(`${tr('深层', 'deep:')}${tp.deep}`);
+    return parts.join(' · ');
+  };
+  const renderTopicOptionsHtml = (filterText) => {
+    const q = String(filterText || '').trim().toLowerCase();
+    const matched = sortedTopics.filter((tp) => {
+      if (!tp || !tp.topic) return false;
+      if (!q) return true;
+      const raw = String(tp.topic).toLowerCase();
+      const label = formatTopicLabel(tp.topic).toLowerCase();
+      return raw.includes(q) || label.includes(q);
+    });
+    const rows = [];
+    if (!q) {
+      rows.push(`<button type="button" class="topic-option ${!state.kbTopic ? 'active' : ''}" data-kb-topic="" role="option" aria-selected="${!state.kbTopic ? 'true' : 'false'}">
+        <span class="topic-option-main"><span class="topic-option-name">${tr('全部主题', 'All Topics')}</span></span>
+        <span class="topic-option-count">${sortedTopics.length}</span>
+      </button>`);
+    }
+    for (const tp of matched) {
+      const display = formatTopicLabel(tp.topic);
+      const breakdown = formatTopicBreakdown(tp);
+      const active = state.kbTopic === tp.topic;
+      rows.push(`<button type="button" class="topic-option ${active ? 'active' : ''}" data-kb-topic="${escapeHtml(tp.topic)}" title="${escapeHtml(tp.topic)}" role="option" aria-selected="${active ? 'true' : 'false'}">
+        <span class="topic-option-main">
+          <span class="topic-option-name clamp-2">${escapeHtml(display)}</span>
+          ${breakdown ? `<span class="topic-option-meta">${escapeHtml(breakdown)}</span>` : ''}
+        </span>
+        <span class="topic-option-count">${Number(tp.total) || 0}</span>
+      </button>`);
+    }
+    if (!rows.length) {
+      return `<div class="topic-empty">${tr('无匹配主题', 'No matching topics')}</div>`;
+    }
+    return rows.join('');
+  };
+  const activeTopicDisplay = state.kbTopic ? formatTopicLabel(state.kbTopic, 22) : '';
+  const showTopicPicker = showTierControls && !state.kbWithinFuzzyId && (sortedTopics.length > 0 || Boolean(state.kbTopic));
   body.innerHTML = `
     ${renderNoticeBanner()}
-    <form id="kb-form" class="search-row">
-      <input id="kb-input" class="input" type="search" placeholder="${tr('检索 Wiki 与工作记忆…', 'Search Wiki & episodic memory…')}" value="${escapeHtml(state.kbQuery)}" />
-      <button class="btn" type="submit">${tr('搜索', 'Search')}</button>
-    </form>
-    <div class="toolbar-row">
-      <div class="chip-bar">
-        <button type="button" class="chip ${state.kbSearchMode === 'merged' ? 'active' : ''}" data-kb-mode="merged">${tr('合并排序', 'Merged')}</button>
-        <button type="button" class="chip ${state.kbSearchMode === 'context' ? 'active' : ''}" data-kb-mode="context" data-tip="${tr('模拟 Agent Knowledge Gate：按约束/参考/记忆三层返回当前上下文命中。', 'Simulates Agent Knowledge Gate: returns constraints, references, and episodic hits.')}">${tr('上下文门禁', 'Context Gate')}</button>
+    <div class="kb-filters">
+      <form id="kb-form" class="search-row">
+        <input id="kb-input" class="input" type="search" placeholder="${state.kbWithinFuzzyId ? tr('在此模糊记忆簇内搜索…', 'Search within this fuzzy cluster…') : tr('检索 Wiki 与工作记忆…', 'Search Wiki & episodic memory…')}" value="${escapeHtml(state.kbQuery)}" />
+        <button class="btn" type="submit">${tr('搜索', 'Search')}</button>
+      </form>
+      ${state.kbWithinFuzzyId ? `<div class="notice ok" style="padding:6px 10px;">
+        <div style="flex:1;min-width:0;">
+          <span style="font-weight:600;">${tr('簇内下钻模式', 'Fuzzy Cluster Drill-Down')}:</span>
+          <span class="mono">${escapeHtml(state.kbWithinFuzzyLabel || state.kbWithinFuzzyId)}</span>
+        </div>
+        <button class="btn sm" type="button" id="btn-exit-fuzzy-drill">${tr('退出下钻', 'Exit Drill-Down')}</button>
+      </div>` : ''}
+      <div class="toolbar-row">
+        <div class="chip-bar">
+          <button type="button" class="chip ${state.kbSearchMode === 'merged' ? 'active' : ''}" data-kb-mode="merged">${tr('合并排序', 'Merged')}</button>
+          <button type="button" class="chip ${state.kbSearchMode === 'context' ? 'active' : ''}" data-kb-mode="context" data-tip="${tr('模拟 Agent Knowledge Gate：按约束/参考/记忆三层返回当前上下文命中。', 'Simulates Agent Knowledge Gate: returns constraints, references, and episodic hits.')}">${tr('上下文门禁', 'Context Gate')}</button>
+        </div>
+        <div class="field-row">
+          <select id="kb-status-select" class="select sm" style="width:94px;" aria-label="${tr('条目状态筛选', 'Filter by status')}">
+            <option value="active" ${state.kbStatus === 'active' ? 'selected' : ''}>${tStatus('active')}</option>
+            <option value="needs_review" ${state.kbStatus === 'needs_review' ? 'selected' : ''}>${tStatus('needs_review')}</option>
+            <option value="deprecated" ${state.kbStatus === 'deprecated' ? 'selected' : ''}>${tStatus('deprecated')}</option>
+            <option value="all" ${state.kbStatus === 'all' ? 'selected' : ''}>${tStatus('all')}</option>
+          </select>
+          <select id="kb-scope-select" class="select sm" style="width:94px;" aria-label="${tr('知识库作用域', 'Knowledge scope')}">
+            <option value="local" ${state.kbScope === 'local' ? 'selected' : ''}>${tScope('local')}</option>
+            <option value="project" ${state.kbScope === 'project' ? 'selected' : ''}>${tScope('project')}</option>
+            <option value="global" ${state.kbScope === 'global' ? 'selected' : ''}>${tScope('global')}</option>
+          </select>
+        </div>
       </div>
-      <div class="field-row">
-        <select id="kb-status-select" class="select sm" style="width:94px;" aria-label="${tr('条目状态筛选', 'Filter by status')}">
-          <option value="active" ${state.kbStatus === 'active' ? 'selected' : ''}>${tStatus('active')}</option>
-          <option value="needs_review" ${state.kbStatus === 'needs_review' ? 'selected' : ''}>${tStatus('needs_review')}</option>
-          <option value="deprecated" ${state.kbStatus === 'deprecated' ? 'selected' : ''}>${tStatus('deprecated')}</option>
-          <option value="all" ${state.kbStatus === 'all' ? 'selected' : ''}>${tStatus('all')}</option>
-        </select>
-        <select id="kb-scope-select" class="select sm" style="width:94px;" aria-label="${tr('知识库作用域', 'Knowledge scope')}">
-          <option value="local" ${state.kbScope === 'local' ? 'selected' : ''}>${tScope('local')}</option>
-          <option value="project" ${state.kbScope === 'project' ? 'selected' : ''}>${tScope('project')}</option>
-          <option value="global" ${state.kbScope === 'global' ? 'selected' : ''}>${tScope('global')}</option>
-        </select>
+      <div class="toolbar-row">
+        <div class="chip-bar">
+          ${[
+            { id: 'all', label: tr('全部', 'All') },
+            { id: 'constraint', label: tKind('constraint') },
+            { id: 'reference', label: tKind('reference') },
+            { id: 'episodic', label: tKind('episodic') },
+          ].map((k) => `<button type="button" class="chip ${state.kbKind === k.id ? 'active' : ''}" data-kb-kind="${k.id}">${k.label}</button>`).join('')}
+        </div>
+        <div class="field-row">
+          <button class="btn sm" type="button" id="btn-new-episodic">${tr('+ 新建记忆', '+ Memory')}</button>
+          <button class="btn sm" type="button" id="btn-new-wiki">${tr('+ 提议 Wiki', '+ Wiki')}</button>
+        </div>
       </div>
-    </div>
-    <div class="toolbar-row">
-      <div class="chip-bar">
-        ${[
-          { id: 'all', label: tr('全部', 'All') },
-          { id: 'constraint', label: tKind('constraint') },
-          { id: 'reference', label: tKind('reference') },
-          { id: 'episodic', label: tKind('episodic') },
-        ].map((k) => `<button type="button" class="chip ${state.kbKind === k.id ? 'active' : ''}" data-kb-kind="${k.id}">${k.label}</button>`).join('')}
-      </div>
-      <div class="field-row">
-        <button class="btn sm" type="button" id="btn-new-episodic">${tr('+ 新建记忆', '+ Memory')}</button>
-        <button class="btn sm" type="button" id="btn-new-wiki">${tr('+ 提议 Wiki', '+ Wiki')}</button>
-      </div>
+      ${showTierControls && !state.kbWithinFuzzyId ? `<div class="kb-subbar">
+        <div class="kb-tier-group">
+          <span class="kb-filter-label">${tr('层级', 'Tier')}</span>
+          <div class="tier-pills" role="group" aria-label="${tr('记忆层级筛选', 'Memory tier filter')}">
+            ${[
+              { id: 'top', label: tTier('top') },
+              { id: 'hot', label: tTier('hot') },
+              { id: 'warm', label: tTier('warm') },
+              { id: 'fuzzy', label: tTier('fuzzy') },
+              { id: 'deep', label: tTier('deep') },
+              { id: 'all', label: tTier('all') },
+            ].map((t) => `<button type="button" class="tier-pill ${state.kbTier === t.id ? 'active' : ''}" data-kb-tier="${t.id}" aria-pressed="${state.kbTier === t.id ? 'true' : 'false'}">${t.label}</button>`).join('')}
+          </div>
+        </div>
+        ${(showTopicPicker || state.kbQuery) ? `<div class="kb-subbar-right">
+          ${state.kbQuery ? `<label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap;" data-tip="${tr('搜索命中模糊记忆时自动展开最相关的折叠成员。', 'Automatically expand top matching folded members for fuzzy hits.')}">
+            <input type="checkbox" id="kb-expand-fuzzy" ${state.kbExpandFuzzy ? 'checked' : ''} /> ${tr('展开模糊成员', 'Expand fuzzy')}
+          </label>` : ''}
+          ${showTopicPicker ? `<div id="kb-topic-picker" class="topic-picker ${state.kbTopic ? 'has-value' : ''}">
+            <button type="button" id="kb-topic-trigger" class="topic-trigger ${state.kbTopicDropdownOpen ? 'open' : ''} ${state.kbTopic ? 'active-val' : ''}" aria-haspopup="listbox" aria-expanded="${state.kbTopicDropdownOpen ? 'true' : 'false'}" ${state.kbTopic ? `data-tip="${escapeHtml(state.kbTopic)}"` : ''}>
+              <span class="topic-trigger-prefix">${tr('主题', 'Topic')}</span>
+              <span class="topic-trigger-label">${state.kbTopic ? escapeHtml(activeTopicDisplay) : tr('全部', 'All')}</span>
+              ${!state.kbTopic && sortedTopics.length ? `<span class="topic-trigger-count">${sortedTopics.length}</span>` : ''}
+              ${TOPIC_CARET_SVG}
+            </button>
+            ${state.kbTopic ? `<button type="button" id="kb-topic-clear" class="topic-clear" aria-label="${tr('清除主题筛选', 'Clear topic filter')}" title="${tr('清除主题筛选', 'Clear topic filter')}">×</button>` : ''}
+            ${state.kbTopicDropdownOpen ? `<div id="kb-topic-popover" class="topic-popover" role="listbox" aria-label="${tr('按主题筛选', 'Filter by topic')}">
+              <div class="topic-popover-head">
+                <input id="kb-topic-search" class="input" type="search" placeholder="${tr('搜索主题…', 'Filter topics…')}" value="${escapeHtml(state.kbTopicFilter)}" autocomplete="off" />
+              </div>
+              <div id="kb-topic-list" class="topic-popover-list">
+                ${renderTopicOptionsHtml(state.kbTopicFilter)}
+              </div>
+            </div>` : ''}
+          </div>` : ''}
+        </div>` : ''}
+      </div>` : ''}
     </div>
     ${ctxSum ? `<div class="ctx-summary">${tr('上下文门禁', 'Context Gate')}: ${ctxSum.constraints} ${tKind('constraint')} / ${ctxSum.references} ${tKind('reference')} / ${ctxSum.episodic} ${tKind('episodic')}${ctxSum.notice ? ` · ${escapeHtml(ctxSum.notice)}` : ''}</div>` : ''}
     ${stagedHtml}
     ${createFormHtml}
     ${fallbackDetailHtml}
-    <div class="card">
+    <div class="card" id="kb-items-card">
       <div class="card-head">
         <span class="card-title">${tr('知识条目', 'Knowledge Items')}</span>
         <div style="display:flex;gap:4px;align-items:center;">
           ${pag && (pag.previousPage || pag.nextPage) ? `
-            <button class="btn sm ghost" type="button" id="btn-kb-prev" ${pag.previousPage ? '' : 'disabled'}>${tr('上一页', 'Prev')}</button>
+            <button class="btn sm ghost" type="button" id="btn-kb-prev" data-kb-page-dir="prev" ${pag.previousPage ? '' : 'disabled'}>${tr('上一页', 'Prev')}</button>
             <span class="pill">P${pag.page || state.kbPage}</span>
-            <button class="btn sm ghost" type="button" id="btn-kb-next" ${pag.nextPage ? '' : 'disabled'}>${tr('下一页', 'Next')}</button>
+            <button class="btn sm ghost" type="button" id="btn-kb-next" data-kb-page-dir="next" ${pag.nextPage ? '' : 'disabled'}>${tr('下一页', 'Next')}</button>
           ` : ''}
           <span class="pill">${items.length}</span>
         </div>
@@ -257,16 +390,31 @@ function renderKbTab(body, d, counts) {
       ${visibleItems.length ? visibleItems.map((item) => {
         const itemId = item.rawId || item.id;
         const headline = formatKbTitle(item);
-        const badge = tEpiType(item.type) || tKind(item.kind || item.storageKind) || 'kb';
+        const isFuzzyItem = item.recordKind === 'fuzzy' || item.tier === 'fuzzy';
+        const badge = isFuzzyItem
+          ? (typeof item.fuzzyMemberCount === 'number' ? `${tKind('fuzzy')} · ${item.fuzzyMemberCount}` : tKind('fuzzy'))
+          : (tEpiType(item.type) || tKind(item.kind || item.storageKind) || 'kb');
+        const tierPill = !isFuzzyItem && (item.tier === 'warm' || item.tier === 'deep')
+          ? `<span class="pill">${escapeHtml(tTier(item.tier))}</span>`
+          : '';
+        const topicPill = item.topic ? `<span class="pill" data-tip="${escapeHtml(item.topic)}">${escapeHtml(formatTopicLabel(item.topic, 18))}</span>` : '';
         const isOpen = matchesKbDetail(itemId);
+        const expandedPreview = !isOpen && Array.isArray(item.expandedMembers) && item.expandedMembers.length
+          ? `<div style="margin-top:4px;padding-left:8px;border-left:2px solid var(--border);">
+              ${item.expandedMembers.slice(0, 3).map((em) => `<div class="muted clamp-2" style="font-size:11px;">↳ <span class="mono">${escapeHtml(String(em.rawId || em.id).slice(0, 12))}</span>: ${escapeHtml(String(em.content || em.snippet || '').slice(0, 100))}</div>`).join('')}
+            </div>`
+          : '';
         return `<div class="row-item accordion ${isOpen ? 'expanded' : ''}">
           <div class="row-main row-toggle" data-kb-id="${escapeHtml(itemId)}" data-kb-scope="${escapeHtml(item.scope || state.kbScope)}" data-kb-kind="${escapeHtml(item.kind || '')}" aria-expanded="${isOpen ? 'true' : 'false'}">
             <div class="row-body">
               <span class="row-title clamp-2">${escapeHtml(headline)}</span>
               ${isOpen ? '' : `<div class="muted clamp-2" style="font-size:11.5px;">${escapeHtml((item.snippet || item.content || '').slice(0, 160))}</div>`}
+              ${expandedPreview}
             </div>
             <div class="row-aside">
-              <span class="pill">${escapeHtml(badge)}</span>
+              <span class="pill ${isFuzzyItem ? 'warn' : ''}">${escapeHtml(badge)}</span>
+              ${tierPill}
+              ${topicPill}
               ${item.scope && item.scope !== 'project' ? `<span class="pill">${escapeHtml(tScope(item.scope))}</span>` : ''}
               ${CHEVRON_SVG}
             </div>
@@ -274,6 +422,14 @@ function renderKbTab(body, d, counts) {
           ${isOpen ? `<div class="row-expand">${renderKbDetailInner()}</div>` : ''}
         </div>`;
       }).join('') : `<div class="muted">${tr('暂无匹配的知识条目', 'No matching knowledge records')}</div>`}
+      ${pag && (pag.previousPage || pag.nextPage) ? `<div class="card-foot">
+        <span class="muted mono" style="font-size:11px;">${tr(`第 ${pag.page || state.kbPage} 页 · 本页 ${items.length} 条`, `Page ${pag.page || state.kbPage} · ${items.length} items`)}</span>
+        <div style="display:flex;gap:4px;align-items:center;">
+          <button class="btn sm ghost" type="button" data-kb-page-dir="prev" ${pag.previousPage ? '' : 'disabled'}>${tr('上一页', 'Prev')}</button>
+          <span class="pill">P${pag.page || state.kbPage}</span>
+          <button class="btn sm ghost" type="button" data-kb-page-dir="next" ${pag.nextPage ? '' : 'disabled'}>${tr('下一页', 'Next')}</button>
+        </div>
+      </div>` : ''}
     </div>`;
 
   bindNoticeClose();
@@ -305,30 +461,152 @@ function renderKbTab(body, d, counts) {
   });
   $('kb-scope-select').addEventListener('change', (e) => {
     state.kbScope = e.target.value;
+    state.kbTopicDropdownOpen = false;
+    state.kbTopicFilter = '';
     state.kbPage = 1;
     void loadActiveTab();
   });
   body.querySelectorAll('[data-kb-kind]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.kbKind = btn.dataset.kbKind;
+      state.kbTopicDropdownOpen = false;
+      state.kbTopicFilter = '';
       state.kbPage = 1;
       void loadActiveTab();
     });
   });
-  const kbPrevBtn = $('btn-kb-prev');
-  if (kbPrevBtn && pag && pag.previousPage) {
-    kbPrevBtn.addEventListener('click', () => {
-      state.kbPage = pag.previousPage;
+  body.querySelectorAll('[data-kb-tier]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.kbTier = btn.dataset.kbTier || 'top';
+      state.kbTopicDropdownOpen = false;
+      state.kbTopicFilter = '';
+      state.kbPage = 1;
+      void loadActiveTab();
+    });
+  });
+  const topicTrigger = $('kb-topic-trigger');
+  if (topicTrigger) {
+    topicTrigger.addEventListener('click', (e) => {
+      e.stopPropagation();
+      hideTooltip();
+      state.kbTopicDropdownOpen = !state.kbTopicDropdownOpen;
+      if (!state.kbTopicDropdownOpen) state.kbTopicFilter = '';
+      renderBody();
+    });
+  }
+  const topicClear = $('kb-topic-clear');
+  if (topicClear) {
+    topicClear.addEventListener('click', (e) => {
+      e.stopPropagation();
+      hideTooltip();
+      state.kbTopic = '';
+      state.kbTopicDropdownOpen = false;
+      state.kbTopicFilter = '';
+      state.kbPage = 1;
       void loadActiveTab();
     });
   }
-  const kbNextBtn = $('btn-kb-next');
-  if (kbNextBtn && pag && pag.nextPage) {
-    kbNextBtn.addEventListener('click', () => {
-      state.kbPage = pag.nextPage;
+  const topicPopover = $('kb-topic-popover');
+  const topicSearch = $('kb-topic-search');
+  const topicListEl = $('kb-topic-list');
+  if (state.kbTopicDropdownOpen && topicPopover) {
+    if (typeof topicPopover.getBoundingClientRect === 'function') {
+      const rect = topicPopover.getBoundingClientRect();
+      if (rect && rect.left < 8) {
+        topicPopover.classList.add('align-left');
+      }
+    }
+    if (topicSearch) {
+      if (typeof topicSearch.focus === 'function') {
+        requestAnimationFrame(() => topicSearch.focus());
+      }
+      topicSearch.addEventListener('input', (e) => {
+        state.kbTopicFilter = e.target.value || '';
+        if (topicListEl) topicListEl.innerHTML = renderTopicOptionsHtml(state.kbTopicFilter);
+      });
+      topicSearch.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowDown' && topicListEl) {
+          e.preventDefault();
+          const first = topicListEl.querySelector('[data-kb-topic]');
+          if (first && typeof first.focus === 'function') first.focus();
+        } else if (e.key === 'Enter' && topicListEl) {
+          e.preventDefault();
+          const first = topicListEl.querySelector('[data-kb-topic]');
+          if (first) first.click();
+        }
+      });
+    }
+    if (topicListEl) {
+      topicListEl.addEventListener('click', (e) => {
+        const btn = e.target && e.target.closest ? e.target.closest('[data-kb-topic]') : null;
+        if (!btn) return;
+        state.kbTopic = btn.dataset.kbTopic || '';
+        state.kbTopicDropdownOpen = false;
+        state.kbTopicFilter = '';
+        state.kbPage = 1;
+        void loadActiveTab();
+      });
+      topicListEl.addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+        const opts = Array.from(topicListEl.querySelectorAll('[data-kb-topic]'));
+        if (!opts.length) return;
+        const idx = opts.indexOf(document.activeElement);
+        e.preventDefault();
+        if (e.key === 'ArrowDown') {
+          const next = opts[(idx + 1 + opts.length) % opts.length];
+          if (next && typeof next.focus === 'function') next.focus();
+        } else {
+          if (idx <= 0 && topicSearch && typeof topicSearch.focus === 'function') {
+            topicSearch.focus();
+          } else {
+            const prev = opts[(idx - 1 + opts.length) % opts.length];
+            if (prev && typeof prev.focus === 'function') prev.focus();
+          }
+        }
+      });
+    }
+  }
+  const expandFuzzyCb = $('kb-expand-fuzzy');
+  if (expandFuzzyCb) {
+    expandFuzzyCb.addEventListener('change', (e) => {
+      state.kbExpandFuzzy = Boolean(e.target.checked);
+      if (state.kbQuery) void loadActiveTab();
+    });
+  }
+  const exitDrillBtn = $('btn-exit-fuzzy-drill');
+  if (exitDrillBtn) {
+    exitDrillBtn.addEventListener('click', () => {
+      state.kbWithinFuzzyId = '';
+      state.kbWithinFuzzyLabel = '';
+      state.kbPage = 1;
       void loadActiveTab();
     });
   }
+  body.querySelectorAll('[data-drill-fuzzy]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.kbWithinFuzzyId = btn.dataset.drillFuzzy || '';
+      state.kbWithinFuzzyLabel = btn.dataset.drillLabel || state.kbWithinFuzzyId;
+      state.kbDetail = null;
+      state.kbPage = 1;
+      void loadActiveTab();
+    });
+  });
+  body.querySelectorAll('[data-kb-page-dir]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const dir = btn.dataset.kbPageDir;
+      const targetPage = dir === 'prev' ? (pag && pag.previousPage) : (pag && pag.nextPage);
+      if (!targetPage) return;
+      state.kbPage = targetPage;
+      const cardEl = $('kb-items-card');
+      if (cardEl && typeof cardEl.scrollIntoView === 'function') {
+        cardEl.scrollIntoView({ block: 'start' });
+      } else if (body && typeof body.scrollTop === 'number') {
+        body.scrollTop = 0;
+      }
+      void loadActiveTab();
+    });
+  });
   $('btn-new-episodic').addEventListener('click', () => {
     state.kbStagedChange = null;
     state.kbFormMode = state.kbFormMode === 'episodic' ? null : 'episodic';
@@ -461,12 +739,17 @@ function renderKbTab(body, d, counts) {
       const evidenceRaw = String(fd.get('evidence') || '').trim();
       const sources = evidenceRaw ? evidenceRaw.split(',').map((s) => s.trim()).filter(Boolean) : [];
       const sceneVal = String(fd.get('scene') || '').trim();
+      const topicVal = String(fd.get('topic') || '').trim();
+      const tagsRaw = String(fd.get('tags') || '').trim();
+      const tags = tagsRaw ? tagsRaw.split(',').map((s) => s.trim()).filter(Boolean) : [];
       try {
         await api('POST', '/api/v1/kb/episodic', {
           body: {
             content,
             type: String(fd.get('type') || 'work_fact'),
             ...(sceneVal ? { scene: sceneVal } : {}),
+            ...(topicVal ? { topic: topicVal } : {}),
+            ...(tags.length ? { tags } : {}),
             scope: String(fd.get('scope') || 'project'),
             ...(sources.length ? { sources } : {}),
           },
@@ -573,6 +856,9 @@ function renderKbTab(body, d, counts) {
       const content = String(fd.get('content') || '').trim();
       if (!content) return;
       const sceneVal = String(fd.get('scene') || '').trim();
+      const topicVal = String(fd.get('topic') || '').trim();
+      const tagsRaw = String(fd.get('tags') || '').trim();
+      const tags = tagsRaw ? tagsRaw.split(',').map((s) => s.trim()).filter(Boolean) : [];
       const sourcesRaw = String(fd.get('sources') || '').trim();
       const sources = sourcesRaw ? sourcesRaw.split(',').map((s) => s.trim()).filter(Boolean) : [];
       try {
@@ -582,6 +868,8 @@ function renderKbTab(body, d, counts) {
             content,
             type: String(fd.get('type') || rec.type || 'work_fact'),
             ...(sceneVal ? { scene: sceneVal } : {}),
+            ...(topicVal ? { topic: topicVal } : {}),
+            ...(tags.length ? { tags } : {}),
             ...(sources.length ? { sources } : {}),
             layerScope: rec.scope === 'global' ? 'global' : 'project',
           },
@@ -645,7 +933,12 @@ function renderKbTab(body, d, counts) {
           },
         });
         state.notice = { tone: 'ok', title: tr(`已记录反馈 (${tStatus(outcome)})`, `Feedback recorded (${tStatus(outcome)})`), detail: rec.title || rec.id };
-        renderBody();
+        if ((outcome === 'adopted' || outcome === 'helpful') && (rec.kind === 'episodic' || rec.storageKind === 'memory')) {
+          await openKbItem({ id: rec.rawId || rec.id, scope: rec.scope || state.kbScope, kind: 'episodic' });
+          void loadActiveTab();
+        } else {
+          renderBody();
+        }
       } catch (err) {
         state.notice = { tone: 'err', title: tr('记录反馈失败', 'Failed to record feedback'), detail: err instanceof Error ? err.message : String(err) };
         renderBody();

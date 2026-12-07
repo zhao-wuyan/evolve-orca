@@ -1,13 +1,18 @@
 function renderKnowledgeLineageSvg(lineage, conflicts, filterMode = 'all') {
-  const edges = [];
+  const rawEdges = [];
   if (filterMode !== 'conflicts' && Array.isArray(lineage)) {
     for (const e of lineage) {
       if (e && e.from_id && e.to_id) {
-        edges.push({
+        const kind = String(e.relation || 'lineage');
+        rawEdges.push({
           from: String(e.from_id),
           to: String(e.to_id),
-          label: String(e.relation || 'lineage'),
-          kind: String(e.relation || 'lineage'),
+          kind,
+          label: tRel(kind),
+          reason: String(e.reason || ''),
+          leftKind: '',
+          rightKind: '',
+          isConflict: false,
         });
       }
     }
@@ -15,92 +20,267 @@ function renderKnowledgeLineageSvg(lineage, conflicts, filterMode = 'all') {
   if (filterMode !== 'lineage' && Array.isArray(conflicts)) {
     for (const c of conflicts) {
       if (c && c.left_id && c.right_id) {
-        edges.push({
+        const rel = String(c.relation || 'conflict').toLowerCase();
+        const kind = rel === 'overlap' ? 'overlap' : 'conflict';
+        rawEdges.push({
           from: String(c.left_id),
           to: String(c.right_id),
-          label: c.status === 'open' || c.status === 'contested' ? 'conflict' : `conflict(${c.status})`,
-          kind: 'conflict',
+          kind,
+          label: tRel(kind),
+          reason: String(c.reason || ''),
+          leftKind: String(c.left_kind || ''),
+          rightKind: String(c.right_kind || ''),
+          isConflict: true,
         });
       }
     }
   }
-  if (!edges.length) return '';
-  const edgeList = edges.slice(0, 18);
-  const nodeSet = new Set();
-  for (const e of edgeList) {
-    nodeSet.add(e.from);
-    nodeSet.add(e.to);
+  if (!rawEdges.length) return '';
+
+  const edgeMap = new Map();
+  const nodeHints = new Map();
+  const inDeg = new Map();
+  const outDeg = new Map();
+  const nodeSeverity = new Map();
+  const kindCounts = new Map();
+  const severityRank = { conflict: 5, overlap: 4, supersedes: 3, promotes_to: 2, consolidates: 2, promotes_tier: 2 };
+
+  for (const e of rawEdges) {
+    kindCounts.set(e.kind, (kindCounts.get(e.kind) || 0) + 1);
+    const key = `${e.from}\0${e.to}\0${e.kind}`;
+    const prev = edgeMap.get(key);
+    if (prev) {
+      prev.count += 1;
+    } else {
+      edgeMap.set(key, { ...e, count: 1 });
+    }
+    if (!nodeHints.has(e.from) || e.leftKind || e.reason) {
+      nodeHints.set(e.from, { kind: e.leftKind, reason: e.reason });
+    }
+    if (!nodeHints.has(e.to) || e.rightKind) {
+      nodeHints.set(e.to, { kind: e.rightKind, reason: '' });
+    }
+    outDeg.set(e.from, (outDeg.get(e.from) || 0) + 1);
+    inDeg.set(e.to, (inDeg.get(e.to) || 0) + 1);
+    const rank = severityRank[e.kind] || 1;
+    for (const nid of [e.from, e.to]) {
+      const cur = nodeSeverity.get(nid);
+      if (!cur || rank > cur.rank) nodeSeverity.set(nid, { kind: e.kind, rank });
+    }
   }
-  const nodeIds = Array.from(nodeSet).slice(0, 12);
-  if (nodeIds.length < 2) return '';
-  const W = 540;
-  const H = nodeIds.length <= 4 ? 160 : 226;
-  const cx = Math.round(W / 2);
-  const cy = Math.round(H / 2);
-  const rx = nodeIds.length <= 4 ? 176 : 194;
-  const ry = nodeIds.length <= 4 ? 52 : 84;
-  const nodeW = 136;
-  const nodeH = 24;
-  const pos = new Map();
-  if (nodeIds.length === 2) {
-    pos.set(nodeIds[0], { x: Math.round(W * 0.25), y: cy });
-    pos.set(nodeIds[1], { x: Math.round(W * 0.75), y: cy });
+
+  const uniqueEdges = Array.from(edgeMap.values());
+  const allNodes = Array.from(new Set(uniqueEdges.flatMap((e) => [e.from, e.to])));
+  if (allNodes.length < 2) return '';
+
+  const scoreNode = (id) => {
+    const deg = (inDeg.get(id) || 0) + (outDeg.get(id) || 0);
+    const sev = (nodeSeverity.get(id) && nodeSeverity.get(id).rank) || 0;
+    return sev * 1000 + deg;
+  };
+
+  let leftAll = [];
+  let midAll = [];
+  let rightAll = [];
+  for (const id of allNodes) {
+    const i = inDeg.get(id) || 0;
+    const o = outDeg.get(id) || 0;
+    if (o > 0 && i === 0) leftAll.push(id);
+    else if (i > 0 && o === 0) rightAll.push(id);
+    else midAll.push(id);
+  }
+  if (!leftAll.length && !rightAll.length) {
+    midAll.sort((a, b) => scoreNode(b) - scoreNode(a));
+    const half = Math.ceil(midAll.length / 2);
+    leftAll = midAll.slice(0, half);
+    rightAll = midAll.slice(half);
+    midAll = [];
   } else {
-    nodeIds.forEach((id, i) => {
-      const angle = -Math.PI / 2 + (2 * Math.PI * i) / nodeIds.length;
-      pos.set(id, {
-        x: Math.round(cx + rx * Math.cos(angle)),
-        y: Math.round(cy + ry * Math.sin(angle)),
-      });
-    });
+    if (!leftAll.length && midAll.length) { leftAll = midAll; midAll = []; }
+    if (!rightAll.length && midAll.length) { rightAll = midAll; midAll = []; }
   }
+
+  leftAll.sort((a, b) => scoreNode(b) - scoreNode(a));
+  midAll.sort((a, b) => scoreNode(b) - scoreNode(a));
+  rightAll.sort((a, b) => scoreNode(b) - scoreNode(a));
+
+  const MAX_COL = 7;
+  const leftNodes = leftAll.slice(0, MAX_COL);
+  const midNodes = midAll.slice(0, MAX_COL);
+  const rightNodes = rightAll.slice(0, MAX_COL);
+  const hiddenLeft = Math.max(0, leftAll.length - leftNodes.length);
+  const hiddenRight = Math.max(0, rightAll.length - rightNodes.length);
+  const hiddenMid = Math.max(0, midAll.length - midNodes.length);
+  const hasMid = midNodes.length > 0;
+
+  const W = 540;
+  const colW = hasMid ? 152 : 228;
+  const leftX = 8;
+  const midX = 194;
+  const rightX = W - colW - 8;
+  const nodeH = 30;
+  const rowGap = 7;
+  const rowPitch = nodeH + rowGap;
+  const topY = 26;
+  const hasFooter = hiddenLeft > 0 || hiddenRight > 0 || hiddenMid > 0;
+  const bottomPad = hasFooter ? 24 : 12;
+  const maxRows = Math.max(1, leftNodes.length, midNodes.length, rightNodes.length);
+  const bodyH = maxRows * rowPitch - rowGap;
+  const H = topY + bodyH + bottomPad;
+
+  const pos = new Map();
+  const placeCol = (ids, x, colIdx) => {
+    const colH = ids.length ? ids.length * rowPitch - rowGap : 0;
+    const startY = Math.round(topY + (bodyH - colH) / 2);
+    ids.forEach((id, i) => {
+      const y = startY + i * rowPitch;
+      pos.set(id, { x, y, midY: y + nodeH / 2, col: colIdx });
+    });
+  };
+  placeCol(leftNodes, leftX, 0);
+  if (hasMid) placeCol(midNodes, midX, 1);
+  placeCol(rightNodes, rightX, hasMid ? 2 : 1);
+
+  const labelIndex = buildKnowledgeLabelIndex();
+  const metaMap = new Map();
+  for (const id of [...leftNodes, ...midNodes, ...rightNodes]) {
+    metaMap.set(id, resolveKnowledgeNodeMeta(id, nodeHints.get(id) || {}, labelIndex));
+  }
+
   const colorFor = (kind) => {
     if (kind === 'conflict') return '#ef4444';
+    if (kind === 'overlap') return '#f59e0b';
     if (kind === 'promotes_to') return '#22c55e';
     if (kind === 'supersedes') return '#f59e0b';
+    if (kind === 'consolidates') return '#a78bfa';
+    if (kind === 'promotes_tier') return '#14b8a6';
     return '#60a5fa';
   };
-  const edgesSvg = edgeList
-    .filter((e) => pos.has(e.from) && pos.has(e.to))
-    .map((e, idx) => {
-      const p1 = pos.get(e.from);
-      const p2 = pos.get(e.to);
-      const offset = (idx % 2 === 0 ? -1 : 1) * 14;
-      const mx = Math.round((p1.x + p2.x) / 2);
-      const my = Math.round((p1.y + p2.y) / 2 + offset);
-      const stroke = colorFor(e.kind);
-      const dash = e.kind === 'conflict' ? ' stroke-dasharray="4 3"' : '';
-      return `<g>
-        <path d="M ${p1.x} ${p1.y} Q ${mx} ${my}, ${p2.x} ${p2.y}" fill="none" stroke="${stroke}" stroke-opacity="0.78" stroke-width="1.5"${dash} marker-end="url(#kb-lin-arrow)" />
-        <text x="${mx}" y="${my - 2}" text-anchor="middle" fill="${stroke}" font-size="9.5" font-family="var(--font-mono)">${escapeHtml(shortLabel(e.label, 14))}</text>
-      </g>`;
-    }).join('');
-  const nodesSvg = nodeIds.map((id) => {
-    const pt = pos.get(id);
-    const x = Math.max(6, Math.min(W - nodeW - 6, pt.x - Math.round(nodeW / 2)));
-    const y = Math.max(6, Math.min(H - nodeH - 6, pt.y - Math.round(nodeH / 2)));
-    return `<g class="cg-node" data-lint-target="${escapeHtml(id)}" data-lint-scope="${escapeHtml(state.telemetryScope || 'local')}">
-      <title>${escapeHtml(id)}</title>
-      <rect x="${x}" y="${y}" width="${nodeW}" height="${nodeH}" rx="5" fill="var(--card)" stroke="var(--border)" stroke-width="1" />
-      <text x="${x + nodeW / 2}" y="${y + 15.5}" text-anchor="middle" fill="var(--fg)" font-size="10.5" font-family="var(--font-mono)">${escapeHtml(shortLabel(id, 18))}</text>
+
+  const visibleEdges = uniqueEdges.filter((e) => pos.has(e.from) && pos.has(e.to));
+  const showInlineLabels = visibleEdges.length <= 3;
+
+  const edgesSvg = visibleEdges.map((e) => {
+    const p1 = pos.get(e.from);
+    const p2 = pos.get(e.to);
+    const stroke = colorFor(e.kind);
+    const dashed = e.kind === 'conflict' || e.kind === 'overlap';
+    const dashAttr = dashed ? ' stroke-dasharray="4 3"' : '';
+    const opacity = e.kind === 'conflict' ? '0.82' : (e.kind === 'overlap' ? '0.62' : '0.78');
+    const width = e.kind === 'conflict' ? '1.6' : '1.35';
+    let pathD = '';
+    let labelX = 0;
+    let labelY = 0;
+    if (p1.col < p2.col) {
+      const x1 = p1.x + colW;
+      const x2 = p2.x - 4;
+      const cx = Math.round((x1 + x2) / 2);
+      pathD = `M ${x1} ${p1.midY} C ${cx} ${p1.midY}, ${cx} ${p2.midY}, ${x2} ${p2.midY}`;
+      labelX = cx;
+      labelY = Math.round((p1.midY + p2.midY) / 2);
+    } else if (p1.col > p2.col) {
+      const x1 = p1.x;
+      const x2 = p2.x + colW + 4;
+      const cx = Math.round((x1 + x2) / 2);
+      pathD = `M ${x1} ${p1.midY} C ${cx} ${p1.midY}, ${cx} ${p2.midY}, ${x2} ${p2.midY}`;
+      labelX = cx;
+      labelY = Math.round((p1.midY + p2.midY) / 2);
+    } else {
+      const sideX = p1.col === 0 ? p1.x + colW + 20 : p1.x - 20;
+      const startX = p1.col === 0 ? p1.x + colW : p1.x;
+      pathD = `M ${startX} ${p1.midY} C ${sideX} ${p1.midY}, ${sideX} ${p2.midY}, ${startX} ${p2.midY}`;
+      labelX = sideX;
+      labelY = Math.round((p1.midY + p2.midY) / 2);
+    }
+    const mFrom = metaMap.get(e.from);
+    const mTo = metaMap.get(e.to);
+    const tip = `${mFrom ? mFrom.label : e.from} → ${mTo ? mTo.label : e.to} (${e.label})${e.reason ? `\n${e.reason}` : ''}`;
+    const inlineLabel = showInlineLabels
+      ? `<rect x="${labelX - 24}" y="${labelY - 8}" width="48" height="15" rx="4" fill="var(--bg)" stroke="${stroke}" stroke-opacity="0.45" stroke-width="0.8" />
+         <text x="${labelX}" y="${labelY + 2.5}" text-anchor="middle" fill="${stroke}" font-size="9.5" font-family="var(--font-sans)">${escapeHtml(shortLabel(e.label, 8))}</text>`
+      : '';
+    return `<g>
+      <title>${escapeHtml(tip)}</title>
+      <path d="${pathD}" fill="none" stroke="${stroke}" stroke-opacity="${opacity}" stroke-width="${width}"${dashAttr} marker-end="url(#kb-lin-arrow)" />
+      ${inlineLabel}
     </g>`;
   }).join('');
+
+  const renderNodeBox = (id) => {
+    const pt = pos.get(id);
+    const meta = metaMap.get(id);
+    const deg = (inDeg.get(id) || 0) + (outDeg.get(id) || 0);
+    const sev = nodeSeverity.get(id);
+    const accent = sev ? colorFor(sev.kind) : 'var(--primary)';
+    const showCount = deg > 1 || pt.col === (hasMid ? 2 : 1);
+    const countText = String(deg);
+    const countBoxW = showCount ? Math.max(20, countText.length * 7 + 10) : 0;
+    const maxUnits = hasMid ? (showCount ? 14 : 18) : (showCount ? 23 : 28);
+    const displayLabel = truncateVisual(meta ? meta.label : id, maxUnits);
+    const fontFamily = meta && !meta.isFallbackHash ? 'var(--font-sans)' : 'var(--font-mono)';
+    const clickAttrs = meta && meta.isCandidate
+      ? 'data-jump-triage-conflicts="1"'
+      : `data-lint-target="${escapeHtml(id)}" data-lint-scope="${escapeHtml(state.telemetryScope || 'local')}"`;
+    const tooltip = `${meta ? meta.label : id}${meta && meta.label !== id ? `\n${id}` : ''}\n${tr(`关联 ${deg} 条关系`, `${deg} relation(s)`)}${meta && meta.isCandidate ? `\n${tr('点击前往「待处理 → 冲突」裁决', 'Click to resolve in Inbox → Conflicts')}` : `\n${tr('点击查看知识详情', 'Click to inspect entry')}`}`;
+    return `<g class="cg-node" ${clickAttrs}>
+      <title>${escapeHtml(tooltip)}</title>
+      <rect x="${pt.x}" y="${pt.y}" width="${colW}" height="${nodeH}" rx="6" fill="var(--card)" stroke="var(--border)" stroke-width="1" />
+      <rect x="${pt.x + 1}" y="${pt.y + 4}" width="3" height="${nodeH - 8}" rx="1.5" fill="${accent}" />
+      <text x="${pt.x + 11}" y="${pt.y + 19}" text-anchor="start" fill="var(--fg)" font-size="11" font-family="${fontFamily}">${escapeHtml(displayLabel)}</text>
+      ${showCount ? `<rect x="${pt.x + colW - countBoxW - 6}" y="${pt.y + 7}" width="${countBoxW}" height="16" rx="4" fill="var(--muted)" />
+        <text x="${pt.x + colW - countBoxW / 2 - 6}" y="${pt.y + 18.5}" text-anchor="middle" fill="var(--muted-fg)" font-size="10" font-family="var(--font-mono)">${countText}</text>` : ''}
+    </g>`;
+  };
+
+  const nodesSvg = [...leftNodes, ...midNodes, ...rightNodes].map(renderNodeBox).join('');
+
+  const leftAllCandidates = leftAll.length > 0 && leftAll.every((id) => id.startsWith('candidate:'));
+  const leftHeader = leftAllCandidates
+    ? `${tr('冲突候选', 'Candidates')} (${leftAll.length})`
+    : `${tr('来源节点', 'Sources')} (${leftAll.length})`;
+  const rightHeader = `${tr('受影响目标', 'Targets')} (${rightAll.length})`;
+  const midHeader = `${tr('中转节点', 'Intermediate')} (${midAll.length})`;
+
+  const legendDefs = [
+    { key: 'conflict', label: tRel('conflict'), color: '#ef4444', dashed: true },
+    { key: 'overlap', label: tRel('overlap'), color: '#f59e0b', dashed: true },
+    { key: 'promotes_to', label: tRel('promotes_to'), color: '#22c55e', dashed: false },
+    { key: 'supersedes', label: tRel('supersedes'), color: '#f59e0b', dashed: false },
+    { key: 'consolidates', label: tRel('consolidates'), color: '#a78bfa', dashed: false },
+    { key: 'promotes_tier', label: tRel('promotes_tier'), color: '#14b8a6', dashed: false },
+  ];
+  const activeLegends = legendDefs.filter((l) => (kindCounts.get(l.key) || 0) > 0);
+  const otherCount = Array.from(kindCounts.entries())
+    .filter(([k]) => !legendDefs.some((l) => l.key === k))
+    .reduce((sum, [, n]) => sum + n, 0);
+  if (otherCount > 0) {
+    activeLegends.push({ key: 'other', label: tr('合并/拆分', 'Merges/Splits'), color: '#60a5fa', dashed: false, count: otherCount });
+  }
+
   return `<div class="cg-graph-wrap">
-    <svg class="cg-graph-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="知识血缘与冲突关系图">
+    <svg class="cg-graph-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${tr('知识血缘与冲突关系图', 'Knowledge lineage and conflict graph')}">
       <defs>
-        <marker id="kb-lin-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-          <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--muted-fg)" fill-opacity="0.8" />
+        <marker id="kb-lin-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+          <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--muted-fg)" fill-opacity="0.72" />
         </marker>
       </defs>
+      <text x="${leftX + 4}" y="15" text-anchor="start" fill="var(--muted-fg)" font-size="10.5">${escapeHtml(leftHeader)}</text>
+      ${hasMid ? `<text x="${midX + 4}" y="15" text-anchor="start" fill="var(--muted-fg)" font-size="10.5">${escapeHtml(midHeader)}</text>` : ''}
+      <text x="${rightX + 4}" y="15" text-anchor="start" fill="var(--muted-fg)" font-size="10.5">${escapeHtml(rightHeader)}</text>
       ${edgesSvg}
       ${nodesSvg}
+      ${hiddenLeft > 0 ? `<text x="${leftX + 4}" y="${H - 7}" text-anchor="start" fill="var(--muted-fg)" font-size="10">${escapeHtml(tr(`+${hiddenLeft} 更多来源（见下方按目标分组）`, `+${hiddenLeft} more sources (see grouped list below)`))}</text>` : ''}
+      ${hiddenRight > 0 ? `<text x="${rightX + colW - 4}" y="${H - 7}" text-anchor="end" fill="var(--muted-fg)" font-size="10">+${hiddenRight} ${tr('更多目标', 'more targets')}</text>` : ''}
     </svg>
   </div>
-  <div class="chip-bar" style="gap:8px;font-size:10.5px;color:var(--muted-fg);">
-    <span style="display:inline-flex;align-items:center;gap:4px;"><span style="width:8px;height:2px;background:#22c55e;display:inline-block;"></span>${tRel('promotes_to')}</span>
-    <span style="display:inline-flex;align-items:center;gap:4px;"><span style="width:8px;height:2px;background:#f59e0b;display:inline-block;"></span>${tRel('supersedes')}</span>
-    <span style="display:inline-flex;align-items:center;gap:4px;"><span style="width:8px;height:2px;background:#60a5fa;display:inline-block;"></span>${tr('合并/拆分', 'Merges/Splits')}</span>
-    <span style="display:inline-flex;align-items:center;gap:4px;"><span style="width:8px;height:2px;border-top:2px dashed #ef4444;display:inline-block;"></span>${tRel('conflict')}</span>
+  <div class="chip-bar" style="gap:10px;font-size:10.5px;color:var(--muted-fg);">
+    ${activeLegends.map((l) => {
+      const cnt = typeof l.count === 'number' ? l.count : (kindCounts.get(l.key) || 0);
+      const swatch = l.dashed
+        ? `width:12px;height:0;border-top:2px dashed ${l.color};display:inline-block;`
+        : `width:10px;height:2px;background:${l.color};display:inline-block;`;
+      return `<span style="display:inline-flex;align-items:center;gap:4px;"><span style="${swatch}"></span>${escapeHtml(l.label)} <span class="mono">${cnt}</span></span>`;
+    }).join('')}
   </div>`;
 }
 
@@ -312,5 +492,45 @@ function renderFreshnessChart(wikiAvg, episodicAvg, queriesTotal, zeroHits) {
       </svg>
       <span class="health-val">${b.pct}%</span>
     </div>`).join('')}
+  </div>`;
+}
+
+function renderMemoryTierBar(summary) {
+  if (!summary || typeof summary.episodic_hot !== 'number') return '';
+  const items = [
+    { key: 'hot', label: tTier('hot'), count: summary.episodic_hot || 0, color: '#22c55e' },
+    { key: 'warm', label: tTier('warm'), count: summary.episodic_warm || 0, color: '#f59e0b' },
+    { key: 'fuzzy', label: tTier('fuzzy'), count: summary.episodic_fuzzy || 0, color: '#a78bfa' },
+    { key: 'deep', label: tTier('deep'), count: summary.episodic_deep || 0, color: '#64748b' },
+  ];
+  const total = items.reduce((acc, it) => acc + it.count, 0);
+  if (total <= 0) return '';
+  const barW = 340;
+  let cursor = 0;
+  const nonZero = items.filter((it) => it.count > 0);
+  const rects = nonZero.map((seg, idx) => {
+    const isLast = idx === nonZero.length - 1;
+    const rawW = isLast ? Math.max(0, barW - cursor) : Math.max(4, Math.round((seg.count / total) * barW));
+    const x = cursor;
+    const w = Math.max(0, Math.min(rawW, barW - x));
+    cursor += w;
+    return `<rect x="${x}" y="0" width="${w}" height="8" fill="${seg.color}"><title>${escapeHtml(seg.label)}: ${seg.count}</title></rect>`;
+  }).join('');
+  const legend = items.map((seg) =>
+    `<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--muted-fg);">
+      <span style="width:7px;height:7px;border-radius:2px;background:${seg.color};display:inline-block;"></span>
+      ${escapeHtml(seg.label)} <span class="mono">${seg.count}</span>
+    </span>`
+  ).join('');
+  return `<div style="display:flex;flex-direction:column;gap:6px;margin-top:8px;padding-top:8px;border-top:1px solid var(--border);">
+    <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;">
+      <span class="muted">${tr('记忆四层分布', 'Memory Tier Distribution')}</span>
+      <span class="mono muted">${total} ${tr('条记忆', 'memories')}</span>
+    </div>
+    <svg class="chart-svg" viewBox="0 0 ${barW} 8" preserveAspectRatio="none" role="img" aria-label="${tr('记忆四层分布', 'Memory tier distribution')}" style="width:100%;height:8px;border-radius:4px;overflow:hidden;">
+      <rect x="0" y="0" width="${barW}" height="8" fill="var(--muted)"></rect>
+      ${rects}
+    </svg>
+    <div class="chip-bar" style="gap:10px;">${legend}</div>
   </div>`;
 }

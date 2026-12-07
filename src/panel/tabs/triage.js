@@ -29,24 +29,9 @@ function renderTriageTab(body, d, counts) {
   const formatRecommendedCmd = (cmd) => (projectId ? String(cmd || '').replace(/<project-id>/g, projectId) : String(cmd || ''));
   const tipJumpWorkflow = tr('跳转到「会话 → 工作流」，查看该会话的步骤时间线、Run 证据与产物', 'Jump to Sessions → Workflow to inspect steps, runs, and artifacts');
   const tipJumpHost = tr('跳转到「会话 → 宿主历史」，查看对话正文并可直接一键提炼知识候选', 'Jump to Sessions → Host to read this transcript and harvest candidates');
-  const TRIAGE_CHEVRON_SVG = '<svg class="row-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"/></svg>';
-  const visibleSectionIds = [];
-  const renderTriageSection = (secId, titleHtml, controlsHtml, innerHtml) => {
-    visibleSectionIds.push(secId);
-    const collapsed = Boolean(state.triageCollapsed && state.triageCollapsed[secId]);
-    const tip = collapsed ? tr('展开此模块', 'Expand section') : tr('收起此模块', 'Collapse section');
-    return `<div class="card cg-mod ${collapsed ? 'collapsed' : ''}" data-triage-sec="${secId}">
-      <div class="cg-mod-head">
-        <div class="cg-mod-trigger" data-triage-toggle-sec="${secId}" aria-expanded="${collapsed ? 'false' : 'true'}">
-          <span class="card-title">${titleHtml}</span>
-        </div>
-        <div class="cg-mod-controls">
-          ${controlsHtml}
-          <button class="icon-btn" type="button" data-triage-toggle-sec="${secId}" data-tip="${tip}" aria-label="${tip}">${TRIAGE_CHEVRON_SVG}</button>
-        </div>
-      </div>
-      <div class="cg-mod-body"${collapsed ? ' hidden' : ''}>${innerHtml}</div>
-    </div>`;
+  const modDefs = {};
+  const addTriageSection = (secId, titleHtml, controlsHtml, bodyHtml) => {
+    modDefs[secId] = { id: secId, titleHtml, controlsHtml, bodyHtml };
   };
 
   const renderWikiChangeRow = (ch) => {
@@ -77,8 +62,8 @@ function renderTriageTab(body, d, counts) {
   const isBgSessionHarvestRunning = (sid) =>
     bgHarvestPendingRunning || activeTasks.some((t) => t.status === 'running' && t.action === 'harvest-session' && t.context === `session=${sid}`);
 
-  const sectionsHtml = [
-    showOps && unharvested.length ? renderTriageSection(
+  if (showOps && unharvested.length) {
+    addTriageSection(
       'unharvested',
       `${tr('未提炼会话', 'Unharvested Sessions')} ${helpIcon(tr('已完结但尚未提炼经验教训的工作流会话。点击「提炼」会在后台运行 evolve kb harvest session 生成待审知识候选，不会直接改代码或 Wiki。', 'Completed workflow sessions not yet harvested. Click Harvest to extract knowledge candidates in background.'))}`,
       `<span class="pill warn">${unharvested.length}</span>`,
@@ -100,8 +85,10 @@ function renderTriageTab(body, d, counts) {
           </div>
         </div>`;
       }).join(''),
-    ) : '',
-    showOps && closeoutJobs.length ? renderTriageSection(
+    );
+  }
+  if (showOps && closeoutJobs.length) {
+    addTriageSection(
       'closeouts',
       `${tr('收尾任务队列', 'Closeout Queue')} ${helpIcon(tr('执行 session complete 后自动生成的后台知识收尾任务队列。点击「全部提炼」会在后台运行 evolve kb harvest pending（不受 2 分钟 RPC 超时限制）。', 'Background closeout queue created by session complete. Click Harvest All to run evolve kb harvest pending in background.'))}`,
       `<button class="btn primary sm" type="button" id="btn-harvest-pending" ${state.runningKey || bgHarvestPendingRunning ? 'disabled' : ''} data-tip="${tr('在后台按会话串行提炼待收尾任务（单步空闲超时默认 5 分钟，随模型 timeoutMs 自动放宽并重置），点击顶栏「运行中」可查看实时日志与中止。', 'Harvest pending sessions serially in background (5m default idle timeout per step, scales with model timeoutMs & auto-resets); open Tasks drawer for live logs or cancel.')}">${state.runningKey === 'pending' || bgHarvestPendingRunning ? tr('后台执行中…', 'Running…') : tr('全部提炼', 'Harvest All')}</button>
@@ -119,8 +106,10 @@ function renderTriageTab(body, d, counts) {
         </div>
         ${cl.last_error ? `<div class="err-box">${escapeHtml(cl.last_error)}</div>` : ''}
       </div>`).join(''),
-    ) : '',
-    showHarvests && harvestCandidates.length ? renderTriageSection(
+    );
+  }
+  if (showHarvests && harvestCandidates.length) {
+    addTriageSection(
       'candidates',
       `${tr('提炼候选', 'Harvest Candidates')} ${helpIcon(tr('从已完成会话中提炼出的经验、规则或 Wiki 建议草案，经审核决定发布到 Wiki 或路由至 Skill 改进。', 'Candidates extracted from completed sessions ready to publish or route.'))}`,
       `<span class="pill">${harvestCandidates.length}</span>`,
@@ -189,20 +178,26 @@ function renderTriageTab(body, d, counts) {
           </form>` : ''}
         </div>`;
       }).join(''),
-    ) : '',
-    showChanges && changes.length ? renderTriageSection(
+    );
+  }
+  if (showChanges && changes.length) {
+    addTriageSection(
       'changes',
       `${tr('待应用 Wiki 变更', 'Pending Wiki Changes')} ${helpIcon(tr('由 kb propose 生成的 Wiki 文件变更提案，带 SHA-256 基线校验，核对红绿 Diff 后点击「应用变更」正式写入。', 'Governed Wiki proposals with SHA-256 baseline check. Review diff before applying.'))}`,
       `<span class="pill warn">${changes.length}</span>`,
       changes.map(renderWikiChangeRow).join(''),
-    ) : '',
-    tf === 'changes' && appliedChanges.length ? renderTriageSection(
+    );
+  }
+  if (tf === 'changes' && appliedChanges.length) {
+    addTriageSection(
       'appliedChanges',
       tr('已应用 Wiki 变更历史', 'Applied Wiki Changes'),
       `<span class="pill ok">${appliedChanges.length}</span>`,
       appliedChanges.slice(0, 20).map(renderWikiChangeRow).join(''),
-    ) : '',
-    showConflicts && conflicts.length ? renderTriageSection(
+    );
+  }
+  if (showConflicts && conflicts.length) {
+    addTriageSection(
       'conflicts',
       `${tr('知识冲突', 'Knowledge Conflicts')} ${helpIcon(tr('检测到内容矛盾的两条知识记录，需要人工决定取代、合并或忽略。', 'Conflicting knowledge records awaiting supersede, merge, or dismiss.'))}`,
       `<span class="pill err">${conflicts.length}</span>`,
@@ -247,8 +242,10 @@ function renderTriageTab(body, d, counts) {
           </form>` : ''}
         </div>`;
       }).join(''),
-    ) : '',
-    showOps && reminders.length ? renderTriageSection(
+    );
+  }
+  if (showOps && reminders.length) {
+    addTriageSection(
       'reminders',
       `${tr('待处理提醒', 'Reminders')} ${helpIcon(tr('由宿主 Hook 或会话收尾触发的轻量提醒，点击「确认」即可标记已读。', 'Reminders triggered by host hooks or closeout. Click Ack to dismiss.'))}`,
       `${reminders.length > 1 ? `<button class="btn sm" type="button" id="btn-ack-all-reminders" data-tip="${tr('将当前所有待处理提醒一键标记为已读并从列表移除', 'Acknowledge and dismiss all open reminders')}">${tr('全部确认', 'Ack All')}</button>` : ''}
@@ -267,8 +264,10 @@ function renderTriageTab(body, d, counts) {
           </div>
         </div>
       </div>`).join(''),
-    ) : '',
-    showOps && hookJobs.length ? renderTriageSection(
+    );
+  }
+  if (showOps && hookJobs.length) {
+    addTriageSection(
       'hookJobs',
       `${tr('Hook 后台作业', 'Hook Jobs')} ${helpIcon(tr('各 AI 宿主会话结束 Hook 排队的异步提取任务；失败时可单项或一键重试。', 'Async extraction jobs queued by host Stop hooks.'))}`,
       `<button class="btn sm" type="button" id="btn-retry-hooks" data-tip="${tr('将所有失败的 Hook 后台提取任务重新入队执行', 'Re-queue all failed Hook background jobs')}">${tr('重试全部失败', 'Retry Failed')}</button>
@@ -288,11 +287,17 @@ function renderTriageTab(body, d, counts) {
         </div>
         ${j.last_error ? `<div class="err-box">${escapeHtml(j.last_error)}</div>` : ''}
       </div>`).join(''),
-    ) : '',
-  ].filter(Boolean).join('');
+    );
+  }
+  const { visibleIds: visibleSectionIds, html: sectionsHtml } = renderReorderableModules(modDefs, state.triageLayout, {
+    modAttr: 'triage-sec',
+    toggleAttr: 'triage-toggle-sec',
+    moveAttr: 'triage-move',
+    dirAttr: 'triage-dir',
+  });
 
   const allVisibleCollapsed = visibleSectionIds.length > 0
-    && visibleSectionIds.every((id) => Boolean(state.triageCollapsed && state.triageCollapsed[id]));
+    && visibleSectionIds.every((id) => Boolean(state.triageLayout.collapsed && state.triageLayout.collapsed[id]));
 
   body.innerHTML = `
     ${renderNoticeBanner()}
@@ -318,79 +323,14 @@ function renderTriageTab(body, d, counts) {
     ${visibleCount === 0 ? `<div class="empty">${tf === 'all' ? tr('当前工作区一切整洁，暂无待处理条目', 'Workspace is all clear — no pending items') : tr('当前分类下暂无条目', 'No items in this category')}</div>` : ''}`;
 
   bindNoticeClose();
-  const saveTriageCollapsed = () => {
-    try {
-      if (window.orca && window.orca.storage && typeof window.orca.storage.set === 'function') {
-        void window.orca.storage.set('triageCollapsed', state.triageCollapsed).catch(() => {});
-      }
-    } catch {}
-  };
-  const syncToggleAllButton = () => {
-    const toggleBtn = $('btn-triage-toggle-all');
-    if (!toggleBtn) return;
-    const allCollapsedNow = visibleSectionIds.length > 0
-      && visibleSectionIds.every((id) => Boolean(state.triageCollapsed && state.triageCollapsed[id]));
-    toggleBtn.textContent = allCollapsedNow ? tr('全部展开', 'Expand All') : tr('全部收起', 'Collapse All');
-    toggleBtn.dataset.tip = allCollapsedNow
-      ? tr('展开当前显示的所有卡片模块', 'Expand all visible cards')
-      : tr('收起当前显示的所有卡片模块，方便浏览下方内容', 'Collapse all visible cards');
-  };
-  const applySectionCollapsedDom = (secId, isCollapsed) => {
-    const card = body.querySelector(`.cg-mod[data-triage-sec="${secId}"]`);
-    if (!card) return;
-    card.classList.toggle('collapsed', isCollapsed);
-    const modBody = card.querySelector(':scope > .cg-mod-body');
-    if (modBody) {
-      modBody.hidden = isCollapsed;
-      modBody.classList.remove('cg-expanding');
-      if (!isCollapsed) {
-        modBody.classList.add('cg-expanding');
-        modBody.addEventListener('animationend', () => modBody.classList.remove('cg-expanding'), { once: true });
-      }
-    }
-    const trigger = card.querySelector('.cg-mod-trigger[data-triage-toggle-sec]');
-    if (trigger) trigger.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
-    const iconBtn = card.querySelector('button[data-triage-toggle-sec]');
-    if (iconBtn) {
-      const tip = isCollapsed ? tr('展开此模块', 'Expand section') : tr('收起此模块', 'Collapse section');
-      iconBtn.dataset.tip = tip;
-      iconBtn.setAttribute('aria-label', tip);
-    }
-  };
-  body.querySelectorAll('[data-triage-toggle-sec]').forEach((el) => {
-    el.addEventListener('click', (e) => {
-      if (e.target && e.target.closest && e.target.closest('.help-tip')) return;
-      const secId = el.dataset.triageToggleSec;
-      if (!secId) return;
-      const next = { ...(state.triageCollapsed || {}) };
-      const willCollapse = !next[secId];
-      if (willCollapse) next[secId] = true;
-      else delete next[secId];
-      state.triageCollapsed = next;
-      saveTriageCollapsed();
-      if (typeof hideTooltip === 'function') hideTooltip();
-      applySectionCollapsedDom(secId, willCollapse);
-      syncToggleAllButton();
-    });
+  bindReorderableModules(body, visibleSectionIds, state.triageLayout, {
+    modAttr: 'triage-sec',
+    toggleAttr: 'triage-toggle-sec',
+    moveAttr: 'triage-move',
+    dirAttr: 'triage-dir',
+    storageKey: 'triageLayout',
+    toggleAllBtnId: 'btn-triage-toggle-all',
   });
-  const toggleAllBtn = $('btn-triage-toggle-all');
-  if (toggleAllBtn) {
-    toggleAllBtn.addEventListener('click', () => {
-      const allCollapsedNow = visibleSectionIds.length > 0
-        && visibleSectionIds.every((id) => Boolean(state.triageCollapsed && state.triageCollapsed[id]));
-      const targetCollapsed = !allCollapsedNow;
-      const next = { ...(state.triageCollapsed || {}) };
-      for (const secId of visibleSectionIds) {
-        if (targetCollapsed) next[secId] = true;
-        else delete next[secId];
-        applySectionCollapsedDom(secId, targetCollapsed);
-      }
-      state.triageCollapsed = next;
-      saveTriageCollapsed();
-      if (typeof hideTooltip === 'function') hideTooltip();
-      syncToggleAllButton();
-    });
-  }
   body.querySelectorAll('[data-triage-filter]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.triageFilter = btn.dataset.triageFilter || 'all';

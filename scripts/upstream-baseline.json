@@ -1,13 +1,19 @@
 {
   "schemaVersion": 1,
   "upstreamRepo": "self-evolving-workflow",
-  "branch": "feat/orca-plugin",
-  "version": "0.10.0",
-  "commit": "105ff063457ca6aae694bd0df753507e84ecb461",
-  "auditedAt": "2026-12-06",
+  "branch": "main",
+  "version": "0.12.0",
+  "commit": "a45ad51f45a27f342c2be296361cc4c9585244cc",
+  "auditedAt": "2026-12-07",
   "watchedPaths": [
     "src/panel/",
     "src/cli/",
+    "src/kb.ts",
+    "src/memory.ts",
+    "src/memory-consolidate.ts",
+    "src/knowledge-decay.ts",
+    "src/knowledge-lint.ts",
+    "src/knowledge-telemetry.ts",
     "src/closeout.ts",
     "src/native-closeout.ts",
     "src/memory-config.ts",
@@ -15,11 +21,15 @@
     "src/runtime/session-queries.ts",
     "src/upstream/llm.ts"
   ],
+  "optionalPluginRoutes": {
+    "GET /api/v1/kb/topics": "Progressive enhancement (PR #6); falls back to CLI `evolve kb topics` when absent."
+  },
   "excludedRoutes": {
     "GET /api/v1/workspaces": "Orca host natively owns workspace listing and switching.",
     "POST /api/v1/workspaces/select": "Orca host natively owns workspace switching.",
     "POST /api/v1/sessions/managed": "Orca host natively owns agent and worktree launching.",
-    "POST /api/v1/sessions/managed/turn": "Orca host natively owns interactive agent terminals."
+    "POST /api/v1/sessions/managed/turn": "Orca host natively owns interactive agent terminals.",
+    "POST /api/v1/kb/consolidate": "Plugin runs consolidation via cancellable background CLI action (kb-consolidate) for live logs and v0.11+ compatibility."
   },
   "excludedRoutePrefixes": [
     "/api/v1/openviking",

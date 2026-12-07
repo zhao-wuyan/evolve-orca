@@ -133,6 +133,8 @@ function checkCliCommands(upstreamDir, workerSrc) {
     { action: 'harvest-session', token: "'session'", desc: 'evolve kb harvest session' },
     { action: 'kb-config', token: "'config'", desc: 'evolve kb config' },
     { action: 'kb-doctor-llm', token: 'llm', desc: 'evolve kb doctor --llm' },
+    { action: 'kb-consolidate', token: "'consolidate'", desc: 'evolve kb consolidate' },
+    { action: 'kb-topics', token: "'topics'", desc: 'evolve kb topics' },
     { action: 'skill-status', token: "'status'", desc: 'evolve skill status' },
     { action: 'skill-link-status', token: "'link'", desc: 'evolve skill link --status' },
     { action: 'skill-validate', token: "'validate'", desc: 'evolve skill validate --all' },
@@ -182,19 +184,24 @@ export function runUpstreamSyncCheck({ repoRoot = REPO_ROOT, upstreamDir, update
   const upstreamSet = new Set(upstreamRoutes)
   const pluginSet = new Set(pluginRoutes)
   const excludedMap = baseline.excludedRoutes || {}
+  const optionalMap = baseline.optionalPluginRoutes || {}
   const excludedPrefixes = Array.isArray(baseline.excludedRoutePrefixes) ? baseline.excludedRoutePrefixes : []
   const isExcludedRoute = (route) => {
     if (route in excludedMap) return true
     const pathPart = route.split(' ')[1] || route
     return excludedPrefixes.some((p) => pathPart.startsWith(p))
   }
+  const isOptionalRoute = (route) => route in optionalMap
 
-  const brokenPluginRoutes = pluginRoutes.filter((r) => !upstreamSet.has(r) && !upstreamSet.has(`ANY ${r.split(' ')[1]}`))
+  const brokenPluginRoutes = pluginRoutes.filter((r) => !upstreamSet.has(r) && !upstreamSet.has(`ANY ${r.split(' ')[1]}`) && !isOptionalRoute(r))
   const unintegratedUpstreamRoutes = upstreamRoutes.filter((r) => !pluginSet.has(r) && !isExcludedRoute(r))
 
   // 2. Enum coverage diff
   const i18nSrc = readFileSync(resolve(repoRoot, 'src/panel/core/i18n.js'), 'utf8')
   const kindKeys = extractI18nEnumKeys(i18nSrc, 'kind')
+  const relKeys = extractI18nEnumKeys(i18nSrc, 'rel')
+  const tierKeys = extractI18nEnumKeys(i18nSrc, 'tier')
+  const lintCatKeys = extractI18nEnumKeys(i18nSrc, 'lintCat')
   const missingEnums = []
   const remindersPath = resolve(resolvedUpstream, 'src/memory-reminders.ts')
   if (existsSync(remindersPath)) {
@@ -210,6 +217,33 @@ export function runUpstreamSyncCheck({ repoRoot = REPO_ROOT, upstreamDir, update
     const candKinds = extractUnionLiterals(clSrc, /candidate_kind\??\s*:\s*([^;\n]+)/)
     for (const k of candKinds) {
       if (!kindKeys.has(k)) missingEnums.push({ source: 'candidate_kind', value: k, target: 'ENUM_MAP.kind' })
+    }
+  }
+  const telemetryPath = resolve(resolvedUpstream, 'src/knowledge-telemetry.ts')
+  if (existsSync(telemetryPath)) {
+    const telSrc = readFileSync(telemetryPath, 'utf8')
+    const relKinds = extractUnionLiterals(telSrc, /type\s+LineageRelation\s*=\s*([^;\n]+)/)
+    for (const k of relKinds) {
+      if (!relKeys.has(k)) missingEnums.push({ source: 'LineageRelation', value: k, target: 'ENUM_MAP.rel' })
+    }
+  }
+  const decayPath = resolve(resolvedUpstream, 'src/knowledge-decay.ts')
+  if (existsSync(decayPath)) {
+    const decSrc = readFileSync(decayPath, 'utf8')
+    const memTiers = extractUnionLiterals(decSrc, /type\s+MemoryTier\s*=\s*([^;\n]+)/)
+    for (const k of memTiers) {
+      if (!tierKeys.has(k)) missingEnums.push({ source: 'MemoryTier', value: k, target: 'ENUM_MAP.tier' })
+    }
+  }
+  const lintPath = resolve(resolvedUpstream, 'src/knowledge-lint.ts')
+  if (existsSync(lintPath)) {
+    const lintSrc = readFileSync(lintPath, 'utf8')
+    const lintMatch = lintSrc.match(/interface\s+KnowledgeLintFinding[\s\S]*?category\s*:([\s\S]*?);/)
+    if (lintMatch) {
+      const lintCats = Array.from(lintMatch[1].matchAll(/['"]([a-zA-Z0-9_-]+)['"]/g)).map((m) => m[1])
+      for (const k of lintCats) {
+        if (!lintCatKeys.has(k)) missingEnums.push({ source: 'KnowledgeLintFinding.category', value: k, target: 'ENUM_MAP.lintCat' })
+      }
     }
   }
 

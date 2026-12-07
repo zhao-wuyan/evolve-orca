@@ -213,7 +213,14 @@ function renderSessionsTab(body, d, counts) {
           <div class="mono muted">${escapeHtml(ent.role || ent.type || 'msg')}${ent.kind ? ` (${escapeHtml(ent.kind)})` : ''} ${ent.timestamp ? `· ${escapeHtml(ent.timestamp)}` : ''}</div>
           <div>${escapeHtml(String(ent.content || ent.text || '').slice(0, 480))}</div>
         </div>`).join('') : `<div class="muted">${tr('无对话正文', 'No transcript messages')}</div>`}
-      </div>`;
+      </div>
+      ${totalPages > 1 ? `<div class="card-foot">
+        <span class="muted mono" style="font-size:11px;">${tr(`第 ${curPage}/${totalPages} 页`, `Page ${curPage}/${totalPages}`)}</span>
+        <div style="display:flex;gap:4px;align-items:center;">
+          <button class="btn sm ghost" type="button" data-host-page="${curPage - 1}" ${curPage <= 1 ? 'disabled' : ''}>${tr('上一页', 'Prev')}</button>
+          <button class="btn sm ghost" type="button" data-host-page="${curPage + 1}" ${curPage >= totalPages ? 'disabled' : ''}>${tr('下一页', 'Next')}</button>
+        </div>
+      </div>` : ''}`;
   };
 
   const visibleWf = wf.slice(0, 20);

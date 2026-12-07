@@ -108,7 +108,7 @@ async function openKbItem(target) {
     void loadActiveTab();
   }
   try {
-    const query = { id, resolved: true };
+    const query = { id, resolved: true, includeMembers: true };
     if (scope) query.scope = scope;
     if (kind) query.kind = kind;
     const detail = await api('GET', '/api/v1/kb/item', { query });
@@ -140,6 +140,356 @@ function shortLabel(str, maxLen) {
   return `${s.slice(0, maxLen - 1)}…`;
 }
 
+function formatTopicLabel(topic, maxLen) {
+  const raw = String(topic || '').trim();
+  if (!raw) return '';
+  const cleaned = raw
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .trim();
+  const display = cleaned || raw;
+  return typeof maxLen === 'number' && maxLen > 0 ? shortLabel(display, maxLen) : display;
+}
+
+function truncateVisual(str, maxUnits) {
+  const text = String(str || '');
+  if (!text || !maxUnits) return text;
+  let units = 0;
+  let out = '';
+  for (const ch of text) {
+    const code = ch.codePointAt(0) || 0;
+    const w = code > 0x2e7f ? 1.85 : 1;
+    if (units + w > maxUnits) {
+      return `${out.trimEnd()}…`;
+    }
+    units += w;
+    out += ch;
+  }
+  return text;
+}
+
+function buildKnowledgeLabelIndex() {
+  const map = new Map();
+  const kbItems = state && state.data && state.data.kb && Array.isArray(state.data.kb.results)
+    ? state.data.kb.results
+    : [];
+  for (const item of kbItems) {
+    if (!item || typeof item !== 'object') continue;
+    const title = formatKbTitle(item);
+    if (!title) continue;
+    const meta = {
+      title,
+      kind: item.kind || item.storageKind || 'kb',
+      isCandidate: false,
+    };
+    const rawId = item.rawId ? String(item.rawId) : '';
+    const id = item.id ? String(item.id) : '';
+    if (id) map.set(id, meta);
+    if (rawId) {
+      map.set(rawId, meta);
+      if (rawId.startsWith('entries/')) map.set(rawId.slice('entries/'.length), meta);
+      else if (item.kind === 'constraint' || item.kind === 'reference' || item.storageKind === 'wiki') {
+        map.set(`entries/${rawId}`, meta);
+      }
+    }
+  }
+  const harvests = state && state.data && state.data.triage && Array.isArray(state.data.triage.harvests)
+    ? state.data.triage.harvests
+    : [];
+  for (const h of harvests) {
+    if (!h || !Array.isArray(h.candidates)) continue;
+    const closeoutId = String(h.closeoutId || '');
+    for (const cand of h.candidates) {
+      if (!cand || typeof cand !== 'object') continue;
+      const cid = String(cand.id || cand.candidate_id || '');
+      if (!cid) continue;
+      const rawTitle = String(cand.title || cand.content || '').replace(/\s+/g, ' ').trim();
+      const title = rawTitle ? shortLabel(rawTitle, 72) : '';
+      if (!title) continue;
+      const meta = {
+        title,
+        kind: String(cand.candidate_kind || 'candidate'),
+        isCandidate: true,
+      };
+      if (closeoutId) map.set(`candidate:${closeoutId}:${cid}`, meta);
+      map.set(`candidate:${cid}`, meta);
+      map.set(cid, meta);
+    }
+  }
+  return map;
+}
+
+function resolveKnowledgeNodeMeta(rawId, hint = {}, index = null) {
+  const id = String(rawId || '');
+  const lookup = index || buildKnowledgeLabelIndex();
+  const hit = lookup.get(id) || (id.startsWith('entries/') ? lookup.get(id.slice('entries/'.length)) : null);
+  if (hit && hit.title) {
+    return {
+      id,
+      label: hit.title,
+      kind: hit.kind,
+      kindLabel: tKind(hit.kind) || '',
+      isCandidate: Boolean(hit.isCandidate || id.startsWith('candidate:')),
+      isFallbackHash: false,
+    };
+  }
+  if (id.startsWith('candidate:')) {
+    const parts = id.split(':');
+    const tail = (parts[2] || parts[1] || id).slice(-6);
+    const reasonMatch = String(hint && hint.reason ? hint.reason : '').match(/Harvest candidate \(([^)]+)\)/i);
+    const subKind = reasonMatch ? reasonMatch[1].trim() : (hint && hint.kind && hint.kind !== 'candidate' ? hint.kind : '');
+    const subLabel = subKind ? tKind(subKind) : '';
+    const prefix = subLabel && subLabel !== subKind
+      ? tr(`${subLabel}候选`, `${subLabel} cand`)
+      : tr('提炼候选', 'Candidate');
+    return {
+      id,
+      label: `${prefix} #${tail}`,
+      kind: subKind || 'candidate',
+      kindLabel: subLabel || tKind('candidate'),
+      isCandidate: true,
+      isFallbackHash: true,
+    };
+  }
+  if (id.startsWith('entries/')) {
+    return {
+      id,
+      label: id.slice('entries/'.length),
+      kind: 'wiki',
+      kindLabel: 'Wiki',
+      isCandidate: false,
+      isFallbackHash: true,
+    };
+  }
+  const kind = (hint && hint.kind) || '';
+  return {
+    id,
+    label: id,
+    kind,
+    kindLabel: kind ? tKind(kind) : '',
+    isCandidate: false,
+    isFallbackHash: /^[0-9a-f-]{16,}$/i.test(id),
+  };
+}
+
+const MOD_CHEVRON_SVG = '<svg class="row-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"/></svg>';
+
+function normalizeModuleLayout(saved, defaults, legacyCollapsed = null) {
+  const rawOrder = saved && typeof saved === 'object' && Array.isArray(saved.order)
+    ? saved.order.filter((id) => defaults.includes(id))
+    : [];
+  const order = [...new Set([...rawOrder, ...defaults])];
+  const collapsed = {};
+  const srcCollapsed = (saved && typeof saved === 'object' && saved.collapsed && typeof saved.collapsed === 'object' && !Array.isArray(saved.collapsed))
+    ? saved.collapsed
+    : (legacyCollapsed && typeof legacyCollapsed === 'object' && !Array.isArray(legacyCollapsed) ? legacyCollapsed : null);
+  if (srcCollapsed) {
+    for (const id of defaults) {
+      if (srcCollapsed[id]) collapsed[id] = true;
+    }
+  }
+  return { order, collapsed };
+}
+
+function renderReorderableModules(modDefs, layout, opts) {
+  const { modAttr, toggleAttr, moveAttr, dirAttr } = opts;
+  const baseOrder = Array.isArray(layout && layout.order) ? layout.order : [];
+  const extraIds = Object.keys(modDefs || {}).filter((id) => !baseOrder.includes(id));
+  const fullOrder = [...baseOrder, ...extraIds];
+  if (layout && extraIds.length) layout.order = fullOrder;
+  const visibleIds = fullOrder.filter((id) => Boolean(modDefs && modDefs[id]));
+  const html = visibleIds.map((id, idx) => {
+    const mod = modDefs[id];
+    const collapsed = Boolean(layout && layout.collapsed && layout.collapsed[id]);
+    const tip = collapsed ? tr('展开此模块', 'Expand section') : tr('收起此模块', 'Collapse section');
+    const tag = mod.tag || 'div';
+    const extraAttrs = mod.extraAttrs ? ` ${mod.extraAttrs}` : '';
+    return `<${tag}${extraAttrs} class="card cg-mod ${collapsed ? 'collapsed' : ''}" data-${modAttr}="${id}" draggable="true">
+      <div class="cg-mod-head">
+        <div class="cg-mod-trigger" data-${toggleAttr}="${id}" aria-expanded="${collapsed ? 'false' : 'true'}">
+          <span class="cg-grip" title="${tr('拖拽可调整模块顺序', 'Drag to reorder')}" aria-hidden="true">⋮⋮</span>
+          <span class="card-title">${mod.titleHtml}</span>
+        </div>
+        <div class="cg-mod-controls">
+          ${mod.controlsHtml || ''}
+          <button class="icon-btn" type="button" data-${moveAttr}="${id}" data-${dirAttr}="-1" title="${tr('上移模块', 'Move up')}" aria-label="${tr('上移模块', 'Move up')}" ${idx === 0 ? 'disabled' : ''}>↑</button>
+          <button class="icon-btn" type="button" data-${moveAttr}="${id}" data-${dirAttr}="1" title="${tr('下移模块', 'Move down')}" aria-label="${tr('下移模块', 'Move down')}" ${idx === visibleIds.length - 1 ? 'disabled' : ''}>↓</button>
+          <button class="icon-btn" type="button" data-${toggleAttr}="${id}" data-tip="${tip}" aria-label="${tip}">${MOD_CHEVRON_SVG}</button>
+        </div>
+      </div>
+      <div class="cg-mod-body"${collapsed ? ' hidden' : ''}>${mod.bodyHtml}</div>
+    </${tag}>`;
+  }).join('');
+  return { visibleIds, html };
+}
+
+function bindReorderableModules(body, visibleIds, layout, opts) {
+  const { modAttr, toggleAttr, moveAttr, dirAttr, storageKey, toggleAllBtnId } = opts;
+  const toCamel = (attr) => attr.replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+  const modKey = toCamel(modAttr);
+  const toggleKey = toCamel(toggleAttr);
+  const moveKey = toCamel(moveAttr);
+  const dirKey = toCamel(dirAttr);
+
+  const saveLayout = () => {
+    try {
+      if (window.orca && window.orca.storage && typeof window.orca.storage.set === 'function') {
+        void window.orca.storage.set(storageKey, {
+          order: [...layout.order],
+          collapsed: { ...layout.collapsed },
+        }).catch(() => {});
+      }
+    } catch {}
+  };
+
+  const syncToggleAllButton = () => {
+    if (!toggleAllBtnId) return;
+    const toggleBtn = $(toggleAllBtnId);
+    if (!toggleBtn) return;
+    const allCollapsedNow = visibleIds.length > 0
+      && visibleIds.every((id) => Boolean(layout.collapsed && layout.collapsed[id]));
+    toggleBtn.textContent = allCollapsedNow ? tr('全部展开', 'Expand All') : tr('全部收起', 'Collapse All');
+    toggleBtn.dataset.tip = allCollapsedNow
+      ? tr('展开当前显示的所有卡片模块', 'Expand all visible cards')
+      : tr('收起当前显示的所有卡片模块，方便浏览下方内容', 'Collapse all visible cards');
+  };
+
+  const applyCollapsedDom = (id, isCollapsed) => {
+    const card = body.querySelector(`.cg-mod[data-${modAttr}="${id}"]`);
+    if (!card) return;
+    card.classList.toggle('collapsed', isCollapsed);
+    const modBody = card.querySelector(':scope > .cg-mod-body');
+    if (modBody) {
+      modBody.hidden = isCollapsed;
+      modBody.classList.remove('cg-expanding');
+      if (!isCollapsed) {
+        modBody.classList.add('cg-expanding');
+        modBody.addEventListener('animationend', () => modBody.classList.remove('cg-expanding'), { once: true });
+      }
+    }
+    const trigger = card.querySelector(`.cg-mod-trigger[data-${toggleAttr}]`);
+    if (trigger) trigger.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
+    const iconBtn = card.querySelector(`button[data-${toggleAttr}]`);
+    if (iconBtn) {
+      const tip = isCollapsed ? tr('展开此模块', 'Expand section') : tr('收起此模块', 'Collapse section');
+      iconBtn.dataset.tip = tip;
+      iconBtn.setAttribute('aria-label', tip);
+    }
+  };
+
+  body.querySelectorAll(`[data-${toggleAttr}]`).forEach((el) => {
+    el.addEventListener('click', (e) => {
+      if (e.target && e.target.closest && e.target.closest('.help-tip')) return;
+      const id = el.dataset[toggleKey];
+      if (!id) return;
+      const nextCollapsed = { ...(layout.collapsed || {}) };
+      const willCollapse = !nextCollapsed[id];
+      if (willCollapse) nextCollapsed[id] = true;
+      else delete nextCollapsed[id];
+      layout.collapsed = nextCollapsed;
+      saveLayout();
+      if (typeof hideTooltip === 'function') hideTooltip();
+      applyCollapsedDom(id, willCollapse);
+      syncToggleAllButton();
+    });
+  });
+
+  if (toggleAllBtnId) {
+    const toggleAllBtn = $(toggleAllBtnId);
+    if (toggleAllBtn) {
+      toggleAllBtn.addEventListener('click', () => {
+        const allCollapsedNow = visibleIds.length > 0
+          && visibleIds.every((id) => Boolean(layout.collapsed && layout.collapsed[id]));
+        const targetCollapsed = !allCollapsedNow;
+        const nextCollapsed = { ...(layout.collapsed || {}) };
+        for (const id of visibleIds) {
+          if (targetCollapsed) nextCollapsed[id] = true;
+          else delete nextCollapsed[id];
+          applyCollapsedDom(id, targetCollapsed);
+        }
+        layout.collapsed = nextCollapsed;
+        saveLayout();
+        if (typeof hideTooltip === 'function') hideTooltip();
+        syncToggleAllButton();
+      });
+    }
+  }
+
+  body.querySelectorAll(`[data-${moveAttr}]`).forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const id = btn.dataset[moveKey];
+      const dir = Number(btn.dataset[dirKey]);
+      const visIdx = visibleIds.indexOf(id);
+      const targetVisIdx = visIdx + dir;
+      if (visIdx < 0 || targetVisIdx < 0 || targetVisIdx >= visibleIds.length) return;
+      const otherId = visibleIds[targetVisIdx];
+      const order = [...layout.order];
+      const a = order.indexOf(id);
+      const b = order.indexOf(otherId);
+      if (a >= 0 && b >= 0) {
+        order[a] = otherId;
+        order[b] = id;
+        layout.order = order;
+        saveLayout();
+        if (typeof hideTooltip === 'function') hideTooltip();
+        renderBody();
+      }
+    });
+  });
+
+  let draggedId = null;
+  body.querySelectorAll(`.cg-mod[data-${modAttr}]`).forEach((cardEl) => {
+    cardEl.addEventListener('pointerdown', (e) => {
+      const inHead = Boolean(e.target && e.target.closest && e.target.closest('.cg-mod-head'));
+      const onInteractive = Boolean(e.target && e.target.closest && e.target.closest('button, input, select, textarea, a, .help-tip'));
+      cardEl._allowModDrag = inHead && !onInteractive;
+    });
+    cardEl.addEventListener('dragstart', (e) => {
+      if (cardEl._allowModDrag === false) {
+        e.preventDefault();
+        return;
+      }
+      draggedId = cardEl.dataset[modKey];
+      cardEl.classList.add('dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', draggedId || '');
+      }
+    });
+    cardEl.addEventListener('dragend', () => {
+      draggedId = null;
+      cardEl._allowModDrag = undefined;
+      cardEl.classList.remove('dragging');
+      body.querySelectorAll('.cg-mod.drag-over').forEach((n) => n.classList.remove('drag-over'));
+    });
+    cardEl.addEventListener('dragover', (e) => {
+      if (!draggedId || draggedId === cardEl.dataset[modKey]) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      cardEl.classList.add('drag-over');
+    });
+    cardEl.addEventListener('dragleave', () => {
+      cardEl.classList.remove('drag-over');
+    });
+    cardEl.addEventListener('drop', (e) => {
+      e.preventDefault();
+      cardEl.classList.remove('drag-over');
+      const targetId = cardEl.dataset[modKey];
+      if (!draggedId || !targetId || draggedId === targetId) return;
+      const order = layout.order.filter((x) => x !== draggedId);
+      const insertAt = order.indexOf(targetId);
+      if (insertAt < 0) return;
+      order.splice(insertAt, 0, draggedId);
+      layout.order = order;
+      saveLayout();
+      if (typeof hideTooltip === 'function') hideTooltip();
+      renderBody();
+    });
+  });
+}
+
 const GENERIC_EPISODIC_TITLES = new Set([
   'verified_fix',
   'work_fact',
@@ -149,11 +499,16 @@ const GENERIC_EPISODIC_TITLES = new Set([
   'correction',
   'preference',
   'episodic',
+  'fuzzy_summary',
 ]);
 
 function formatKbTitle(item) {
   if (!item) return '';
   const rawTitle = String(item.title || '').trim();
+  if (rawTitle && /^fuzzy:(.+)$/i.test(rawTitle)) {
+    const topicPart = rawTitle.replace(/^fuzzy:/i, '').trim();
+    if (topicPart) return topicPart;
+  }
   if (rawTitle && !GENERIC_EPISODIC_TITLES.has(rawTitle.toLowerCase())) {
     return rawTitle;
   }

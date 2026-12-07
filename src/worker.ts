@@ -9,6 +9,9 @@ import type {
   ExternalLockSnapshot,
   ModelContextSummary,
   PanelActionResult,
+  PanelBootstrapFreshFlags,
+  PanelBootstrapPayload,
+  PanelBootstrapSnapshot,
   PanelCliAction,
   PanelProxyRequest,
   PanelTasksSnapshot,
@@ -30,16 +33,17 @@ const MAX_ACTION_OUTPUT = 512 * 1024
 const SAFE_ID_RE = /^[A-Za-z0-9._:@/-]{1,128}$/
 const SAFE_SKILL_ENTRY_RE = /^[A-Za-z0-9._/-]{1,200}SKILL\.md$/
 const VALID_REASONING_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh'])
-const MUTATING_CLI_ACTIONS = new Set(['harvest-pending', 'harvest-session', 'kb-config', 'skill-link-apply'])
-const CACHEABLE_CLI_ACTIONS = new Set(['skill-status', 'skill-link-status', 'skill-validate', 'skill-learnings'])
+const MUTATING_CLI_ACTIONS = new Set(['harvest-pending', 'harvest-session', 'kb-config', 'kb-consolidate', 'skill-link-apply'])
+const CACHEABLE_CLI_ACTIONS = new Set(['kb-topics', 'skill-status', 'skill-link-status', 'skill-validate', 'skill-learnings'])
 const CLI_CACHE_TTL_MS = 180_000
 const CLI_CACHE_MAX_ENTRIES = 40
-const HTTP_CACHE_MAX_ENTRIES = 80
+const HTTP_CACHE_MAX_ENTRIES = 100
 const HTTP_CACHE_STATIC_TTL_MS = 300_000
-const HTTP_CACHE_CODE_TTL_MS = 30_000
-const HTTP_CACHE_DEFAULT_TTL_MS = 5_000
-const HTTP_CACHE_OVERVIEW_TTL_MS = 3_000
-const HTTP_CACHE_SEARCH_TTL_MS = 2_000
+const HTTP_CACHE_CODE_TTL_MS = 60_000
+const HTTP_CACHE_DEFAULT_TTL_MS = 20_000
+const HTTP_CACHE_OVERVIEW_TTL_MS = 15_000
+const HTTP_CACHE_SEARCH_TTL_MS = 5_000
+const HTTP_CACHE_STALE_MAX_AGE_MS = 30 * 60_000
 const WORKSPACE_CACHE_TTL_MS = 2_000
 const WARMUP_DELAY_MS = 250
 const STATUS_BAR_DEBOUNCE_MS = 600
@@ -56,6 +60,7 @@ interface CachedActionEntry {
 interface CachedHttpEntry {
   cachedAt: number
   ttlMs: number
+  stale: boolean
   response: { status: number; data: unknown }
 }
 
@@ -89,6 +94,7 @@ const TRACKED_HTTP_PATHS = new Set([
   '/api/v1/sessions/host/sync',
   '/api/v1/sessions/host/harvest',
   '/api/v1/export',
+  '/api/v1/kb/consolidate',
 ])
 let taskSeq = 0
 const trackedTasks: TaskSnapshot[] = []
@@ -265,6 +271,17 @@ export function computeActionFingerprint(root: string, input: PanelCliAction): s
       resolve(root, '.evolve', 'skills'),
       resolve(root, '.evolve', 'install-manifest.json'),
     ]
+  } else if (input.action === 'kb-topics') {
+    watchPaths = [
+      resolve(root, '.evolve', 'memory.db'),
+      resolve(root, '.evolve', 'memory.db-wal'),
+      ...(input.scope !== 'project'
+        ? [
+            resolve(homedir(), '.evolve', 'memory.db'),
+            resolve(homedir(), '.evolve', 'memory.db-wal'),
+          ]
+        : []),
+    ]
   } else if (input.action === 'skill-learnings') {
     watchPaths = [
       resolve(root, input.entry),
@@ -329,7 +346,11 @@ function invalidateSkillCaches(root: string): void {
 }
 
 function cacheKeyForAction(root: string, input: PanelCliAction): string {
-  const extra = input.action === 'skill-learnings' ? input.entry.trim() : ''
+  const extra = input.action === 'skill-learnings'
+    ? input.entry.trim()
+    : input.action === 'kb-topics'
+      ? (input.scope ?? 'local')
+      : ''
   return `${root}|${input.action}|${extra}`
 }
 
@@ -368,16 +389,84 @@ function setHttpGetCache(key: string, ttlMs: number, response: { status: number;
     const oldest = httpGetCache.keys().next().value
     if (oldest !== undefined) httpGetCache.delete(oldest)
   }
-  httpGetCache.set(key, { cachedAt: Date.now(), ttlMs, response })
+  httpGetCache.set(key, { cachedAt: Date.now(), ttlMs, stale: false, response })
 }
 
-export function invalidateHttpGetCache(root?: string | null, includeStatic = false): void {
+export function invalidateHttpGetCache(root?: string | null, includeStatic = false, hard = false): void {
   const prefix = root ? `${root}|` : ''
-  for (const key of Array.from(httpGetCache.keys())) {
+  for (const [key, entry] of Array.from(httpGetCache.entries())) {
     if (prefix && !key.startsWith(prefix)) continue
     if (!includeStatic && key.endsWith('|/api/v1/exporters')) continue
-    httpGetCache.delete(key)
+    if (hard) {
+      httpGetCache.delete(key)
+    } else {
+      entry.stale = true
+    }
   }
+}
+
+function readBootstrapEntry(root: string, pathAndQs: string, now: number): { data: unknown; fresh: boolean } | null {
+  const entry = httpGetCache.get(`${root}|${pathAndQs}`)
+  if (!entry) return null
+  const age = now - entry.cachedAt
+  if (age > HTTP_CACHE_STALE_MAX_AGE_MS) return null
+  const fresh = !entry.stale && age < entry.ttlMs
+  return { data: entry.response.data, fresh }
+}
+
+function collectWorkspaceBootstrap(root: string | null | undefined): {
+  snapshot: PanelBootstrapSnapshot
+  fresh: PanelBootstrapFreshFlags
+} {
+  const snapshot: PanelBootstrapSnapshot = {}
+  const fresh: PanelBootstrapFreshFlags = {}
+  if (!root) return { snapshot, fresh }
+  const now = Date.now()
+
+  const ov = readBootstrapEntry(root, '/api/v1/overview', now)
+  if (ov) {
+    snapshot.overview = ov.data
+    fresh.overview = ov.fresh
+  }
+  const triage = readBootstrapEntry(root, '/api/v1/triage', now)
+  const wikiChanges = readBootstrapEntry(root, '/api/v1/wiki/changes?scope=project', now)
+  if (triage) {
+    snapshot.triage = triage.data
+    fresh.triage = triage.fresh && (!wikiChanges || wikiChanges.fresh)
+  }
+  if (wikiChanges) {
+    snapshot.wikiChanges = wikiChanges.data
+  }
+  const kb = readBootstrapEntry(root, '/api/v1/kb/list?scope=local&limit=40&page=1&status=active', now)
+  if (kb) {
+    snapshot.kb = kb.data
+    fresh.kb = kb.fresh
+  }
+  const sessions = readBootstrapEntry(root, '/api/v1/sessions?limit=40', now)
+  if (sessions) {
+    snapshot.sessions = sessions.data
+    fresh.sessions = sessions.fresh
+  }
+  const telemetry = readBootstrapEntry(root, '/api/v1/telemetry?scope=local', now)
+  if (telemetry) {
+    snapshot.telemetry = telemetry.data
+    fresh.telemetry = telemetry.fresh
+  }
+  const exporters = readBootstrapEntry(root, '/api/v1/exporters', now)
+  if (exporters) {
+    snapshot.exporters = exporters.data
+  }
+  const codeOverview = readBootstrapEntry(root, '/api/v1/code/overview', now)
+  if (codeOverview) {
+    snapshot.codeOverview = codeOverview.data
+    fresh.codegraph = codeOverview.fresh
+  }
+  const doctor = readBootstrapEntry(root, '/api/v1/doctor', now)
+  if (doctor) {
+    snapshot.doctor = doctor.data
+    fresh.doctor = doctor.fresh
+  }
+  return { snapshot, fresh }
 }
 
 export function resetWorkerCachesForTest(): void {
@@ -823,6 +912,33 @@ export function buildCliActionArgs(input: PanelCliAction, root: string): string[
   if (input.action === 'kb-doctor-llm') {
     return ['kb', 'doctor', '--llm', '--root', root, '--format', 'json']
   }
+  if (input.action === 'kb-consolidate') {
+    const scope = input.scope === 'global' ? 'global' : 'project'
+    const mode = input.mode ?? 'auto'
+    if (mode !== 'auto' && mode !== 'extractive' && mode !== 'llm') {
+      throw invalidParamsError(`Invalid consolidate mode: ${String(mode)}`)
+    }
+    const args = ['kb', 'consolidate', '--root', root, '--scope', scope, '--mode', mode, '--format', 'json']
+    if (input.dryRun === true) args.push('--dry-run')
+    if (input.forceFold === true) args.push('--force-fold')
+    if (input.minCluster !== undefined) {
+      if (typeof input.minCluster !== 'number' || !Number.isInteger(input.minCluster) || input.minCluster < 2 || input.minCluster > 50) {
+        throw invalidParamsError('minCluster must be an integer between 2 and 50')
+      }
+      args.push('--min-cluster', String(input.minCluster))
+    }
+    if (input.maxFuzzyParents !== undefined) {
+      if (typeof input.maxFuzzyParents !== 'number' || !Number.isInteger(input.maxFuzzyParents) || input.maxFuzzyParents < 1 || input.maxFuzzyParents > 10) {
+        throw invalidParamsError('maxFuzzyParents must be an integer between 1 and 10')
+      }
+      args.push('--max-fuzzy-parents', String(input.maxFuzzyParents))
+    }
+    return args
+  }
+  if (input.action === 'kb-topics') {
+    const scope = input.scope === 'project' || input.scope === 'global' ? input.scope : 'local'
+    return ['kb', 'topics', '--root', root, '--scope', scope, '--format', 'json']
+  }
   if (input.action === 'skill-status') {
     return ['skill', 'status', '--root', root, '--format', 'json']
   }
@@ -912,7 +1028,7 @@ async function stopBackend(): Promise<void> {
   startPromise = null
   clearStatusBarTimers()
   if (!backend) return
-  invalidateHttpGetCache(backend.root, true)
+  invalidateHttpGetCache(backend.root, true, true)
   inFlightHttpGets.clear()
   backend.sseAbort?.abort()
   backend.sseAbort = null
@@ -1165,7 +1281,7 @@ async function fetchBackendGet(
 
   if (!bypassCache && ttlMs > 0) {
     const cached = httpGetCache.get(key)
-    if (cached && Date.now() - cached.cachedAt < cached.ttlMs) {
+    if (cached && !cached.stale && Date.now() - cached.cachedAt < cached.ttlMs) {
       return cached.response
     }
     const existingFlight = inFlightHttpGets.get(key)
@@ -1649,6 +1765,30 @@ export function summarizeHarvestOutput(
   }
 }
 
+export function summarizeConsolidateOutput(stdout: string): TaskResultSummary | undefined {
+  const obj = tryParseLastJsonObject(stdout)
+  if (!obj) return undefined
+  const summary = obj.summary && typeof obj.summary === 'object' && !Array.isArray(obj.summary)
+    ? (obj.summary as Record<string, unknown>)
+    : null
+  if (!summary && typeof obj.dry_run !== 'boolean') return undefined
+  const asNum = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+  return {
+    kind: 'kb-consolidate',
+    dryRun: Boolean(obj.dry_run),
+    mode: typeof obj.effective_mode === 'string'
+      ? obj.effective_mode
+      : typeof obj.mode === 'string'
+        ? obj.mode
+        : undefined,
+    fuzzyCreated: asNum(summary?.fuzzy_created),
+    fuzzyUpdated: asNum(summary?.fuzzy_updated),
+    foldedMembers: asNum(summary?.members_folded),
+    demotedToWarm: asNum(summary?.demoted_to_warm),
+    skippedConflicts: asNum(summary?.skipped_conflicts),
+  }
+}
+
 async function runEvolveCliAction(
   orca: OrcaWorkerApi,
   input: PanelCliAction,
@@ -1696,7 +1836,9 @@ async function runEvolveCliAction(
         ? `entry=${input.entry}`
         : input.action === 'kb-config'
           ? `scope=${input.scope ?? 'project'}${input.model ? ` · model=${input.model}` : ''}`
-          : undefined
+          : input.action === 'kb-consolidate'
+            ? `scope=${input.scope ?? 'project'} · mode=${input.mode ?? 'auto'}${input.dryRun ? ' · dry-run' : ''}${input.forceFold ? ' · force-fold' : ''}`
+            : undefined
   const cliTask =
     options?.preCreatedTask ??
     recordTaskStart({
@@ -1772,6 +1914,9 @@ async function runEvolveCliAction(
           res.stdout,
           input.action === 'harvest-session' ? input.sessionId : undefined,
         )
+        if (summary) cliTask.result = summary
+      } else if (res.exitCode === 0 && input.action === 'kb-consolidate') {
+        const summary = summarizeConsolidateOutput(res.stdout)
         if (summary) cliTask.result = summary
       }
       if (res.exitCode !== 0) {
@@ -2071,7 +2216,9 @@ async function startBackgroundCliAction(
       ? `session=${input.sessionId}`
       : input.action === 'skill-learnings'
         ? `entry=${input.entry}`
-        : undefined
+        : input.action === 'kb-consolidate'
+          ? `scope=${input.scope ?? 'project'} · mode=${input.mode ?? 'auto'}${input.dryRun ? ' · dry-run' : ''}${input.forceFold ? ' · force-fold' : ''}`
+          : undefined
   const cliTask = recordTaskStart({
     kind: 'cli',
     action: input.action,
@@ -2131,6 +2278,32 @@ export default function activate(orca: OrcaWorkerApi): void {
       return buildStatus('connected')
     } catch (error) {
       return buildStatus('error', error instanceof Error ? error.message : String(error))
+    }
+  })
+
+  orca.panels.handle('panel.bootstrap', async (): Promise<PanelBootstrapPayload> => {
+    const ws = await getFocusedWorkspace(orca, !activeBackend)
+    if (ws.remoteReason || !ws.path) {
+      return {
+        status: buildStatus('disconnected', ws.remoteReason),
+        snapshot: {},
+        fresh: {},
+      }
+    }
+    try {
+      const backend = await ensureBackend(orca)
+      const { snapshot, fresh } = collectWorkspaceBootstrap(backend.root)
+      return {
+        status: buildStatus('connected'),
+        snapshot,
+        fresh,
+      }
+    } catch (error) {
+      return {
+        status: buildStatus('error', error instanceof Error ? error.message : String(error)),
+        snapshot: {},
+        fresh: {},
+      }
     }
   })
 
@@ -2264,9 +2437,28 @@ export default function activate(orca: OrcaWorkerApi): void {
     void (async () => {
       const ws = await getFocusedWorkspace(orca, false)
       if (!ws.path || ws.remoteReason || activeBackend || startPromise || trackedTasks.length > 0) return
-      await ensureBackend(orca, ws.path)
+      const backend = await ensureBackend(orca, ws.path)
+      if (activeBackend !== backend || backend.root !== ws.path) return
+      // Pre-populate Worker SWR cache with overview, triage, and default KB page
+      const [ovRes] = await Promise.allSettled([
+        fetchBackendGet(backend, '/api/v1/overview', '', REQUEST_TIMEOUT_MS, false),
+        fetchBackendGet(backend, '/api/v1/triage', '', REQUEST_TIMEOUT_MS, false),
+        fetchBackendGet(backend, '/api/v1/wiki/changes', '?scope=project', REQUEST_TIMEOUT_MS, false),
+      ])
+      if (ovRes.status === 'fulfilled' && ovRes.value.status >= 200 && ovRes.value.status < 300 && ovRes.value.data && typeof ovRes.value.data === 'object') {
+        void syncStatusBar(orca, ovRes.value.data as { counts?: TriageCountsSnapshot })
+      }
+      if (activeBackend === backend && backend.root === ws.path) {
+        void fetchBackendGet(
+          backend,
+          '/api/v1/kb/list',
+          '?scope=local&limit=40&page=1&status=active',
+          REQUEST_TIMEOUT_MS,
+          false,
+        ).catch(() => {})
+      }
     })().catch(() => {
-      // Warmup is best-effort; panel.status surfaces actionable errors on demand
+      // Warmup is best-effort; panel.status/bootstrap surfaces actionable errors on demand
     })
   }, WARMUP_DELAY_MS)
 }
