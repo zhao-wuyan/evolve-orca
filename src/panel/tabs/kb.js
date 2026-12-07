@@ -56,7 +56,7 @@ function renderKbTab(body, d, counts) {
           ${(rec.tags || []).map((tg) => `<span class="pill">#${escapeHtml(tg)}</span>`).join('')}
         </div>
         <div style="display:flex;gap:4px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end;">
-          ${isFuzzy ? `<button class="btn sm primary" type="button" data-drill-fuzzy="${escapeHtml(recId)}" data-drill-label="${escapeHtml(formatKbTitle(rec))}">${tr('簇内下钻', 'Drill Down')}</button>` : ''}
+          ${isFuzzy && isFeatureSupported('kbTierFilter') ? `<button class="btn sm primary" type="button" data-drill-fuzzy="${escapeHtml(recId)}" data-drill-label="${escapeHtml(formatKbTitle(rec))}">${tr('簇内下钻', 'Drill Down')}</button>` : ''}
           ${isEpisodic ? `<button class="btn sm" type="button" id="btn-kb-edit">${detail.editing ? tr('取消编辑', 'Cancel') : tr('编辑', 'Edit')}</button>` : ''}
           ${isEpisodic ? `<button class="btn sm danger" type="button" id="btn-kb-del-toggle">${tr('删除', 'Delete')}</button>` : ''}
           ${!isEpisodic && rec.scope === 'project' ? `<button class="btn sm ghost" type="button" data-open-file="wiki/${escapeHtml(recId)}.md">${tr('打开文件', 'Open File')}</button>` : ''}
@@ -81,10 +81,10 @@ function renderKbTab(body, d, counts) {
           </select>
           <input class="input" name="scene" placeholder="${tr('场景（如 debug / execute）', 'Scene (e.g. debug / execute)')}" value="${escapeHtml(rec.scene || '')}" />
         </div>
-        <div class="field-row">
+        ${isFeatureSupported('kbClassificationFields') ? `<div class="field-row">
           <input class="input" name="topic" placeholder="${tr('动态主题（可选，留空自动分类）', 'Topic (optional, auto-classified if blank)')}" value="${escapeHtml(rec.topic || '')}" style="flex:1;" />
           <input class="input" name="tags" placeholder="${tr('标签（逗号分隔，可选）', 'Tags (comma-separated, optional)')}" value="${escapeHtml((rec.tags || []).join(', '))}" style="flex:1;" />
-        </div>
+        </div>` : ''}
         <div><label class="field-label">${tr('来源证据（留空保持现有，逗号分隔）', 'Evidence sources (leave blank to keep, comma-separated)')}</label><input class="input" name="sources" value="${escapeHtml((rec.sources || []).join(', '))}" /></div>
         <div class="field-row" style="justify-content:flex-end;">
           <button class="btn sm" type="button" id="btn-kb-edit-cancel">${tr('取消', 'Cancel')}</button>
@@ -192,10 +192,10 @@ function renderKbTab(body, d, counts) {
             <option value="global" ${state.kbScope === 'global' ? 'selected' : ''}>${tScope('global')}</option>
           </select>
         </div>
-        <div class="field-row">
+        ${isFeatureSupported('kbClassificationFields') ? `<div class="field-row">
           <input class="input" name="topic" placeholder="${tr('动态主题（可选，留空自动分类）', 'Topic (optional, auto-classified)')}" style="flex:1;" />
           <input class="input" name="tags" placeholder="${tr('标签（逗号分隔，可选）', 'Tags (comma-separated, optional)')}" style="flex:1;" />
-        </div>
+        </div>` : ''}
         <div><input class="input" name="evidence" placeholder="${tr('来源证据（逗号分隔，如 file:src/worker.ts）', 'Evidence sources (comma-separated, e.g. file:src/worker.ts)')}" /></div>
         <div class="field-row" style="justify-content:flex-end;">
           <button class="btn sm" type="button" data-close-kb-form>${tr('取消', 'Cancel')}</button>
@@ -238,7 +238,7 @@ function renderKbTab(body, d, counts) {
 
   const pag = state.kbPagination;
   const ctxSum = state.kbContextSummary;
-  const showTierControls = (state.kbKind === 'all' || state.kbKind === 'episodic') && supportsMemoryTiers();
+  const showTierControls = (state.kbKind === 'all' || state.kbKind === 'episodic') && isFeatureSupported('kbTierFilter');
   const topicList = Array.isArray(state.kbTopics) ? state.kbTopics : [];
   const sortedTopics = [...topicList].sort((a, b) => (Number(b && b.total) || 0) - (Number(a && a.total) || 0));
   const TOPIC_CARET_SVG = '<svg class="topic-caret" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"/></svg>';

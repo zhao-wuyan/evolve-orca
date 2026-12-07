@@ -11,6 +11,7 @@ function renderTelemetryTab(body, d, counts) {
   const busyExp = state.runningKey === 'export';
   const busyLint = state.runningKey === 'sync-lint';
   const hasTierMetrics = Boolean(lint && lint.summary && typeof lint.summary.episodic_hot === 'number');
+  const canConsolidate = isFeatureSupported('memoryConsolidate');
   const busyConsolidate = (state.activity.tasks || []).some(
     (t) => t.status === 'running' && (t.action === 'kb-consolidate' || t.action === 'kb/consolidate'),
   );
@@ -113,7 +114,7 @@ function renderTelemetryTab(body, d, counts) {
       : `<div class="muted">${tr('暂无遥测数据', 'No telemetry data yet')}</div>`}
     ${hasTierMetrics ? renderMemoryTierBar(lint.summary) : ''}`,
   );
-  if (hasTierMetrics) {
+  if (canConsolidate) {
     addTelSection(
       'consolidate',
       `${tr('分层记忆聚簇整理', 'Fuzzy Memory Consolidation')} ${helpIcon(tr('将非冲突冷记忆下沉至深层（不删除原文）并合成模糊记忆摘要，支持先预演再执行。', 'Folds non-conflicting cold memories to deep tier without deleting originals and synthesizes fuzzy summary indices.'))}`,
@@ -163,7 +164,7 @@ function renderTelemetryTab(body, d, counts) {
             <span class="pill ${f.severity === 'P0' ? 'err' : 'warn'}">${escapeHtml(f.severity)}</span>
           </div>
         </div>
-        ${f.category === 'consolidation_candidate' ? `<div class="chip-bar" style="margin-top:4px;">
+        ${f.category === 'consolidation_candidate' && canConsolidate ? `<div class="chip-bar" style="margin-top:4px;">
           <button type="button" class="btn sm" data-lint-consolidate="dry" ${busyConsolidate ? 'disabled' : ''}>${tr('预演整理', 'Preview Consolidate')}</button>
           <button type="button" class="btn sm primary" data-lint-consolidate="run" ${busyConsolidate ? 'disabled' : ''}>${tr('立即聚簇整理', 'Consolidate Now')}</button>
         </div>` : ''}

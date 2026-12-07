@@ -25,6 +25,7 @@ export const STYLE_FILES = [
 export const SCRIPT_FILES = [
   'src/panel/core/i18n.js',
   'src/panel/core/state.js',
+  'src/panel/core/capabilities.js',
   'src/panel/core/api.js',
   'src/panel/core/navigation.js',
   'src/panel/core/charts.js',

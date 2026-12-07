@@ -138,6 +138,9 @@ function renderDoctorTab(body, d, counts) {
   const busyModelSave = state.runningKey === 'kb-config';
   const busyProbe = state.runningKey === 'kb-doctor-llm';
   const probe = state.llmProbeResult;
+  const featureList = getFeatureSupportList();
+  const supportedFeatureCount = featureList.filter((f) => f.supported).length;
+  const supportsBatchCompare = isFeatureSupported('harvestBatchCompare');
 
   body.innerHTML = `
     ${renderNoticeBanner()}
@@ -158,6 +161,24 @@ function renderDoctorTab(body, d, counts) {
       <div class="row-item"><span class="muted">${tr('Evolve 版本', 'Evolve Version')}</span><span class="mono">${escapeHtml(st.version || '-')} (API v${st.apiVersion ?? '?'})</span></div>
       <div class="row-item"><span class="muted">${tr('工作区路径', 'Workspace Path')}</span><span class="mono" style="word-break:break-all;">${escapeHtml(st.workspace.path || '-')}</span></div>
       <div class="row-item"><span class="muted">${tr('能力集', 'Capabilities')}</span><span class="mono">${escapeHtml((st.capabilities || []).join(', '))}</span></div>
+    </div>
+    <div class="card" id="doctor-feature-support-card">
+      <div class="card-head">
+        <span class="card-title">${tr('CLI 功能支持度', 'CLI Feature Support')} ${helpIcon(tr('插件会基于当前 Evolve CLI 的 capabilities 与版本号自动启用或隐藏高级特性，避免旧版后端静默失效。', 'Features are automatically enabled or hidden based on the connected Evolve CLI capabilities and version.'))}</span>
+        <span class="pill ${supportedFeatureCount === featureList.length ? 'ok' : 'warn'}">${supportedFeatureCount}/${featureList.length} ${tr('已启用', 'enabled')}</span>
+      </div>
+      ${featureList.map((feat) => `<div class="row-item" data-tip="${escapeHtml(feat.desc)}">
+        <div class="row-main">
+          <div class="row-body">
+            <span class="row-title">${escapeHtml(feat.label)}</span>
+            ${!feat.supported ? `<div class="muted" style="font-size:11px;">${escapeHtml(feat.requirement)}</div>` : ''}
+          </div>
+          <div class="row-aside">
+            <span class="pill ${feat.supported ? 'ok' : ''}">${feat.supported ? tr('已启用', 'Enabled') : tr('需升级 CLI', 'Upgrade CLI')}</span>
+          </div>
+        </div>
+      </div>`).join('')}
+      ${supportedFeatureCount < featureList.length ? `<div class="muted" style="font-size:11px;margin-top:4px;">${tr('升级本地 self-evolving-workflow CLI 后重载插件即可自动解锁以上未启用能力。', 'Upgrade your local self-evolving-workflow CLI and reload to unlock the remaining features automatically.')}</div>` : ''}
     </div>
     ${storage ? `<div class="card">
       <div class="card-head"><span class="card-title">${tr('存储状态', 'Storage')}</span><span class="pill">${escapeHtml(storage.mode || 'evolve')}</span></div>
@@ -193,12 +214,12 @@ function renderDoctorTab(body, d, counts) {
           <span class="mono" style="word-break:break-all;">${escapeHtml(model.baseUrl)}</span>
         </div>` : ''}
       </div>
-      ${(model.reasoningEffort || model.temperature !== undefined || model.maxTokens !== undefined || model.timeoutMs !== undefined || model.batchCompare !== undefined) ? `<div class="chip-bar">
+      ${(model.reasoningEffort || model.temperature !== undefined || model.maxTokens !== undefined || model.timeoutMs !== undefined || (supportsBatchCompare && model.batchCompare !== undefined)) ? `<div class="chip-bar">
         ${model.reasoningEffort ? `<span class="pill">${tr('推理强度', 'effort')}: ${escapeHtml(model.reasoningEffort)}</span>` : ''}
         ${model.temperature !== undefined ? `<span class="pill">temp: ${model.temperature}</span>` : ''}
         ${model.maxTokens !== undefined ? `<span class="pill">max: ${model.maxTokens}</span>` : ''}
         ${model.timeoutMs !== undefined ? `<span class="pill">timeout: ${model.timeoutMs}ms</span>` : ''}
-        ${model.batchCompare !== undefined ? `<span class="pill">${tr('批量查重', 'batch-compare')}: ${model.batchCompare ? tr('开', 'on') : tr('关', 'off')}</span>` : ''}
+        ${supportsBatchCompare && model.batchCompare !== undefined ? `<span class="pill">${tr('批量查重', 'batch-compare')}: ${model.batchCompare ? tr('开', 'on') : tr('关', 'off')}</span>` : ''}
       </div>` : ''}
       ${probe ? `<div class="${probe.ok ? 'ctx-summary' : 'err-box'}">${probe.ok ? tr('✓ LLM 连通性测试通过（模型正常响应）', '✓ LLM probe succeeded') : `${tr('✕ LLM 连通性测试失败', '✕ LLM probe failed')}: ${escapeHtml(probe.error || tr('未知错误', 'Unknown error'))}`}</div>` : ''}
       ${state.modelFormOpen ? `<form id="doctor-model-form" class="inline-form">
@@ -253,14 +274,14 @@ function renderDoctorTab(body, d, counts) {
                 <input class="input mono" name="maxTokens" type="number" min="1" max="1000000" placeholder="${tr('可选', 'Opt.')}" value="${model.maxTokens !== undefined ? escapeHtml(String(model.maxTokens)) : ''}" />
               </div>
             </div>
-            <div class="form-field">
+            ${supportsBatchCompare ? `<div class="form-field">
               <label class="field-label">${tr('收尾 Wiki 查重合并（小批 6 条 + 失败回退逐条）', 'Closeout Wiki Batch Compare (6/batch + single fallback)')}</label>
               <select class="select" name="batchCompare">
                 <option value="" ${model.batchCompare === undefined ? 'selected' : ''}>${tr('默认（关闭，逐条查重）', 'Default (off, single-item)')}</option>
                 <option value="true" ${model.batchCompare === true ? 'selected' : ''}>${tr('开启（小批合并查重）', 'Enabled (small-batch compare)')}</option>
                 <option value="false" ${model.batchCompare === false ? 'selected' : ''}>${tr('关闭（逐条查重）', 'Disabled (single-item compare)')}</option>
               </select>
-            </div>
+            </div>` : ''}
           </div>
         </details>
         <div class="form-actions">

@@ -1931,6 +1931,127 @@ await window.orca.storage.set('uiLanguage', normalized);
 }
 } catch {}
 }
+function parseSemverTuple(raw) {
+const m = String(raw || '').trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)(?:\.(\d+))?/);
+if (!m) return null;
+return {
+major: Number(m[1]),
+minor: Number(m[2]),
+patch: Number(m[3] || 0),
+};
+}
+function compareSemverTuple(a, b) {
+if (a.major !== b.major) return a.major - b.major;
+if (a.minor !== b.minor) return a.minor - b.minor;
+return a.patch - b.patch;
+}
+function getBackendVersionString() {
+return (state.status && state.status.version)
+|| (state.overview && state.overview.version)
+|| '';
+}
+function getBackendCapabilities() {
+return (state.status && Array.isArray(state.status.capabilities)) ? state.status.capabilities : [];
+}
+function getBackendApiVersion() {
+return (state.status && typeof state.status.apiVersion === 'number') ? state.status.apiVersion : 0;
+}
+function hasBackendCapability(name) {
+return getBackendCapabilities().includes(name);
+}
+function isCliVersionAtLeast(minVersion) {
+const current = parseSemverTuple(getBackendVersionString());
+const target = parseSemverTuple(minVersion);
+if (!current || !target) return false;
+return compareSemverTuple(current, target) >= 0;
+}
+function hasLintTierSummary() {
+const tel = state.data && state.data.telemetry;
+return Boolean(tel && tel.lint && tel.lint.summary && typeof tel.lint.summary.episodic_hot === 'number');
+}
+function hasOverviewTierCounts() {
+return Boolean(state.overview && state.overview.counts && state.overview.counts.episodicByTier);
+}
+function hasDoctorBatchCompareField() {
+const doc = state.data && state.data.doctor;
+return Boolean(doc && doc.model && Object.prototype.hasOwnProperty.call(doc.model, 'batchCompare'));
+}
+const CLI_FEATURE_SPECS = [
+{
+id: 'kbTierFilter',
+label: ['知识库分层 / 主题筛选与簇内下钻', 'KB Tier/Topic Filter & Fuzzy Drill-Down'],
+desc: ['按热/温/模糊/深层与主题筛选知识库，支持模糊记忆簇内下钻和搜索展开成员。', 'Filter KB by memory tier/topic, drill down into fuzzy clusters, and expand fuzzy search hits.'],
+requirement: ['需 Panel 能力 kb-tiers（PR #6 / v0.13+）', 'Requires panel capability kb-tiers (PR #6 / v0.13+)'],
+check: () => hasBackendCapability('kb-tiers'),
+},
+{
+id: 'memoryConsolidate',
+label: ['分层记忆统计与聚簇整理', 'Memory Tiers & Fuzzy Consolidation'],
+desc: ['在健康度页展示 4 层记忆分布并执行 CLI 后台聚簇整理（预演 / 执行）。', 'Show 4-tier memory distribution in Health and run background CLI consolidation (dry-run / execute).'],
+requirement: ['需 CLI v0.11+ 或能力 kb-consolidate', 'Requires CLI v0.11+ or kb-consolidate'],
+check: () => hasBackendCapability('kb-consolidate') || hasOverviewTierCounts() || hasLintTierSummary() || isCliVersionAtLeast('0.11.0'),
+},
+{
+id: 'kbClassificationFields',
+label: ['记忆动态主题与标签编辑', 'Episodic Topic & Tags Editing'],
+desc: ['新建或编辑情景记忆时指定动态主题（topic）与标签（tags）。', 'Set dynamic topic and tags when creating or editing episodic memories.'],
+requirement: ['需 CLI v0.11+ 或能力 kb-tiers', 'Requires CLI v0.11+ or kb-tiers'],
+check: () => hasBackendCapability('kb-tiers') || hasLintTierSummary() || isCliVersionAtLeast('0.11.0'),
+},
+{
+id: 'harvestBatchCompare',
+label: ['收尾批量查重与超时参数', 'Harvest Batch Compare & Timeout'],
+desc: ['支持小批合并 Wiki 查重（--batch-compare）及单步超时控制（--timeout-ms）。', 'Supports small-batch Wiki comparison (--batch-compare) and per-step timeout (--timeout-ms).'],
+requirement: ['需 CLI v0.12+', 'Requires CLI v0.12+'],
+check: () => hasDoctorBatchCompareField() || (getBackendApiVersion() >= 1 && isCliVersionAtLeast('0.12.0')),
+},
+{
+id: 'codeOverview',
+label: ['代码图总览与核心 Hub', 'CodeGraph Overview & Hubs'],
+desc: ['展示索引文件数、符号数与高扇入热点符号总览。', 'Shows indexed file/symbol stats and top caller hub overview.'],
+requirement: ['需 CLI v0.12+（API v1）', 'Requires CLI v0.12+ (API v1)'],
+check: () => hasBackendCapability('codegraph') && (getBackendApiVersion() >= 1 || isCliVersionAtLeast('0.12.0')),
+},
+{
+id: 'panelEvents',
+label: ['实时事件流（SSE）', 'Live Event Stream (SSE)'],
+desc: ['后端状态变化时通过 SSE 实时推送刷新信号。', 'Pushes live refresh signals via SSE when backend state changes.'],
+requirement: ['需 CLI v0.12+（events 能力）', 'Requires CLI v0.12+ (events capability)'],
+check: () => hasBackendCapability('events') || getBackendApiVersion() >= 1,
+},
+];
+const CLI_FEATURE_MAP = Object.fromEntries(CLI_FEATURE_SPECS.map((spec) => [spec.id, spec]));
+function isFeatureSupported(featureId) {
+const spec = CLI_FEATURE_MAP[featureId];
+if (!spec) return false;
+try {
+return Boolean(spec.check());
+} catch {
+return false;
+}
+}
+function getFeatureSupportList() {
+return CLI_FEATURE_SPECS.map((spec) => ({
+id: spec.id,
+label: tr(spec.label[0], spec.label[1]),
+desc: tr(spec.desc[0], spec.desc[1]),
+requirement: tr(spec.requirement[0], spec.requirement[1]),
+supported: isFeatureSupported(spec.id),
+}));
+}
+function sanitizeUnsupportedFeatureState() {
+if (!isFeatureSupported('kbTierFilter')) {
+state.kbTier = 'top';
+state.kbTopic = '';
+state.kbTopicDropdownOpen = false;
+state.kbTopicFilter = '';
+state.kbWithinFuzzyId = '';
+state.kbWithinFuzzyLabel = '';
+state.kbExpandFuzzy = false;
+state.kbTopics = null;
+state.kbTopicsScope = '';
+}
+}
 async function openFileInOrca(filePath) {
 if (!filePath) return;
 try {
@@ -4557,7 +4678,7 @@ return `
           ${(rec.tags || []).map((tg) => `<span class="pill">#${escapeHtml(tg)}</span>`).join('')}
         </div>
         <div style="display:flex;gap:4px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end;">
-          ${isFuzzy ? `<button class="btn sm primary" type="button" data-drill-fuzzy="${escapeHtml(recId)}" data-drill-label="${escapeHtml(formatKbTitle(rec))}">${tr('簇内下钻', 'Drill Down')}</button>` : ''}
+          ${isFuzzy && isFeatureSupported('kbTierFilter') ? `<button class="btn sm primary" type="button" data-drill-fuzzy="${escapeHtml(recId)}" data-drill-label="${escapeHtml(formatKbTitle(rec))}">${tr('簇内下钻', 'Drill Down')}</button>` : ''}
           ${isEpisodic ? `<button class="btn sm" type="button" id="btn-kb-edit">${detail.editing ? tr('取消编辑', 'Cancel') : tr('编辑', 'Edit')}</button>` : ''}
           ${isEpisodic ? `<button class="btn sm danger" type="button" id="btn-kb-del-toggle">${tr('删除', 'Delete')}</button>` : ''}
           ${!isEpisodic && rec.scope === 'project' ? `<button class="btn sm ghost" type="button" data-open-file="wiki/${escapeHtml(recId)}.md">${tr('打开文件', 'Open File')}</button>` : ''}
@@ -4582,10 +4703,10 @@ return `
           </select>
           <input class="input" name="scene" placeholder="${tr('场景（如 debug / execute）', 'Scene (e.g. debug / execute)')}" value="${escapeHtml(rec.scene || '')}" />
         </div>
-        <div class="field-row">
+        ${isFeatureSupported('kbClassificationFields') ? `<div class="field-row">
           <input class="input" name="topic" placeholder="${tr('动态主题（可选，留空自动分类）', 'Topic (optional, auto-classified if blank)')}" value="${escapeHtml(rec.topic || '')}" style="flex:1;" />
           <input class="input" name="tags" placeholder="${tr('标签（逗号分隔，可选）', 'Tags (comma-separated, optional)')}" value="${escapeHtml((rec.tags || []).join(', '))}" style="flex:1;" />
-        </div>
+        </div>` : ''}
         <div><label class="field-label">${tr('来源证据（留空保持现有，逗号分隔）', 'Evidence sources (leave blank to keep, comma-separated)')}</label><input class="input" name="sources" value="${escapeHtml((rec.sources || []).join(', '))}" /></div>
         <div class="field-row" style="justify-content:flex-end;">
           <button class="btn sm" type="button" id="btn-kb-edit-cancel">${tr('取消', 'Cancel')}</button>
@@ -4692,10 +4813,10 @@ const createFormHtml = state.kbFormMode === 'episodic'
             <option value="global" ${state.kbScope === 'global' ? 'selected' : ''}>${tScope('global')}</option>
           </select>
         </div>
-        <div class="field-row">
+        ${isFeatureSupported('kbClassificationFields') ? `<div class="field-row">
           <input class="input" name="topic" placeholder="${tr('动态主题（可选，留空自动分类）', 'Topic (optional, auto-classified)')}" style="flex:1;" />
           <input class="input" name="tags" placeholder="${tr('标签（逗号分隔，可选）', 'Tags (comma-separated, optional)')}" style="flex:1;" />
-        </div>
+        </div>` : ''}
         <div><input class="input" name="evidence" placeholder="${tr('来源证据（逗号分隔，如 file:src/worker.ts）', 'Evidence sources (comma-separated, e.g. file:src/worker.ts)')}" /></div>
         <div class="field-row" style="justify-content:flex-end;">
           <button class="btn sm" type="button" data-close-kb-form>${tr('取消', 'Cancel')}</button>
@@ -4737,7 +4858,7 @@ const createFormHtml = state.kbFormMode === 'episodic'
 : '';
 const pag = state.kbPagination;
 const ctxSum = state.kbContextSummary;
-const showTierControls = (state.kbKind === 'all' || state.kbKind === 'episodic') && supportsMemoryTiers();
+const showTierControls = (state.kbKind === 'all' || state.kbKind === 'episodic') && isFeatureSupported('kbTierFilter');
 const topicList = Array.isArray(state.kbTopics) ? state.kbTopics : [];
 const sortedTopics = [...topicList].sort((a, b) => (Number(b && b.total) || 0) - (Number(a && a.total) || 0));
 const TOPIC_CARET_SVG = '<svg class="topic-caret" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"/></svg>';
@@ -5458,6 +5579,7 @@ const exporters = Array.isArray(state.data.exporters) && state.data.exporters.le
 const busyExp = state.runningKey === 'export';
 const busyLint = state.runningKey === 'sync-lint';
 const hasTierMetrics = Boolean(lint && lint.summary && typeof lint.summary.episodic_hot === 'number');
+const canConsolidate = isFeatureSupported('memoryConsolidate');
 const busyConsolidate = (state.activity.tasks || []).some(
 (t) => t.status === 'running' && (t.action === 'kb-consolidate' || t.action === 'kb/consolidate'),
 );
@@ -5560,7 +5682,7 @@ lint && lint.summary ? `<span class="pill">P0:${lint.summary.p0} · P1:${lint.su
       : `<div class="muted">${tr('暂无遥测数据', 'No telemetry data yet')}</div>`}
     ${hasTierMetrics ? renderMemoryTierBar(lint.summary) : ''}`,
 );
-if (hasTierMetrics) {
+if (canConsolidate) {
 addTelSection(
 'consolidate',
 `${tr('分层记忆聚簇整理', 'Fuzzy Memory Consolidation')} ${helpIcon(tr('将非冲突冷记忆下沉至深层（不删除原文）并合成模糊记忆摘要，支持先预演再执行。', 'Folds non-conflicting cold memories to deep tier without deleting originals and synthesizes fuzzy summary indices.'))}`,
@@ -5610,7 +5732,7 @@ return `<div class="row-item">
             <span class="pill ${f.severity === 'P0' ? 'err' : 'warn'}">${escapeHtml(f.severity)}</span>
           </div>
         </div>
-        ${f.category === 'consolidation_candidate' ? `<div class="chip-bar" style="margin-top:4px;">
+        ${f.category === 'consolidation_candidate' && canConsolidate ? `<div class="chip-bar" style="margin-top:4px;">
           <button type="button" class="btn sm" data-lint-consolidate="dry" ${busyConsolidate ? 'disabled' : ''}>${tr('预演整理', 'Preview Consolidate')}</button>
           <button type="button" class="btn sm primary" data-lint-consolidate="run" ${busyConsolidate ? 'disabled' : ''}>${tr('立即聚簇整理', 'Consolidate Now')}</button>
         </div>` : ''}
@@ -7125,6 +7247,9 @@ return `
 const busyModelSave = state.runningKey === 'kb-config';
 const busyProbe = state.runningKey === 'kb-doctor-llm';
 const probe = state.llmProbeResult;
+const featureList = getFeatureSupportList();
+const supportedFeatureCount = featureList.filter((f) => f.supported).length;
+const supportsBatchCompare = isFeatureSupported('harvestBatchCompare');
 body.innerHTML = `
     ${renderNoticeBanner()}
     <div class="chip-bar" role="group" aria-label="${tr('配置视图切换', 'Settings sections')}">
@@ -7144,6 +7269,24 @@ body.innerHTML = `
       <div class="row-item"><span class="muted">${tr('Evolve 版本', 'Evolve Version')}</span><span class="mono">${escapeHtml(st.version || '-')} (API v${st.apiVersion ?? '?'})</span></div>
       <div class="row-item"><span class="muted">${tr('工作区路径', 'Workspace Path')}</span><span class="mono" style="word-break:break-all;">${escapeHtml(st.workspace.path || '-')}</span></div>
       <div class="row-item"><span class="muted">${tr('能力集', 'Capabilities')}</span><span class="mono">${escapeHtml((st.capabilities || []).join(', '))}</span></div>
+    </div>
+    <div class="card" id="doctor-feature-support-card">
+      <div class="card-head">
+        <span class="card-title">${tr('CLI 功能支持度', 'CLI Feature Support')} ${helpIcon(tr('插件会基于当前 Evolve CLI 的 capabilities 与版本号自动启用或隐藏高级特性，避免旧版后端静默失效。', 'Features are automatically enabled or hidden based on the connected Evolve CLI capabilities and version.'))}</span>
+        <span class="pill ${supportedFeatureCount === featureList.length ? 'ok' : 'warn'}">${supportedFeatureCount}/${featureList.length} ${tr('已启用', 'enabled')}</span>
+      </div>
+      ${featureList.map((feat) => `<div class="row-item" data-tip="${escapeHtml(feat.desc)}">
+        <div class="row-main">
+          <div class="row-body">
+            <span class="row-title">${escapeHtml(feat.label)}</span>
+            ${!feat.supported ? `<div class="muted" style="font-size:11px;">${escapeHtml(feat.requirement)}</div>` : ''}
+          </div>
+          <div class="row-aside">
+            <span class="pill ${feat.supported ? 'ok' : ''}">${feat.supported ? tr('已启用', 'Enabled') : tr('需升级 CLI', 'Upgrade CLI')}</span>
+          </div>
+        </div>
+      </div>`).join('')}
+      ${supportedFeatureCount < featureList.length ? `<div class="muted" style="font-size:11px;margin-top:4px;">${tr('升级本地 self-evolving-workflow CLI 后重载插件即可自动解锁以上未启用能力。', 'Upgrade your local self-evolving-workflow CLI and reload to unlock the remaining features automatically.')}</div>` : ''}
     </div>
     ${storage ? `<div class="card">
       <div class="card-head"><span class="card-title">${tr('存储状态', 'Storage')}</span><span class="pill">${escapeHtml(storage.mode || 'evolve')}</span></div>
@@ -7179,12 +7322,12 @@ body.innerHTML = `
           <span class="mono" style="word-break:break-all;">${escapeHtml(model.baseUrl)}</span>
         </div>` : ''}
       </div>
-      ${(model.reasoningEffort || model.temperature !== undefined || model.maxTokens !== undefined || model.timeoutMs !== undefined || model.batchCompare !== undefined) ? `<div class="chip-bar">
+      ${(model.reasoningEffort || model.temperature !== undefined || model.maxTokens !== undefined || model.timeoutMs !== undefined || (supportsBatchCompare && model.batchCompare !== undefined)) ? `<div class="chip-bar">
         ${model.reasoningEffort ? `<span class="pill">${tr('推理强度', 'effort')}: ${escapeHtml(model.reasoningEffort)}</span>` : ''}
         ${model.temperature !== undefined ? `<span class="pill">temp: ${model.temperature}</span>` : ''}
         ${model.maxTokens !== undefined ? `<span class="pill">max: ${model.maxTokens}</span>` : ''}
         ${model.timeoutMs !== undefined ? `<span class="pill">timeout: ${model.timeoutMs}ms</span>` : ''}
-        ${model.batchCompare !== undefined ? `<span class="pill">${tr('批量查重', 'batch-compare')}: ${model.batchCompare ? tr('开', 'on') : tr('关', 'off')}</span>` : ''}
+        ${supportsBatchCompare && model.batchCompare !== undefined ? `<span class="pill">${tr('批量查重', 'batch-compare')}: ${model.batchCompare ? tr('开', 'on') : tr('关', 'off')}</span>` : ''}
       </div>` : ''}
       ${probe ? `<div class="${probe.ok ? 'ctx-summary' : 'err-box'}">${probe.ok ? tr('✓ LLM 连通性测试通过（模型正常响应）', '✓ LLM probe succeeded') : `${tr('✕ LLM 连通性测试失败', '✕ LLM probe failed')}: ${escapeHtml(probe.error || tr('未知错误', 'Unknown error'))}`}</div>` : ''}
       ${state.modelFormOpen ? `<form id="doctor-model-form" class="inline-form">
@@ -7239,14 +7382,14 @@ body.innerHTML = `
                 <input class="input mono" name="maxTokens" type="number" min="1" max="1000000" placeholder="${tr('可选', 'Opt.')}" value="${model.maxTokens !== undefined ? escapeHtml(String(model.maxTokens)) : ''}" />
               </div>
             </div>
-            <div class="form-field">
+            ${supportsBatchCompare ? `<div class="form-field">
               <label class="field-label">${tr('收尾 Wiki 查重合并（小批 6 条 + 失败回退逐条）', 'Closeout Wiki Batch Compare (6/batch + single fallback)')}</label>
               <select class="select" name="batchCompare">
                 <option value="" ${model.batchCompare === undefined ? 'selected' : ''}>${tr('默认（关闭，逐条查重）', 'Default (off, single-item)')}</option>
                 <option value="true" ${model.batchCompare === true ? 'selected' : ''}>${tr('开启（小批合并查重）', 'Enabled (small-batch compare)')}</option>
                 <option value="false" ${model.batchCompare === false ? 'selected' : ''}>${tr('关闭（逐条查重）', 'Disabled (single-item compare)')}</option>
               </select>
-            </div>
+            </div>` : ''}
           </div>
         </details>
         <div class="form-actions">
@@ -7830,6 +7973,7 @@ if (gen !== prefetchGen || getCurrentWsPath() !== wsPath) return;
 state.data.doctor = doc;
 state.tabDirty.doctor = false;
 } else if (tabId === 'codegraph') {
+if (!isFeatureSupported('codeOverview')) return;
 if (state.codeOverview && !state.tabDirty.codegraph) return;
 const ov = await api('GET', '/api/v1/code/overview');
 if (gen !== prefetchGen || getCurrentWsPath() !== wsPath) return;
@@ -7915,27 +8059,11 @@ if (state.tab === 'codegraph') { renderCodeGraphTab(body, d, counts); return; }
 if (state.tab === 'doctor') { renderDoctorTab(body, d, counts); return; }
 }
 let kbTopicsLoadingScope = '';
-function supportsMemoryTiers() {
-const caps = (state.status && Array.isArray(state.status.capabilities)) ? state.status.capabilities : [];
-if (caps.includes('kb-tiers')) return true;
-if (state.overview && state.overview.counts && state.overview.counts.episodicByTier) return true;
-const tel = state.data && state.data.telemetry;
-if (tel && tel.lint && tel.lint.summary && typeof tel.lint.summary.episodic_hot === 'number') return true;
-const ver = (state.overview && state.overview.version) || (state.status && state.status.version) || '';
-const m = String(ver).match(/^(\d+)\.(\d+)/);
-if (m) {
-const major = Number(m[1]);
-const minor = Number(m[2]);
-if (major > 0 || minor >= 11) return true;
-}
-const items = state.data && state.data.kb && Array.isArray(state.data.kb.results) ? state.data.kb.results : [];
-return items.some((it) => it && (it.tier || it.recordKind || it.topic));
-}
 async function loadKbTopics(scope, force = false) {
 const targetScope = scope || 'local';
 if (!force && state.kbTopicsScope === targetScope && Array.isArray(state.kbTopics)) return;
 if (kbTopicsLoadingScope === targetScope) return;
-if (!supportsMemoryTiers()) return;
+if (!isFeatureSupported('kbTierFilter')) return;
 kbTopicsLoadingScope = targetScope;
 const reqWs = getCurrentWsPath();
 try {
@@ -7947,14 +8075,7 @@ query: { scope: targetScope },
 });
 if (res && Array.isArray(res.topics)) topics = res.topics;
 } catch {
-try {
-const cliRes = await runCliJsonAction({ action: 'kb-topics', scope: targetScope, ...(force ? { force: true } : {}) }, 20000);
-if (cliRes && cliRes.data && Array.isArray(cliRes.data.topics)) {
-topics = cliRes.data.topics;
-}
-} catch {
 topics = [];
-}
 }
 if (getCurrentWsPath() !== reqWs) return;
 state.kbTopics = Array.isArray(topics) ? topics : [];
@@ -7994,8 +8115,11 @@ state.wikiChanges = changesRes.status === 'fulfilled' && Array.isArray(changesRe
 ? changesRes.value
 : [];
 } else if (reqTab === 'kb') {
+const canFilterTiers = isFeatureSupported('kbTierFilter');
+if (!canFilterTiers) sanitizeUnsupportedFeatureState();
 const kbParams = { scope: state.kbScope, limit: 40, page: state.kbPage || 1 };
 if (state.kbKind && state.kbKind !== 'all') kbParams.kind = state.kbKind;
+if (canFilterTiers) {
 if (state.kbWithinFuzzyId) {
 kbParams.withinFuzzyId = state.kbWithinFuzzyId;
 } else if (state.kbTier && state.kbTier !== 'top') {
@@ -8004,6 +8128,7 @@ kbParams.tier = state.kbTier;
 if (state.kbTopic) kbParams.topic = state.kbTopic;
 if (state.kbKind === 'all' || state.kbKind === 'episodic') {
 void loadKbTopics(state.kbScope, force);
+}
 }
 if (state.kbQuery) {
 const mode = state.kbSearchMode === 'context' ? 'context' : 'merged';
@@ -8014,7 +8139,7 @@ query: {
 q: state.kbQuery,
 mode,
 from: 'kb',
-...(state.kbExpandFuzzy && !state.kbWithinFuzzyId ? { expandFuzzy: true } : {}),
+...(canFilterTiers && state.kbExpandFuzzy && !state.kbWithinFuzzyId ? { expandFuzzy: true } : {}),
 },
 });
 if (getCurrentWsPath() !== reqWs) return;
@@ -8109,9 +8234,12 @@ state.data.hostSessionsOverride = (hostFilterRes.status === 'fulfilled' && Array
 ? hostFilterRes.value
 : null;
 } else if (reqTab === 'codegraph') {
-const needOverview = !state.codeOverview || state.tabDirty.codegraph || force;
+const canOverview = isFeatureSupported('codeOverview');
+const needOverview = canOverview && (!state.codeOverview || state.tabDirty.codegraph || force);
 const tasks = [
-needOverview ? api('GET', '/api/v1/code/overview', reqExtra).catch(() => null) : Promise.resolve(state.codeOverview),
+needOverview
+? api('GET', '/api/v1/code/overview', reqExtra).catch(() => null)
+: Promise.resolve(canOverview ? state.codeOverview : null),
 state.codeQuery
 ? api('GET', '/api/v1/code/search', {
 ...reqExtra,
@@ -8178,6 +8306,7 @@ state.status = await window.orca.plugin.request('panel.status');
 }
 const wsPath = (state.status && state.status.workspace && state.status.workspace.path) || '';
 if (wsPath) activeWsPath = wsPath;
+sanitizeUnsupportedFeatureState();
 renderHeader();
 if (!state.status || state.status.state !== 'connected') {
 state.overview = null;

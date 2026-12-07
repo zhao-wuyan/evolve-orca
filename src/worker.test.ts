@@ -1318,7 +1318,9 @@ test('v0.11/v0.12 memory tiers, consolidate, and topics CLI actions and panel ho
     'data-drill-fuzzy',
     'data-lint-consolidate',
     'kb-consolidate',
-    'kb-topics',
+    'kb-tiers',
+    'isFeatureSupported',
+    'doctor-feature-support-card',
     'consolidates',
     'promotes_tier',
     'includeMembers: true',
@@ -1380,6 +1382,7 @@ test('renderKbTab and renderTelemetryTab execute cleanly without runtime Referen
   const files = [
     'src/panel/core/i18n.js',
     'src/panel/core/state.js',
+    'src/panel/core/capabilities.js',
     'src/panel/core/api.js',
     'src/panel/core/navigation.js',
     'src/panel/core/charts.js',
@@ -1392,12 +1395,18 @@ test('renderKbTab and renderTelemetryTab execute cleanly without runtime Referen
   const runFn = vm.runInNewContext(
     `(function(kbBody, telBody) {
       ${combined}
-      function supportsMemoryTiers() { return true; }
       function loadActiveTab() {}
       function renderBody() {}
       function renderTabs() {}
       function refreshAll() {}
       function loadActivityTasks() {}
+      state.status = {
+        state: 'connected',
+        version: '0.12.0',
+        apiVersion: 1,
+        capabilities: ['triage', 'kb', 'kb-tiers', 'kb-consolidate', 'telemetry', 'sessions', 'codegraph', 'doctor', 'events'],
+        workspace: { path: '/repo' },
+      };
       state.kbTopics = [
         { topic: 'sqlite-wal', total: 4, hot: 1, warm: 0, fuzzy: 1, deep: 2, keywords: ['sqlite'], fuzzyIds: ['fuzzy-abc123'] },
         { topic: '演进事实-d5f10711-c497-42b7-8858-525a23617fc6-上游', total: 1, hot: 1, warm: 0, fuzzy: 0, deep: 0, keywords: [], fuzzyIds: [] },
@@ -1515,4 +1524,180 @@ test('renderKbTab and renderTelemetryTab execute cleanly without runtime Referen
   assert.ok(telBody.innerHTML.includes('data-jump-triage-conflicts="1"'), 'renderTelemetryTab should provide jump-to-resolve conflict action')
   assert.ok(telBody.innerHTML.includes('data-tel-toggle-sec="queries"') && telBody.innerHTML.includes('id="btn-tel-toggle-all"'), 'renderTelemetryTab should render collapsible module sections and toggle-all control')
   assert.ok(telBody.innerHTML.includes('data-tel-move="queries"') && telBody.innerHTML.includes('draggable="true"'), 'renderTelemetryTab should render reorderable module controls matching CodeGraph')
+})
+
+test('CLI capability matrix dynamically enables/disables features across v0.10, plain v0.12, and PR #6 backends', async () => {
+  const vm = await import('node:vm')
+  const makeStubEl = () => ({
+    innerHTML: '',
+    value: '',
+    checked: false,
+    dataset: {},
+    style: {},
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false } },
+    addEventListener() {},
+    focus() {},
+    select() {},
+    querySelector() { return null },
+    querySelectorAll() { return [] },
+    closest() { return null },
+  })
+  const domStub = makeStubEl()
+  const ctx = {
+    window: { addEventListener() {}, removeEventListener() {}, orca: { plugin: { request: async () => ({}) }, settings: { get: async () => '' }, storage: { get: async () => null, set: async () => {} } } },
+    document: { getElementById: () => domStub, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, removeEventListener() {}, body: domStub, documentElement: domStub, activeElement: null },
+    navigator: { language: 'zh-CN' },
+    setTimeout,
+    clearTimeout,
+    Date,
+    Math,
+    JSON,
+    Array,
+    Object,
+    Set,
+    Map,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Error,
+    Promise,
+    console,
+  }
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/capabilities.js',
+    'src/panel/core/api.js',
+    'src/panel/core/navigation.js',
+    'src/panel/core/charts.js',
+    'src/panel/tabs/kb.js',
+    'src/panel/tabs/telemetry.js',
+    'src/panel/tabs/doctor.js',
+  ]
+  const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+  const evalScenario = vm.runInNewContext(
+    `(function(status, options) {
+      ${combined}
+      function loadActiveTab() {}
+      function renderBody() {}
+      function renderTabs() {}
+      function refreshAll() {}
+      function loadActivityTasks() {}
+      function renderHeader() {}
+      state.status = status;
+      state.modelFormOpen = true;
+      state.kbTier = 'fuzzy';
+      state.kbTopic = 'sqlite-wal';
+      state.kbWithinFuzzyId = 'fuzzy-1';
+      state.kbExpandFuzzy = true;
+      state.kbTopics = [{ topic: 'sqlite-wal', total: 3, hot: 1, warm: 0, fuzzy: 1, deep: 1 }];
+      sanitizeUnsupportedFeatureState();
+      const kbEl = options.makeEl();
+      const telEl = options.makeEl();
+      const docEl = options.makeEl();
+      renderKbTab(kbEl, {
+        results: [{ id: 'fuzzy-1', rawId: 'fuzzy-1', kind: 'episodic', storageKind: 'memory', scope: 'project', status: 'active', title: 'fuzzy:sqlite-wal', tier: 'fuzzy', recordKind: 'fuzzy', content: 'Summary' }],
+      }, {});
+      renderTelemetryTab(telEl, {
+        analytics: { queries: { total: 1, zero_hit_total: 0, top_queries: [] } },
+        lint: {
+          freshness: { wiki_avg: 1, episodic_avg: 1 },
+          summary: options.withLintTiers
+            ? { p0: 0, p1: 0, p2: 0, episodic_total: 3, episodic_hot: 1, episodic_warm: 0, episodic_fuzzy: 1, episodic_deep: 1 }
+            : { p0: 0, p1: 0, p2: 0 },
+          findings: [],
+        },
+      }, {});
+      renderDoctorTab(docEl, {
+        storage: { hasEvolveDir: true },
+        model: { model: 'gpt-4o-mini', modelConfigured: true, apiKeyConfigured: true },
+      });
+      return {
+        flags: {
+          kbTierFilter: isFeatureSupported('kbTierFilter'),
+          memoryConsolidate: isFeatureSupported('memoryConsolidate'),
+          kbClassificationFields: isFeatureSupported('kbClassificationFields'),
+          harvestBatchCompare: isFeatureSupported('harvestBatchCompare'),
+          codeOverview: isFeatureSupported('codeOverview'),
+          panelEvents: isFeatureSupported('panelEvents'),
+        },
+        sanitizedState: {
+          kbTier: state.kbTier,
+          kbTopic: state.kbTopic,
+          kbWithinFuzzyId: state.kbWithinFuzzyId,
+          kbExpandFuzzy: state.kbExpandFuzzy,
+        },
+        kbHtml: kbEl.innerHTML,
+        telHtml: telEl.innerHTML,
+        docHtml: docEl.innerHTML,
+      };
+    })`,
+    ctx,
+  ) as (status: unknown, options: { makeEl: () => ReturnType<typeof makeStubEl>; withLintTiers: boolean }) => {
+    flags: Record<string, boolean>
+    sanitizedState: Record<string, unknown>
+    kbHtml: string
+    telHtml: string
+    docHtml: string
+  }
+
+  // 1) Plain v0.12.0 (PR #5 merged, NO PR #6 kb-tiers capability)
+  const plainV12 = evalScenario(
+    {
+      state: 'connected',
+      version: '0.12.0',
+      apiVersion: 1,
+      capabilities: ['triage', 'kb', 'telemetry', 'sessions', 'codegraph', 'doctor', 'events'],
+      workspace: { path: '/repo' },
+    },
+    { makeEl: makeStubEl, withLintTiers: true },
+  )
+  assert.equal(plainV12.flags.kbTierFilter, false, 'plain v0.12.0 without kb-tiers must disable KB tier/topic filters')
+  assert.equal(plainV12.flags.memoryConsolidate, true, 'plain v0.12.0 supports CLI memory consolidation')
+  assert.equal(plainV12.flags.harvestBatchCompare, true, 'plain v0.12.0 supports batchCompare')
+  assert.equal(plainV12.flags.codeOverview, true, 'plain v0.12.0 supports code overview')
+  assert.deepEqual({ ...plainV12.sanitizedState }, { kbTier: 'top', kbTopic: '', kbWithinFuzzyId: '', kbExpandFuzzy: false })
+  assert.equal(plainV12.kbHtml.includes('data-kb-tier='), false, 'plain v0.12.0 must hide tier filter chips')
+  assert.equal(plainV12.kbHtml.includes('id="kb-topic-trigger"'), false, 'plain v0.12.0 must hide topic dropdown')
+  assert.ok(plainV12.telHtml.includes('id="btn-consolidate-run"'), 'plain v0.12.0 keeps CLI consolidate controls in Telemetry')
+  assert.ok(plainV12.docHtml.includes('id="doctor-feature-support-card"') && plainV12.docHtml.includes('5/6'), 'Doctor card should show 5/6 enabled on plain v0.12.0')
+
+  // 2) v0.12.0 + PR #6 (with kb-tiers and kb-consolidate)
+  const pr6V12 = evalScenario(
+    {
+      state: 'connected',
+      version: '0.12.0',
+      apiVersion: 1,
+      capabilities: ['triage', 'kb', 'kb-tiers', 'kb-consolidate', 'telemetry', 'sessions', 'codegraph', 'doctor', 'events'],
+      workspace: { path: '/repo' },
+    },
+    { makeEl: makeStubEl, withLintTiers: true },
+  )
+  assert.equal(pr6V12.flags.kbTierFilter, true)
+  assert.equal(pr6V12.sanitizedState.kbTier, 'fuzzy')
+  assert.ok(pr6V12.docHtml.includes('6/6'), 'Doctor card should show 6/6 enabled when kb-tiers is present')
+
+  // 3) Legacy v0.10.0 (no capabilities, no apiVersion)
+  const legacyV10 = evalScenario(
+    {
+      state: 'connected',
+      version: '0.10.0',
+      apiVersion: null,
+      capabilities: [],
+      workspace: { path: '/repo' },
+    },
+    { makeEl: makeStubEl, withLintTiers: false },
+  )
+  assert.deepEqual({ ...legacyV10.flags }, {
+    kbTierFilter: false,
+    memoryConsolidate: false,
+    kbClassificationFields: false,
+    harvestBatchCompare: false,
+    codeOverview: false,
+    panelEvents: false,
+  })
+  assert.equal(legacyV10.telHtml.includes('id="btn-consolidate-run"'), false, 'legacy v0.10.0 must hide consolidate controls')
+  assert.equal(legacyV10.docHtml.includes('name="batchCompare"'), false, 'legacy v0.10.0 must hide batchCompare setting')
+  assert.ok(legacyV10.docHtml.includes('0/6'), 'Doctor card should report 0/6 enabled on legacy v0.10.0')
 })

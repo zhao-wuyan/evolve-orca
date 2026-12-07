@@ -315,6 +315,7 @@ async function prefetchOneTab(tabId, wsPath, gen) {
       state.data.doctor = doc;
       state.tabDirty.doctor = false;
     } else if (tabId === 'codegraph') {
+      if (!isFeatureSupported('codeOverview')) return;
       if (state.codeOverview && !state.tabDirty.codegraph) return;
       const ov = await api('GET', '/api/v1/code/overview');
       if (gen !== prefetchGen || getCurrentWsPath() !== wsPath) return;
@@ -407,28 +408,11 @@ function renderBody() {
 
 let kbTopicsLoadingScope = '';
 
-function supportsMemoryTiers() {
-  const caps = (state.status && Array.isArray(state.status.capabilities)) ? state.status.capabilities : [];
-  if (caps.includes('kb-tiers')) return true;
-  if (state.overview && state.overview.counts && state.overview.counts.episodicByTier) return true;
-  const tel = state.data && state.data.telemetry;
-  if (tel && tel.lint && tel.lint.summary && typeof tel.lint.summary.episodic_hot === 'number') return true;
-  const ver = (state.overview && state.overview.version) || (state.status && state.status.version) || '';
-  const m = String(ver).match(/^(\d+)\.(\d+)/);
-  if (m) {
-    const major = Number(m[1]);
-    const minor = Number(m[2]);
-    if (major > 0 || minor >= 11) return true;
-  }
-  const items = state.data && state.data.kb && Array.isArray(state.data.kb.results) ? state.data.kb.results : [];
-  return items.some((it) => it && (it.tier || it.recordKind || it.topic));
-}
-
 async function loadKbTopics(scope, force = false) {
   const targetScope = scope || 'local';
   if (!force && state.kbTopicsScope === targetScope && Array.isArray(state.kbTopics)) return;
   if (kbTopicsLoadingScope === targetScope) return;
-  if (!supportsMemoryTiers()) return;
+  if (!isFeatureSupported('kbTierFilter')) return;
   kbTopicsLoadingScope = targetScope;
   const reqWs = getCurrentWsPath();
   try {
@@ -440,15 +424,7 @@ async function loadKbTopics(scope, force = false) {
       });
       if (res && Array.isArray(res.topics)) topics = res.topics;
     } catch {
-      // Older panel server without /api/v1/kb/topics: fall back to CLI kb topics on v0.11+
-      try {
-        const cliRes = await runCliJsonAction({ action: 'kb-topics', scope: targetScope, ...(force ? { force: true } : {}) }, 20000);
-        if (cliRes && cliRes.data && Array.isArray(cliRes.data.topics)) {
-          topics = cliRes.data.topics;
-        }
-      } catch {
-        topics = [];
-      }
+      topics = [];
     }
     if (getCurrentWsPath() !== reqWs) return;
     state.kbTopics = Array.isArray(topics) ? topics : [];
@@ -490,16 +466,20 @@ async function loadActiveTab(opts = {}) {
         ? changesRes.value
         : [];
     } else if (reqTab === 'kb') {
+      const canFilterTiers = isFeatureSupported('kbTierFilter');
+      if (!canFilterTiers) sanitizeUnsupportedFeatureState();
       const kbParams = { scope: state.kbScope, limit: 40, page: state.kbPage || 1 };
       if (state.kbKind && state.kbKind !== 'all') kbParams.kind = state.kbKind;
-      if (state.kbWithinFuzzyId) {
-        kbParams.withinFuzzyId = state.kbWithinFuzzyId;
-      } else if (state.kbTier && state.kbTier !== 'top') {
-        kbParams.tier = state.kbTier;
-      }
-      if (state.kbTopic) kbParams.topic = state.kbTopic;
-      if (state.kbKind === 'all' || state.kbKind === 'episodic') {
-        void loadKbTopics(state.kbScope, force);
+      if (canFilterTiers) {
+        if (state.kbWithinFuzzyId) {
+          kbParams.withinFuzzyId = state.kbWithinFuzzyId;
+        } else if (state.kbTier && state.kbTier !== 'top') {
+          kbParams.tier = state.kbTier;
+        }
+        if (state.kbTopic) kbParams.topic = state.kbTopic;
+        if (state.kbKind === 'all' || state.kbKind === 'episodic') {
+          void loadKbTopics(state.kbScope, force);
+        }
       }
       if (state.kbQuery) {
         const mode = state.kbSearchMode === 'context' ? 'context' : 'merged';
@@ -510,7 +490,7 @@ async function loadActiveTab(opts = {}) {
             q: state.kbQuery,
             mode,
             from: 'kb',
-            ...(state.kbExpandFuzzy && !state.kbWithinFuzzyId ? { expandFuzzy: true } : {}),
+            ...(canFilterTiers && state.kbExpandFuzzy && !state.kbWithinFuzzyId ? { expandFuzzy: true } : {}),
           },
         });
         if (getCurrentWsPath() !== reqWs) return;
@@ -605,9 +585,12 @@ async function loadActiveTab(opts = {}) {
         ? hostFilterRes.value
         : null;
     } else if (reqTab === 'codegraph') {
-      const needOverview = !state.codeOverview || state.tabDirty.codegraph || force;
+      const canOverview = isFeatureSupported('codeOverview');
+      const needOverview = canOverview && (!state.codeOverview || state.tabDirty.codegraph || force);
       const tasks = [
-        needOverview ? api('GET', '/api/v1/code/overview', reqExtra).catch(() => null) : Promise.resolve(state.codeOverview),
+        needOverview
+          ? api('GET', '/api/v1/code/overview', reqExtra).catch(() => null)
+          : Promise.resolve(canOverview ? state.codeOverview : null),
         state.codeQuery
           ? api('GET', '/api/v1/code/search', {
               ...reqExtra,
@@ -675,6 +658,7 @@ async function refreshAll(force = false, opts = {}) {
   }
   const wsPath = (state.status && state.status.workspace && state.status.workspace.path) || '';
   if (wsPath) activeWsPath = wsPath;
+  sanitizeUnsupportedFeatureState();
   renderHeader();
 
   if (!state.status || state.status.state !== 'connected') {
