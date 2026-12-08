@@ -1079,7 +1079,6 @@ function renderSessionWfDetailInner(wfDet, wfArt) {
     const wfResumeBtnHtml = s.status !== 'completed' ? renderSkillActionButton({
       id: 'wf-resume',
       label: tr('续跑会话', 'Resume'),
-      variant: 'primary',
       tip: tr(`拉起 Agent 按 /ew-orchestrate --resume ${s.id} 接续工作流`, `Launch Agent with /ew-orchestrate --resume ${s.id}`),
     }) : '';
     return `

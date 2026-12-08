@@ -62,16 +62,6 @@
         "command": "evolve.refreshStatus"
       }
     ],
-    "mcpServers": [
-      {
-        "name": "evolve",
-        "command": "evolve",
-        "args": [
-          "kb",
-          "mcp"
-        ]
-      }
-    ],
     "events": [
       {
         "on": "workspace.changed"
@@ -119,6 +109,40 @@
           "Sidebar Panel Modal"
         ],
         "default": "editor"
+      },
+      {
+        "key": "remoteTransport",
+        "title": "Remote workspace transport",
+        "description": "How Evolve Studio connects to remote Orca server or SSH workspaces: auto (SSH tunnel -> Orca terminal LAN handshake -> terminal frame relay), ssh only, or terminal bridge only.",
+        "type": "string",
+        "enum": [
+          "auto",
+          "ssh",
+          "terminal"
+        ],
+        "enumLabels": [
+          "Auto (SSH -> LAN Relay -> Terminal)",
+          "SSH Tunnel Only",
+          "Orca Terminal Bridge (Zero-SSH)"
+        ],
+        "default": "auto"
+      },
+      {
+        "key": "remoteSshTargets",
+        "title": "Remote SSH targets (optional)",
+        "description": "Optional host-to-SSH target mapping, one per line (e.g. my-server=user@10.0.0.2) or JSON. When empty, ~/.ssh/config and paired server endpoints are matched automatically.",
+        "type": "string",
+        "default": "",
+        "multiline": true,
+        "placeholder": "my-server=user@10.0.0.2"
+      },
+      {
+        "key": "remoteEvolveBin",
+        "title": "Remote Evolve CLI command",
+        "description": "Optional Evolve CLI executable path or command on remote hosts (defaults to `evolve` on remote PATH).",
+        "type": "string",
+        "default": "",
+        "placeholder": "evolve"
       }
     ]
   },

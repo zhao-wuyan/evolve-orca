@@ -1,4 +1,7 @@
 // Shared panel <-> worker protocol contract.
+export type WorkspaceHostKind = 'local' | 'environment' | 'ssh' | 'wsl'
+export type RemoteTransportKind = 'local' | 'ssh' | 'lan-relay' | 'terminal-relay' | 'wsl'
+
 export interface WorkspaceSnapshot {
   workspaceId: string | null
   kind?: 'worktree' | 'folder' | null
@@ -7,6 +10,10 @@ export interface WorkspaceSnapshot {
   branch: string | null
   path: string | null
   hostId: string | null
+  hostKind?: WorkspaceHostKind | null
+  hostName?: string | null
+  environmentId?: string | null
+  remoteEndpointHost?: string | null
   remoteReason: string | null
 }
 
@@ -15,6 +22,7 @@ export interface BackendStatus {
   version: string | null
   apiVersion: number | null
   capabilities: string[]
+  transport?: RemoteTransportKind | null
   workspace: WorkspaceSnapshot
   error: string | null
 }

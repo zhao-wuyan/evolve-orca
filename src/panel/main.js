@@ -54,12 +54,24 @@ function extractWsPathBasename(rawPath) {
   return /^[A-Za-z]:$/.test(last) ? '' : last;
 }
 
+function formatTransportLabel(transport) {
+  if (transport === 'ssh') return 'SSH';
+  if (transport === 'lan-relay') return 'LAN';
+  if (transport === 'terminal-relay') return 'Terminal';
+  if (transport === 'wsl') return 'WSL';
+  return '';
+}
+
 function formatWorkspaceHeaderMeta(st) {
   const ws = st && st.workspace;
   const project = ws && typeof ws.project === 'string' ? ws.project.trim() : '';
   const name = ws && typeof ws.name === 'string' ? ws.name.trim() : '';
   const branch = ws && typeof ws.branch === 'string' ? ws.branch.trim() : '';
   const path = ws && typeof ws.path === 'string' ? ws.path.trim() : '';
+  const hostName = ws && typeof ws.hostName === 'string' ? ws.hostName.trim() : '';
+  const hostKind = ws && typeof ws.hostKind === 'string' ? ws.hostKind : '';
+  const isRemote = Boolean(hostKind && hostKind !== 'local') || Boolean(ws && ws.hostId && ws.hostId !== 'local');
+  const transportLabel = formatTransportLabel(st && st.transport);
   const pathBase = extractWsPathBasename(path);
 
   let primary = 'Evolve Studio';
@@ -75,8 +87,14 @@ function formatWorkspaceHeaderMeta(st) {
 
   const worktreeSub = name && name !== primary && name !== branch ? `/ ${name}` : '';
   const branchPill = branch && branch !== primary ? branch : '';
+  const remotePill = isRemote
+    ? [hostName || (ws && ws.hostId) || tr('远程', 'Remote'), transportLabel].filter(Boolean).join(' · ')
+    : '';
 
   const tipLines = [];
+  if (isRemote) {
+    tipLines.push(`${tr('主机', 'Host')}: ${hostName || (ws && ws.hostId) || tr('远程', 'Remote')}${ws && ws.remoteEndpointHost ? ` (${ws.remoteEndpointHost})` : ''}`);
+  }
   if (project) {
     tipLines.push(`${tr('项目', 'Project')}: ${project}`);
   }
@@ -95,7 +113,8 @@ function formatWorkspaceHeaderMeta(st) {
     tipLines.push(tr('状态: 正在切换工作区…', 'Status: Switching workspace…'));
   } else if (st && st.state === 'connected') {
     const ver = st.version ? ` · Evolve ${st.version}` : '';
-    tipLines.push(tr(`状态: 已连接${ver}`, `Status: Connected${ver}`));
+    const trTag = transportLabel ? ` · ${transportLabel}` : '';
+    tipLines.push(tr(`状态: 已连接${ver}${trTag}`, `Status: Connected${ver}${trTag}`));
   } else if (st && st.state === 'error') {
     tipLines.push(tr('状态: 连接异常', 'Status: Connection error'));
   } else {
@@ -106,6 +125,7 @@ function formatWorkspaceHeaderMeta(st) {
     primary,
     worktreeSub,
     branchPill,
+    remotePill,
     tooltip: tipLines.join('\n'),
   };
 }
@@ -145,6 +165,16 @@ function renderHeader() {
   } else {
     br.textContent = '';
     br.hidden = true;
+  }
+  const rem = $('ws-remote');
+  if (rem) {
+    if (meta.remotePill) {
+      rem.textContent = meta.remotePill;
+      rem.hidden = false;
+    } else {
+      rem.textContent = '';
+      rem.hidden = true;
+    }
   }
   const wsMetaEl = $('ws-meta');
   if (wsMetaEl) {
@@ -188,10 +218,23 @@ function renderTabs() {
 
 function renderDisconnected() {
   const st = state.status;
+  const ws = st && st.workspace;
+  const isRemote = Boolean(ws && ((ws.hostKind && ws.hostKind !== 'local') || (ws.hostId && ws.hostId !== 'local')));
+  const hostLabel = (ws && (ws.hostName || ws.hostId)) || '';
   const body = $('body');
+  const title = st && st.state === 'error'
+    ? (isRemote
+        ? tr(`无法连接远程 Evolve 服务${hostLabel ? ` (${hostLabel})` : ''}`, `Cannot connect to remote Evolve backend${hostLabel ? ` (${hostLabel})` : ''}`)
+        : tr('无法连接本机 Evolve 服务', 'Cannot connect to local Evolve backend'))
+    : (isRemote
+        ? tr(`未连接到远程工作区${hostLabel ? ` (${hostLabel})` : ''}`, `Remote workspace disconnected${hostLabel ? ` (${hostLabel})` : ''}`)
+        : tr('未连接到本地工作区', 'No local workspace connected'));
+  const fallbackMsg = isRemote
+    ? tr('请确保远程主机已安装 Node.js 与 evolve CLI；若需走静默 SSH 隧道，可在插件设置中配置 remoteSshTargets 或 ~/.ssh/config。', 'Ensure Node.js and evolve CLI are installed on the remote host. For silent SSH tunnels, configure remoteSshTargets in plugin settings or ~/.ssh/config.')
+    : tr('请先在 Orca 左侧选择一个本地工作区，并确保本机已安装 self-evolving-workflow（evolve CLI）。', 'Select a local workspace in Orca and ensure self-evolving-workflow (evolve CLI) is installed.');
   body.innerHTML = `<div class="card">
-    <div class="card-title">${st && st.state === 'error' ? tr('无法连接本机 Evolve 服务', 'Cannot connect to local Evolve backend') : tr('未连接到本地工作区', 'No local workspace connected')}</div>
-    <div class="muted">${escapeHtml((st && st.error) || tr('请先在 Orca 左侧选择一个本地工作区，并确保本机已安装 self-evolving-workflow（evolve CLI）。', 'Select a local workspace in Orca and ensure self-evolving-workflow (evolve CLI) is installed.'))}</div>
+    <div class="card-title">${escapeHtml(title)}</div>
+    <div class="muted">${escapeHtml((st && st.error) || fallbackMsg)}</div>
     <div style="display:flex;gap:6px;">
       <button id="btn-retry" class="btn primary" type="button">${tr('重新连接', 'Reconnect')}</button>
     </div>

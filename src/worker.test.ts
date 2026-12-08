@@ -300,9 +300,7 @@ test('orca-plugin.json and panel.html satisfy G1-G5 workbench contracts', () => 
   assert.ok(manifest.contributes?.statusBarItems?.some((i) => i.id === 'triage-badge' && i.command === 'evolve.refreshStatus'))
   assert.ok(manifest.contributes?.commands?.some((c) => c.id === 'evolve.refreshStatus'))
   assert.ok(manifest.contributes?.commands?.some((c) => c.id === 'evolve.quickSearch'))
-  assert.ok(
-    manifest.contributes?.mcpServers?.some((m) => m.name === 'evolve' && m.command === 'evolve' && m.args?.includes('mcp')),
-  )
+  assert.equal(manifest.contributes?.mcpServers?.length ?? 0, 0)
 
   const html = readFileSync(resolve(repoRoot, 'panel.html'), 'utf8')
   for (const needle of [
@@ -3494,6 +3492,8 @@ test('panel enforces commit-only primary buttons and L2-AI sparkle styling acros
   const telemetry = readFileSync(resolve(repoRoot, 'src/panel/tabs/telemetry.js'), 'utf8')
   const triage = readFileSync(resolve(repoRoot, 'src/panel/tabs/triage.js'), 'utf8')
   const doctor = readFileSync(resolve(repoRoot, 'src/panel/tabs/doctor.js'), 'utf8')
+  const kb = readFileSync(resolve(repoRoot, 'src/panel/tabs/kb.js'), 'utf8')
+  const sessions = readFileSync(resolve(repoRoot, 'src/panel/tabs/sessions.js'), 'utf8')
 
   assert.match(css, /\.btn\.ai\s*\{/, 'base.css must define .btn.ai tier')
   assert.match(css, /\.ai-spark\s*\{/, 'base.css must define .ai-spark icon style')
@@ -3508,6 +3508,8 @@ test('panel enforces commit-only primary buttons and L2-AI sparkle styling acros
   assert.match(triage, /class="btn sm ok"[^>]*data-apply-change=/, 'Apply Wiki change row action should use semantic .ok')
   assert.doesNotMatch(doctor, /class="btn[^"]*primary[^"]*"[^>]*id="btn-model-form-toggle"/, 'Configure/Close form toggle must not use primary')
   assert.doesNotMatch(doctor, /class="btn[^"]*primary[^"]*"[^>]*id="btn-skill-validate"/, 'Validate All card action should be L2 secondary')
+  assert.doesNotMatch(kb, /id:\s*'kb-curate'[\s\S]{0,200}?variant:\s*'primary'/, 'KB Curate skill action should use default L2-AI, not white primary')
+  assert.doesNotMatch(sessions, /id:\s*'wf-resume'[\s\S]{0,200}?variant:\s*'primary'/, 'Workflow Resume skill action should use default L2-AI, not white primary')
 })
 
 test('unified custom select, checkbox, and floating-tooltip system covers all panel sources without native title tooltips', async () => {
@@ -6408,4 +6410,171 @@ test('workspace switch preserves expanded workflow session detail, step, wave pr
   assert.equal(out.backOnA.switchingFromCache, true)
   assert.equal(out.sameWsAfterPathFill, true)
   assert.equal(out.diffWsRejected, false)
+})
+
+test('extractRemoteEnvIdFromContext extracts environment hints from hostId, workspaceId, and remote terminal IDs', () => {
+  assert.equal(
+    main.extractRemoteEnvIdFromContext({ hostId: 'runtime:11111111-2222-3333-4444-555555555555' }),
+    '11111111-2222-3333-4444-555555555555',
+  )
+  assert.equal(
+    main.extractRemoteEnvIdFromContext({ workspaceId: 'identity:runtime:22222222-3333-4444-5555-666666666666:wt' }),
+    '22222222-3333-4444-5555-666666666666',
+  )
+  assert.equal(
+    main.extractRemoteEnvIdFromContext({
+      workspaceId: 'repo-id::/srv/demo-repo',
+      terminals: [{ id: 'remote:33333333-4444-5555-6666-777777777777@@term_abc123', title: 'bash' }],
+    }),
+    '33333333-4444-5555-6666-777777777777',
+  )
+  assert.equal(
+    main.extractRemoteEnvIdFromContext({
+      hostId: 'local',
+      workspaceId: 'identity:wt2:local:44444444-5555-6666-7777-888888888888',
+      terminals: [{ id: 'term_local_1' }],
+    }),
+    null,
+  )
+})
+
+test('persisted remoteWorkspaceIndexV1 resolves known remote workspaces immediately and backend pool keeps backends warm across host switches', async () => {
+  const tmp = mkdtempSync(resolve(tmpdir(), 'evolve-pool-test-'))
+  const spawnCountPath = resolve(tmp, 'spawns.log')
+  const mockCliPath = resolve(tmp, 'mock-evolve.cjs')
+  writeFileSync(
+    mockCliPath,
+    `
+      const fs = require('node:fs');
+      const http = require('node:http');
+      fs.appendFileSync(${JSON.stringify(spawnCountPath)}, '1\\n');
+      const token = process.env.EVOLVE_PANEL_TOKEN || '';
+      const srv = http.createServer((req, res) => {
+        if (req.headers['x-evolve-token'] !== token) { res.writeHead(401); res.end(); return; }
+        if (req.url === '/api/v1/health') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ version: '0.12.0-pool', apiVersion: 1, capabilities: ['kb'] }));
+          return;
+        }
+        if (req.url === '/api/v1/workspaces/select') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true }));
+          return;
+        }
+        if (req.url === '/api/v1/overview') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ counts: { pending: 0 } }));
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end('{}');
+      });
+      srv.listen(0, '127.0.0.1', () => {
+        process.stdout.write(JSON.stringify({ url: 'http://127.0.0.1:' + srv.address().port, root: process.cwd(), apiVersion: 1 }) + '\\n');
+      });
+    `,
+    'utf8',
+  )
+
+  let activeCtx: { workspaceId: string; branch: string; displayName: string; terminals: Array<{ id: string }> } = {
+    workspaceId: 'ws-local-a',
+    branch: 'main',
+    displayName: 'local-a',
+    terminals: [],
+  }
+  const host = mockHost({
+    storage: {
+      remoteWorkspaceIndexV1: {
+        'ws-remote-cached': {
+          workspaceId: 'ws-remote-cached',
+          wsPath: '/srv/cached-remote-repo',
+          hostId: 'runtime:11111111-2222-3333-4444-555555555555',
+          hostKind: 'environment',
+          hostName: 'remote-linux',
+          environmentId: '11111111-2222-3333-4444-555555555555',
+          remoteEndpointHost: null,
+          projectId: 'github:demo/cached-remote-repo',
+          wsName: 'old-name',
+          wsBranch: 'old-branch',
+          wsKind: 'worktree',
+          updatedAt: Date.now(),
+        },
+      },
+      remoteTransportPrefsV1: {
+        'env:11111111-2222-3333-4444-555555555555': {
+          transport: 'lan-relay',
+          sshTarget: null,
+          updatedAt: Date.now(),
+        },
+      },
+    },
+    settings: {
+      evolveBin: `"${process.execPath}" "${mockCliPath}"`,
+      autoFollowWorkspace: true,
+      remoteTransport: 'ssh', // force fast error on cached remote workspace without spawning real orca/ssh CLI
+    },
+    results: {
+      'workspace.readContext': () => activeCtx,
+      'workspace.list': {
+        workspaces: [
+          {
+            id: 'ws-local-a',
+            kind: 'worktree',
+            name: 'local-a',
+            path: tmp,
+            branch: 'main',
+            hostId: 'local',
+          },
+          {
+            id: 'ws-ssh-unconfigured',
+            kind: 'worktree',
+            name: 'unconfigured-ssh',
+            path: '/srv/unconfigured',
+            branch: 'main',
+            hostId: 'ssh:unknown-box',
+          },
+        ],
+        truncated: false,
+      },
+    },
+  })
+
+  const worker = await mountWorker(main, { host })
+
+  try {
+    // 1. Connect local workspace -> spawns 1 local backend
+    const st1 = await worker.request('panel.status')
+    assert.equal(st1.state, 'connected')
+    assert.equal(st1.version, '0.12.0-pool')
+    assert.equal(readFileSync(spawnCountPath, 'utf8').trim().split('\n').length, 1)
+
+    // 2. Switch to an unconfigured SSH workspace -> local backend is parked in pool, NOT killed
+    activeCtx = { workspaceId: 'ws-ssh-unconfigured', branch: 'main', displayName: 'unconfigured-ssh', terminals: [] }
+    await worker.emit('workspace.changed', { context: activeCtx })
+    const stSsh = await worker.request('panel.status')
+    assert.equal(stSsh.state, 'disconnected')
+
+    // 3. Switch back to local workspace -> instant pool reuse, spawn count MUST remain 1!
+    activeCtx = { workspaceId: 'ws-local-a', branch: 'main', displayName: 'local-a', terminals: [] }
+    await worker.emit('workspace.changed', { context: activeCtx })
+    const stBack = await worker.request('panel.status')
+    assert.equal(stBack.state, 'connected')
+    assert.equal(readFileSync(spawnCountPath, 'utf8').trim().split('\n').length, 1)
+
+    // 4. Switch to cached remote workspace -> hits remoteWorkspaceIndexV1 immediately (no CLI discovery)
+    activeCtx = { workspaceId: 'ws-remote-cached', branch: 'feat/fresh-branch', displayName: 'feat/fresh-branch', terminals: [] }
+    await worker.emit('workspace.changed', { context: activeCtx })
+    const stRem = await worker.request('panel.status')
+    assert.equal(stRem.workspace.path, '/srv/cached-remote-repo')
+    assert.equal(stRem.workspace.hostKind, 'environment')
+    assert.equal(stRem.workspace.hostName, 'remote-linux')
+    assert.equal(stRem.workspace.branch, 'feat/fresh-branch')
+  } finally {
+    await worker.deactivate()
+    try {
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 })
+    } catch {
+      // ignore transient Windows cleanup lock
+    }
+  }
 })

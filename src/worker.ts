@@ -29,6 +29,7 @@ import type {
   PanelTasksSnapshot,
   ReadRunFileInput,
   ReadRunFileResponse,
+  RemoteTransportKind,
   TaskResultSummary,
   TaskSnapshot,
   TranslateTextInput,
@@ -38,10 +39,26 @@ import type {
   WorkflowTaskProgressItem,
   WorkflowWaveProgressItem,
   WorkflowWorktreeActivity,
+  WorkspaceHostKind,
   WorkspaceSnapshot,
   WorkspaceTerminalSession,
   WorkspaceTerminalsResponse,
 } from './protocol'
+import {
+  extractEndpointHost,
+  inferUnixUserFromPaths,
+  matchRemoteWorktree,
+  parseRemoteSshTargetMap,
+  parseWslUncPath,
+  readLocalSshConfig,
+  resolveSshTargetCandidates,
+  spawnOrcaTerminalBridgeBackend,
+  spawnSshTunnelBackend,
+  spawnWslBackend,
+  type OrcaEnvironmentInfo,
+  type OrcaRemoteWorktreeRow,
+  type RemoteBackendClient,
+} from './remote-transport'
 
 const PANEL_TOKEN_ENV = 'EVOLVE_PANEL_TOKEN'
 const STARTUP_TIMEOUT_MS = 15_000
@@ -128,7 +145,7 @@ const inFlightCliActions = new Map<string, Promise<PanelActionResult>>()
 const httpGetCache = new Map<string, CachedHttpEntry>()
 const inFlightHttpGets = new Map<string, Promise<{ status: number; data: unknown }>>()
 const resolvedCommandCache = new Map<string, CachedShimSpec>()
-let orcaAgentsCache: { cachedAt: number; response: OrcaAgentsListResponse } | null = null
+const orcaAgentsCache = new Map<string, { cachedAt: number; response: OrcaAgentsListResponse }>()
 const orcaAgentModelsCache = new Map<string, { cachedAt: number; response: OrcaAgentModelsResponse }>()
 const orcaTerminalsCache = new Map<string, { cachedAt: number; response: WorkspaceTerminalsResponse }>()
 const translationCache = new Map<string, { text: string; model: string }>()
@@ -649,7 +666,7 @@ async function syncStatusBar(
   overviewData?: { counts?: TriageCountsSnapshot } | null,
 ): Promise<StatusBarPayload> {
   let counts = overviewData?.counts ?? null
-  const connected = Boolean(activeBackend && activeBackend.child.exitCode === null)
+  const connected = isBackendAlive(activeBackend)
   if (connected && counts) {
     lastOverviewSyncedAt = Date.now()
     if (statusBarFallbackTimer) {
@@ -681,14 +698,27 @@ async function syncStatusBar(
 }
 
 interface RunningBackend {
-  child: ChildProcess
-  url: string
+  child: ChildProcess | null
+  remote?: RemoteBackendClient | null
+  transport: RemoteTransportKind
+  hostKey: string
+  url: string | null
   token: string
   root: string
   version: string | null
   apiVersion: number | null
   capabilities: string[]
   sseAbort: AbortController | null
+  stopEventStream?: (() => void) | null
+  idleTimer?: ReturnType<typeof setTimeout> | null
+  lastUsedAt: number
+  stopped?: boolean
+}
+
+function isBackendAlive(backend: RunningBackend | null | undefined): backend is RunningBackend {
+  if (!backend || backend.stopped) return false
+  if (backend.remote) return true
+  return Boolean(backend.child && backend.child.exitCode === null)
 }
 
 interface WorkspaceRow {
@@ -702,11 +732,45 @@ interface WorkspaceRow {
   hostId: string | null
 }
 
+const BACKEND_POOL_IDLE_TTL_MS = 12 * 60_000
+const BACKEND_POOL_MAX_ENTRIES = 4
+const REMOTE_PREFS_STORAGE_KEY = 'remoteTransportPrefsV1'
+const REMOTE_PREF_TTL_MS = 30 * 24 * 60 * 60_000
+const REMOTE_PREF_MAX_ENTRIES = 20
+const REMOTE_WS_INDEX_STORAGE_KEY = 'remoteWorkspaceIndexV1'
+const REMOTE_WS_INDEX_TTL_MS = 7 * 24 * 60 * 60_000
+const REMOTE_WS_INDEX_MAX_ENTRIES = 40
+
+export interface PersistedRemoteTransportPref {
+  transport: RemoteTransportKind
+  sshTarget?: string | null
+  updatedAt: number
+}
+
+export interface CachedRemoteWorkspaceEntry {
+  workspaceId: string
+  wsPath: string
+  hostId: string
+  hostKind: WorkspaceHostKind
+  hostName: string | null
+  environmentId: string | null
+  remoteEndpointHost: string | null
+  projectId: string | null
+  wsName: string | null
+  wsBranch: string | null
+  wsKind: 'worktree' | 'folder' | null
+  updatedAt: number
+}
+
 let activeBackend: RunningBackend | null = null
-let startPromise: Promise<RunningBackend> | null = null
+const backendPool = new Map<string, RunningBackend>()
+const startPromisesByHost = new Map<string, Promise<RunningBackend>>()
 let pendingBackendRoot: string | null = null
 let workspaceSelectPromise: Promise<void> | null = null
 let activeWorkspace: WorkspaceSnapshot = emptyWorkspace()
+let activationEpoch = 0
+let remoteTransportPrefsCache: Record<string, PersistedRemoteTransportPref> | null = null
+let remoteWorkspaceIndexCache: Record<string, CachedRemoteWorkspaceEntry> | null = null
 
 function emptyWorkspace(): WorkspaceSnapshot {
   return {
@@ -717,8 +781,48 @@ function emptyWorkspace(): WorkspaceSnapshot {
     branch: null,
     path: null,
     hostId: null,
+    hostKind: null,
+    hostName: null,
+    environmentId: null,
+    remoteEndpointHost: null,
     remoteReason: null,
   }
+}
+
+export function isRemoteWorkspace(ws: Pick<WorkspaceSnapshot, 'hostKind' | 'hostId' | 'path'> | null | undefined): boolean {
+  if (!ws) return false
+  if (ws.hostKind === 'environment' || ws.hostKind === 'ssh' || ws.hostKind === 'wsl') return true
+  if (ws.hostId && ws.hostId !== 'local') return true
+  if (ws.path && parseWslUncPath(ws.path)) return true
+  return false
+}
+
+function computeBackendHostKey(ws: WorkspaceSnapshot): string {
+  if (ws.hostKind === 'environment' && ws.environmentId) {
+    return `env:${ws.environmentId}`
+  }
+  if (ws.hostKind === 'ssh' && ws.hostId) {
+    return `ssh:${ws.hostId}`
+  }
+  if (ws.hostKind === 'wsl' && ws.path) {
+    const wsl = parseWslUncPath(ws.path)
+    if (wsl) return `wsl:${wsl.distro}`
+  }
+  if (ws.hostId && ws.hostId !== 'local') {
+    return `remote:${ws.hostId}`
+  }
+  return 'local'
+}
+
+function remoteEnvCliArgs(ws: Pick<WorkspaceSnapshot, 'environmentId'> | null | undefined): string[] {
+  return ws?.environmentId ? ['--environment', ws.environmentId] : []
+}
+
+function safeLocalCwd(ws: WorkspaceSnapshot | null | undefined): string {
+  if (ws && !isRemoteWorkspace(ws) && ws.path && existsSync(ws.path)) {
+    return ws.path
+  }
+  return process.cwd()
 }
 
 export function extractPathBasename(rawPath: string | null | undefined): string | null {
@@ -786,11 +890,11 @@ export function formatWorkspaceLabel(
 }
 
 export function isUnsupportedRemotePath(hostId: string | null, workspacePath: string | null): string | null {
-  if (hostId && hostId !== 'local') {
-    return `Current workspace runs on remote host (${hostId}). Install this plugin on that Orca server to connect directly.`
+  if (hostId && hostId !== 'local' && !hostId.startsWith('runtime:')) {
+    return `Current workspace runs on remote host (${hostId}). Configure its SSH target in plugin settings (remoteSshTargets) or ~/.ssh/config.`
   }
-  if (workspacePath && /^(?:\\\\wsl(?:\.localhost|\$)\\|\/\/wsl\.localhost\/)/i.test(workspacePath)) {
-    return 'Current workspace is inside WSL. Install this plugin inside the WSL Orca runtime or open a local workspace.'
+  if (workspacePath && /^(?:\\\\wsl(?:\.localhost|\$)\\|\/\/wsl\.localhost\/)/i.test(workspacePath) && process.platform !== 'win32') {
+    return 'Current workspace is inside WSL. Open a local workspace or run on Windows.'
   }
   return null
 }
@@ -1153,7 +1257,659 @@ type WorkspaceContextInput = {
   workspaceId?: string
   branch?: string
   displayName?: string
+  terminals?: Array<{ id?: string; title?: string }>
 } | null
+
+const ORCA_ENVS_CACHE_TTL_MS = 60_000
+const ORCA_REMOTE_WTS_CACHE_TTL_MS = 120_000
+const ORCA_REMOTE_WTS_ERROR_CACHE_TTL_MS = 15_000
+const ORCA_REMOTE_DISCOVERY_TIMEOUT_MS = 10_000
+const FAILED_AUTO_SSH_TTL_MS = 5 * 60_000
+
+let orcaEnvsCache: { cachedAt: number; envs: OrcaEnvironmentInfo[] } | null = null
+let orcaEnvsInFlight: Promise<OrcaEnvironmentInfo[]> | null = null
+let orcaSshHostsCache: { cachedAt: number; names: Map<string, string> } | null = null
+const orcaRemoteWorktreesCache = new Map<string, { cachedAt: number; ttlMs: number; worktrees: OrcaRemoteWorktreeRow[] }>()
+const orcaRemoteWorktreesInFlight = new Map<string, Promise<OrcaRemoteWorktreeRow[]>>()
+const failedAutoSshCandidates = new Map<string, number>()
+
+async function loadRemoteTransportPrefs(orca: OrcaWorkerApi): Promise<Record<string, PersistedRemoteTransportPref>> {
+  if (remoteTransportPrefsCache) return remoteTransportPrefsCache
+  const prefs: Record<string, PersistedRemoteTransportPref> = {}
+  try {
+    const raw = await orca.storage?.get(REMOTE_PREFS_STORAGE_KEY)
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      const now = Date.now()
+      for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+        if (!v || typeof v !== 'object' || Array.isArray(v)) continue
+        const rec = v as Record<string, unknown>
+        const tr = rec.transport
+        const updatedAt = typeof rec.updatedAt === 'number' ? rec.updatedAt : 0
+        if (
+          (tr === 'ssh' || tr === 'lan-relay' || tr === 'terminal-relay' || tr === 'wsl') &&
+          now - updatedAt < REMOTE_PREF_TTL_MS
+        ) {
+          prefs[k] = {
+            transport: tr,
+            sshTarget: typeof rec.sshTarget === 'string' ? rec.sshTarget : null,
+            updatedAt,
+          }
+        }
+      }
+    }
+  } catch {
+    // Storage may be unavailable in tests or restricted hosts
+  }
+  remoteTransportPrefsCache = prefs
+  return prefs
+}
+
+async function saveRemoteTransportPref(
+  orca: OrcaWorkerApi,
+  hostKey: string,
+  pref: PersistedRemoteTransportPref,
+): Promise<void> {
+  if (!hostKey || hostKey === 'local') return
+  const prefs = await loadRemoteTransportPrefs(orca)
+  prefs[hostKey] = pref
+  const entries = Object.entries(prefs).sort((a, b) => b[1].updatedAt - a[1].updatedAt)
+  if (entries.length > REMOTE_PREF_MAX_ENTRIES) {
+    const trimmed: Record<string, PersistedRemoteTransportPref> = {}
+    for (const [k, v] of entries.slice(0, REMOTE_PREF_MAX_ENTRIES)) trimmed[k] = v
+    remoteTransportPrefsCache = trimmed
+  }
+  try {
+    await orca.storage?.set(REMOTE_PREFS_STORAGE_KEY, (remoteTransportPrefsCache ?? prefs) as unknown as never)
+  } catch {
+    // best-effort persistence
+  }
+}
+
+async function clearRemoteTransportPref(orca: OrcaWorkerApi, hostKey?: string): Promise<void> {
+  const prefs = await loadRemoteTransportPrefs(orca)
+  if (hostKey) {
+    if (!(hostKey in prefs)) return
+    delete prefs[hostKey]
+  } else {
+    for (const k of Object.keys(prefs)) delete prefs[k]
+  }
+  try {
+    await orca.storage?.set(REMOTE_PREFS_STORAGE_KEY, prefs as unknown as never)
+  } catch {
+    // ignore
+  }
+}
+
+async function loadRemoteWorkspaceIndex(orca: OrcaWorkerApi): Promise<Record<string, CachedRemoteWorkspaceEntry>> {
+  if (remoteWorkspaceIndexCache) return remoteWorkspaceIndexCache
+  const index: Record<string, CachedRemoteWorkspaceEntry> = {}
+  try {
+    const raw = await orca.storage?.get(REMOTE_WS_INDEX_STORAGE_KEY)
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      const now = Date.now()
+      for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+        if (!v || typeof v !== 'object' || Array.isArray(v)) continue
+        const rec = v as Record<string, unknown>
+        const updatedAt = typeof rec.updatedAt === 'number' ? rec.updatedAt : 0
+        if (
+          typeof rec.wsPath === 'string' &&
+          rec.wsPath &&
+          typeof rec.hostId === 'string' &&
+          rec.hostId &&
+          now - updatedAt < REMOTE_WS_INDEX_TTL_MS
+        ) {
+          index[k] = {
+            workspaceId: k,
+            wsPath: rec.wsPath,
+            hostId: rec.hostId,
+            hostKind:
+              rec.hostKind === 'environment' || rec.hostKind === 'ssh' || rec.hostKind === 'wsl'
+                ? rec.hostKind
+                : 'environment',
+            hostName: typeof rec.hostName === 'string' ? rec.hostName : null,
+            environmentId: typeof rec.environmentId === 'string' ? rec.environmentId : null,
+            remoteEndpointHost: typeof rec.remoteEndpointHost === 'string' ? rec.remoteEndpointHost : null,
+            projectId: typeof rec.projectId === 'string' ? rec.projectId : null,
+            wsName: typeof rec.wsName === 'string' ? rec.wsName : null,
+            wsBranch: typeof rec.wsBranch === 'string' ? rec.wsBranch : null,
+            wsKind: rec.wsKind === 'worktree' || rec.wsKind === 'folder' ? rec.wsKind : 'worktree',
+            updatedAt,
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+  remoteWorkspaceIndexCache = index
+  return index
+}
+
+async function saveRemoteWorkspaceIndexEntry(
+  orca: OrcaWorkerApi,
+  entry: CachedRemoteWorkspaceEntry,
+): Promise<void> {
+  if (!entry.workspaceId || !entry.wsPath) return
+  const index = await loadRemoteWorkspaceIndex(orca)
+  index[entry.workspaceId] = entry
+  const entries = Object.entries(index).sort((a, b) => b[1].updatedAt - a[1].updatedAt)
+  if (entries.length > REMOTE_WS_INDEX_MAX_ENTRIES) {
+    const trimmed: Record<string, CachedRemoteWorkspaceEntry> = {}
+    for (const [k, v] of entries.slice(0, REMOTE_WS_INDEX_MAX_ENTRIES)) trimmed[k] = v
+    remoteWorkspaceIndexCache = trimmed
+  }
+  try {
+    await orca.storage?.set(REMOTE_WS_INDEX_STORAGE_KEY, (remoteWorkspaceIndexCache ?? index) as unknown as never)
+  } catch {
+    // ignore
+  }
+}
+
+async function evictRemoteWorkspaceIndexEntry(orca: OrcaWorkerApi, workspaceId?: string | null): Promise<void> {
+  const index = await loadRemoteWorkspaceIndex(orca)
+  if (workspaceId) {
+    if (!(workspaceId in index)) return
+    delete index[workspaceId]
+  } else {
+    for (const k of Object.keys(index)) delete index[k]
+  }
+  try {
+    await orca.storage?.set(REMOTE_WS_INDEX_STORAGE_KEY, index as unknown as never)
+  } catch {
+    // ignore
+  }
+}
+
+export function extractRemoteEnvIdFromContext(input: {
+  hostId?: string | null
+  workspaceId?: string | null
+  terminals?: Array<{ id?: string; title?: string }> | null
+}): string | null {
+  const fromHost = input.hostId && /^runtime:(.+)$/i.exec(input.hostId)?.[1]
+  if (fromHost) return fromHost.trim()
+  const fromWs = input.workspaceId && /runtime:([0-9a-f-]{8,})/i.exec(input.workspaceId)?.[1]
+  if (fromWs) return fromWs.trim()
+  if (Array.isArray(input.terminals)) {
+    for (const term of input.terminals) {
+      const id = typeof term?.id === 'string' ? term.id : ''
+      const m = /(?:remote|runtime):([0-9a-f-]{8,})(?:@@|:|\|)/i.exec(id)
+      if (m?.[1]) return m[1].trim()
+    }
+  }
+  return null
+}
+
+async function runLocalOrcaCli(
+  cliArgs: string[],
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<{ exitCode: number | null; stdout: string; stderr: string }> {
+  const spec = resolveOrcaCliSpec()
+  const controller = new AbortController()
+  const combinedSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
+  const run = await spawnEvolveSubprocess({
+    command: spec.command,
+    prefixArgs: spec.prefixArgs,
+    extraEnv: spec.extraEnv,
+    cliArgs,
+    cwd: process.cwd(),
+    signal: combinedSignal,
+    timeoutMs,
+  })
+  return { exitCode: run.exitCode, stdout: run.stdout, stderr: run.stderr }
+}
+
+async function listOrcaEnvironments(force = false, log?: (msg: string) => void): Promise<OrcaEnvironmentInfo[]> {
+  if (!force && orcaEnvsCache && Date.now() - orcaEnvsCache.cachedAt < ORCA_ENVS_CACHE_TTL_MS) {
+    return orcaEnvsCache.envs
+  }
+  if (!force && orcaEnvsInFlight) {
+    return orcaEnvsInFlight
+  }
+  const promise = (async (): Promise<OrcaEnvironmentInfo[]> => {
+    try {
+      const run = await runLocalOrcaCli(['environment', 'list', '--json'], ORCA_REMOTE_DISCOVERY_TIMEOUT_MS)
+      const parsed = parseOrcaCliJson(run.stdout)
+      const rawResult =
+        parsed && parsed.ok === true && parsed.result && typeof parsed.result === 'object'
+          ? (parsed.result as Record<string, unknown>)
+          : null
+      if (run.exitCode !== 0 || !rawResult) {
+        log?.(`orca environment list failed (code ${run.exitCode}): ${extractOrcaCliError(parsed, run.stderr, run.stdout)}`)
+        return orcaEnvsCache?.envs ?? []
+      }
+      const rawEnvs = Array.isArray(rawResult.environments) ? rawResult.environments : []
+      const envs: OrcaEnvironmentInfo[] = rawEnvs
+        .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object'))
+        .map((e) => {
+          const endpoints = Array.isArray(e.endpoints)
+            ? (e.endpoints as Array<{ kind?: string; endpoint?: string }>)
+            : []
+          return {
+            id: String(e.id ?? '').trim(),
+            name: String(e.name ?? e.id ?? '').trim(),
+            runtimeId: typeof e.runtimeId === 'string' ? e.runtimeId : null,
+            lastUsedAt: typeof e.lastUsedAt === 'number' ? e.lastUsedAt : null,
+            endpointHost: extractEndpointHost(endpoints),
+            endpoints,
+          }
+        })
+        .filter((e) => Boolean(e.id))
+        .sort((a, b) => (b.lastUsedAt ?? 0) - (a.lastUsedAt ?? 0))
+      orcaEnvsCache = { cachedAt: Date.now(), envs }
+      return envs
+    } catch (err) {
+      log?.(`orca environment list threw: ${err instanceof Error ? err.message : String(err)}`)
+      return orcaEnvsCache?.envs ?? []
+    }
+  })()
+  orcaEnvsInFlight = promise
+  void promise.finally(() => {
+    if (orcaEnvsInFlight === promise) orcaEnvsInFlight = null
+  })
+  return promise
+}
+
+async function listOrcaSshHostNames(force = false): Promise<Map<string, string>> {
+  if (!force && orcaSshHostsCache && Date.now() - orcaSshHostsCache.cachedAt < ORCA_ENVS_CACHE_TTL_MS) {
+    return orcaSshHostsCache.names
+  }
+  const names = new Map<string, string>()
+  try {
+    const run = await runLocalOrcaCli(['host', 'list', '--json'], ORCA_REMOTE_DISCOVERY_TIMEOUT_MS)
+    const parsed = parseOrcaCliJson(run.stdout)
+    const rawResult =
+      parsed && parsed.ok === true && parsed.result && typeof parsed.result === 'object'
+        ? (parsed.result as Record<string, unknown>)
+        : null
+    const rawHosts = rawResult && Array.isArray(rawResult.hosts) ? rawResult.hosts : []
+    for (const h of rawHosts) {
+      if (!h || typeof h !== 'object') continue
+      const row = h as Record<string, unknown>
+      if (row.kind === 'ssh' && typeof row.id === 'string' && typeof row.name === 'string') {
+        names.set(`ssh:${row.id}`, row.name.trim())
+        names.set(row.id, row.name.trim())
+      }
+    }
+    orcaSshHostsCache = { cachedAt: Date.now(), names }
+  } catch {
+    // ignore
+  }
+  return names
+}
+
+async function listRemoteEnvironmentWorktrees(
+  envId: string,
+  force = false,
+  log?: (msg: string) => void,
+): Promise<OrcaRemoteWorktreeRow[]> {
+  if (!force) {
+    const cached = orcaRemoteWorktreesCache.get(envId)
+    if (cached && Date.now() - cached.cachedAt < cached.ttlMs) {
+      return cached.worktrees
+    }
+    const existing = orcaRemoteWorktreesInFlight.get(envId)
+    if (existing) {
+      return existing
+    }
+  }
+  const promise = (async (): Promise<OrcaRemoteWorktreeRow[]> => {
+    try {
+      const run = await runLocalOrcaCli(
+        ['worktree', 'list', '--environment', envId, '--json'],
+        ORCA_REMOTE_DISCOVERY_TIMEOUT_MS,
+      )
+      const parsed = parseOrcaCliJson(run.stdout)
+      const rawResult =
+        parsed && parsed.ok === true && parsed.result && typeof parsed.result === 'object'
+          ? (parsed.result as Record<string, unknown>)
+          : null
+      if (run.exitCode !== 0 || !rawResult) {
+        log?.(`Remote worktree list for env ${envId} unavailable: ${extractOrcaCliError(parsed, run.stderr, run.stdout)}`)
+        orcaRemoteWorktreesCache.set(envId, {
+          cachedAt: Date.now(),
+          ttlMs: ORCA_REMOTE_WTS_ERROR_CACHE_TTL_MS,
+          worktrees: [],
+        })
+        return []
+      }
+      const rawWts = Array.isArray(rawResult.worktrees) ? rawResult.worktrees : []
+      const worktrees: OrcaRemoteWorktreeRow[] = rawWts
+        .filter((w): w is Record<string, unknown> => Boolean(w && typeof w === 'object'))
+        .map((w) => {
+          const identity = w.identity && typeof w.identity === 'object' ? (w.identity as Record<string, unknown>) : null
+          return {
+            id: String(w.id ?? '').trim(),
+            instanceId: typeof w.instanceId === 'string' ? w.instanceId : null,
+            identityKey: typeof identity?.key === 'string' ? identity.key : null,
+            projectId: typeof w.projectId === 'string' ? w.projectId : null,
+            path: String(w.path ?? '').trim(),
+            branch: typeof w.branch === 'string' ? w.branch.replace(/^refs\/heads\//i, '') : null,
+            displayName: typeof w.displayName === 'string' ? w.displayName : null,
+            lastActivityAt: typeof w.lastActivityAt === 'number' ? w.lastActivityAt : null,
+          }
+        })
+        .filter((w) => Boolean(w.path))
+      orcaRemoteWorktreesCache.set(envId, {
+        cachedAt: Date.now(),
+        ttlMs: ORCA_REMOTE_WTS_CACHE_TTL_MS,
+        worktrees,
+      })
+      return worktrees
+    } catch (err) {
+      log?.(`Remote worktree list for env ${envId} timed out/failed: ${err instanceof Error ? err.message : String(err)}`)
+      orcaRemoteWorktreesCache.set(envId, {
+        cachedAt: Date.now(),
+        ttlMs: ORCA_REMOTE_WTS_ERROR_CACHE_TTL_MS,
+        worktrees: [],
+      })
+      return []
+    }
+  })()
+  orcaRemoteWorktreesInFlight.set(envId, promise)
+  void promise.finally(() => {
+    if (orcaRemoteWorktreesInFlight.get(envId) === promise) {
+      orcaRemoteWorktreesInFlight.delete(envId)
+    }
+  })
+  return promise
+}
+
+async function findFirstMatchingRemoteEnvironment(
+  envs: OrcaEnvironmentInfo[],
+  context: NonNullable<WorkspaceContextInput>,
+  log?: (msg: string) => void,
+): Promise<{ env: OrcaEnvironmentInfo; hit: OrcaRemoteWorktreeRow } | null> {
+  if (!envs.length) return null
+  return new Promise((resolveMatch) => {
+    let remaining = envs.length
+    let settled = false
+    for (const env of envs) {
+      void listRemoteEnvironmentWorktrees(env.id, false, log)
+        .then((worktrees) => {
+          if (settled) return
+          const hit = matchRemoteWorktree(context, worktrees)
+          if (hit) {
+            settled = true
+            resolveMatch({ env, hit })
+            return
+          }
+          remaining -= 1
+          if (remaining === 0) {
+            settled = true
+            resolveMatch(null)
+          }
+        })
+        .catch(() => {
+          if (settled) return
+          remaining -= 1
+          if (remaining === 0) {
+            settled = true
+            resolveMatch(null)
+          }
+        })
+    }
+  })
+}
+
+async function resolveRemoteMetadataForWorkspace(
+  orca: OrcaWorkerApi,
+  input: {
+    hostId: string | null
+    wsPath: string | null
+    context: NonNullable<WorkspaceContextInput>
+    matched: WorkspaceRow | undefined
+  },
+): Promise<{
+  wsPath: string | null
+  hostId: string | null
+  hostKind: WorkspaceHostKind
+  hostName: string | null
+  environmentId: string | null
+  remoteEndpointHost: string | null
+  projectId: string | null
+  wsName: string | null
+  wsBranch: string | null
+  wsKind: 'worktree' | 'folder' | null
+  remoteReason: string | null
+}> {
+  let wsPath = input.wsPath
+  let hostId = input.hostId
+  let projectId = input.matched?.projectId ?? null
+  let wsName = input.matched?.name ?? input.context.displayName ?? null
+  let wsBranch = input.matched?.branch ?? input.context.branch ?? null
+  let wsKind: 'worktree' | 'folder' | null = input.matched?.kind ?? null
+
+  // Case 1: WSL UNC path on Windows
+  if (wsPath && parseWslUncPath(wsPath)) {
+    const wsl = parseWslUncPath(wsPath)!
+    return {
+      wsPath,
+      hostId: hostId ?? 'local',
+      hostKind: 'wsl',
+      hostName: `WSL (${wsl.distro})`,
+      environmentId: null,
+      remoteEndpointHost: null,
+      projectId,
+      wsName,
+      wsBranch,
+      wsKind,
+      remoteReason: process.platform === 'win32'
+        ? null
+        : 'Current workspace is inside WSL. Open a local workspace or run on Windows.',
+    }
+  }
+
+  // Case 2: Matched local workspace
+  if (wsPath && (!hostId || hostId === 'local')) {
+    return {
+      wsPath,
+      hostId: hostId ?? 'local',
+      hostKind: 'local',
+      hostName: null,
+      environmentId: null,
+      remoteEndpointHost: null,
+      projectId,
+      wsName,
+      wsBranch,
+      wsKind,
+      remoteReason: null,
+    }
+  }
+
+  // Case 3: Matched SSH host (`ssh:...`)
+  if (hostId && hostId.startsWith('ssh:')) {
+    const rawSshMap = await orca.settings.get('remoteSshTargets').catch(() => '')
+    const sshMap = parseRemoteSshTargetMap(typeof rawSshMap === 'string' ? rawSshMap : '')
+    const sshConfig = readLocalSshConfig()
+    let hostName = hostId.slice(4)
+    const directCandidates = resolveSshTargetCandidates({
+      hostId,
+      hostName,
+      sshTargetMap: sshMap,
+      sshConfigEntries: sshConfig,
+    }).filter((cand) => {
+      const lower = cand.toLowerCase()
+      return (
+        Array.from(sshMap.values()).some((v) => v.toLowerCase() === lower) ||
+        sshConfig.some((e) => e.alias.toLowerCase() === lower)
+      )
+    })
+    let explicitCandidates = directCandidates
+    if (explicitCandidates.length === 0 && (sshMap.size > 0 || sshConfig.length > 0)) {
+      const sshNames = await listOrcaSshHostNames()
+      hostName = sshNames.get(hostId) ?? hostName
+      explicitCandidates = resolveSshTargetCandidates({
+        hostId,
+        hostName,
+        sshTargetMap: sshMap,
+        sshConfigEntries: sshConfig,
+      }).filter((cand) => {
+        const lower = cand.toLowerCase()
+        return (
+          Array.from(sshMap.values()).some((v) => v.toLowerCase() === lower) ||
+          sshConfig.some((e) => e.alias.toLowerCase() === lower)
+        )
+      })
+    }
+    return {
+      wsPath,
+      hostId,
+      hostKind: 'ssh',
+      hostName,
+      environmentId: null,
+      remoteEndpointHost: null,
+      projectId,
+      wsName,
+      wsBranch,
+      wsKind,
+      remoteReason: explicitCandidates.length > 0
+        ? null
+        : isUnsupportedRemotePath(hostId, wsPath),
+    }
+  }
+
+  // Case 4: Paired Orca Server (`runtime:<envId>`) OR unmatched workspace in `workspace.list`
+  const runtimeMatch = extractRemoteEnvIdFromContext({
+    hostId,
+    workspaceId: input.context.workspaceId,
+    terminals: input.context.terminals,
+  })
+
+  // Fast path: reuse persisted workspaceId -> remote metadata index (0ms, no CLI discovery)
+  if (!wsPath && input.context.workspaceId) {
+    const wsIndex = await loadRemoteWorkspaceIndex(orca)
+    const cachedWs = wsIndex[input.context.workspaceId]
+    if (cachedWs && Date.now() - cachedWs.updatedAt < REMOTE_WS_INDEX_TTL_MS) {
+      return {
+        wsPath: cachedWs.wsPath,
+        hostId: cachedWs.hostId,
+        hostKind: cachedWs.hostKind,
+        hostName: cachedWs.hostName,
+        environmentId: cachedWs.environmentId,
+        remoteEndpointHost: cachedWs.remoteEndpointHost,
+        projectId: cachedWs.projectId ?? projectId,
+        wsName: input.context.displayName ?? cachedWs.wsName ?? wsName,
+        wsBranch: input.context.branch ?? cachedWs.wsBranch ?? wsBranch,
+        wsKind: cachedWs.wsKind ?? wsKind,
+        remoteReason: null,
+      }
+    }
+  }
+
+  if (runtimeMatch || (!input.matched && (input.context.workspaceId || input.context.displayName || input.context.branch))) {
+    const log = (msg: string) => orca.log(msg)
+    const envs = await listOrcaEnvironments(false, log)
+    const matchedEnv = runtimeMatch
+      ? envs.find((e) => e.id === runtimeMatch || e.runtimeId === runtimeMatch)
+      : undefined
+    if (runtimeMatch && wsPath) {
+      const canonicalEnvId = matchedEnv?.id ?? runtimeMatch
+      const resolvedEnvResult = {
+        wsPath,
+        hostId: `runtime:${canonicalEnvId}`,
+        hostKind: 'environment' as WorkspaceHostKind,
+        hostName: matchedEnv?.name ?? canonicalEnvId,
+        environmentId: canonicalEnvId,
+        remoteEndpointHost: matchedEnv?.endpointHost ?? null,
+        projectId,
+        wsName,
+        wsBranch,
+        wsKind,
+        remoteReason: null,
+      }
+      if (input.context.workspaceId) {
+        void saveRemoteWorkspaceIndexEntry(orca, {
+          workspaceId: input.context.workspaceId,
+          ...resolvedEnvResult,
+          updatedAt: Date.now(),
+        })
+      }
+      return resolvedEnvResult
+    }
+
+    const triedEnvIds = new Set<string>()
+    if (matchedEnv) {
+      triedEnvIds.add(matchedEnv.id)
+      const remoteWts = await listRemoteEnvironmentWorktrees(matchedEnv.id, false, log)
+      const hit = matchRemoteWorktree(input.context, remoteWts)
+      if (hit) {
+        orca.log(`Resolved remote workspace "${hit.displayName ?? hit.path}" on environment "${matchedEnv.name}" (${hit.path})`)
+        const resolvedHit = {
+          wsPath: hit.path,
+          hostId: `runtime:${matchedEnv.id}`,
+          hostKind: 'environment' as WorkspaceHostKind,
+          hostName: matchedEnv.name,
+          environmentId: matchedEnv.id,
+          remoteEndpointHost: matchedEnv.endpointHost,
+          projectId: hit.projectId ?? projectId,
+          wsName: hit.displayName ?? wsName,
+          wsBranch: hit.branch ?? wsBranch,
+          wsKind: 'worktree' as const,
+          remoteReason: null,
+        }
+        if (input.context.workspaceId) {
+          void saveRemoteWorkspaceIndexEntry(orca, {
+            workspaceId: input.context.workspaceId,
+            ...resolvedHit,
+            updatedAt: Date.now(),
+          })
+        }
+        return resolvedHit
+      }
+    }
+
+    const remainingEnvs = envs.filter((e) => !triedEnvIds.has(e.id))
+    if (remainingEnvs.length > 0) {
+      const found = await findFirstMatchingRemoteEnvironment(remainingEnvs, input.context, log)
+      if (found) {
+        const { env, hit } = found
+        orca.log(`Resolved remote workspace "${hit.displayName ?? hit.path}" on environment "${env.name}" (${hit.path})`)
+        const resolvedFound = {
+          wsPath: hit.path,
+          hostId: `runtime:${env.id}`,
+          hostKind: 'environment' as WorkspaceHostKind,
+          hostName: env.name,
+          environmentId: env.id,
+          remoteEndpointHost: env.endpointHost,
+          projectId: hit.projectId ?? projectId,
+          wsName: hit.displayName ?? wsName,
+          wsBranch: hit.branch ?? wsBranch,
+          wsKind: 'worktree' as const,
+          remoteReason: null,
+        }
+        if (input.context.workspaceId) {
+          void saveRemoteWorkspaceIndexEntry(orca, {
+            workspaceId: input.context.workspaceId,
+            ...resolvedFound,
+            updatedAt: Date.now(),
+          })
+        }
+        return resolvedFound
+      }
+    }
+
+    if (!wsPath) {
+      orca.log(
+        `Unresolved workspace context (id=${input.context.workspaceId ?? 'none'}, name=${input.context.displayName ?? 'none'}, branch=${input.context.branch ?? 'none'}, runtimeHint=${runtimeMatch ?? 'none'}, envs=${envs.length})`,
+      )
+    }
+  }
+
+  return {
+    wsPath,
+    hostId: hostId ?? (runtimeMatch ? `runtime:${runtimeMatch}` : null),
+    hostKind: (hostId && hostId !== 'local') || runtimeMatch ? 'environment' : 'local',
+    hostName: null,
+    environmentId: runtimeMatch,
+    remoteEndpointHost: null,
+    projectId,
+    wsName,
+    wsBranch,
+    wsKind,
+    remoteReason: isUnsupportedRemotePath(hostId, wsPath),
+  }
+}
 
 async function resolveFocusedWorkspace(
   orca: OrcaWorkerApi,
@@ -1171,6 +1927,12 @@ async function resolveFocusedWorkspace(
     if (context.workspaceId) {
       const listed = await orca.host.call('workspace.list', {})
       matched = listed.workspaces.find((ws) => ws.id === context.workspaceId)
+      if (!matched) {
+        const ctxUuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.exec(context.workspaceId)?.[0]?.toLowerCase()
+        if (ctxUuid) {
+          matched = listed.workspaces.find((ws) => ws.id.toLowerCase().includes(ctxUuid))
+        }
+      }
     }
     let projectNameFromList: string | null = null
     if (matched && !matched.project?.trim() && matched.projectId && orca.host.has('project.list')) {
@@ -1184,30 +1946,35 @@ async function resolveFocusedWorkspace(
         // Older hosts or restricted capabilities may not expose project.list
       }
     }
-    const wsPath = matched?.path ?? null
-    const hostId = matched?.hostId ?? null
-    const wsName = matched?.name ?? context.displayName ?? null
-    const wsBranch = matched?.branch ?? context.branch ?? null
-    const wsKind = matched?.kind ?? null
+    const resolved = await resolveRemoteMetadataForWorkspace(orca, {
+      hostId: matched?.hostId ?? null,
+      wsPath: matched?.path ?? null,
+      context,
+      matched,
+    })
     const project = resolveWorkspaceProjectName({
-      kind: wsKind,
+      kind: resolved.wsKind,
       project: matched?.project ?? null,
-      projectId: matched?.projectId ?? null,
+      projectId: resolved.projectId,
       projectNameFromList,
-      name: wsName,
-      branch: wsBranch,
-      path: wsPath,
+      name: resolved.wsName,
+      branch: resolved.wsBranch,
+      path: resolved.wsPath,
     })
     workspaceResolvedAt = Date.now()
     return {
       workspaceId: context.workspaceId ?? null,
-      kind: wsKind,
+      kind: resolved.wsKind,
       project,
-      name: wsName,
-      branch: wsBranch,
-      path: wsPath,
-      hostId,
-      remoteReason: isUnsupportedRemotePath(hostId, wsPath),
+      name: resolved.wsName,
+      branch: resolved.wsBranch,
+      path: resolved.wsPath,
+      hostId: resolved.hostId,
+      hostKind: resolved.hostKind,
+      hostName: resolved.hostName,
+      environmentId: resolved.environmentId,
+      remoteEndpointHost: resolved.remoteEndpointHost,
+      remoteReason: resolved.remoteReason,
     }
   } catch (error) {
     orca.log(`workspace.readContext failed: ${error instanceof Error ? error.message : String(error)}`)
@@ -1219,24 +1986,50 @@ async function getFocusedWorkspace(orca: OrcaWorkerApi, force = false): Promise<
   if (!force && activeWorkspace.path && Date.now() - workspaceResolvedAt < WORKSPACE_CACHE_TTL_MS) {
     return activeWorkspace
   }
-  activeWorkspace = await resolveFocusedWorkspace(orca)
-  return activeWorkspace
+  const epoch = activationEpoch
+  const next = await resolveFocusedWorkspace(orca)
+  if (epoch === activationEpoch) {
+    activeWorkspace = next
+  }
+  return next
 }
 
-async function stopBackend(): Promise<void> {
-  const backend = activeBackend
-  activeBackend = null
-  startPromise = null
-  pendingBackendRoot = null
-  workspaceSelectPromise = null
-  clearStatusBarTimers()
-  cleanupAllPreviewLeases()
+function pauseBackendEvents(backend: RunningBackend | null | undefined): void {
   if (!backend) return
-  invalidateHttpGetCache(backend.root, true, true)
-  inFlightHttpGets.clear()
   backend.sseAbort?.abort()
   backend.sseAbort = null
-  if (!backend.child.killed && backend.child.exitCode === null) {
+  try {
+    backend.stopEventStream?.()
+  } catch {
+    // ignore
+  }
+  backend.stopEventStream = null
+}
+
+function clearBackendIdleTimer(backend: RunningBackend | null | undefined): void {
+  if (!backend?.idleTimer) return
+  clearTimeout(backend.idleTimer)
+  backend.idleTimer = null
+}
+
+async function stopSingleBackend(backend: RunningBackend | null | undefined): Promise<void> {
+  if (!backend) return
+  clearBackendIdleTimer(backend)
+  if (backendPool.get(backend.hostKey) === backend) {
+    backendPool.delete(backend.hostKey)
+  }
+  if (activeBackend === backend) {
+    activeBackend = null
+    pendingBackendRoot = null
+    workspaceSelectPromise = null
+  }
+  backend.stopped = true
+  invalidateHttpGetCache(backend.root, true, true)
+  pauseBackendEvents(backend)
+  if (backend.remote) {
+    await backend.remote.stop().catch(() => undefined)
+  }
+  if (backend.child && !backend.child.killed && backend.child.exitCode === null) {
     try {
       backend.child.kill()
     } catch {
@@ -1245,18 +2038,104 @@ async function stopBackend(): Promise<void> {
   }
 }
 
+function armBackendIdleTimer(backend: RunningBackend, log?: (msg: string) => void): void {
+  clearBackendIdleTimer(backend)
+  if (backend.stopped || activeBackend === backend) return
+  const timer = setTimeout(() => {
+    backend.idleTimer = null
+    if (activeBackend === backend || backend.stopped) return
+    log?.(`Reaping idle Evolve backend for ${backend.hostKey} after ${Math.round(BACKEND_POOL_IDLE_TTL_MS / 60_000)}m`)
+    void stopSingleBackend(backend)
+  }, BACKEND_POOL_IDLE_TTL_MS)
+  if (typeof (timer as NodeJS.Timeout).unref === 'function') {
+    ;(timer as NodeJS.Timeout).unref()
+  }
+  backend.idleTimer = timer
+}
+
+function evictExcessPooledBackends(log?: (msg: string) => void): void {
+  if (backendPool.size <= BACKEND_POOL_MAX_ENTRIES) return
+  const victims = Array.from(backendPool.values())
+    .filter((b) => b !== activeBackend)
+    .sort((a, b) => a.lastUsedAt - b.lastUsedAt)
+  while (backendPool.size > BACKEND_POOL_MAX_ENTRIES && victims.length > 0) {
+    const victim = victims.shift()!
+    log?.(`Evicting least-recently-used Evolve backend for ${victim.hostKey}`)
+    void stopSingleBackend(victim)
+  }
+}
+
+function parkActiveBackend(log?: (msg: string) => void): void {
+  const prev = activeBackend
+  if (!prev) return
+  activeBackend = null
+  pendingBackendRoot = null
+  workspaceSelectPromise = null
+  pauseBackendEvents(prev)
+  if (!isBackendAlive(prev)) {
+    if (backendPool.get(prev.hostKey) === prev) backendPool.delete(prev.hostKey)
+    return
+  }
+  prev.lastUsedAt = Date.now()
+  backendPool.set(prev.hostKey, prev)
+  armBackendIdleTimer(prev, log)
+  evictExcessPooledBackends(log)
+}
+
+async function stopBackend(targetHostKey?: string): Promise<void> {
+  if (targetHostKey) {
+    startPromisesByHost.delete(targetHostKey)
+    const targets = new Set<RunningBackend>()
+    if (activeBackend?.hostKey === targetHostKey) targets.add(activeBackend)
+    const pooled = backendPool.get(targetHostKey)
+    if (pooled) targets.add(pooled)
+    if (activeBackend?.hostKey === targetHostKey) {
+      clearStatusBarTimers()
+      cleanupAllPreviewLeases()
+    }
+    await Promise.allSettled(Array.from(targets, (b) => stopSingleBackend(b)))
+    return
+  }
+  const all = new Set<RunningBackend>()
+  if (activeBackend) all.add(activeBackend)
+  for (const b of backendPool.values()) all.add(b)
+  activeBackend = null
+  backendPool.clear()
+  startPromisesByHost.clear()
+  pendingBackendRoot = null
+  workspaceSelectPromise = null
+  clearStatusBarTimers()
+  cleanupAllPreviewLeases()
+  inFlightHttpGets.clear()
+  await Promise.allSettled(Array.from(all, (b) => stopSingleBackend(b)))
+}
+
 function buildStatus(state: BackendStatus['state'], error: string | null = null): BackendStatus {
   return {
     state,
     version: activeBackend?.version ?? null,
     apiVersion: activeBackend?.apiVersion ?? null,
     capabilities: activeBackend?.capabilities ?? [],
+    transport: activeBackend?.transport ?? null,
     workspace: activeWorkspace,
     error,
   }
 }
 
 async function subscribeSse(orca: OrcaWorkerApi, backend: RunningBackend): Promise<void> {
+  pauseBackendEvents(backend)
+  if (backend.stopped || activeBackend !== backend) return
+  if (backend.remote) {
+    backend.stopEventStream = backend.remote.startEventStream((eventName, parsed) => {
+      if (activeBackend !== backend || backend.stopped) return
+      orca.panels.post('panel.event', { event: eventName, data: parsed })
+      if (eventName === 'mutation') {
+        invalidateHttpGetCache(backend.root)
+        scheduleStatusBarSync(orca, STATUS_BAR_DEBOUNCE_MS)
+      }
+    })
+    return
+  }
   const controller = new AbortController()
   backend.sseAbort = controller
   try {
@@ -1274,6 +2153,10 @@ async function subscribeSse(orca: OrcaWorkerApi, backend: RunningBackend): Promi
       if (dataLines.length === 0) return
       const raw = dataLines.join('\n')
       dataLines = []
+      if (activeBackend !== backend || backend.stopped) {
+        eventName = 'message'
+        return
+      }
       if (eventName === 'agent' || eventName === 'mutation') {
         let parsed: unknown = raw
         try {
@@ -1313,7 +2196,203 @@ async function subscribeSse(orca: OrcaWorkerApi, backend: RunningBackend): Promi
   }
 }
 
-async function spawnBackend(orca: OrcaWorkerApi, root: string): Promise<RunningBackend> {
+async function spawnRemoteBackend(
+  orca: OrcaWorkerApi,
+  ws: WorkspaceSnapshot,
+  root: string,
+): Promise<RunningBackend> {
+  const hostKey = computeBackendHostKey(ws)
+  const rawRemoteBin = await orca.settings.get('remoteEvolveBin').catch(() => '')
+  const remoteBin = typeof rawRemoteBin === 'string' ? rawRemoteBin.trim() : ''
+  const rawTransport = await orca.settings.get('remoteTransport').catch(() => 'auto')
+  const transportMode = rawTransport === 'ssh' || rawTransport === 'terminal' ? rawTransport : 'auto'
+
+  let remoteClient: RemoteBackendClient
+
+  if (ws.hostKind === 'wsl') {
+    const wsl = parseWslUncPath(root)
+    if (!wsl) {
+      throw new Error(`Invalid WSL workspace path: ${root}`)
+    }
+    remoteClient = await spawnWslBackend({
+      distro: wsl.distro,
+      hostKey,
+      linuxRoot: wsl.linuxPath,
+      remoteBin,
+      log: (msg) => orca.log(msg),
+    })
+  } else {
+    const rawSshMap = await orca.settings.get('remoteSshTargets').catch(() => '')
+    const sshMap = parseRemoteSshTargetMap(typeof rawSshMap === 'string' ? rawSshMap : '')
+    const sshConfigEntries = readLocalSshConfig()
+    const envWorktrees = ws.environmentId ? (orcaRemoteWorktreesCache.get(ws.environmentId)?.worktrees ?? []) : []
+    const inferredUser = inferUnixUserFromPaths([root, ...envWorktrees.map((w) => w.path)])
+    const sshCandidates = resolveSshTargetCandidates({
+      hostId: ws.hostId,
+      environmentId: ws.environmentId,
+      hostName: ws.hostName,
+      endpointHost: ws.remoteEndpointHost,
+      sshTargetMap: sshMap,
+      sshConfigEntries,
+      inferredUser,
+    })
+
+    let sshError: string | null = null
+    let client: RemoteBackendClient | null = null
+
+    const explicitSshTargets = new Set<string>([
+      ...Array.from(sshMap.values()).map((v) => v.toLowerCase()),
+      ...sshConfigEntries.map((e) => e.alias.toLowerCase()),
+    ])
+    const savedPrefs = await loadRemoteTransportPrefs(orca)
+    const savedPref = savedPrefs[hostKey]
+    const hasExplicitSsh = sshCandidates.some((c) => explicitSshTargets.has(c.toLowerCase()))
+
+    // Fast path: if this host previously succeeded via Orca terminal bridge (lan-relay / terminal-relay)
+    // and no explicit SSH target is configured, skip SSH probing and connect directly via terminal bridge.
+    const preferTerminalFirst =
+      transportMode === 'auto' &&
+      Boolean(ws.environmentId) &&
+      !hasExplicitSsh &&
+      (savedPref?.transport === 'lan-relay' || savedPref?.transport === 'terminal-relay')
+
+    if (preferTerminalFirst && ws.environmentId) {
+      orca.log(`Reusing remembered transport (${savedPref!.transport}) for ${ws.hostName ?? hostKey}`)
+      try {
+        client = await spawnOrcaTerminalBridgeBackend({
+          environmentId: ws.environmentId,
+          hostKey,
+          root,
+          remoteEndpointHost: ws.remoteEndpointHost,
+          remoteBin,
+          runOrcaCli: (cliArgs, timeoutMs, signal) => runLocalOrcaCli(cliArgs, timeoutMs, signal),
+          log: (msg) => orca.log(msg),
+        })
+      } catch (err) {
+        orca.log(`Remembered terminal bridge failed for ${ws.hostName ?? hostKey}, falling back to auto probe: ${err instanceof Error ? err.message : String(err)}`)
+        void clearRemoteTransportPref(orca, hostKey)
+      }
+    }
+
+    if (!client && transportMode !== 'terminal' && sshCandidates.length > 0) {
+      const orderedCandidates =
+        savedPref?.transport === 'ssh' && savedPref.sshTarget && sshCandidates.includes(savedPref.sshTarget)
+          ? [savedPref.sshTarget, ...sshCandidates.filter((c) => c !== savedPref.sshTarget)]
+          : sshCandidates
+      for (const candidate of orderedCandidates) {
+        const isExplicit = explicitSshTargets.has(candidate.toLowerCase())
+        const failKey = `${hostKey}|${candidate.toLowerCase()}`
+        const lastFailAt = !isExplicit && transportMode === 'auto' ? failedAutoSshCandidates.get(failKey) : undefined
+        if (lastFailAt && Date.now() - lastFailAt < FAILED_AUTO_SSH_TTL_MS) {
+          continue
+        }
+        try {
+          client = await spawnSshTunnelBackend({
+            sshTarget: candidate,
+            hostKey,
+            root,
+            remoteBin,
+            environmentId: ws.environmentId,
+            connectTimeoutSec: isExplicit ? 8 : 3,
+            log: (msg) => orca.log(msg),
+          })
+          failedAutoSshCandidates.delete(failKey)
+          break
+        } catch (err) {
+          sshError = err instanceof Error ? err.message : String(err)
+          if (!isExplicit && transportMode === 'auto') {
+            failedAutoSshCandidates.set(failKey, Date.now())
+          }
+          orca.log(`SSH transport candidate "${candidate}" failed: ${sshError}`)
+        }
+      }
+    }
+
+    if (!client) {
+      if (transportMode === 'ssh' || !ws.environmentId) {
+        const hostLabel = ws.hostName || ws.hostId || 'remote'
+        const hint = ws.remoteEndpointHost
+          ? ` Set "${hostLabel}=<user>@${ws.remoteEndpointHost}" in plugin setting "Remote SSH targets" or ~/.ssh/config.`
+          : ` Configure "${hostLabel}=<user>@<host>" in plugin setting "Remote SSH targets" or ~/.ssh/config.`
+        throw new Error(
+          sshError
+            ? `Failed to connect to remote host "${hostLabel}" via SSH: ${sshError}.${hint}`
+            : `No SSH target resolved for remote host "${hostLabel}".${hint}`,
+        )
+      }
+      client = await spawnOrcaTerminalBridgeBackend({
+        environmentId: ws.environmentId,
+        hostKey,
+        root,
+        remoteEndpointHost: ws.remoteEndpointHost,
+        remoteBin,
+        runOrcaCli: (cliArgs, timeoutMs, signal) => runLocalOrcaCli(cliArgs, timeoutMs, signal),
+        log: (msg) => orca.log(msg),
+      })
+    }
+    remoteClient = client
+  }
+
+  void saveRemoteTransportPref(orca, hostKey, {
+    transport: remoteClient.transport,
+    sshTarget: remoteClient.sshTarget ?? null,
+    updatedAt: Date.now(),
+  })
+
+  const backend: RunningBackend = {
+    child: null,
+    remote: remoteClient,
+    transport: remoteClient.transport,
+    hostKey,
+    url: remoteClient.url,
+    token: remoteClient.token,
+    root: remoteClient.root,
+    version: remoteClient.version,
+    apiVersion: remoteClient.apiVersion,
+    capabilities: remoteClient.capabilities,
+    sseAbort: null,
+    stopEventStream: null,
+    idleTimer: null,
+    lastUsedAt: Date.now(),
+    stopped: false,
+  }
+
+  remoteClient.onUnexpectedExit((reason) => {
+    clearBackendIdleTimer(backend)
+    backend.stopped = true
+    if (backendPool.get(backend.hostKey) === backend) {
+      backendPool.delete(backend.hostKey)
+    }
+    if (activeBackend === backend) {
+      activeBackend = null
+      orca.panels.post('backend.status', buildStatus('disconnected', reason))
+      void syncStatusBar(orca, null)
+    }
+  })
+
+  backendPool.set(hostKey, backend)
+  const stillFocused = computeBackendHostKey(activeWorkspace) === hostKey
+  if (stillFocused) {
+    if (activeBackend && activeBackend !== backend) {
+      parkActiveBackend((msg) => orca.log(msg))
+    }
+    activeBackend = backend
+    void subscribeSse(orca, backend)
+    scheduleStatusBarSync(orca, STATUS_BAR_FALLBACK_DELAY_MS, Date.now())
+  } else {
+    armBackendIdleTimer(backend, (msg) => orca.log(msg))
+  }
+  evictExcessPooledBackends((msg) => orca.log(msg))
+  orca.log(
+    `Remote Evolve backend ready via ${backend.transport} (${backend.version ?? 'unknown'}, api v${backend.apiVersion ?? '?'}) for ${ws.hostName ?? hostKey}:${backend.root}`,
+  )
+  return backend
+}
+
+async function spawnBackend(orca: OrcaWorkerApi, ws: WorkspaceSnapshot, root: string): Promise<RunningBackend> {
+  if (isRemoteWorkspace(ws)) {
+    return spawnRemoteBackend(orca, ws, root)
+  }
   const rawBin = await orca.settings.get('evolveBin')
   const { command, prefixArgs, extraEnv } = resolveDirectCommandSpec(typeof rawBin === 'string' ? rawBin : '')
   const token = randomBytes(24).toString('hex')
@@ -1396,6 +2475,9 @@ async function spawnBackend(orca: OrcaWorkerApi, root: string): Promise<RunningB
 
   const backend: RunningBackend = {
     child,
+    remote: null,
+    transport: 'local',
+    hostKey: 'local',
     url: startup.url,
     token,
     root: startup.root,
@@ -1403,9 +2485,18 @@ async function spawnBackend(orca: OrcaWorkerApi, root: string): Promise<RunningB
     apiVersion: typeof health.apiVersion === 'number' ? health.apiVersion : (startup.apiVersion ?? null),
     capabilities: Array.isArray(health.capabilities) ? health.capabilities : [],
     sseAbort: null,
+    stopEventStream: null,
+    idleTimer: null,
+    lastUsedAt: Date.now(),
+    stopped: false,
   }
 
   child.once('exit', () => {
+    clearBackendIdleTimer(backend)
+    backend.stopped = true
+    if (backendPool.get(backend.hostKey) === backend) {
+      backendPool.delete(backend.hostKey)
+    }
     if (activeBackend === backend) {
       activeBackend = null
       orca.panels.post('backend.status', buildStatus('disconnected', 'Evolve backend process exited.'))
@@ -1413,37 +2504,53 @@ async function spawnBackend(orca: OrcaWorkerApi, root: string): Promise<RunningB
     }
   })
 
-  activeBackend = backend
-  void subscribeSse(orca, backend)
-  scheduleStatusBarSync(orca, STATUS_BAR_FALLBACK_DELAY_MS, Date.now())
+  backendPool.set('local', backend)
+  if (computeBackendHostKey(activeWorkspace) === 'local') {
+    if (activeBackend && activeBackend !== backend) {
+      parkActiveBackend((msg) => orca.log(msg))
+    }
+    activeBackend = backend
+    void subscribeSse(orca, backend)
+    scheduleStatusBarSync(orca, STATUS_BAR_FALLBACK_DELAY_MS, Date.now())
+  } else {
+    armBackendIdleTimer(backend, (msg) => orca.log(msg))
+  }
+  evictExcessPooledBackends((msg) => orca.log(msg))
   orca.log(`Evolve panel backend ready (${backend.version ?? 'unknown'}, api v${backend.apiVersion ?? '?'}) for ${backend.root}`)
   return backend
 }
 
 async function syncBackendRoot(backend: RunningBackend, targetRoot: string): Promise<void> {
-  if (backend.root === targetRoot && !workspaceSelectPromise && !pendingBackendRoot) {
+  const effectiveTarget = backend.transport === 'wsl'
+    ? (parseWslUncPath(targetRoot)?.linuxPath ?? targetRoot)
+    : targetRoot
+  if (backend.root === effectiveTarget && !workspaceSelectPromise && !pendingBackendRoot) {
     return
   }
-  pendingBackendRoot = targetRoot
+  pendingBackendRoot = effectiveTarget
   if (!workspaceSelectPromise) {
     workspaceSelectPromise = (async () => {
-      while (pendingBackendRoot && activeBackend === backend && backend.child.exitCode === null) {
+      while (pendingBackendRoot && activeBackend === backend && isBackendAlive(backend)) {
         const desiredRoot = pendingBackendRoot
         if (backend.root === desiredRoot) {
           if (pendingBackendRoot === desiredRoot) pendingBackendRoot = null
           break
         }
         const prevRoot = backend.root
-        await fetch(`${backend.url}/api/v1/workspaces/select`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Evolve-Token': backend.token,
-          },
-          body: JSON.stringify({ root: desiredRoot }),
-          signal: AbortSignal.timeout(5_000),
-        }).catch(() => undefined)
-        if (activeBackend !== backend || backend.child.exitCode !== null) break
+        if (backend.remote) {
+          await backend.remote.selectWorkspace(desiredRoot).catch(() => undefined)
+        } else {
+          await fetch(`${backend.url}/api/v1/workspaces/select`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Evolve-Token': backend.token,
+            },
+            body: JSON.stringify({ root: desiredRoot }),
+            signal: AbortSignal.timeout(5_000),
+          }).catch(() => undefined)
+        }
+        if (activeBackend !== backend || !isBackendAlive(backend)) break
         backend.root = desiredRoot
         invalidateHttpGetCache(prevRoot)
         if (pendingBackendRoot === desiredRoot) {
@@ -1463,21 +2570,75 @@ async function ensureBackend(orca: OrcaWorkerApi, explicitRoot?: string): Promis
   if (!targetRoot) {
     throw new Error(activeWorkspace.remoteReason ?? 'No active local Orca workspace detected.')
   }
-  if (activeBackend && activeBackend.child.exitCode === null) {
-    if (activeBackend.root !== targetRoot || workspaceSelectPromise || pendingBackendRoot) {
-      await syncBackendRoot(activeBackend, targetRoot)
+  const snapshotWs = { ...activeWorkspace }
+  const desiredHostKey = computeBackendHostKey(snapshotWs)
+
+  if (isBackendAlive(activeBackend)) {
+    if (activeBackend.hostKey === desiredHostKey) {
+      activeBackend.lastUsedAt = Date.now()
+      clearBackendIdleTimer(activeBackend)
+      if (activeBackend.root !== targetRoot || workspaceSelectPromise || pendingBackendRoot) {
+        await syncBackendRoot(activeBackend, targetRoot)
+      }
+      return activeBackend
     }
-    return activeBackend
+    // Park previous host backend in the keep-alive pool instead of killing it
+    parkActiveBackend((msg) => orca.log(msg))
+  } else if (activeBackend) {
+    activeBackend = null
   }
-  if (!startPromise) {
-    startPromise = spawnBackend(orca, targetRoot).finally(() => {
-      startPromise = null
-    })
+
+  // Instant reuse if the target host already has a live pooled backend
+  const pooled = backendPool.get(desiredHostKey)
+  if (isBackendAlive(pooled)) {
+    clearBackendIdleTimer(pooled)
+    pooled.lastUsedAt = Date.now()
+    activeBackend = pooled
+    pendingBackendRoot = null
+    workspaceSelectPromise = null
+    if (pooled.root !== targetRoot) {
+      await syncBackendRoot(pooled, targetRoot)
+    }
+    void subscribeSse(orca, pooled)
+    scheduleStatusBarSync(orca, STATUS_BAR_FALLBACK_DELAY_MS, Date.now())
+    return pooled
   }
-  const backend = await startPromise
+  if (pooled) {
+    backendPool.delete(desiredHostKey)
+  }
+
+  let hostStart = startPromisesByHost.get(desiredHostKey)
+  if (!hostStart) {
+    const startEpoch = activationEpoch
+    hostStart = spawnBackend(orca, snapshotWs, targetRoot)
+      .then(async (b) => {
+        if (startEpoch !== activationEpoch) {
+          await stopSingleBackend(b)
+          throw new Error('Plugin deactivated while starting backend')
+        }
+        return b
+      })
+      .finally(() => {
+        if (startPromisesByHost.get(desiredHostKey) === hostStart) {
+          startPromisesByHost.delete(desiredHostKey)
+        }
+      })
+    startPromisesByHost.set(desiredHostKey, hostStart)
+  }
+  const backend = await hostStart
   const latestRoot = explicitRoot ?? activeWorkspace.path ?? targetRoot
-  if (activeBackend === backend && backend.child.exitCode === null && latestRoot && backend.root !== latestRoot) {
-    await syncBackendRoot(backend, latestRoot)
+  const latestHostKey = computeBackendHostKey(activeWorkspace)
+  if (isBackendAlive(backend) && backend.hostKey === latestHostKey) {
+    if (activeBackend !== backend) {
+      if (activeBackend) parkActiveBackend((msg) => orca.log(msg))
+      clearBackendIdleTimer(backend)
+      backend.lastUsedAt = Date.now()
+      activeBackend = backend
+      void subscribeSse(orca, backend)
+    }
+    if (latestRoot && backend.root !== latestRoot) {
+      await syncBackendRoot(backend, latestRoot)
+    }
   }
   return backend
 }
@@ -1529,26 +2690,38 @@ async function fetchBackendGet(
   }
 
   const flight = (async (): Promise<{ status: number; data: unknown }> => {
-    const res = await fetch(`${backend.url}${path}${qs}`, {
-      method: 'GET',
-      headers: {
-        'X-Evolve-Token': backend.token,
-      },
-      signal: AbortSignal.timeout(timeoutMs),
-    })
-    const raw = await res.text()
-    let data: unknown = null
-    if (raw) {
-      try {
-        data = JSON.parse(raw)
-      } catch {
-        data = { raw }
+    let response: { status: number; data: unknown }
+    if (backend.remote) {
+      response = await backend.remote.request({
+        method: 'GET',
+        path,
+        queryString: qs,
+        signal: signal ?? new AbortController().signal,
+        timeoutMs,
+      })
+    } else {
+      const res = await fetch(`${backend.url}${path}${qs}`, {
+        method: 'GET',
+        headers: {
+          'X-Evolve-Token': backend.token,
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      const raw = await res.text()
+      let data: unknown = null
+      if (raw) {
+        try {
+          data = JSON.parse(raw)
+        } catch {
+          data = { raw }
+        }
       }
+      response = { status: res.status, data }
     }
-    const response = { status: res.status, data }
-    if (ttlMs > 0 && res.ok) {
+    const ok = response.status >= 200 && response.status < 300
+    if (ttlMs > 0 && ok) {
       setHttpGetCache(key, ttlMs, response)
-    } else if (query && (query.syncLint === true || query.syncLint === 'true') && res.ok) {
+    } else if (query && (query.syncLint === true || query.syncLint === 'true') && ok) {
       invalidateHttpGetCache(backend.root)
     }
     return response
@@ -1631,17 +2804,42 @@ async function proxyHttpRequest(
   const signals: AbortSignal[] = [signal, AbortSignal.timeout(timeoutMs)]
   if (cancelController) signals.push(cancelController.signal)
 
-  let res: Response
+  let status = 500
+  let data: unknown = null
+  let raw = ''
   try {
-    res = await fetch(`${backend.url}${path}${qs}`, {
-      method,
-      headers: {
-        'X-Evolve-Token': backend.token,
-        ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
-      },
-      ...(method === 'POST' ? { body: JSON.stringify(input.body ?? {}) } : {}),
-      signal: AbortSignal.any(signals),
-    })
+    if (backend.remote) {
+      const remoteRes = await backend.remote.request({
+        method,
+        path,
+        queryString: qs,
+        body: input.body ?? {},
+        signal: AbortSignal.any(signals),
+        timeoutMs,
+      })
+      status = remoteRes.status
+      data = remoteRes.data
+      raw = data ? JSON.stringify(data) : ''
+    } else {
+      const res = await fetch(`${backend.url}${path}${qs}`, {
+        method,
+        headers: {
+          'X-Evolve-Token': backend.token,
+          ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
+        },
+        ...(method === 'POST' ? { body: JSON.stringify(input.body ?? {}) } : {}),
+        signal: AbortSignal.any(signals),
+      })
+      status = res.status
+      raw = await res.text()
+      if (raw) {
+        try {
+          data = JSON.parse(raw)
+        } catch {
+          data = { raw }
+        }
+      }
+    }
   } catch (err) {
     if (httpTask) {
       runningTaskCancels.delete(httpTask.id)
@@ -1655,22 +2853,14 @@ async function proxyHttpRequest(
     }
     throw err
   }
-  const raw = await res.text()
-  let data: unknown = null
-  if (raw) {
-    try {
-      data = JSON.parse(raw)
-    } catch {
-      data = { raw }
-    }
-  }
+  const ok = status >= 200 && status < 300
   if (httpTask) {
     runningTaskCancels.delete(httpTask.id)
-    httpTask.status = res.ok ? 'ok' : 'error'
+    httpTask.status = ok ? 'ok' : 'error'
     httpTask.finishedAt = Date.now()
     httpTask.cancellable = false
-    if (!res.ok) {
-      const errField = data && typeof data === 'object' && 'error' in data ? String((data as { error?: unknown }).error) : `HTTP ${res.status}`
+    if (!ok) {
+      const errField = data && typeof data === 'object' && 'error' in data ? String((data as { error?: unknown }).error) : `HTTP ${status}`
       httpTask.error = errField
       appendTaskLog(httpTask, '[err] ', errField)
     } else if (raw) {
@@ -1678,10 +2868,10 @@ async function proxyHttpRequest(
     }
     emitTaskSnapshot(orca, backend.root)
   }
-  if (res.ok) {
+  if (ok) {
     invalidateHttpGetCache(backend.root)
   }
-  return { status: res.status, data }
+  return { status, data }
 }
 
 export interface SpawnCliOptions {
@@ -2051,12 +3241,16 @@ async function runEvolveCliAction(
   if (!root || activeWorkspace.remoteReason) {
     throw new Error(activeWorkspace.remoteReason ?? 'No active local Orca workspace detected.')
   }
-  const cliArgs = buildCliActionArgs(input, root)
+  const remoteMode = isRemoteWorkspace(activeWorkspace)
+  const effectiveRoot = activeWorkspace.hostKind === 'wsl'
+    ? (parseWslUncPath(root)?.linuxPath ?? root)
+    : root
+  const cliArgs = buildCliActionArgs(input, effectiveRoot)
   const effectiveTimeoutMs = options?.timeoutMs ?? ACTION_TIMEOUT_MS
   const cacheable = CACHEABLE_CLI_ACTIONS.has(input.action)
   const force = Boolean('force' in input && input.force)
-  const cacheKey = cacheable ? cacheKeyForAction(root, input) : ''
-  const fingerprint = cacheable ? computeActionFingerprint(root, input) : null
+  const cacheKey = cacheable ? cacheKeyForAction(`${computeBackendHostKey(activeWorkspace)}|${effectiveRoot}`, input) : ''
+  const fingerprint = cacheable && !remoteMode ? computeActionFingerprint(root, input) : null
 
   if (cacheable && !force && fingerprint) {
     const hit = cliActionCache.get(cacheKey)
@@ -2119,31 +3313,49 @@ async function runEvolveCliAction(
     }
   }
 
-  const runPromise = spawnEvolveSubprocess({
-    command,
-    prefixArgs,
-    extraEnv,
-    cliArgs,
-    cwd: root,
-    signal,
-    timeoutMs: effectiveTimeoutMs,
-    resetTimeoutOnOutput: options?.resetTimeoutOnOutput,
-    maxTotalTimeoutMs: options?.maxTotalTimeoutMs,
-    onPid: (pid) => {
-      cliTask.pid = pid
-    },
-    onStdout: (text) => {
-      appendTaskLog(cliTask, '', text)
-      scheduleStreamEmit()
-    },
-    onStderr: (text) => {
-      appendTaskLog(cliTask, '[stderr] ', text)
-      scheduleStreamEmit()
-    },
-    onRegisterCancel: (cancel) => {
-      runningTaskCancels.set(cliTask.id, () => cancel('Cancelled by user'))
-    },
-  }).then(
+  const remoteBackend = remoteMode ? await ensureBackend(orca) : null
+  const execPromise = remoteBackend?.remote
+    ? remoteBackend.remote.runCli({
+        args: cliArgs,
+        cwd: effectiveRoot,
+        signal,
+        timeoutMs: effectiveTimeoutMs,
+        onStdout: (text) => {
+          appendTaskLog(cliTask, '', text)
+          scheduleStreamEmit()
+        },
+        onStderr: (text) => {
+          appendTaskLog(cliTask, '[stderr] ', text)
+          scheduleStreamEmit()
+        },
+      })
+    : spawnEvolveSubprocess({
+        command,
+        prefixArgs,
+        extraEnv,
+        cliArgs,
+        cwd: root,
+        signal,
+        timeoutMs: effectiveTimeoutMs,
+        resetTimeoutOnOutput: options?.resetTimeoutOnOutput,
+        maxTotalTimeoutMs: options?.maxTotalTimeoutMs,
+        onPid: (pid) => {
+          cliTask.pid = pid
+        },
+        onStdout: (text) => {
+          appendTaskLog(cliTask, '', text)
+          scheduleStreamEmit()
+        },
+        onStderr: (text) => {
+          appendTaskLog(cliTask, '[stderr] ', text)
+          scheduleStreamEmit()
+        },
+        onRegisterCancel: (cancel) => {
+          runningTaskCancels.set(cliTask.id, () => cancel('Cancelled by user'))
+        },
+      })
+
+  const runPromise = execPromise.then(
     (res): PanelActionResult => {
       clearTaskRuntime()
       const finalOut = res.exitCode === 0 && input.action === 'skill-validate'
@@ -2215,7 +3427,12 @@ async function runEvolveCliAction(
   }
 
   if (result.ok && input.action === 'kb-config' && typeof input.apiKey === 'string' && input.apiKey.trim()) {
-    writeModelApiKeySafely(root, input.scope === 'global' ? 'global' : 'project', input.apiKey)
+    const scope = input.scope === 'global' ? 'global' : 'project'
+    if (remoteBackend?.remote) {
+      await remoteBackend.remote.writeApiKey({ root: effectiveRoot, scope, apiKey: input.apiKey })
+    } else {
+      writeModelApiKeySafely(root, scope, input.apiKey)
+    }
   }
 
   if (result.ok && MUTATING_CLI_ACTIONS.has(input.action)) {
@@ -2269,20 +3486,33 @@ async function runSerialHarvestPending(
     }
   }
 
+  const remoteMode = isRemoteWorkspace(activeWorkspace)
+  const effectiveRoot = activeWorkspace.hostKind === 'wsl'
+    ? (parseWslUncPath(root)?.linuxPath ?? root)
+    : root
+  const remoteBackend = remoteMode ? await ensureBackend(orca) : null
+
   let pendingSessions: string[] = []
   try {
-    const probe = await spawnEvolveSubprocess({
-      command,
-      prefixArgs,
-      extraEnv,
-      cliArgs: ['kb', 'closeouts', '--root', root],
-      cwd: root,
-      signal: controller.signal,
-      timeoutMs: CLOSEOUT_LIST_TIMEOUT_MS,
-      onRegisterCancel: (cancel) => {
-        cancelActiveChild = cancel
-      },
-    })
+    const probe = remoteBackend?.remote
+      ? await remoteBackend.remote.runCli({
+          args: ['kb', 'closeouts', '--root', effectiveRoot],
+          cwd: effectiveRoot,
+          signal: controller.signal,
+          timeoutMs: CLOSEOUT_LIST_TIMEOUT_MS,
+        })
+      : await spawnEvolveSubprocess({
+          command,
+          prefixArgs,
+          extraEnv,
+          cliArgs: ['kb', 'closeouts', '--root', root],
+          cwd: root,
+          signal: controller.signal,
+          timeoutMs: CLOSEOUT_LIST_TIMEOUT_MS,
+          onRegisterCancel: (cancel) => {
+            cancelActiveChild = cancel
+          },
+        })
     cancelActiveChild = null
     if (probe.exitCode === 0) {
       pendingSessions = parsePendingCloseoutSessions(probe.stdout)
@@ -2330,37 +3560,52 @@ async function runSerialHarvestPending(
     if (controller.signal.aborted) break
     const sessionId = pendingSessions[index]!
     const stepLabel = `${index + 1}/${pendingSessions.length}`
-    const sessionArgs = buildCliActionArgs({ action: 'harvest-session', sessionId, ...(harvestOverrides ?? {}) }, root)
+    const sessionArgs = buildCliActionArgs({ action: 'harvest-session', sessionId, ...(harvestOverrides ?? {}) }, effectiveRoot)
     cliTask.context = `${stepLabel} · session=${sessionId}`
     appendTaskLog(cliTask, `[serial ${stepLabel}] `, `evolve ${sessionArgs.join(' ')}`)
     emitTaskSnapshot(orca, root)
 
     try {
       // Each serial session starts with a fresh per-task timeout that also resets on CLI progress output.
-      const res = await spawnEvolveSubprocess({
-        command,
-        prefixArgs,
-        extraEnv,
-        cliArgs: sessionArgs,
-        cwd: root,
-        signal: controller.signal,
-        timeoutMs: perSessionTimeoutMs,
-        resetTimeoutOnOutput: true,
-        onPid: (pid) => {
-          cliTask.pid = pid
-        },
-        onStdout: (text) => {
-          appendTaskLog(cliTask, '', text)
-          scheduleStreamEmit()
-        },
-        onStderr: (text) => {
-          appendTaskLog(cliTask, '[stderr] ', text)
-          scheduleStreamEmit()
-        },
-        onRegisterCancel: (cancel) => {
-          cancelActiveChild = cancel
-        },
-      })
+      const res = remoteBackend?.remote
+        ? await remoteBackend.remote.runCli({
+            args: sessionArgs,
+            cwd: effectiveRoot,
+            signal: controller.signal,
+            timeoutMs: perSessionTimeoutMs,
+            onStdout: (text) => {
+              appendTaskLog(cliTask, '', text)
+              scheduleStreamEmit()
+            },
+            onStderr: (text) => {
+              appendTaskLog(cliTask, '[stderr] ', text)
+              scheduleStreamEmit()
+            },
+          })
+        : await spawnEvolveSubprocess({
+            command,
+            prefixArgs,
+            extraEnv,
+            cliArgs: sessionArgs,
+            cwd: root,
+            signal: controller.signal,
+            timeoutMs: perSessionTimeoutMs,
+            resetTimeoutOnOutput: true,
+            onPid: (pid) => {
+              cliTask.pid = pid
+            },
+            onStdout: (text) => {
+              appendTaskLog(cliTask, '', text)
+              scheduleStreamEmit()
+            },
+            onStderr: (text) => {
+              appendTaskLog(cliTask, '[stderr] ', text)
+              scheduleStreamEmit()
+            },
+            onRegisterCancel: (cancel) => {
+              cancelActiveChild = cancel
+            },
+          })
       cancelActiveChild = null
       if (res.exitCode === 0) {
         succeeded++
@@ -2513,6 +3758,7 @@ async function startBackgroundCliAction(
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
+  const myEpoch = ++activationEpoch
   activeWorkspace = emptyWorkspace()
   workspaceResolvedAt = 0
   orca.panels.handle('panel.status', async () => {
@@ -2559,9 +3805,24 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('panel.reconnect', async (input) => {
+    const prevHostKey = computeBackendHostKey(activeWorkspace)
+    const prevWsId = activeWorkspace.workspaceId
     resolvedCommandCache.clear()
-    await stopBackend()
+    orcaEnvsCache = null
+    orcaEnvsInFlight = null
+    orcaSshHostsCache = null
+    orcaRemoteWorktreesCache.clear()
+    orcaRemoteWorktreesInFlight.clear()
+    failedAutoSshCandidates.clear()
+    await clearRemoteTransportPref(orca, prevHostKey)
+    await evictRemoteWorkspaceIndexEntry(orca, prevWsId)
+    await stopBackend(prevHostKey)
     activeWorkspace = await resolveFocusedWorkspace(orca)
+    const nextHostKey = computeBackendHostKey(activeWorkspace)
+    if (nextHostKey !== prevHostKey) {
+      await clearRemoteTransportPref(orca, nextHostKey)
+      await stopBackend(nextHostKey)
+    }
     const root = input?.root ?? activeWorkspace.path ?? undefined
     if (activeWorkspace.remoteReason && !input?.root) {
       return buildStatus('disconnected', activeWorkspace.remoteReason)
@@ -2627,28 +3888,63 @@ export default function activate(orca: OrcaWorkerApi): void {
     const isZh = locale === 'zh-CN'
     const targetWorkspaceId = workspaceId ?? activeWorkspace.workspaceId
     if (!targetWorkspaceId) {
-      return { opened: false, reason: isZh ? '当前未检测到关联的本地工作区。' : 'No linked local workspace detected.' }
+      return { opened: false, reason: isZh ? '当前未检测到关联的工作区。' : 'No linked workspace detected.' }
     }
     if (!orca.host.has('editor.open')) {
       return { opened: false, reason: isZh ? '桌面端 Orca 才支持直接打开编辑器标签页。' : 'Opening editor tabs is supported in Orca Desktop only.' }
     }
-    const normalized = normalizeOpenFilePath(path, activeWorkspace.path, { basePath })
-    if (!normalized.ok) {
-      return {
-        opened: false,
-        reason: isZh ? normalized.reasonZh : normalized.reasonEn,
+    let resolvedPath = String(path ?? '').trim()
+    if (isRemoteWorkspace(activeWorkspace)) {
+      resolvedPath = resolvedPath.replace(/\\/g, '/').replace(/^file:\/\//i, '').split(/[?#]/)[0] ?? ''
+      const wsRootNorm = (activeWorkspace.path ?? '').replace(/\\/g, '/').replace(/\/+$/, '')
+      if (wsRootNorm && resolvedPath.startsWith(`${wsRootNorm}/`)) {
+        resolvedPath = resolvedPath.slice(wsRootNorm.length + 1)
       }
+      if (!resolvedPath || resolvedPath.includes('..')) {
+        return { opened: false, reason: isZh ? '文件路径无效。' : 'Invalid file path.' }
+      }
+    } else {
+      const normalized = normalizeOpenFilePath(path, activeWorkspace.path, { basePath })
+      if (!normalized.ok) {
+        return {
+          opened: false,
+          reason: isZh ? normalized.reasonZh : normalized.reasonEn,
+        }
+      }
+      resolvedPath = normalized.path
     }
     try {
-      const res = await orca.host.call('editor.open', { workspaceId: targetWorkspaceId, path: normalized.path })
-      return { opened: Boolean(res.opened) }
+      const res = await orca.host.call('editor.open', { workspaceId: targetWorkspaceId, path: resolvedPath })
+      if (res && res.opened) return { opened: true }
     } catch {
-      return {
-        opened: false,
-        reason: isZh
-          ? '当前客户端（如手机/网页端）不支持直接打开编辑器标签页。'
-          : 'This client (mobile/browser) does not support opening editor tabs directly.',
+      // Try Orca CLI fallback for remote paired servers
+    }
+    if (activeWorkspace.environmentId && activeWorkspace.path) {
+      try {
+        const run = await runLocalOrcaCli(
+          [
+            'file',
+            'open',
+            resolvedPath,
+            '--worktree',
+            `path:${activeWorkspace.path}`,
+            '--environment',
+            activeWorkspace.environmentId,
+            '--focus',
+            '--json',
+          ],
+          8_000,
+        )
+        if (run.exitCode === 0) return { opened: true }
+      } catch {
+        // fall through
       }
+    }
+    return {
+      opened: false,
+      reason: isZh
+        ? '当前客户端（如手机/网页端）不支持直接打开编辑器标签页。'
+        : 'This client (mobile/browser) does not support opening editor tabs directly.',
     }
   })
 
@@ -2657,11 +3953,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     const isZh = locale === 'zh-CN'
     const targetWorkspaceId = activeWorkspace.workspaceId
     const targetWorkspacePath = activeWorkspace.path
-    if (!targetWorkspaceId || !targetWorkspacePath || !existsSync(targetWorkspacePath)) {
+    const remoteMode = isRemoteWorkspace(activeWorkspace)
+    if (!targetWorkspaceId || !targetWorkspacePath || (!remoteMode && !existsSync(targetWorkspacePath))) {
       return {
         opened: false,
         fallback: true,
-        reason: isZh ? '当前未检测到可用的本地工作区。' : 'No available local workspace detected.',
+        reason: isZh ? '当前未检测到可用的工作区。' : 'No available workspace detected.',
       }
     }
     if (!orca.host.has('editor.open')) {
@@ -2680,16 +3977,39 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     }
     try {
+      const slug = sanitizePreviewSlug(input?.id || input?.title || 'preview')
+      const fileName = `${slug}.evolve-md`
+      const relPath = `.evolve/.preview/${fileName}`
+      if (remoteMode) {
+        const backend = await ensureBackend(orca)
+        if (!backend.remote) {
+          return { opened: false, fallback: true, reason: 'Remote backend unavailable.' }
+        }
+        const effectiveRoot = activeWorkspace.hostKind === 'wsl'
+          ? (parseWslUncPath(targetWorkspacePath)?.linuxPath ?? targetWorkspacePath)
+          : targetWorkspacePath
+        const content = buildPreviewDocumentContent({ ...input, sourcePath: '' }, relPath)
+        const written = await backend.remote.writePreview({ root: effectiveRoot, fileName, content })
+        if (!written.ok) {
+          return { opened: false, fallback: true, reason: written.error || 'Failed to write remote preview.' }
+        }
+        const res = await orca.host.call('editor.open', { workspaceId: targetWorkspaceId, path: relPath })
+        if (res && res.opened) {
+          return { opened: true, path: relPath }
+        }
+        return {
+          opened: false,
+          fallback: true,
+          reason: isZh ? '宿主未能打开远程主区阅读标签页，已回退至侧栏弹框。' : 'Host did not open remote editor tab; fell back to modal.',
+        }
+      }
       const previewDir = resolve(targetWorkspacePath, '.evolve', '.preview')
       mkdirSync(previewDir, { recursive: true })
       const giPath = resolve(previewDir, '.gitignore')
       if (!existsSync(giPath)) {
         writeFileSync(giPath, '*\n', 'utf8')
       }
-      const slug = sanitizePreviewSlug(input?.id || input?.title || 'preview')
-      const fileName = `${slug}.evolve-md`
       const absPath = resolve(previewDir, fileName)
-      const relPath = `.evolve/.preview/${fileName}`
       const verifiedSourcePath = resolveWorkspaceSourcePath(
         targetWorkspacePath,
         input?.sourcePath,
@@ -2797,25 +4117,27 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   let workspaceChangeSeq = 0
   orca.events.on('workspace.changed', async (payload) => {
+    if (myEpoch !== activationEpoch) return
     const seq = ++workspaceChangeSeq
     const autoFollow = await orca.settings.get('autoFollowWorkspace')
-    if (autoFollow === false || seq !== workspaceChangeSeq) return
+    if (autoFollow === false || seq !== workspaceChangeSeq || myEpoch !== activationEpoch) return
     const prev = activeWorkspace
     const preloadedContext = payload && typeof payload === 'object' && 'context' in payload
       ? payload.context
       : undefined
     const next = await resolveFocusedWorkspace(orca, preloadedContext)
-    if (seq !== workspaceChangeSeq) return
-    const changed = next.workspaceId !== prev.workspaceId || next.path !== prev.path
+    if (seq !== workspaceChangeSeq || myEpoch !== activationEpoch) return
+    const changed = next.workspaceId !== prev.workspaceId || next.path !== prev.path || next.hostId !== prev.hostId
     const metaChanged =
       next.name !== prev.name ||
       next.branch !== prev.branch ||
       next.project !== prev.project ||
-      next.kind !== prev.kind
+      next.kind !== prev.kind ||
+      next.hostName !== prev.hostName
     activeWorkspace = next
     if (!changed) {
       if (metaChanged) {
-        const connected = Boolean(activeBackend && activeBackend.child.exitCode === null)
+        const connected = isBackendAlive(activeBackend)
         orca.panels.post('backend.status', buildStatus(connected ? 'connected' : 'disconnected', next.remoteReason))
         scheduleStatusBarSync(orca, STATUS_BAR_DEBOUNCE_MS)
       }
@@ -2825,14 +4147,17 @@ export default function activate(orca: OrcaWorkerApi): void {
     // without blocking on backend `workspaces/select` or shutdown.
     orca.panels.post('workspace.switched', next)
     if (next.remoteReason || !next.path) {
-      void stopBackend().then(() => {
+      parkActiveBackend((msg) => orca.log(msg))
+      orca.panels.post('backend.status', buildStatus('disconnected', next.remoteReason))
+      void syncStatusBar(orca, null)
+    } else if (activeBackend || backendPool.has(computeBackendHostKey(next))) {
+      void ensureBackend(orca, next.path).then(() => {
         if (seq !== workspaceChangeSeq) return
-        orca.panels.post('backend.status', buildStatus('disconnected', next.remoteReason))
-        void syncStatusBar(orca, null)
-      })
-    } else if (activeBackend) {
-      void ensureBackend(orca, next.path).catch(() => {
-        // Panel will display latest status on refresh
+        orca.panels.post('backend.status', buildStatus('connected'))
+      }).catch((err) => {
+        if (seq !== workspaceChangeSeq) return
+        const msg = err instanceof Error ? err.message : String(err)
+        orca.panels.post('backend.status', buildStatus('error', msg))
       })
     }
     scheduleStatusBarSync(orca, STATUS_BAR_FALLBACK_DELAY_MS, Date.now())
@@ -2861,10 +4186,10 @@ export default function activate(orca: OrcaWorkerApi): void {
   if (warmupTimer) clearTimeout(warmupTimer)
   warmupTimer = setTimeout(() => {
     warmupTimer = null
-    if (activeBackend || startPromise || trackedTasks.length > 0) return
+    if (activeBackend || startPromisesByHost.size > 0 || trackedTasks.length > 0) return
     void (async () => {
       const ws = await getFocusedWorkspace(orca, false)
-      if (!ws.path || ws.remoteReason || activeBackend || startPromise || trackedTasks.length > 0) return
+      if (!ws.path || ws.remoteReason || isRemoteWorkspace(ws) || activeBackend || startPromisesByHost.size > 0 || trackedTasks.length > 0) return
       const backend = await ensureBackend(orca, ws.path)
       if (activeBackend !== backend || backend.root !== ws.path) return
       // Pre-populate Worker SWR cache with overview, triage, and default KB page
@@ -2892,6 +4217,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 }
 
 export async function deactivate(): Promise<void> {
+  activationEpoch += 1
   if (warmupTimer) {
     clearTimeout(warmupTimer)
     warmupTimer = null
@@ -2910,9 +4236,17 @@ export async function deactivate(): Promise<void> {
   activeWorkspace = emptyWorkspace()
   httpGetCache.clear()
   inFlightHttpGets.clear()
-  orcaAgentsCache = null
+  orcaAgentsCache.clear()
   orcaAgentModelsCache.clear()
   orcaTerminalsCache.clear()
+  orcaEnvsCache = null
+  orcaEnvsInFlight = null
+  orcaSshHostsCache = null
+  orcaRemoteWorktreesCache.clear()
+  orcaRemoteWorktreesInFlight.clear()
+  failedAutoSshCandidates.clear()
+  remoteTransportPrefsCache = null
+  remoteWorkspaceIndexCache = null
   translationCache.clear()
   cachedOwnPluginKey = null
 }
@@ -3017,20 +4351,24 @@ async function listOrcaInstalledAgents(
   force: boolean,
   signal: AbortSignal,
 ): Promise<OrcaAgentsListResponse> {
-  if (!force && orcaAgentsCache && Date.now() - orcaAgentsCache.cachedAt < ORCA_AGENTS_CACHE_TTL_MS) {
-    return orcaAgentsCache.response
-  }
   if (!activeWorkspace.path) {
     activeWorkspace = await resolveFocusedWorkspace(orca)
   }
-  const cwd = activeWorkspace.path && existsSync(activeWorkspace.path) ? activeWorkspace.path : process.cwd()
+  const cacheHostKey = activeWorkspace.environmentId ?? 'local'
+  if (!force) {
+    const cached = orcaAgentsCache.get(cacheHostKey)
+    if (cached && Date.now() - cached.cachedAt < ORCA_AGENTS_CACHE_TTL_MS) {
+      return cached.response
+    }
+  }
+  const cwd = safeLocalCwd(activeWorkspace)
   const spec = resolveOrcaCliSpec()
   try {
     const run = await spawnEvolveSubprocess({
       command: spec.command,
       prefixArgs: spec.prefixArgs,
       extraEnv: spec.extraEnv,
-      cliArgs: ['agent', 'installed', '--json'],
+      cliArgs: ['agent', 'installed', ...remoteEnvCliArgs(activeWorkspace), '--json'],
       cwd,
       signal,
       timeoutMs: ORCA_LIST_AGENTS_TIMEOUT_MS,
@@ -3056,7 +4394,7 @@ async function listOrcaInstalledAgents(
       }))
       .filter((a) => Boolean(a.id))
     const response: OrcaAgentsListResponse = { available: true, agents }
-    orcaAgentsCache = { cachedAt: Date.now(), response }
+    orcaAgentsCache.set(cacheHostKey, { cachedAt: Date.now(), response })
     return response
   } catch (err) {
     return {
@@ -3373,7 +4711,7 @@ async function listOrcaAgentModels(
       reason: ws.remoteReason ?? 'No active local Orca workspace detected.',
     }
   }
-  const cacheKey = `${root}\0${agent}`
+  const cacheKey = `${ws.environmentId ?? 'local'}\0${root}\0${agent}`
   if (!force) {
     const cached = orcaAgentModelsCache.get(cacheKey)
     if (cached && Date.now() - cached.cachedAt < ORCA_MODELS_CACHE_TTL_MS) {
@@ -3381,15 +4719,16 @@ async function listOrcaAgentModels(
     }
   }
   const spec = resolveOrcaCliSpec()
-  const ompRolesPromise = agent === 'omp' ? loadOmpModelRoles(root, signal).catch(() => ({})) : Promise.resolve({})
+  const ompRolesPromise =
+    agent === 'omp' && !isRemoteWorkspace(ws) ? loadOmpModelRoles(root, signal).catch(() => ({})) : Promise.resolve({})
   try {
     const [run, ompRoles] = await Promise.all([
       spawnEvolveSubprocess({
         command: spec.command,
         prefixArgs: spec.prefixArgs,
         extraEnv: spec.extraEnv,
-        cliArgs: ['agent', 'models', '--agent', agent, '--worktree', `path:${root}`, '--json'],
-        cwd: root,
+        cliArgs: ['agent', 'models', '--agent', agent, '--worktree', `path:${root}`, ...remoteEnvCliArgs(ws), '--json'],
+        cwd: safeLocalCwd(ws),
         signal,
         timeoutMs: ORCA_LIST_MODELS_TIMEOUT_MS,
       }),
@@ -3478,6 +4817,9 @@ async function launchOrcaAgent(
   let cliArgs: string[]
   try {
     cliArgs = buildOrcaAgentLaunchArgs(resolvedInput, root)
+    if (ws.environmentId) {
+      cliArgs = [...cliArgs.slice(0, -1), '--environment', ws.environmentId, cliArgs[cliArgs.length - 1]!]
+    }
   } catch (err) {
     return {
       launched: false,
@@ -3492,7 +4834,7 @@ async function launchOrcaAgent(
       prefixArgs: spec.prefixArgs,
       extraEnv: spec.extraEnv,
       cliArgs,
-      cwd: root,
+      cwd: safeLocalCwd(ws),
       signal,
       timeoutMs: ORCA_LAUNCH_AGENT_TIMEOUT_MS,
     })
@@ -3712,21 +5054,24 @@ async function listWorkspaceTerminals(
       reason: ws.remoteReason ?? 'No active local Orca workspace detected.',
     }
   }
+  const cacheKey = `${ws.environmentId ?? 'local'}\0${root}`
   if (!force) {
-    const cached = orcaTerminalsCache.get(root)
+    const cached = orcaTerminalsCache.get(cacheKey)
     if (cached && Date.now() - cached.cachedAt < ORCA_TERMINALS_CACHE_TTL_MS) {
       return cached.response
     }
   }
   const spec = resolveOrcaCliSpec()
+  const envArgs = remoteEnvCliArgs(ws)
+  const localCwd = safeLocalCwd(ws)
   try {
     const [termRun, agentRun] = await Promise.all([
       spawnEvolveSubprocess({
         command: spec.command,
         prefixArgs: spec.prefixArgs,
         extraEnv: spec.extraEnv,
-        cliArgs: ['terminal', 'list', '--worktree', `path:${root}`, '--json'],
-        cwd: root,
+        cliArgs: ['terminal', 'list', '--worktree', `path:${root}`, ...envArgs, '--json'],
+        cwd: localCwd,
         signal,
         timeoutMs: ORCA_TERMINAL_OP_TIMEOUT_MS,
       }),
@@ -3734,8 +5079,8 @@ async function listWorkspaceTerminals(
         command: spec.command,
         prefixArgs: spec.prefixArgs,
         extraEnv: spec.extraEnv,
-        cliArgs: ['agent', 'list', '--worktree', `path:${root}`, '--json'],
-        cwd: root,
+        cliArgs: ['agent', 'list', '--worktree', `path:${root}`, ...envArgs, '--json'],
+        cwd: localCwd,
         signal,
         timeoutMs: ORCA_TERMINAL_OP_TIMEOUT_MS,
       }).catch(() => ({ exitCode: 1, stdout: '', stderr: '' })),
@@ -3759,7 +5104,7 @@ async function listWorkspaceTerminals(
     const rawAgents = agentResult && Array.isArray(agentResult.agents) ? agentResult.agents : []
     const terminals = mergeWorkspaceTerminalsAndAgents(rawTerminals, rawAgents)
     const response: WorkspaceTerminalsResponse = { available: true, terminals }
-    orcaTerminalsCache.set(root, { cachedAt: Date.now(), response })
+    orcaTerminalsCache.set(cacheKey, { cachedAt: Date.now(), response })
     return response
   } catch (err) {
     return {
@@ -3779,14 +5124,14 @@ async function focusWorkspaceTerminal(
   if (!terminalHandle || terminalHandle.startsWith('-') || !SAFE_TERMINAL_HANDLE_RE.test(terminalHandle)) {
     return { focused: false, terminalHandle, error: `Invalid terminal handle: ${terminalHandle || '(empty)'}` }
   }
-  const cwd = activeWorkspace.path && existsSync(activeWorkspace.path) ? activeWorkspace.path : process.cwd()
+  const cwd = safeLocalCwd(activeWorkspace)
   const spec = resolveOrcaCliSpec()
   try {
     const run = await spawnEvolveSubprocess({
       command: spec.command,
       prefixArgs: spec.prefixArgs,
       extraEnv: spec.extraEnv,
-      cliArgs: ['terminal', 'switch', '--terminal', terminalHandle, '--json'],
+      cliArgs: ['terminal', 'switch', '--terminal', terminalHandle, ...remoteEnvCliArgs(activeWorkspace), '--json'],
       cwd,
       signal,
       timeoutMs: ORCA_TERMINAL_OP_TIMEOUT_MS,
@@ -3978,7 +5323,30 @@ async function translateTextWithEvolveLlm(
   }
 
   const ws = await getFocusedWorkspace(orca, false)
-  const cfg = resolveEvolveLlmConfig(ws.path)
+  let cfg = resolveEvolveLlmConfig(isRemoteWorkspace(ws) ? null : ws.path)
+  if (isRemoteWorkspace(ws) && ws.path) {
+    try {
+      const backend = await ensureBackend(orca)
+      if (backend.remote) {
+        const remoteCfg = await backend.remote.readConfig(backend.root)
+        const proj = readFileLlmSettings(remoteCfg.project)
+        const glob = readFileLlmSettings(remoteCfg.global)
+        const sameUrl = (a?: string, b?: string) => Boolean(a && b && a === b)
+        const baseUrl = proj.baseUrl || glob.baseUrl
+        const useGlobal = !proj.baseUrl || !glob.baseUrl || sameUrl(proj.baseUrl, glob.baseUrl)
+        const merged: ResolvedEvolveLlmConfig = {
+          ...(baseUrl ? { baseUrl } : {}),
+          ...(proj.model || (useGlobal ? glob.model : undefined) ? { model: proj.model || (useGlobal ? glob.model : undefined) } : {}),
+          ...(proj.apiKey || (useGlobal ? glob.apiKey : undefined) ? { apiKey: proj.apiKey || (useGlobal ? glob.apiKey : undefined) } : {}),
+          ...(proj.reasoningEffort || (useGlobal ? glob.reasoningEffort : undefined) ? { reasoningEffort: proj.reasoningEffort || (useGlobal ? glob.reasoningEffort : undefined) } : {}),
+          ...(proj.timeoutMs || (useGlobal ? glob.timeoutMs : undefined) ? { timeoutMs: proj.timeoutMs || (useGlobal ? glob.timeoutMs : undefined) } : {}),
+        }
+        if (merged.baseUrl && merged.model) cfg = merged
+      }
+    } catch {
+      // fall back to local global config if available
+    }
+  }
   if (!cfg.baseUrl || !cfg.model) {
     return {
       translated: false,
@@ -5310,6 +6678,21 @@ async function getWorkflowExecutionProgress(
       reason: ws.remoteReason || 'workspace_unavailable',
     }
   }
+  if (isRemoteWorkspace(ws)) {
+    return {
+      available: false,
+      sessionId: String(input?.sessionId || ''),
+      planRunId: null,
+      executeRunId: null,
+      totalTasks: 0,
+      completedTasks: 0,
+      activeWaveId: null,
+      waves: [],
+      worktrees: [],
+      scannedAt: Date.now(),
+      reason: 'remote_workspace',
+    }
+  }
   const extraWorktrees: GitWorktreeEntry[] = []
   try {
     const listed = await orca.host.call('workspace.list', {})
@@ -5393,6 +6776,45 @@ async function readRunFileHandler(
   const ws = await getFocusedWorkspace(orca)
   if (!ws.path || ws.remoteReason) {
     return { found: false, error: ws.remoteReason || 'Workspace unavailable' }
+  }
+  if (isRemoteWorkspace(ws)) {
+    const sessionId = String(input?.sessionId || '').trim()
+    const runId = String(input?.runId || '').trim()
+    const rawRel = String(input?.relativePath || '').trim().replace(/\\/g, '/').replace(/^\.\//, '')
+    if (!sessionId || sessionId.startsWith('-') || !SAFE_PATH_SEGMENT_RE.test(sessionId)) {
+      return { found: false, error: 'Invalid sessionId' }
+    }
+    if (!runId || runId.startsWith('-') || !SAFE_PATH_SEGMENT_RE.test(runId)) {
+      return { found: false, error: 'Invalid runId' }
+    }
+    if (!rawRel || rawRel.startsWith('/') || rawRel.includes('..') || !ALLOWED_RUN_FILE_PREFIX_RE.test(rawRel)) {
+      return { found: false, error: `Invalid run file path: ${rawRel}` }
+    }
+    try {
+      const backend = await ensureBackend(orca)
+      if (!backend.remote) return { found: false, error: 'Remote backend unavailable' }
+      const filePath = `.evolve/runs/${sessionId}/${runId}/${rawRel}`
+      const remoteRes = await backend.remote.readFile({
+        root: backend.root,
+        relPath: filePath,
+        maxBytes: MAX_RUN_FILE_READ_BYTES,
+      })
+      if (!remoteRes.found) {
+        return { found: false, error: remoteRes.error || `Run file not found: ${rawRel}` }
+      }
+      const content = remoteRes.content ?? ''
+      return {
+        found: true,
+        content,
+        path: rawRel,
+        filePath,
+        sizeBytes: remoteRes.size ?? Buffer.byteLength(content, 'utf8'),
+        sha256: createHash('sha256').update(content, 'utf8').digest('hex'),
+        truncated: Boolean(remoteRes.truncated),
+      }
+    } catch (err) {
+      return { found: false, error: err instanceof Error ? err.message : String(err) }
+    }
   }
   const direct = readLocalRunFile([ws.path], input)
   if (direct.found) return direct

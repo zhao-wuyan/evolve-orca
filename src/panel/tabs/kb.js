@@ -660,7 +660,6 @@ function renderKbTab(body, d, counts) {
   const kbCurateBtnHtml = renderSkillActionButton({
     id: 'kb-curate',
     label: tr('治理知识', 'Curate'),
-    variant: 'primary',
     tip: tr(`拉起 Agent 按 ew-knowledge / curate 治理当前视图（${kbScopeSummaryText}）`, `Launch Agent to curate current KB view (${kbScopeSummaryText})`),
   });
   body.innerHTML = `
