@@ -25,18 +25,103 @@ function renderRefreshButton() {
     : tr('刷新', 'Refresh');
 }
 
+function extractWsPathBasename(rawPath) {
+  if (typeof rawPath !== 'string') return '';
+  const normalized = rawPath.trim().replace(/[\\/]+$/, '');
+  if (!normalized || /^[A-Za-z]:$/.test(normalized)) return '';
+  const parts = normalized.split(/[\\/]/).filter(Boolean);
+  const last = parts[parts.length - 1] || '';
+  return /^[A-Za-z]:$/.test(last) ? '' : last;
+}
+
+function formatWorkspaceHeaderMeta(st) {
+  const ws = st && st.workspace;
+  const project = ws && typeof ws.project === 'string' ? ws.project.trim() : '';
+  const name = ws && typeof ws.name === 'string' ? ws.name.trim() : '';
+  const branch = ws && typeof ws.branch === 'string' ? ws.branch.trim() : '';
+  const path = ws && typeof ws.path === 'string' ? ws.path.trim() : '';
+  const pathBase = extractWsPathBasename(path);
+
+  let primary = 'Evolve Studio';
+  if (project) {
+    primary = project;
+  } else if (name && (!branch || name !== branch)) {
+    primary = name;
+  } else if (pathBase && (!branch || pathBase !== branch)) {
+    primary = pathBase;
+  } else if (name) {
+    primary = name;
+  }
+
+  const worktreeSub = name && name !== primary && name !== branch ? `/ ${name}` : '';
+  const branchPill = branch && branch !== primary ? branch : '';
+
+  const tipLines = [];
+  if (project) {
+    tipLines.push(`${tr('项目', 'Project')}: ${project}`);
+  }
+  if (name && name !== project && name !== branch) {
+    tipLines.push(`${tr('工作区', 'Workspace')}: ${name}`);
+  } else if (!project && name) {
+    tipLines.push(`${tr('工作区', 'Workspace')}: ${name}`);
+  }
+  if (branch) {
+    tipLines.push(`${tr('分支', 'Branch')}: ${branch}`);
+  }
+  if (path) {
+    tipLines.push(`${tr('路径', 'Path')}: ${path}`);
+  }
+  if (st && st.state === 'connected') {
+    const ver = st.version ? ` · Evolve ${st.version}` : '';
+    tipLines.push(tr(`状态: 已连接${ver}`, `Status: Connected${ver}`));
+  } else if (st && st.state === 'error') {
+    tipLines.push(tr('状态: 连接异常', 'Status: Connection error'));
+  } else {
+    tipLines.push(tr('状态: 未连接', 'Status: Disconnected'));
+  }
+
+  return {
+    primary,
+    worktreeSub,
+    branchPill,
+    tooltip: tipLines.join('\n'),
+  };
+}
+
 function renderHeader() {
   const st = state.status;
   const dot = $('status-dot');
   dot.className = 'dot ' + (st && st.state === 'connected' ? 'ok' : st && st.state === 'error' ? 'err' : '');
-  const ws = st && st.workspace;
-  $('ws-name').textContent = (ws && ws.name) || 'Evolve Studio';
+  const meta = formatWorkspaceHeaderMeta(st);
+  $('ws-name').textContent = meta.primary;
+  const sub = $('ws-worktree');
+  if (sub) {
+    if (meta.worktreeSub) {
+      sub.textContent = meta.worktreeSub;
+      sub.hidden = false;
+    } else {
+      sub.textContent = '';
+      sub.hidden = true;
+    }
+  }
   const br = $('ws-branch');
-  if (ws && ws.branch) {
-    br.textContent = ws.branch;
+  if (meta.branchPill) {
+    br.textContent = meta.branchPill;
     br.hidden = false;
   } else {
+    br.textContent = '';
     br.hidden = true;
+  }
+  const wsMetaEl = $('ws-meta');
+  if (wsMetaEl) {
+    if (meta.tooltip) {
+      wsMetaEl.dataset.tip = meta.tooltip;
+    } else {
+      delete wsMetaEl.dataset.tip;
+    }
+    if (typeof activeTooltipTarget !== 'undefined' && activeTooltipTarget === wsMetaEl && tooltipEl && !tooltipEl.hidden) {
+      tooltipEl.textContent = meta.tooltip;
+    }
   }
   renderRefreshButton();
 }

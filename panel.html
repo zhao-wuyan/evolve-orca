@@ -73,6 +73,7 @@ align-items: center;
 gap: 6px;
 min-width: 0;
 flex: 1;
+cursor: default;
 }
 .dot {
 width: 7px;
@@ -89,6 +90,18 @@ font-size: 13px;
 white-space: nowrap;
 overflow: hidden;
 text-overflow: ellipsis;
+min-width: 0;
+flex: 0 1 auto;
+}
+.ws-sub {
+color: var(--muted-fg);
+font-size: 11.5px;
+font-weight: 500;
+white-space: nowrap;
+overflow: hidden;
+text-overflow: ellipsis;
+min-width: 0;
+flex: 0 2 auto;
 }
 .pill {
 display: inline-flex;
@@ -105,6 +118,14 @@ line-height: 1.25;
 white-space: nowrap;
 flex-shrink: 0;
 font-variant-numeric: tabular-nums;
+}
+.pill.ws-branch {
+display: block;
+max-width: min(120px, 44%);
+min-width: 0;
+flex: 0 1 auto;
+overflow: hidden;
+text-overflow: ellipsis;
 }
 .pill.ok { color: var(--ok); background: rgba(34, 197, 94, 0.12); }
 .pill.warn { color: var(--warn); background: rgba(245, 158, 11, 0.12); }
@@ -255,7 +276,7 @@ outline: none;
 .floating-tooltip {
 position: fixed;
 z-index: 999;
-max-width: min(260px, calc(100vw - 20px));
+max-width: min(280px, calc(100vw - 20px));
 padding: 8px 10px;
 border-radius: var(--r-ctrl);
 background: var(--surface-float);
@@ -264,6 +285,8 @@ border: 1px solid var(--border-float);
 box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 font-size: 11.5px;
 line-height: 1.5;
+white-space: pre-line;
+overflow-wrap: anywhere;
 pointer-events: none;
 opacity: 0;
 transform: translateY(2px);
@@ -2435,10 +2458,11 @@ grid-template-columns: 1fr;
 <body>
   <div class="app">
     <header class="topbar">
-      <div class="ws-meta">
+      <div id="ws-meta" class="ws-meta">
         <span id="status-dot" class="dot"></span>
         <span id="ws-name" class="ws-name">Evolve Studio</span>
-        <span id="ws-branch" class="pill" hidden></span>
+        <span id="ws-worktree" class="ws-sub" hidden></span>
+        <span id="ws-branch" class="pill ws-branch" hidden></span>
       </div>
       <div style="display:flex;gap:6px;align-items:center;flex-shrink:0;">
         <button id="btn-activity" class="btn sm activity-btn" type="button" data-tip="查看后台任务执行进度、命令上下文与实时输出日志">任务</button>
@@ -2833,12 +2857,12 @@ tooltipEl.hidden = true;
 document.addEventListener('pointerover', (e) => {
 if (e.pointerType === 'touch') return;
 const target = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
-if (target) showTooltip(target);
+if (target && target !== activeTooltipTarget) showTooltip(target);
 });
 document.addEventListener('pointerout', (e) => {
 if (e.pointerType === 'touch') return;
 const target = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
-if (target) hideTooltip();
+if (target && (!e.relatedTarget || !target.contains(e.relatedTarget))) hideTooltip();
 });
 document.addEventListener('click', (e) => {
 const target = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
@@ -11938,18 +11962,97 @@ btn.textContent = state.refreshFeedback === 'ok'
 ? tr('已刷新', 'Refreshed')
 : tr('刷新', 'Refresh');
 }
+function extractWsPathBasename(rawPath) {
+if (typeof rawPath !== 'string') return '';
+const normalized = rawPath.trim().replace(/[\\/]+$/, '');
+if (!normalized || /^[A-Za-z]:$/.test(normalized)) return '';
+const parts = normalized.split(/[\\/]/).filter(Boolean);
+const last = parts[parts.length - 1] || '';
+return /^[A-Za-z]:$/.test(last) ? '' : last;
+}
+function formatWorkspaceHeaderMeta(st) {
+const ws = st && st.workspace;
+const project = ws && typeof ws.project === 'string' ? ws.project.trim() : '';
+const name = ws && typeof ws.name === 'string' ? ws.name.trim() : '';
+const branch = ws && typeof ws.branch === 'string' ? ws.branch.trim() : '';
+const path = ws && typeof ws.path === 'string' ? ws.path.trim() : '';
+const pathBase = extractWsPathBasename(path);
+let primary = 'Evolve Studio';
+if (project) {
+primary = project;
+} else if (name && (!branch || name !== branch)) {
+primary = name;
+} else if (pathBase && (!branch || pathBase !== branch)) {
+primary = pathBase;
+} else if (name) {
+primary = name;
+}
+const worktreeSub = name && name !== primary && name !== branch ? `/ ${name}` : '';
+const branchPill = branch && branch !== primary ? branch : '';
+const tipLines = [];
+if (project) {
+tipLines.push(`${tr('项目', 'Project')}: ${project}`);
+}
+if (name && name !== project && name !== branch) {
+tipLines.push(`${tr('工作区', 'Workspace')}: ${name}`);
+} else if (!project && name) {
+tipLines.push(`${tr('工作区', 'Workspace')}: ${name}`);
+}
+if (branch) {
+tipLines.push(`${tr('分支', 'Branch')}: ${branch}`);
+}
+if (path) {
+tipLines.push(`${tr('路径', 'Path')}: ${path}`);
+}
+if (st && st.state === 'connected') {
+const ver = st.version ? ` · Evolve ${st.version}` : '';
+tipLines.push(tr(`状态: 已连接${ver}`, `Status: Connected${ver}`));
+} else if (st && st.state === 'error') {
+tipLines.push(tr('状态: 连接异常', 'Status: Connection error'));
+} else {
+tipLines.push(tr('状态: 未连接', 'Status: Disconnected'));
+}
+return {
+primary,
+worktreeSub,
+branchPill,
+tooltip: tipLines.join('\n'),
+};
+}
 function renderHeader() {
 const st = state.status;
 const dot = $('status-dot');
 dot.className = 'dot ' + (st && st.state === 'connected' ? 'ok' : st && st.state === 'error' ? 'err' : '');
-const ws = st && st.workspace;
-$('ws-name').textContent = (ws && ws.name) || 'Evolve Studio';
+const meta = formatWorkspaceHeaderMeta(st);
+$('ws-name').textContent = meta.primary;
+const sub = $('ws-worktree');
+if (sub) {
+if (meta.worktreeSub) {
+sub.textContent = meta.worktreeSub;
+sub.hidden = false;
+} else {
+sub.textContent = '';
+sub.hidden = true;
+}
+}
 const br = $('ws-branch');
-if (ws && ws.branch) {
-br.textContent = ws.branch;
+if (meta.branchPill) {
+br.textContent = meta.branchPill;
 br.hidden = false;
 } else {
+br.textContent = '';
 br.hidden = true;
+}
+const wsMetaEl = $('ws-meta');
+if (wsMetaEl) {
+if (meta.tooltip) {
+wsMetaEl.dataset.tip = meta.tooltip;
+} else {
+delete wsMetaEl.dataset.tip;
+}
+if (typeof activeTooltipTarget !== 'undefined' && activeTooltipTarget === wsMetaEl && tooltipEl && !tooltipEl.hidden) {
+tooltipEl.textContent = meta.tooltip;
+}
 }
 renderRefreshButton();
 }

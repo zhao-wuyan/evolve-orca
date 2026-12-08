@@ -1,6 +1,8 @@
 // Shared panel <-> worker protocol contract.
 export interface WorkspaceSnapshot {
   workspaceId: string | null
+  kind?: 'worktree' | 'folder' | null
+  project?: string | null
   name: string | null
   branch: string | null
   path: string | null

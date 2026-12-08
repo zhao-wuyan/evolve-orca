@@ -177,12 +177,12 @@ function hideTooltip() {
 document.addEventListener('pointerover', (e) => {
   if (e.pointerType === 'touch') return;
   const target = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
-  if (target) showTooltip(target);
+  if (target && target !== activeTooltipTarget) showTooltip(target);
 });
 document.addEventListener('pointerout', (e) => {
   if (e.pointerType === 'touch') return;
   const target = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
-  if (target) hideTooltip();
+  if (target && (!e.relatedTarget || !target.contains(e.relatedTarget))) hideTooltip();
 });
 document.addEventListener('click', (e) => {
   const target = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;

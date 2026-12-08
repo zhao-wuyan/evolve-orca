@@ -638,7 +638,7 @@ async function syncStatusBar(
     }
   }
   const locale = await getWorkerLocale(orca)
-  const payload = formatTriageStatusBar(counts, connected, activeWorkspace.name, locale)
+  const payload = formatTriageStatusBar(counts, connected, formatWorkspaceLabel(activeWorkspace), locale)
   try {
     if (orca.host.has('statusBar.update')) {
       await orca.host.call('statusBar.update', payload)
@@ -662,7 +662,10 @@ interface RunningBackend {
 
 interface WorkspaceRow {
   id: string
+  kind?: 'worktree' | 'folder'
   name: string
+  project?: string | null
+  projectId?: string | null
   path: string
   branch: string | null
   hostId: string | null
@@ -675,12 +678,78 @@ let activeWorkspace: WorkspaceSnapshot = emptyWorkspace()
 function emptyWorkspace(): WorkspaceSnapshot {
   return {
     workspaceId: null,
+    kind: null,
+    project: null,
     name: null,
     branch: null,
     path: null,
     hostId: null,
     remoteReason: null,
   }
+}
+
+export function extractPathBasename(rawPath: string | null | undefined): string | null {
+  if (!rawPath) return null
+  const normalized = rawPath.trim().replace(/[\\/]+$/, '')
+  if (!normalized || /^[A-Za-z]:$/.test(normalized)) return null
+  const parts = normalized.split(/[\\/]/).filter(Boolean)
+  const last = parts[parts.length - 1]
+  if (!last || /^[A-Za-z]:$/.test(last)) return null
+  return last
+}
+
+function extractProjectNameFromId(projectId: string | null | undefined): string | null {
+  if (!projectId) return null
+  const trimmed = projectId.trim()
+  if (!/^(?:git|folder):.+[\\/]/i.test(trimmed)) return null
+  const rawName = extractPathBasename(trimmed.replace(/^(?:git|folder):/i, ''))
+  if (!rawName) return null
+  return rawName.replace(/\.git$/i, '') || null
+}
+
+export function resolveWorkspaceProjectName(input: {
+  kind?: 'worktree' | 'folder' | null
+  project?: string | null
+  projectId?: string | null
+  projectNameFromList?: string | null
+  name?: string | null
+  branch?: string | null
+  path?: string | null
+}): string | null {
+  const direct = input.project?.trim()
+  if (direct) return direct
+  const fromList = input.projectNameFromList?.trim()
+  if (fromList) return fromList
+  const fromId = extractProjectNameFromId(input.projectId)
+  if (fromId) return fromId
+  const name = input.name?.trim() || null
+  const branch = input.branch?.trim() || null
+  const base = extractPathBasename(input.path)
+  if (input.kind === 'folder') {
+    return name || base
+  }
+  if (base && (!branch || base !== branch)) {
+    return base
+  }
+  return null
+}
+
+export function formatWorkspaceLabel(
+  ws: Pick<WorkspaceSnapshot, 'project' | 'name' | 'branch' | 'path' | 'kind'> | null | undefined,
+): string | null {
+  if (!ws) return null
+  const project = ws.project?.trim() || null
+  const name = ws.name?.trim() || null
+  const branch = ws.branch?.trim() || null
+  const primary = project || (name && name !== branch ? name : null) || extractPathBasename(ws.path) || name
+  if (!primary) return null
+  if (project && name && name !== project && name !== branch) {
+    return `${project} / ${name}`
+  }
+  if (branch && branch !== primary) {
+    return `${primary} · ${branch}`
+  }
+  return primary
 }
 
 export function isUnsupportedRemotePath(hostId: string | null, workspacePath: string | null): string | null {
@@ -1050,13 +1119,39 @@ async function resolveFocusedWorkspace(orca: OrcaWorkerApi): Promise<WorkspaceSn
       const listed = await orca.host.call('workspace.list', {})
       matched = listed.workspaces.find((ws) => ws.id === context.workspaceId)
     }
+    let projectNameFromList: string | null = null
+    if (matched && !matched.project?.trim() && matched.projectId && orca.host.has('project.list')) {
+      try {
+        const projectsRes = await orca.host.call('project.list', {})
+        const foundProject = projectsRes.projects.find((p) => p.id === matched?.projectId)
+        if (foundProject?.name?.trim()) {
+          projectNameFromList = foundProject.name.trim()
+        }
+      } catch {
+        // Older hosts or restricted capabilities may not expose project.list
+      }
+    }
     const wsPath = matched?.path ?? null
     const hostId = matched?.hostId ?? null
+    const wsName = matched?.name ?? context.displayName ?? null
+    const wsBranch = matched?.branch ?? context.branch ?? null
+    const wsKind = matched?.kind ?? null
+    const project = resolveWorkspaceProjectName({
+      kind: wsKind,
+      project: matched?.project ?? null,
+      projectId: matched?.projectId ?? null,
+      projectNameFromList,
+      name: wsName,
+      branch: wsBranch,
+      path: wsPath,
+    })
     workspaceResolvedAt = Date.now()
     return {
       workspaceId: context.workspaceId ?? null,
-      name: matched?.name ?? context.displayName ?? null,
-      branch: matched?.branch ?? context.branch ?? null,
+      kind: wsKind,
+      project,
+      name: wsName,
+      branch: wsBranch,
       path: wsPath,
       hostId,
       remoteReason: isUnsupportedRemotePath(hostId, wsPath),
@@ -2478,10 +2573,23 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.events.on('workspace.changed', async () => {
     const autoFollow = await orca.settings.get('autoFollowWorkspace')
     if (autoFollow === false) return
+    const prev = activeWorkspace
     const next = await resolveFocusedWorkspace(orca)
-    const changed = next.workspaceId !== activeWorkspace.workspaceId || next.path !== activeWorkspace.path
+    const changed = next.workspaceId !== prev.workspaceId || next.path !== prev.path
+    const metaChanged =
+      next.name !== prev.name ||
+      next.branch !== prev.branch ||
+      next.project !== prev.project ||
+      next.kind !== prev.kind
     activeWorkspace = next
-    if (!changed) return
+    if (!changed) {
+      if (metaChanged) {
+        const connected = Boolean(activeBackend && activeBackend.child.exitCode === null)
+        orca.panels.post('backend.status', buildStatus(connected ? 'connected' : 'disconnected', next.remoteReason))
+        scheduleStatusBarSync(orca, STATUS_BAR_DEBOUNCE_MS)
+      }
+      return
+    }
     if (next.remoteReason || !next.path) {
       await stopBackend()
     } else if (activeBackend) {

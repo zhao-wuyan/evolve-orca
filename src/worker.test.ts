@@ -3193,3 +3193,289 @@ test('renderTriageTab separates pending/done closeout jobs and provides status f
 
   assert.ok(result.doneOnlyOpsDoneHtml.includes('sess-done-a') && result.doneOnlyOpsDoneHtml.includes('sess-done-b'), 'switching to Completed in Ops tab should display completed closeouts')
 })
+
+test('resolveWorkspaceProjectName and formatWorkspaceLabel avoid duplicate branch/name labels', () => {
+  assert.equal(
+    main.resolveWorkspaceProjectName({
+      kind: 'worktree',
+      project: 'evolve-orca',
+      name: 'main',
+      branch: 'main',
+      path: 'C:\\Users\\demo\\evolve-orca',
+    }),
+    'evolve-orca',
+  )
+  assert.equal(
+    main.resolveWorkspaceProjectName({
+      kind: 'worktree',
+      project: null,
+      projectId: 'proj-1',
+      projectNameFromList: 'risk-management-back',
+      name: 'fix/sync-apply',
+      branch: 'fix/sync-apply',
+      path: 'E:/work/wt-1',
+    }),
+    'risk-management-back',
+  )
+  assert.equal(
+    main.resolveWorkspaceProjectName({
+      kind: 'worktree',
+      project: null,
+      projectId: 'git:10.109.2.190/org/risk-management-back.git',
+      name: 'main',
+      branch: 'main',
+      path: 'E:/work/main',
+    }),
+    'risk-management-back',
+  )
+  assert.equal(
+    main.resolveWorkspaceProjectName({
+      kind: 'worktree',
+      project: null,
+      projectId: null,
+      name: 'main',
+      branch: 'main',
+      path: 'C:\\Users\\demo\\evolve-orca\\',
+    }),
+    'evolve-orca',
+  )
+  assert.equal(
+    main.resolveWorkspaceProjectName({
+      kind: 'folder',
+      project: null,
+      name: 'scratch-notes',
+      branch: null,
+      path: 'C:\\Users\\demo\\scratch-notes',
+    }),
+    'scratch-notes',
+  )
+
+  assert.equal(
+    main.formatWorkspaceLabel({
+      kind: 'worktree',
+      project: 'evolve-orca',
+      name: 'main',
+      branch: 'main',
+      path: 'C:\\Users\\demo\\evolve-orca',
+    }),
+    'evolve-orca · main',
+  )
+  assert.equal(
+    main.formatWorkspaceLabel({
+      kind: 'worktree',
+      project: 'evolve-orca',
+      name: '头部优化',
+      branch: 'feat/header',
+      path: 'C:\\Users\\demo\\evolve-orca-wt',
+    }),
+    'evolve-orca / 头部优化',
+  )
+  assert.equal(
+    main.formatWorkspaceLabel({
+      kind: 'folder',
+      project: null,
+      name: 'scratch-notes',
+      branch: null,
+      path: 'C:\\Users\\demo\\scratch-notes',
+    }),
+    'scratch-notes',
+  )
+})
+
+test('resolveFocusedWorkspace populates project from workspace.list or project.list fallback', async () => {
+  const host = mockHost({
+    results: {
+      'workspace.readContext': {
+        workspaceId: 'ws-main',
+        branch: 'main',
+        displayName: 'main',
+        terminals: [],
+      },
+      'workspace.list': {
+        workspaces: [
+          {
+            id: 'ws-main',
+            kind: 'worktree',
+            name: 'main',
+            project: null,
+            projectId: 'proj-evolve',
+            path: '/srv/evolve-orca',
+            branch: 'main',
+            hostId: 'ssh:dev-box',
+          },
+        ],
+        truncated: false,
+      },
+      'project.list': {
+        projects: [
+          {
+            id: 'proj-evolve',
+            name: 'evolve-orca',
+            kind: 'git',
+            hostId: 'ssh:dev-box',
+            path: '/srv/evolve-orca',
+          },
+        ],
+        truncated: false,
+      },
+      'statusBar.update': { ok: true },
+    },
+  })
+
+  const worker = await mountWorker(main, { host })
+  const status = await worker.request('panel.status')
+  assert.equal(status.workspace.project, 'evolve-orca')
+  assert.equal(status.workspace.name, 'main')
+  assert.equal(status.workspace.branch, 'main')
+  assert.equal(status.workspace.kind, 'worktree')
+
+  const refreshTooltip = await worker.command('evolve.refreshStatus')
+  assert.match(String(refreshTooltip), /evolve-orca · main/)
+  assert.doesNotMatch(String(refreshTooltip), /\(main\)/)
+  await worker.deactivate()
+})
+
+test('panel header deduplicates worktree/branch main and formats renamed worktree & tooltip', async () => {
+  const vm = await import('node:vm')
+  const makeEl = () => ({
+    textContent: '',
+    className: '',
+    hidden: false,
+    disabled: false,
+    dataset: {} as Record<string, string>,
+    style: {} as Record<string, string>,
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false } },
+    setAttribute() {},
+    removeAttribute() {},
+    addEventListener() {},
+    querySelector() { return null },
+    querySelectorAll() { return [] },
+    getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 } },
+  })
+  const elements: Record<string, ReturnType<typeof makeEl>> = {
+    'status-dot': makeEl(),
+    'ws-meta': makeEl(),
+    'ws-name': makeEl(),
+    'ws-worktree': makeEl(),
+    'ws-branch': makeEl(),
+    'btn-refresh': makeEl(),
+    'floating-tooltip': makeEl(),
+  }
+  const mainSrc = readFileSync(resolve(repoRoot, 'src/panel/main.js'), 'utf8')
+  const headerSliceStart = mainSrc.indexOf('function extractWsPathBasename(')
+  const headerSliceEnd = mainSrc.indexOf('function renderTabs(')
+  assert.ok(headerSliceStart !== -1 && headerSliceEnd > headerSliceStart, 'main.js must contain header formatting helpers')
+
+  const ctx = {
+    document: {
+      getElementById: (id: string) => elements[id] || null,
+      addEventListener() {},
+      documentElement: { lang: 'zh-CN' },
+    },
+    window: { addEventListener() {} },
+    requestAnimationFrame: (fn: () => void) => fn(),
+    state: { lang: 'zh-CN', refreshing: false, refreshFeedback: null, status: null as unknown },
+    tr: (zh: string, _en: string) => zh,
+    $: (id: string) => elements[id] || null,
+    renderRefreshButton() {},
+    activeTooltipTarget: null,
+    tooltipEl: elements['floating-tooltip'],
+  }
+
+  const out = vm.runInNewContext(
+    `(function() {
+      ${mainSrc.slice(headerSliceStart, headerSliceEnd)}
+
+      // 1. Default main worktree: project=evolve-orca, name=main, branch=main -> evolve-orca [main]
+      state.status = {
+        state: 'connected',
+        version: '0.12.0',
+        workspace: { kind: 'worktree', project: 'evolve-orca', name: 'main', branch: 'main', path: 'C:/repo/evolve-orca' },
+      };
+      renderHeader();
+      const defaultMain = {
+        name: $('ws-name').textContent,
+        sub: $('ws-worktree').textContent,
+        subHidden: $('ws-worktree').hidden,
+        branch: $('ws-branch').textContent,
+        branchHidden: $('ws-branch').hidden,
+        tip: $('ws-meta').dataset.tip,
+      };
+
+      // 2. Renamed worktree: project=evolve-orca, name=头部优化, branch=feat/header
+      state.status = {
+        state: 'connected',
+        version: '0.12.0',
+        workspace: { kind: 'worktree', project: 'evolve-orca', name: '头部优化', branch: 'feat/header', path: 'C:/repo/evolve-orca-wt' },
+      };
+      renderHeader();
+      const renamedWt = {
+        name: $('ws-name').textContent,
+        sub: $('ws-worktree').textContent,
+        subHidden: $('ws-worktree').hidden,
+        branch: $('ws-branch').textContent,
+        branchHidden: $('ws-branch').hidden,
+        tip: $('ws-meta').dataset.tip,
+      };
+
+      // 3. Plain folder workspace: no branch pill
+      state.status = {
+        state: 'connected',
+        version: '0.12.0',
+        workspace: { kind: 'folder', project: null, name: 'my-notes', branch: null, path: 'C:/notes/my-notes' },
+      };
+      renderHeader();
+      const folderWs = {
+        name: $('ws-name').textContent,
+        subHidden: $('ws-worktree').hidden,
+        branchHidden: $('ws-branch').hidden,
+        tip: $('ws-meta').dataset.tip,
+      };
+
+      // 4. Extreme fallback: no project, no path, name===branch==='main' -> never duplicate [main]
+      state.status = {
+        state: 'connected',
+        version: null,
+        workspace: { project: null, name: 'main', branch: 'main', path: null },
+      };
+      renderHeader();
+      const extremeFallback = {
+        name: $('ws-name').textContent,
+        subHidden: $('ws-worktree').hidden,
+        branchHidden: $('ws-branch').hidden,
+      };
+
+      return { defaultMain, renamedWt, folderWs, extremeFallback };
+    })()`,
+    ctx,
+  ) as {
+    defaultMain: { name: string; sub: string; subHidden: boolean; branch: string; branchHidden: boolean; tip: string }
+    renamedWt: { name: string; sub: string; subHidden: boolean; branch: string; branchHidden: boolean; tip: string }
+    folderWs: { name: string; subHidden: boolean; branchHidden: boolean; tip: string }
+    extremeFallback: { name: string; subHidden: boolean; branchHidden: boolean }
+  }
+
+  assert.equal(out.defaultMain.name, 'evolve-orca')
+  assert.equal(out.defaultMain.subHidden, true)
+  assert.equal(out.defaultMain.branch, 'main')
+  assert.equal(out.defaultMain.branchHidden, false)
+  assert.match(out.defaultMain.tip, /项目: evolve-orca/)
+  assert.match(out.defaultMain.tip, /分支: main/)
+  assert.match(out.defaultMain.tip, /路径: C:\/repo\/evolve-orca/)
+  assert.match(out.defaultMain.tip, /已连接 · Evolve 0\.12\.0/)
+
+  assert.equal(out.renamedWt.name, 'evolve-orca')
+  assert.equal(out.renamedWt.sub, '/ 头部优化')
+  assert.equal(out.renamedWt.subHidden, false)
+  assert.equal(out.renamedWt.branch, 'feat/header')
+  assert.equal(out.renamedWt.branchHidden, false)
+  assert.match(out.renamedWt.tip, /工作区: 头部优化/)
+
+  assert.equal(out.folderWs.name, 'my-notes')
+  assert.equal(out.folderWs.subHidden, true)
+  assert.equal(out.folderWs.branchHidden, true)
+
+  assert.equal(out.extremeFallback.name, 'main')
+  assert.equal(out.extremeFallback.subHidden, true)
+  assert.equal(out.extremeFallback.branchHidden, true)
+})
