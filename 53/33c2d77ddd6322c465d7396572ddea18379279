@@ -1,0 +1,26 @@
+panel.html
+  h_7f727d5a3fe0e5 5331-5335,6663-6664,6676-6677,6696-6697,6713-6714,6741-6742,6758-6759,6852-6853,6866-6867,6882-6883,6897-6898,7107,7118,9381-9382,9394-9395,9453-9454,9463-9464
+src/panel/core/agent-launch.js
+  h_7f727d5a3fe0e5 6-11
+src/panel/tabs/telemetry.js
+  h_7f727d5a3fe0e5 42-43,55-56,116-117,126-127
+src/panel/tabs/triage.js
+  h_7f727d5a3fe0e5 138-139,151-152,172-173,189-190,218-219,235-236,333-334,347-348,364-365,379-380,604,615
+src/worker.test.ts
+  h_7f727d5a3fe0e5 2998,3004
+wiki/entries/entry-20b81f3571.md
+  h_7f727d5a3fe0e5 22-25,29,32-36,39-46,49-55,58-75
+wiki/entries/entry-22936d9616.md
+  h_7f727d5a3fe0e5 22-26,30,32-62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "5333c2d77ddd6322c465d7396572ddea18379279",
+  "prompts": {},
+  "humans": {
+    "h_7f727d5a3fe0e5": {
+      "author": "诏无言 <59789646+zhao-wuyan@users.noreply.github.com>"
+    }
+  }
+}
