@@ -1,0 +1,16 @@
+CHANGELOG.md
+  h_7f727d5a3fe0e5 9-22
+orca-plugin.json
+  h_7f727d5a3fe0e5 6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0cdae1893dd2e387d035db0f0773b8a3bc9339f5",
+  "prompts": {},
+  "humans": {
+    "h_7f727d5a3fe0e5": {
+      "author": "诏无言 <59789646+zhao-wuyan@users.noreply.github.com>"
+    }
+  }
+}
