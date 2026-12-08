@@ -91,7 +91,9 @@ function formatWorkspaceHeaderMeta(st) {
   if (path) {
     tipLines.push(`${tr('路径', 'Path')}: ${path}`);
   }
-  if (st && st.state === 'connected') {
+  if (state.switchingWorkspace) {
+    tipLines.push(tr('状态: 正在切换工作区…', 'Status: Switching workspace…'));
+  } else if (st && st.state === 'connected') {
     const ver = st.version ? ` · Evolve ${st.version}` : '';
     tipLines.push(tr(`状态: 已连接${ver}`, `Status: Connected${ver}`));
   } else if (st && st.state === 'error') {
@@ -111,7 +113,19 @@ function formatWorkspaceHeaderMeta(st) {
 function renderHeader() {
   const st = state.status;
   const dot = $('status-dot');
-  dot.className = 'dot ' + (st && st.state === 'connected' ? 'ok' : st && st.state === 'error' ? 'err' : '');
+  dot.className = 'dot ' + (
+    state.switchingWorkspace
+      ? 'switching'
+      : st && st.state === 'connected'
+        ? 'ok'
+        : st && st.state === 'error'
+          ? 'err'
+          : ''
+  );
+  const wsProgress = $('ws-progress');
+  if (wsProgress) {
+    wsProgress.hidden = !state.switchingWorkspace;
+  }
   const meta = formatWorkspaceHeaderMeta(st);
   $('ws-name').textContent = meta.primary;
   const sub = $('ws-worktree');
@@ -191,23 +205,41 @@ const MAX_MEM_WORKSPACES = 4;
 const MAX_STORED_WORKSPACES = 3;
 
 const workspaceMemoryCache = new Map();
+const workspaceIdToPath = new Map();
+const workspaceMetaCache = new Map();
 let persistedSnapshots = {};
 let activeWsPath = '';
+let activeWsId = '';
 let tabLoadSeq = 0;
+let refreshSeq = 0;
 let prefetchGen = 0;
 let prefetchTimer = null;
 let sseMutationTimer = null;
 let persistSnapshotTimer = null;
 let refreshFeedbackTimer = null;
+let wsSwitchFallbackTimer = null;
 
 function getCurrentWsPath() {
   return (state.status && state.status.workspace && state.status.workspace.path) || activeWsPath || '';
 }
 
-function saveWorkspaceToMemory(wsPath) {
+function getCurrentWsId() {
+  return (state.status && state.status.workspace && state.status.workspace.workspaceId) || activeWsId || '';
+}
+
+function saveWorkspaceToMemory(wsPath, wsId) {
   if (!wsPath) return;
+  const effectiveId = wsId || (state.status && state.status.workspace && state.status.workspace.workspaceId) || '';
+  if (effectiveId) workspaceIdToPath.set(effectiveId, wsPath);
+  const hasAnyData = Boolean(
+    state.overview
+    || state.codeOverview
+    || (state.data && Object.keys(state.data).some((k) => Boolean(state.data[k]))),
+  );
+  if (!hasAnyData) return;
   if (workspaceMemoryCache.has(wsPath)) workspaceMemoryCache.delete(wsPath);
   workspaceMemoryCache.set(wsPath, {
+    workspaceId: effectiveId,
     overview: state.overview,
     data: { ...state.data },
     wikiChanges: Array.isArray(state.wikiChanges) ? [...state.wikiChanges] : [],
@@ -221,12 +253,39 @@ function saveWorkspaceToMemory(wsPath) {
   }
 }
 
-function hydrateWorkspaceSnapshot(wsPath) {
-  if (!wsPath) return false;
-  const mem = workspaceMemoryCache.get(wsPath);
-  const src = mem || (persistedSnapshots && persistedSnapshots[wsPath]);
+function findSnapshotSource(wsPath, wsId) {
+  let resolvedPath = wsPath || (wsId && workspaceIdToPath.get(wsId)) || '';
+  if (resolvedPath) {
+    const mem = workspaceMemoryCache.get(resolvedPath);
+    if (mem) return { path: resolvedPath, src: mem };
+    const stored = persistedSnapshots && persistedSnapshots[resolvedPath];
+    if (stored) return { path: resolvedPath, src: stored };
+  }
+  if (wsId) {
+    for (const [p, entry] of workspaceMemoryCache.entries()) {
+      if (entry && entry.workspaceId === wsId) {
+        workspaceIdToPath.set(wsId, p);
+        return { path: p, src: entry };
+      }
+    }
+    if (persistedSnapshots && typeof persistedSnapshots === 'object') {
+      for (const [p, entry] of Object.entries(persistedSnapshots)) {
+        if (entry && entry.workspaceId === wsId) {
+          workspaceIdToPath.set(wsId, p);
+          return { path: p, src: entry };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function hydrateWorkspaceSnapshot(wsPath, wsId) {
+  const found = findSnapshotSource(wsPath, wsId);
+  const src = found && found.src;
   if (!src || typeof src !== 'object') return false;
   if (typeof src.savedAt === 'number' && Date.now() - src.savedAt > SNAPSHOT_TTL_MS) return false;
+  if (found.path && !activeWsPath) activeWsPath = found.path;
   let restored = false;
   if (!state.overview && src.overview) {
     state.overview = src.overview;
@@ -273,6 +332,7 @@ function buildPersistableSnapshot() {
   if (state.data.doctor) data.doctor = state.data.doctor;
   if (state.codeOverview) data.codegraph = [];
   const snap = {
+    workspaceId: getCurrentWsId() || '',
     overview: state.overview || null,
     data,
     wikiChanges: Array.isArray(state.wikiChanges) ? state.wikiChanges.slice(0, 15).map((ch) => ({
@@ -358,7 +418,7 @@ function applyBootstrapSnapshot(boot, force) {
 function schedulePersistSnapshot() {
   const wsPath = getCurrentWsPath();
   if (!wsPath) return;
-  saveWorkspaceToMemory(wsPath);
+  saveWorkspaceToMemory(wsPath, getCurrentWsId());
   if (persistSnapshotTimer) clearTimeout(persistSnapshotTimer);
   persistSnapshotTimer = setTimeout(() => {
     persistSnapshotTimer = null;
@@ -496,8 +556,43 @@ async function runIdlePrefetch(wsPath, gen) {
   }
 }
 
+function renderWorkspaceSkeleton(body, mode) {
+  let label;
+  if (mode === 'switch') {
+    const meta = formatWorkspaceHeaderMeta(state.status);
+    const targetName = meta && meta.primary && meta.primary !== 'Evolve Studio' ? meta.primary : '';
+    label = targetName
+      ? tr(`正在切换至 ${targetName}…`, `Switching to ${targetName}…`)
+      : tr('正在切换工作区…', 'Switching workspace…');
+  } else if (mode === 'connect') {
+    label = tr('正在连接本机 Evolve 服务…', 'Connecting to local Evolve backend…');
+  } else {
+    label = tr('加载中…', 'Loading…');
+  }
+  body.innerHTML = `<div class="ws-loading-shell" role="status" aria-live="polite">
+    <div class="ws-loading-bar">
+      <span class="ws-spinner" aria-hidden="true"></span>
+      <span>${escapeHtml(label)}</span>
+    </div>
+    <div class="skel-card" aria-hidden="true">
+      <div class="skel-row"><span class="skel-line title"></span><span class="skel-pill"></span></div>
+      <div class="skel-line wide"></div>
+      <div class="skel-line mid"></div>
+    </div>
+    <div class="skel-card" aria-hidden="true">
+      <div class="skel-row"><span class="skel-line title"></span><span class="skel-pill"></span></div>
+      <div class="skel-line wide"></div>
+      <div class="skel-line short"></div>
+    </div>
+  </div>`;
+}
+
 function renderBody() {
   const body = $('body');
+  if (state.switchingWorkspace && !state.data[state.tab]) {
+    renderWorkspaceSkeleton(body, 'switch');
+    return;
+  }
   if (!state.status) {
     if (state.data[state.tab]) {
       const d = state.data[state.tab];
@@ -509,7 +604,7 @@ function renderBody() {
       if (state.tab === 'codegraph') { renderCodeGraphTab(body, d, counts); return; }
       if (state.tab === 'doctor') { renderDoctorTab(body, d, counts); return; }
     }
-    body.innerHTML = `<div class="empty">${tr('正在连接本机 Evolve 服务…', 'Connecting to local Evolve backend…')}</div>`;
+    renderWorkspaceSkeleton(body, 'connect');
     return;
   }
   if (state.status.state !== 'connected') {
@@ -524,7 +619,7 @@ function renderBody() {
     return;
   }
   if (!state.data[state.tab] && (state.loading || state.tabDirty[state.tab])) {
-    body.innerHTML = `<div class="empty">${tr('加载中…', 'Loading…')}</div>`;
+    renderWorkspaceSkeleton(body, 'tab');
     return;
   }
 
@@ -631,54 +726,126 @@ async function loadActiveTab(opts = {}) {
     } else if (reqTab === 'kb') {
       const canFilterTiers = isFeatureSupported('kbTierFilter');
       if (!canFilterTiers) sanitizeUnsupportedFeatureState();
+      const kbStorage = state.kbStorage || 'all';
+      const effectiveKind = kbStorage === 'memory'
+        ? 'episodic'
+        : (kbStorage === 'wiki' && state.kbKind === 'episodic' ? 'all' : (state.kbKind || 'all'));
+      const fetchWikiPair = kbStorage === 'wiki' && effectiveKind === 'all';
       const kbParams = { scope: state.kbScope, limit: 40, page: state.kbPage || 1 };
-      if (state.kbKind && state.kbKind !== 'all') kbParams.kind = state.kbKind;
+      if (!fetchWikiPair && effectiveKind && effectiveKind !== 'all') kbParams.kind = effectiveKind;
       if (canFilterTiers) {
         if (state.kbWithinFuzzyId) {
           kbParams.withinFuzzyId = state.kbWithinFuzzyId;
-        } else if (state.kbTier && state.kbTier !== 'top') {
+        } else if (kbStorage !== 'wiki' && state.kbTier && state.kbTier !== 'top') {
           kbParams.tier = state.kbTier;
         }
-        if (state.kbTopic) kbParams.topic = state.kbTopic;
-        if (state.kbKind === 'all' || state.kbKind === 'episodic') {
+        if (kbStorage !== 'wiki' && state.kbTopic) kbParams.topic = state.kbTopic;
+        if (kbStorage !== 'wiki' && (effectiveKind === 'all' || effectiveKind === 'episodic')) {
           void loadKbTopics(state.kbScope, force);
         }
       }
+      const mergeWikiLists = (cItems, rItems) => {
+        const seen = new Set();
+        const merged = [];
+        for (const it of [...cItems, ...rItems]) {
+          if (!it || typeof it !== 'object') continue;
+          const k = String(it.rawId || it.id || '');
+          if (k && seen.has(k)) continue;
+          if (k) seen.add(k);
+          merged.push(it);
+        }
+        return merged;
+      };
       if (state.kbQuery) {
         const mode = state.kbSearchMode === 'context' ? 'context' : 'merged';
-        const res = await api('GET', '/api/v1/kb/search', {
-          ...reqExtra,
-          query: {
-            ...kbParams,
-            q: state.kbQuery,
-            mode,
-            from: 'kb',
-            ...(canFilterTiers && state.kbExpandFuzzy && !state.kbWithinFuzzyId ? { expandFuzzy: true } : {}),
-          },
-        });
-        if (seq !== tabLoadSeq || getCurrentWsPath() !== reqWs) return;
-        state.kbPagination = null;
-        state.kbSearchBackend = (res && res.knowledge_backend && typeof res.knowledge_backend === 'object')
-          ? res.knowledge_backend
-          : null;
-        if (mode === 'context') {
-          const cList = Array.isArray(res && res.constraints) ? res.constraints : [];
-          const rList = Array.isArray(res && res.references) ? res.references : [];
-          const eList = Array.isArray(res && res.episodic) ? res.episodic : [];
-          state.kbContextSummary = {
-            constraints: cList.length,
-            references: rList.length,
-            episodic: eList.length,
-            notice: typeof (res && res.constraints_notice) === 'string' ? res.constraints_notice : '',
-          };
-          state.data.kb = { results: [...cList, ...rList, ...eList] };
-        } else {
+        if (fetchWikiPair && mode === 'merged') {
+          const [cRes, rRes] = await Promise.allSettled([
+            api('GET', '/api/v1/kb/search', {
+              ...reqExtra,
+              query: { ...kbParams, kind: 'constraint', q: state.kbQuery, mode: 'merged', from: 'kb' },
+            }),
+            api('GET', '/api/v1/kb/search', {
+              ...reqExtra,
+              query: { ...kbParams, kind: 'reference', q: state.kbQuery, mode: 'merged', from: 'kb' },
+            }),
+          ]);
+          if (seq !== tabLoadSeq || getCurrentWsPath() !== reqWs) return;
+          if (cRes.status === 'rejected' && rRes.status === 'rejected') throw cRes.reason;
+          const cVal = cRes.status === 'fulfilled' ? cRes.value : null;
+          const rVal = rRes.status === 'fulfilled' ? rRes.value : null;
+          const primaryRes = cVal || rVal;
+          state.kbPagination = null;
           state.kbContextSummary = null;
-          const results = Array.isArray(res && res.results)
-            ? res.results.filter((item) => item.source !== 'code')
-            : [];
-          state.data.kb = { results };
+          state.kbSearchBackend = (primaryRes && primaryRes.knowledge_backend && typeof primaryRes.knowledge_backend === 'object')
+            ? primaryRes.knowledge_backend
+            : null;
+          const cResults = Array.isArray(cVal && cVal.results) ? cVal.results.filter((it) => it.source !== 'code') : [];
+          const rResults = Array.isArray(rVal && rVal.results) ? rVal.results.filter((it) => it.source !== 'code') : [];
+          const merged = mergeWikiLists(cResults, rResults).sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0));
+          state.data.kb = { results: merged };
+        } else {
+          const res = await api('GET', '/api/v1/kb/search', {
+            ...reqExtra,
+            query: {
+              ...kbParams,
+              q: state.kbQuery,
+              mode,
+              from: 'kb',
+              ...(canFilterTiers && kbStorage !== 'wiki' && state.kbExpandFuzzy && !state.kbWithinFuzzyId ? { expandFuzzy: true } : {}),
+            },
+          });
+          if (seq !== tabLoadSeq || getCurrentWsPath() !== reqWs) return;
+          state.kbPagination = null;
+          state.kbSearchBackend = (res && res.knowledge_backend && typeof res.knowledge_backend === 'object')
+            ? res.knowledge_backend
+            : null;
+          if (mode === 'context') {
+            const cList = kbStorage === 'memory' ? [] : (Array.isArray(res && res.constraints) ? res.constraints : []);
+            const rList = kbStorage === 'memory' ? [] : (Array.isArray(res && res.references) ? res.references : []);
+            const eList = kbStorage === 'wiki' ? [] : (Array.isArray(res && res.episodic) ? res.episodic : []);
+            state.kbContextSummary = {
+              constraints: cList.length,
+              references: rList.length,
+              episodic: eList.length,
+              notice: typeof (res && res.constraints_notice) === 'string' ? res.constraints_notice : '',
+            };
+            state.data.kb = { results: [...cList, ...rList, ...eList] };
+          } else {
+            state.kbContextSummary = null;
+            const results = Array.isArray(res && res.results)
+              ? res.results.filter((item) => item.source !== 'code' && matchesKbStorageFilter(item, kbStorage))
+              : [];
+            state.data.kb = { results };
+          }
         }
+      } else if (fetchWikiPair) {
+        state.kbContextSummary = null;
+        state.kbSearchBackend = null;
+        const [cRes, rRes] = await Promise.allSettled([
+          api('GET', '/api/v1/kb/list', {
+            ...reqExtra,
+            query: { ...kbParams, kind: 'constraint', status: state.kbStatus || 'active' },
+          }),
+          api('GET', '/api/v1/kb/list', {
+            ...reqExtra,
+            query: { ...kbParams, kind: 'reference', status: state.kbStatus || 'active' },
+          }),
+        ]);
+        if (seq !== tabLoadSeq || getCurrentWsPath() !== reqWs) return;
+        if (cRes.status === 'rejected' && rRes.status === 'rejected') throw cRes.reason;
+        const cVal = cRes.status === 'fulfilled' ? cRes.value : null;
+        const rVal = rRes.status === 'fulfilled' ? rRes.value : null;
+        const cItems = Array.isArray(cVal && cVal.results) ? cVal.results : [];
+        const rItems = Array.isArray(rVal && rVal.results) ? rVal.results : [];
+        const cPag = cVal && cVal.pagination;
+        const rPag = rVal && rVal.pagination;
+        const hasPrev = Boolean((cPag && cPag.previousPage) || (rPag && rPag.previousPage));
+        const hasNext = Boolean((cPag && cPag.nextPage) || (rPag && rPag.nextPage));
+        const curPage = state.kbPage || 1;
+        state.data.kb = { results: mergeWikiLists(cItems, rItems) };
+        state.kbPagination = (hasPrev || hasNext)
+          ? { page: curPage, previousPage: hasPrev ? Math.max(1, curPage - 1) : null, nextPage: hasNext ? curPage + 1 : null }
+          : null;
       } else {
         state.kbContextSummary = null;
         state.kbSearchBackend = null;
@@ -793,6 +960,7 @@ async function loadActiveTab(opts = {}) {
 async function refreshAll(force = false, opts = {}) {
   const isManual = Boolean(opts && opts.manual);
   if (isManual && state.refreshing) return;
+  const myRefreshSeq = ++refreshSeq;
   if (isManual) {
     if (refreshFeedbackTimer) {
       clearTimeout(refreshFeedbackTimer);
@@ -823,34 +991,52 @@ async function refreshAll(force = false, opts = {}) {
     } else if (needStatusCheck) {
       try {
         const boot = await window.orca.plugin.request('panel.bootstrap');
+        if (myRefreshSeq !== refreshSeq) return;
         if (boot && boot.status) {
           state.status = boot.status;
           bootstrapFresh = applyBootstrapSnapshot(boot, force);
         } else {
-          state.status = await window.orca.plugin.request('panel.status');
+          const nextStatus = await window.orca.plugin.request('panel.status');
+          if (myRefreshSeq !== refreshSeq) return;
+          state.status = nextStatus;
         }
       } catch {
+        if (myRefreshSeq !== refreshSeq) return;
         try {
-          state.status = await window.orca.plugin.request('panel.status');
+          const nextStatus = await window.orca.plugin.request('panel.status');
+          if (myRefreshSeq !== refreshSeq) return;
+          state.status = nextStatus;
         } catch (err) {
+          if (myRefreshSeq !== refreshSeq) return;
           state.error = err instanceof Error ? err.message : String(err);
         }
       }
     }
+    if (myRefreshSeq !== refreshSeq) return;
     const wsPath = (state.status && state.status.workspace && state.status.workspace.path) || '';
+    const wsId = (state.status && state.status.workspace && state.status.workspace.workspaceId) || '';
     if (wsPath) activeWsPath = wsPath;
+    if (wsId) activeWsId = wsId;
+    if (wsId && wsPath) workspaceIdToPath.set(wsId, wsPath);
+    if (wsId && state.status && state.status.workspace) {
+      workspaceMetaCache.set(wsId, { ...state.status.workspace });
+    }
     sanitizeUnsupportedFeatureState();
     renderHeader();
 
     if (!state.status || state.status.state !== 'connected') {
+      state.switchingWorkspace = false;
+      state.switchingFromCache = false;
+      state.loading = false;
       state.overview = null;
+      renderHeader();
       renderTabs();
       renderBody();
       return;
     }
 
-    if (wsPath && !state.data[state.tab]) {
-      hydrateWorkspaceSnapshot(wsPath);
+    if ((wsPath || wsId) && !state.data[state.tab]) {
+      hydrateWorkspaceSnapshot(wsPath, wsId);
     }
 
     renderTabs();
@@ -863,7 +1049,7 @@ async function refreshAll(force = false, opts = {}) {
       ? Promise.resolve()
       : api('GET', '/api/v1/overview', force ? { bypassCache: true } : {})
           .then((ov) => {
-            if (getCurrentWsPath() !== wsPath) return;
+            if (myRefreshSeq !== refreshSeq || getCurrentWsPath() !== wsPath) return;
             state.overview = ov;
             renderTabs();
             if (state.tab === 'triage' && state.data.triage && !isInteractiveFormActive()) {
@@ -871,7 +1057,7 @@ async function refreshAll(force = false, opts = {}) {
             }
           })
           .catch(() => {
-            if (getCurrentWsPath() !== wsPath) return;
+            if (myRefreshSeq !== refreshSeq || getCurrentWsPath() !== wsPath) return;
             if (!state.overview) {
               state.overview = null;
               renderTabs();
@@ -882,11 +1068,19 @@ async function refreshAll(force = false, opts = {}) {
       ? Promise.resolve()
       : loadActiveTab({ force });
     await Promise.allSettled([overviewPromise, tabPromise]);
-    if (getCurrentWsPath() !== wsPath) return;
+    if (myRefreshSeq !== refreshSeq || getCurrentWsPath() !== wsPath) return;
+    state.switchingWorkspace = false;
+    state.switchingFromCache = false;
     state.lastRefreshFinishedAt = Date.now();
+    renderHeader();
     schedulePersistSnapshot();
     scheduleIdlePrefetch(wsPath);
   } finally {
+    if (myRefreshSeq === refreshSeq && state.switchingWorkspace) {
+      state.switchingWorkspace = false;
+      state.switchingFromCache = false;
+      renderHeader();
+    }
     if (isManual) {
       state.refreshing = false;
       state.refreshFeedback = state.error ? '' : 'ok';
@@ -987,6 +1181,12 @@ if (artifactCloseBtn) {
     if (typeof closeArtifactModal === 'function') closeArtifactModal();
   });
 }
+const artifactBackBtn = $('artifact-back-btn');
+if (artifactBackBtn) {
+  artifactBackBtn.addEventListener('click', () => {
+    if (typeof goBackArtifactModal === 'function') goBackArtifactModal();
+  });
+}
 const artifactBackdrop = $('artifact-backdrop');
 if (artifactBackdrop) {
   artifactBackdrop.addEventListener('click', (e) => {
@@ -1035,6 +1235,40 @@ if (artifactToggleRawBtn) {
 const artifactModalBody = $('artifact-modal-body');
 if (artifactModalBody) {
   artifactModalBody.addEventListener('click', (e) => {
+    const jsonActBtn = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-json-tree-action]') : null;
+    if (jsonActBtn && jsonActBtn.dataset && jsonActBtn.dataset.jsonTreeAction) {
+      e.preventDefault();
+      const act = jsonActBtn.dataset.jsonTreeAction;
+      const nodes = artifactModalBody.querySelectorAll('details.json-node');
+      nodes.forEach((el) => {
+        if (act === 'expand-all') el.open = true;
+        else if (act === 'collapse-all') el.open = el.dataset.jsonDepth === '0';
+      });
+      return;
+    }
+    const kbBtn = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-open-kb]') : null;
+    if (kbBtn && kbBtn.dataset && kbBtn.dataset.openKb) {
+      e.preventDefault();
+      const targetId = kbBtn.dataset.openKb;
+      if (typeof closeArtifactModal === 'function') closeArtifactModal();
+      void openKbItem({ id: targetId, scope: state.kbScope });
+      return;
+    }
+    const mdFileBtn = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-open-md-file]') : null;
+    if (mdFileBtn && mdFileBtn.dataset && mdFileBtn.dataset.openMdFile) {
+      e.preventDefault();
+      const target = mdFileBtn.dataset.openMdFile;
+      const m = state.artifactModal;
+      if (m && m.sessionId && typeof findMatchingSessionArtifact === 'function') {
+        const matched = findMatchingSessionArtifact(m.artifactMap, target, m.artifactPath || '', m.runId || '');
+        if (matched && typeof openArtifactModal === 'function') {
+          void openArtifactModal(m.sessionId, matched.id, matched.label || matched.path, matched.runId || m.runId || '', { pushHistory: true });
+          return;
+        }
+      }
+      void openFileInOrca(target, { basePath: (m && m.sourcePath) || '' });
+      return;
+    }
     const link = e.target && typeof e.target.closest === 'function' ? e.target.closest('a[data-ext-url]') : null;
     if (!link) return;
     const url = link.dataset && link.dataset.extUrl;
@@ -1048,6 +1282,38 @@ const artifactCopyBtn = $('artifact-copy-btn');
 if (artifactCopyBtn) {
   artifactCopyBtn.addEventListener('click', () => {
     if (typeof copyActiveArtifactText === 'function') void copyActiveArtifactText();
+  });
+}
+const artifactOpenEditorBtn = $('artifact-open-editor-btn');
+if (artifactOpenEditorBtn) {
+  artifactOpenEditorBtn.addEventListener('click', async () => {
+    const m = state.artifactModal;
+    if (!m || !m.open || !m.text || typeof openMarkdownInEditor !== 'function') return;
+    const opened = await openMarkdownInEditor({
+      id: m.kbId || (m.sessionId ? `${m.sessionId}-${m.id}` : m.id),
+      title: m.title || m.id,
+      meta: m.meta || '',
+      storage: m.storage || '',
+      kbId: m.kbId || '',
+      kbScope: m.kbScope || state.kbScope || 'local',
+      sourcePath: m.sourcePath || '',
+      sessionId: m.sessionId || '',
+      runId: m.runId || '',
+      artifactPath: m.artifactPath || '',
+      artifactMap: Array.isArray(m.artifactMap) ? m.artifactMap : [],
+      text: m.text,
+      rawMode: Boolean(m.rawMode),
+    });
+    if (opened && typeof closeArtifactModal === 'function') {
+      closeArtifactModal();
+    } else if (!opened) {
+      state.notice = {
+        tone: 'warn',
+        title: tr('无法打开主工作区阅读标签页', 'Cannot open main editor reader tab'),
+        detail: tr('仅桌面端 Orca 关联本地工作区时支持宽屏标签页预览。', 'Wide editor tab preview requires Orca Desktop with an active local workspace.'),
+      };
+      renderBody();
+    }
   });
 }
 document.addEventListener('keydown', (e) => {
@@ -1099,20 +1365,18 @@ window.addEventListener('resize', () => {
   }
 });
 
-window.orca.plugin.on('backend.status', (next) => {
-  state.status = next;
-  renderHeader();
-  renderBody();
-});
-window.orca.plugin.on('workspace.switched', (nextWs) => {
-  cancelIdlePrefetch();
-  const prevPath = getCurrentWsPath();
-  if (prevPath) saveWorkspaceToMemory(prevPath);
-  const nextPath = (nextWs && nextWs.path) || '';
-  activeWsPath = nextPath;
+function clearWsSwitchFallbackTimer() {
+  if (wsSwitchFallbackTimer) {
+    clearTimeout(wsSwitchFallbackTimer);
+    wsSwitchFallbackTimer = null;
+  }
+}
+
+function resetWorkspaceViewState() {
   state.overview = null;
   state.data = {};
   state.wikiChanges = [];
+  state.error = null;
   state.notice = null;
   state.kbDetail = null;
   state.kbFormMode = null;
@@ -1172,17 +1436,171 @@ window.orca.plugin.on('workspace.switched', (nextWs) => {
   state.agentLaunch.modelsCache = {};
   if (state.agentLaunch.open) closeLaunchAgentModal();
   if (state.artifactModal && state.artifactModal.open) closeArtifactModal();
-  if (nextPath) {
-    if (state.status && nextWs) {
-      state.status = { ...state.status, workspace: nextWs };
-      renderHeader();
-    }
-    if (hydrateWorkspaceSnapshot(nextPath)) {
-      renderTabs();
-      renderBody();
+}
+
+function beginWorkspaceSwitch(nextWs, opts = {}) {
+  const fromHostEvent = Boolean(opts && opts.fromHostEvent);
+  clearWsSwitchFallbackTimer();
+  cancelIdlePrefetch();
+  if (sseMutationTimer) {
+    clearTimeout(sseMutationTimer);
+    sseMutationTimer = null;
+  }
+  const prevPath = getCurrentWsPath();
+  const prevId = getCurrentWsId();
+  if (prevPath) saveWorkspaceToMemory(prevPath, prevId);
+
+  const nextId = (nextWs && nextWs.workspaceId) || '';
+  const knownPath = (nextWs && nextWs.path) || (nextId && workspaceIdToPath.get(nextId)) || '';
+  if (nextId && nextWs && nextWs.path) {
+    workspaceIdToPath.set(nextId, nextWs.path);
+    workspaceMetaCache.set(nextId, { ...nextWs });
+  }
+  activeWsId = nextId;
+  activeWsPath = knownPath;
+  tabLoadSeq += 1;
+  workspaceTerminalsSeq += 1;
+  refreshSeq += 1;
+
+  resetWorkspaceViewState();
+
+  const isDisconnectedNext = !fromHostEvent && Boolean(!nextWs || nextWs.remoteReason || !nextWs.path);
+  if (isDisconnectedNext) {
+    state.switchingWorkspace = false;
+    state.switchingFromCache = false;
+    state.loading = false;
+    state.status = {
+      ...(state.status || { version: null, apiVersion: null, capabilities: [] }),
+      state: 'disconnected',
+      workspace: nextWs || null,
+      error: (nextWs && nextWs.remoteReason) || null,
+    };
+  } else {
+    state.switchingWorkspace = true;
+    const prevStatus = state.status;
+    state.status = {
+      ...(prevStatus || { version: null, apiVersion: null, capabilities: [] }),
+      state: 'connected',
+      workspace: {
+        ...(nextWs || {}),
+        ...(knownPath && !(nextWs && nextWs.path) ? { path: knownPath } : {}),
+      },
+      error: null,
+    };
+    const hydrated = hydrateWorkspaceSnapshot(knownPath, nextId);
+    state.switchingFromCache = Boolean(hydrated);
+    state.loading = !hydrated;
+  }
+
+  renderHeader();
+  renderTabs();
+  renderBody();
+
+  if (fromHostEvent && !isDisconnectedNext) {
+    wsSwitchFallbackTimer = setTimeout(() => {
+      wsSwitchFallbackTimer = null;
+      if (state.switchingWorkspace) {
+        void refreshAll(false, { checkStatus: true });
+      }
+    }, 700);
+  }
+}
+
+window.orca.plugin.on('backend.status', (next) => {
+  if (
+    state.switchingWorkspace
+    && activeWsId
+    && next
+    && next.workspace
+    && next.workspace.workspaceId
+    && next.workspace.workspaceId !== activeWsId
+  ) {
+    return;
+  }
+  state.status = next;
+  if (next && next.workspace) {
+    if (next.workspace.workspaceId) activeWsId = next.workspace.workspaceId;
+    if (next.workspace.path) activeWsPath = next.workspace.path;
+    if (next.workspace.workspaceId && next.workspace.path) {
+      workspaceIdToPath.set(next.workspace.workspaceId, next.workspace.path);
     }
   }
-  void refreshAll(true, { checkStatus: true });
+  if (next && next.state !== 'connected') {
+    state.switchingWorkspace = false;
+    state.switchingFromCache = false;
+    state.loading = false;
+  }
+  renderHeader();
+  renderBody();
+});
+
+if (window.orca && typeof window.orca.on === 'function') {
+  try {
+    window.orca.on('workspace.changed', (payload) => {
+      if (state.autoFollowWorkspace === false) return;
+      const ctx = payload && typeof payload === 'object' ? payload.context : null;
+      const nextId = ctx && typeof ctx.workspaceId === 'string' ? ctx.workspaceId : '';
+      const curId = getCurrentWsId();
+      if (!ctx || !nextId) {
+        if (curId || activeWsPath) {
+          beginWorkspaceSwitch(null, { fromHostEvent: true });
+        }
+        return;
+      }
+      if (!curId && !activeWsPath && !state.status) {
+        activeWsId = nextId;
+        return;
+      }
+      if (nextId === curId) return;
+      const knownMeta = workspaceMetaCache.get(nextId);
+      const previewWs = {
+        workspaceId: nextId,
+        kind: (knownMeta && knownMeta.kind) || null,
+        project: (knownMeta && knownMeta.project) || null,
+        name: ctx.displayName || (knownMeta && knownMeta.name) || null,
+        branch: ctx.branch || (knownMeta && knownMeta.branch) || null,
+        path: workspaceIdToPath.get(nextId) || (knownMeta && knownMeta.path) || null,
+        hostId: (knownMeta && knownMeta.hostId) || null,
+        remoteReason: (knownMeta && knownMeta.remoteReason) || null,
+      };
+      beginWorkspaceSwitch(previewWs, { fromHostEvent: true });
+    });
+  } catch {}
+}
+
+window.orca.plugin.on('workspace.switched', (nextWs) => {
+  clearWsSwitchFallbackTimer();
+  const nextId = (nextWs && nextWs.workspaceId) || '';
+  const nextPath = (nextWs && nextWs.path) || '';
+  if (nextId && nextPath) {
+    workspaceIdToPath.set(nextId, nextPath);
+    workspaceMetaCache.set(nextId, { ...nextWs });
+  }
+  const alreadyPrepared = Boolean(state.switchingWorkspace && nextId && activeWsId === nextId);
+  if (nextWs && (nextWs.remoteReason || !nextWs.path)) {
+    beginWorkspaceSwitch(nextWs, { fromHostEvent: false });
+    return;
+  }
+  if (!alreadyPrepared) {
+    beginWorkspaceSwitch(nextWs, { fromHostEvent: false });
+  } else {
+    activeWsPath = nextPath;
+    state.status = {
+      ...(state.status || { state: 'connected', version: null, apiVersion: null, capabilities: [] }),
+      workspace: nextWs,
+    };
+    if (!state.data[state.tab] && nextPath) {
+      const hydrated = hydrateWorkspaceSnapshot(nextPath, nextId);
+      if (hydrated) {
+        state.switchingFromCache = true;
+        state.loading = false;
+      }
+    }
+    renderHeader();
+    renderTabs();
+    renderBody();
+  }
+  void refreshAll(false, { checkStatus: true });
 });
 window.orca.plugin.on('panel.event', (payload) => {
   if (payload && payload.event === 'task') {
@@ -1231,6 +1649,8 @@ window.orca.plugin.on('panel.command', (payload) => {
     void refreshAll();
   } else if (cmd === 'refresh') {
     void refreshAll(true, { checkStatus: true, manual: true });
+  } else if (cmd === 'open-kb' && payload && payload.id) {
+    void openKbItem({ id: payload.id, scope: payload.scope || state.kbScope });
   }
 });
 
@@ -1242,6 +1662,9 @@ applyStaticI18n();
     const [
       settingLang,
       storedLang,
+      settingReaderMode,
+      storedReaderMode,
+      settingAutoFollow,
       savedLayout,
       savedTriageLayout,
       savedTriageCollapsed,
@@ -1253,6 +1676,9 @@ applyStaticI18n();
     ] = await Promise.all([
       hasSettings ? window.orca.settings.get('language').catch(() => null) : Promise.resolve(null),
       hasStorage ? window.orca.storage.get('uiLanguage').catch(() => null) : Promise.resolve(null),
+      hasSettings ? window.orca.settings.get('readerMode').catch(() => null) : Promise.resolve(null),
+      hasStorage ? window.orca.storage.get('readerMode').catch(() => null) : Promise.resolve(null),
+      hasSettings ? window.orca.settings.get('autoFollowWorkspace').catch(() => null) : Promise.resolve(null),
       hasStorage ? window.orca.storage.get('codeGraphLayout').catch(() => null) : Promise.resolve(null),
       hasStorage ? window.orca.storage.get('triageLayout').catch(() => null) : Promise.resolve(null),
       hasStorage ? window.orca.storage.get('triageCollapsed').catch(() => null) : Promise.resolve(null),
@@ -1262,6 +1688,17 @@ applyStaticI18n();
       hasStorage ? window.orca.storage.get(SNAPSHOT_STORAGE_KEY).catch(() => null) : Promise.resolve(null),
       hasStorage ? window.orca.storage.get('orcaAgentLaunchPref').catch(() => null) : Promise.resolve(null),
     ]);
+
+    state.autoFollowWorkspace = settingAutoFollow !== false;
+    if (hasSettings && typeof window.orca.settings.onDidChange === 'function') {
+      try {
+        window.orca.settings.onDidChange((change) => {
+          if (change && change.key === 'autoFollowWorkspace') {
+            state.autoFollowWorkspace = change.newValue !== false;
+          }
+        });
+      } catch {}
+    }
 
     let savedLang = settingLang;
     if ((!savedLang || savedLang === 'auto') && (storedLang === 'zh-CN' || storedLang === 'en' || storedLang === 'auto')) {
@@ -1273,6 +1710,10 @@ applyStaticI18n();
       applyStaticI18n();
       renderTabs();
     }
+    const savedReaderMode = settingReaderMode === 'editor' || settingReaderMode === 'modal'
+      ? settingReaderMode
+      : (storedReaderMode === 'editor' || storedReaderMode === 'modal' ? storedReaderMode : 'editor');
+    state.readerMode = resolveReaderMode(savedReaderMode);
 
     if (savedLayout && typeof savedLayout === 'object' && !Array.isArray(savedLayout)) {
       state.codeLayout = normalizeModuleLayout(savedLayout, CODE_MODULE_DEFAULTS);
@@ -1298,8 +1739,14 @@ applyStaticI18n();
 
     if (savedSnapshots && typeof savedSnapshots === 'object' && !Array.isArray(savedSnapshots)) {
       persistedSnapshots = savedSnapshots;
+      for (const [p, entry] of Object.entries(savedSnapshots)) {
+        if (entry && typeof entry.workspaceId === 'string' && entry.workspaceId) {
+          workspaceIdToPath.set(entry.workspaceId, p);
+        }
+      }
       const wsPath = getCurrentWsPath();
-      if (wsPath && !state.data[state.tab] && hydrateWorkspaceSnapshot(wsPath)) {
+      const wsId = getCurrentWsId();
+      if ((wsPath || wsId) && !state.data[state.tab] && hydrateWorkspaceSnapshot(wsPath, wsId)) {
         renderTabs();
         renderBody();
       }

@@ -4298,6 +4298,25 @@ test('narrow-width responsive layout splits card controls from toggle and degrad
   // Card header splits action buttons from collapse toggle and marks multi-control vs single-control cards
   assert.ok(skillsHtml.includes('class="cg-mod-head has-controls has-multi-controls"'), 'Installed Skills header should mark has-multi-controls so narrow screens stack actions cleanly below the title')
   assert.ok(skillsHtml.includes('class="cg-mod-head has-controls"'), 'Single-action headers (Host Skill Links / Validation) should mark has-controls')
+  const menuOnlyHtml = vm.runInNewContext(
+    `(function() {
+      ${readFileSync(resolve(repoRoot, 'src/panel/core/i18n.js'), 'utf8')}
+      ${readFileSync(resolve(repoRoot, 'src/panel/core/state.js'), 'utf8')}
+      ${readFileSync(resolve(repoRoot, 'src/panel/core/navigation.js'), 'utf8')}
+      const res = renderReorderableModules({
+        conflicts: {
+          titleHtml: '知识冲突',
+          badgeHtml: '<span class="pill warn">17</span>',
+          controlsHtml: '<div class="conflict-resolve-wrap"><button type="button" class="btn sm">解决冲突</button><div class="conflict-resolve-menu"><button type="button" role="menuitem">A</button><button type="button" role="menuitem">B</button></div></div>',
+          bodyHtml: '<div>body</div>',
+        },
+      }, { order: ['conflicts'], collapsed: { conflicts: true } }, { modAttr: 'triage-mod', toggleAttr: 'triage-toggle-mod' });
+      return res.html;
+    })()`,
+    ctx,
+  ) as string
+  assert.ok(menuOnlyHtml.includes('class="cg-mod-head has-controls"'), 'Dropdown menu trigger with hidden role="menuitem" options should count as a single visible control')
+  assert.equal(menuOnlyHtml.includes('has-multi-controls'), false, 'Hidden role="menuitem" buttons must not trigger has-multi-controls early wrapping')
   assert.ok(skillsHtml.includes('class="cg-mod-actions"') && skillsHtml.includes('class="icon-btn cg-mod-toggle-btn"'), 'Module headers should separate action buttons from the top-right collapse toggle')
   assert.ok(skillsHtml.includes('class="pill pill-meta">v0.12.0-cli.1</span>'), 'Secondary header metadata pills should carry pill-meta for narrow-width fallback')
 
@@ -4446,6 +4465,7 @@ test('status bar panel open key resolution, workspace terminal merging, and sess
     'src/panel/core/capabilities.js',
     'src/panel/core/api.js',
     'src/panel/core/navigation.js',
+    'src/panel/core/markdown.js',
     'src/panel/core/agent-launch.js',
     'src/panel/tabs/sessions.js',
   ]
@@ -4635,6 +4655,7 @@ test('artifact reader modal supports locale-default multi-language read-only LLM
     'src/panel/core/capabilities.js',
     'src/panel/core/api.js',
     'src/panel/core/navigation.js',
+    'src/panel/core/markdown.js',
     'src/panel/core/agent-launch.js',
     'src/panel/tabs/sessions.js',
   ]
@@ -4677,13 +4698,24 @@ test('artifact reader modal supports locale-default multi-language read-only LLM
       await translateActiveArtifact();
       const enBanner = domMap['artifact-modal-banner'].innerHTML;
 
-      // Non-markdown JSON artifact stays plain preformatted text
+      // Valid JSON artifact renders collapsible tree view with raw toggle, and plain text stays preformatted
       closeArtifactModal();
-      api = async () => ({ content: '{"ok": true}', path: 'receipt.json', sizeBytes: 12 });
+      api = async () => ({ content: '{"ok": true, "count": 3, "nested": {"tag": "<script>x</script>"}}', path: 'receipt.json', sizeBytes: 64 });
       await openArtifactModal('sess-1', 'receipt.json', 'receipt.json');
-      const jsonBody = domMap['artifact-modal-body'].innerHTML;
+      const jsonTreeBody = domMap['artifact-modal-body'].innerHTML;
       const jsonRawHidden = domMap['artifact-toggle-raw'].hidden;
-      return { zhDefaultLang, origRenderedBody, rawBtnLabel, rawSourceBody, zhBanner, zhBody, toggleAfterZh, enDefaultLang, enBanner, jsonBody, jsonRawHidden };
+      const jsonRawLabel = domMap['artifact-toggle-raw'].textContent;
+      state.artifactModal.rawMode = true;
+      renderArtifactModal();
+      const jsonRawBody = domMap['artifact-modal-body'].innerHTML;
+      const jsonTreeLabel = domMap['artifact-toggle-raw'].textContent;
+
+      closeArtifactModal();
+      api = async () => ({ content: 'plain log line without markdown or json', path: 'build.log', sizeBytes: 39 });
+      await openArtifactModal('sess-1', 'build.log', 'build.log');
+      const plainBody = domMap['artifact-modal-body'].innerHTML;
+      const plainRawHidden = domMap['artifact-toggle-raw'].hidden;
+      return { zhDefaultLang, origRenderedBody, rawBtnLabel, rawSourceBody, zhBanner, zhBody, toggleAfterZh, enDefaultLang, enBanner, jsonTreeBody, jsonRawHidden, jsonRawLabel, jsonRawBody, jsonTreeLabel, plainBody, plainRawHidden };
     })`,
     { ...ctx, domMap },
   )() as {
@@ -4696,8 +4728,13 @@ test('artifact reader modal supports locale-default multi-language read-only LLM
     toggleAfterZh: string
     enDefaultLang: string
     enBanner: string
-    jsonBody: string
+    jsonTreeBody: string
     jsonRawHidden: boolean
+    jsonRawLabel: string
+    jsonRawBody: string
+    jsonTreeLabel: string
+    plainBody: string
+    plainRawHidden: boolean
   }
 
   assert.equal(result.zhDefaultLang, 'zh-CN')
@@ -4711,7 +4748,22 @@ test('artifact reader modal supports locale-default multi-language read-only LLM
   assert.equal(result.toggleAfterZh, '看原文')
   assert.equal(result.enDefaultLang, 'en', 'English Orca/UI locale should default targetLang to en')
   assert.ok(result.enBanner.includes('source file untouched'))
-  assert.ok(result.jsonBody.includes('class="artifact-doc-text"') && result.jsonRawHidden === true, 'JSON artifacts should remain plain text with raw toggle hidden')
+  assert.ok(
+    result.jsonTreeBody.includes('class="json-view"')
+    && result.jsonTreeBody.includes('class="json-node"')
+    && result.jsonTreeBody.includes('data-json-tree-action="expand-all"')
+    && result.jsonTreeBody.includes('data-json-tree-action="collapse-all"')
+    && result.jsonTreeBody.includes('class="json-key"')
+    && result.jsonTreeBody.includes('class="json-bool"')
+    && result.jsonTreeBody.includes('class="json-num"')
+    && !result.jsonTreeBody.includes('<script>'),
+    'JSON artifacts should render collapsible escaped .json-view tree by default',
+  )
+  assert.equal(result.jsonRawHidden, false)
+  assert.equal(result.jsonRawLabel, 'Raw')
+  assert.ok(result.jsonRawBody.includes('class="artifact-doc-text"'), 'Toggling raw mode on JSON should show raw text')
+  assert.equal(result.jsonTreeLabel, 'Tree')
+  assert.ok(result.plainBody.includes('class="artifact-doc-text"') && result.plainRawHidden === true, 'Plain text artifacts should remain preformatted with raw toggle hidden')
   assert.equal(translateCalls.length, 2, 'Cached language re-click should not trigger redundant LLM calls')
 })
 
@@ -4882,4 +4934,817 @@ test('run-005 review regressions: null status doctor render, workflow complete s
   assert.equal(res.finalSearchSession, 'fresh-hit')
   assert.equal(res.partialLintClean, true)
   assert.equal(res.activeJobsCount, 1)
+})
+
+test('renderKbTab renders shared Markdown detail, Wiki/DB storage badges & filter, and deduplicated collapsible conflicts without broken candidate links', async () => {
+  const vm = await import('node:vm')
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/capabilities.js',
+    'src/panel/core/api.js',
+    'src/panel/core/navigation.js',
+    'src/panel/core/markdown.js',
+    'src/panel/core/agent-launch.js',
+    'src/panel/tabs/sessions.js',
+    'src/panel/tabs/kb.js',
+  ]
+  const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+
+  const makeEl = () => ({
+    hidden: false,
+    disabled: false,
+    value: '',
+    textContent: '',
+    innerHTML: '',
+    className: '',
+    dataset: {} as Record<string, string>,
+    classList: { toggle() {}, add() {}, remove() {} },
+    addEventListener() {},
+    setAttribute() {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  })
+  const kbBody = makeEl()
+  const domMap: Record<string, ReturnType<typeof makeEl>> = {
+    'kb-form': makeEl(),
+    'kb-input': makeEl(),
+    'kb-status-select': makeEl(),
+    'kb-scope-select': makeEl(),
+    'btn-new-episodic': makeEl(),
+    'btn-new-wiki': makeEl(),
+    'artifact-backdrop': makeEl(),
+    'artifact-modal-title': makeEl(),
+    'artifact-modal-meta': makeEl(),
+    'artifact-target-lang': makeEl(),
+    'artifact-translate-btn': makeEl(),
+    'artifact-translate-label': makeEl(),
+    'artifact-toggle-view': makeEl(),
+    'artifact-toggle-raw': makeEl(),
+    'artifact-copy-btn': makeEl(),
+    'artifact-modal-banner': makeEl(),
+    'artifact-modal-body': makeEl(),
+    'floating-tooltip': makeEl(),
+  }
+
+  const out = vm.runInNewContext(
+    `(function() {
+      ${combined}
+      function loadActiveTab() {}
+      function renderBody() {}
+      function renderTabs() {}
+      function refreshAll() {}
+      function getCurrentWsPath() { return '/repo'; }
+
+      const items = [
+        {
+          id: 'entries/entry-22936d9616',
+          rawId: 'entries/entry-22936d9616',
+          title: 'Orca 插件架构硬约束',
+          kind: 'constraint',
+          storageKind: 'wiki',
+          scope: 'project',
+          status: 'active',
+          snippet: '## 一、仓库形态\\n1. **零源码 Vendor** 与 \`panel.html\` 单文件内联。',
+        },
+        {
+          id: 'mem-db-01',
+          rawId: 'mem-db-01',
+          title: 'Windows spawn 用 close 事件',
+          kind: 'episodic',
+          storageKind: 'memory',
+          type: 'verified_fix',
+          tier: 'hot',
+          scope: 'project',
+          status: 'active',
+          snippet: '监听 **close** 而非 exit。',
+        },
+      ];
+      state.data.kb = { results: items };
+      state.kbDetail = {
+        loading: false,
+        error: null,
+        id: 'entries/entry-22936d9616',
+        rawMode: false,
+        expandedBody: false,
+        data: {
+          record: {
+            id: 'entries/entry-22936d9616',
+            rawId: 'entries/entry-22936d9616',
+            title: 'Orca 插件架构硬约束',
+            kind: 'constraint',
+            storageKind: 'wiki',
+            authority: 'binding',
+            scope: 'project',
+            status: 'active',
+            path: 'wiki/entries/entry-22936d9616.md',
+            categories: ['arch', 'ui'],
+            sources: ['evolve-orca@b272b61:src/worker.ts', 'evolve-orca@b272b61:src/worker.ts'],
+            content: '## 一、仓库形态\\n1. **零源码 Vendor**，详见 \`panel.html\` 与 [[entry-20b81f3571]]。',
+          },
+          sources: [],
+          history: [{ version: 2, reason: '合并校正', archivedAt: '2026-12-08', content: '旧版 **约束**' }],
+          backlinks: ['entries/entry-20b81f3571'],
+          lineage: {
+            conflicts: [
+              { left_id: 'candidate:64e359876c80a96854', right_id: 'entries/entry-22936d9616', relation: 'conflict', status: 'open', reason: 'Repeat conflict 1' },
+              { left_id: 'candidate:64e359876c80a96854', right_id: 'entries/entry-22936d9616', relation: 'conflict', status: 'open', reason: 'Repeat conflict 2' },
+              { left_id: 'candidate:64e359876c80a96854', right_id: 'entries/entry-22936d9616', relation: 'overlap', status: 'dismissed', reason: 'Resolved dup' },
+              { left_id: 'mem-db-01', right_id: 'entries/entry-22936d9616', relation: 'overlap', status: 'open', reason: 'Existing KB overlap' },
+            ],
+          },
+        },
+      };
+
+      state.kbStorage = 'all';
+      renderKbTab(kbBody, { results: items }, { constraints: 1, references: 0, episodic: 1 });
+      const allHtml = String(kbBody.innerHTML);
+
+      // Raw mode toggle switches from rendered Markdown to preformatted raw text
+      state.kbDetail.rawMode = true;
+      renderKbTab(kbBody, { results: items }, { constraints: 1, references: 0, episodic: 1 });
+      const rawHtml = String(kbBody.innerHTML);
+
+      // Storage filter: Wiki only vs DB only
+      state.kbDetail = null;
+      state.kbStorage = 'wiki';
+      renderKbTab(kbBody, { results: items }, { constraints: 1, references: 0, episodic: 1 });
+      const wikiOnlyHtml = String(kbBody.innerHTML);
+
+      state.kbStorage = 'memory';
+      state.kbKind = 'episodic';
+      renderKbTab(kbBody, { results: items }, { constraints: 1, references: 0, episodic: 1 });
+      const dbOnlyHtml = String(kbBody.innerHTML);
+
+      // Preview stripping removes Markdown syntax noise
+      const stripped = stripMarkdownPreview('## 标题\\n- **粗体** \`code\` [[entry-1|规则]]', 100);
+
+      return { allHtml, rawHtml, wikiOnlyHtml, dbOnlyHtml, stripped };
+    })()`,
+    {
+      window: { orca: { plugin: { request: async () => ({}), on: () => {} } }, addEventListener() {} },
+      document: {
+        getElementById: (id: string) => domMap[id] || null,
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener() {},
+        documentElement: { lang: 'zh-CN' },
+      },
+      localStorage: { getItem: () => null, setItem() {} },
+      navigator: { language: 'zh-CN' },
+      console, Date, Math, JSON, Intl, Array, Object, Map, Set, RegExp, Number, String, Boolean, Promise, Error, setTimeout, clearTimeout,
+      kbBody,
+    },
+  ) as { allHtml: string; rawHtml: string; wikiOnlyHtml: string; dbOnlyHtml: string; stripped: string }
+
+  assert.ok(out.allHtml.includes('class="md-view kb-md-view"'), 'KB detail should render Markdown via shared renderer')
+  assert.ok(out.allHtml.includes('<h2>一、仓库形态</h2>'), 'KB detail Markdown headings should render as h2')
+  assert.ok(out.allHtml.includes('<strong>零源码 Vendor</strong>'), 'KB detail Markdown bold should render as strong')
+  assert.ok(out.allHtml.includes('class="md-wikilink" data-open-kb="entries/entry-20b81f3571"'), 'Wiki [[entry-...]] should render as clickable internal wikilink')
+  assert.ok(out.allHtml.includes('id="btn-kb-open-reader"'), 'KB detail toolbar should expose full reader modal trigger')
+  assert.ok(out.rawHtml.includes('class="kb-doc-raw"'), 'KB detail rawMode should show raw source text')
+
+  assert.ok(out.allHtml.includes('class="kb-fold kb-conflicts-fold has-open"'), 'Conflicts should render inside collapsible details fold')
+  assert.ok(out.allHtml.includes('×3'), 'Duplicate conflict rows targeting the same candidate should be grouped with count badge')
+  assert.ok(out.allHtml.includes('data-jump-triage-conflicts="1"'), 'Open conflicts should expose jump-to-resolve action')
+  assert.equal(out.allHtml.includes('data-open-kb="candidate:'), false, 'candidate:* IDs in KB detail must never bind broken data-open-kb links')
+  assert.ok(out.allHtml.includes('data-open-kb="mem-db-01"'), 'Real KB conflict targets should remain clickable via data-open-kb')
+
+  assert.ok(out.allHtml.includes('storage-badge is-wiki') && out.allHtml.includes('storage-badge is-db'), 'KB list should clearly distinguish Wiki files and DB memories')
+  assert.ok(out.allHtml.includes('id="kb-storage-select"') && out.allHtml.includes('value="wiki"') && out.allHtml.includes('value="memory"'), 'KB toolbar should provide compact Wiki/DB storage dropdown filter')
+  assert.ok(out.wikiOnlyHtml.includes('Orca 插件架构硬约束') && !out.wikiOnlyHtml.includes('Windows spawn 用 close 事件'), 'Wiki storage filter should show only Wiki entries')
+  assert.ok(out.dbOnlyHtml.includes('Windows spawn 用 close 事件') && !out.dbOnlyHtml.includes('Orca 插件架构硬约束'), 'DB storage filter should show only database memories')
+  assert.equal(out.stripped.includes('##') || out.stripped.includes('**') || out.stripped.includes('`'), false, 'stripMarkdownPreview should strip raw Markdown tokens')
+  assert.ok(out.stripped.includes('标题') && out.stripped.includes('粗体') && out.stripped.includes('规则'), 'stripMarkdownPreview should preserve clean readable copy')
+})
+
+test('wide Orca custom editor Markdown reader, preview file builder, and readerMode setting switching work end-to-end', async () => {
+  const vm = await import('node:vm')
+  const { mkdtempSync, existsSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+
+  // 1. Manifest declares customEditors (.evolve-md -> reader.html) and readerMode setting
+  const manifest = JSON.parse(readFileSync(resolve(repoRoot, 'orca-plugin.json'), 'utf8'))
+  const editors = manifest.contributes?.customEditors || []
+  assert.ok(
+    editors.some((e: any) => e.id === 'evolve-reader' && e.entry === 'reader.html' && Array.isArray(e.extensions) && e.extensions.includes('.evolve-md')),
+    'orca-plugin.json should declare evolve-reader customEditor for .evolve-md',
+  )
+  const readerSetting = (manifest.contributes?.settings || []).find((s: any) => s.key === 'readerMode')
+  assert.ok(readerSetting && readerSetting.default === 'editor' && Array.isArray(readerSetting.enum) && readerSetting.enum.includes('modal'), 'readerMode setting should support editor and modal')
+
+  // 2. reader.html stays self-contained inline without external scripts, stylesheets, or fetch()
+  const readerHtml = readFileSync(resolve(repoRoot, 'reader.html'), 'utf8')
+  assert.equal(/<script\b[^>]*\bsrc\s*=/i.test(readerHtml), false, 'reader.html must not load external scripts')
+  assert.equal(/<link\b[^>]*rel\s*=\s*["']stylesheet["']/i.test(readerHtml), false, 'reader.html must not load external stylesheets')
+  assert.equal(/\bfetch\s*\(/.test(readerHtml), false, 'reader.html must not call fetch() directly')
+  assert.ok(readerHtml.includes('EVOLVE_READER_META') && readerHtml.includes('panel.translateText'), 'reader.html should parse metadata and wire translation RPC')
+
+  // 3. Worker helper sanitizes slug safely and escapes --> inside metadata header
+  const slug = main.sanitizePreviewSlug('../entries/entry-22936d9616?bad=1')
+  assert.equal(slug.includes('..') || slug.includes('/') || slug.includes('\\'), false, 'preview slug must never contain path traversal')
+  const docContent = main.buildPreviewDocumentContent({
+    id: 'entries/entry-22936d9616',
+    title: 'Test --> Title',
+    meta: 'Wiki · entries/entry-22936d9616',
+    storage: 'wiki',
+    kbId: 'entries/entry-22936d9616',
+    kbScope: 'project',
+    text: '# Heading\nBody',
+  })
+  assert.ok(docContent.startsWith('<!-- EVOLVE_READER_META:') && !docContent.split('\n')[0].includes('Test -->'), 'metadata comment must escape --> safely')
+
+  // 4. Worker panel.openMarkdownPreview writes .evolve/.preview/*.evolve-md and calls editor.open; degrades when unavailable
+  const wsDir = mkdtempSync(join(tmpdir(), 'evolve-reader-ws-'))
+  try {
+    const openedPaths: string[] = []
+    const postedCommands: any[] = []
+    const handlers = new Map<string, (input: any, ctx: any) => Promise<any>>()
+    const fakeOrca: any = {
+      log() {},
+      host: {
+        has: (m: string) => m === 'editor.open' || m === 'workspace.readContext' || m === 'workspace.list',
+        call: async (m: string, params: any) => {
+          if (m === 'workspace.readContext') return { workspaceId: 'ws-1', branch: 'main', displayName: 'demo', terminals: [] }
+          if (m === 'workspace.list') return { workspaces: [{ id: 'ws-1', kind: 'worktree', name: 'demo', path: wsDir, branch: 'main', hostId: 'local' }], truncated: false }
+          if (m === 'editor.open') {
+            openedPaths.push(params.path)
+            return { opened: true }
+          }
+          return {}
+        },
+      },
+      settings: { get: async () => 'zh-CN', set: async () => {} },
+      storage: { get: async () => null, set: async () => {} },
+      commands: { register: () => ({ dispose() {} }) },
+      events: { on: () => ({ dispose() {} }) },
+      panels: {
+        handle: (name: string, fn: any) => {
+          handlers.set(name, fn)
+          return { dispose() {} }
+        },
+        post: (event: string, data: any) => {
+          if (event === 'panel.command') postedCommands.push(data)
+        },
+      },
+    }
+    await main.default(fakeOrca)
+    // Trigger workspace resolution via panel.status or openFile path setup: openMarkdownPreview uses activeWorkspace
+    await handlers.get('panel.status')?.({}, { signal: new AbortController().signal })
+    const previewRes = await handlers.get('panel.openMarkdownPreview')?.({
+      id: 'entries/entry-22936d9616',
+      title: '硬约束',
+      meta: 'Wiki · entries/entry-22936d9616',
+      storage: 'wiki',
+      kbId: 'entries/entry-22936d9616',
+      kbScope: 'project',
+      sourcePath: 'wiki/entries/entry-22936d9616.md',
+      text: '## 一、规则\n内容',
+    }, { signal: new AbortController().signal })
+    assert.equal(previewRes.opened, true, 'panel.openMarkdownPreview should open .evolve-md file via editor.open')
+    assert.equal(openedPaths.length, 1)
+    assert.ok(openedPaths[0].startsWith('.evolve/.preview/') && openedPaths[0].endsWith('.evolve-md'))
+    assert.equal(existsSync(join(wsDir, openedPaths[0])), true, 'preview file should exist on disk')
+    assert.equal(existsSync(join(wsDir, '.evolve', '.preview', '.gitignore')), true, 'preview dir should include .gitignore')
+
+    // Heartbeat renews lease and cleanupPreview removes the preview file immediately while rejecting unsafe paths
+    const hbRes = await handlers.get('panel.previewHeartbeat')?.({ path: openedPaths[0] }, { signal: new AbortController().signal })
+    assert.equal(hbRes.ok, true)
+    const badCleanup = await handlers.get('panel.cleanupPreview')?.({ path: '../outside.evolve-md' }, { signal: new AbortController().signal })
+    assert.equal(badCleanup.removed, false, 'cleanupPreview must reject paths outside .evolve/.preview/')
+    const cleanupRes = await handlers.get('panel.cleanupPreview')?.({ path: openedPaths[0] }, { signal: new AbortController().signal })
+    assert.equal(cleanupRes.removed, true, 'cleanupPreview should delete the preview file immediately on tab close')
+    assert.equal(existsSync(join(wsDir, openedPaths[0])), false, 'preview file should be deleted after cleanupPreview')
+
+    // Source path verification accepts existing workspace files and rejects missing or outside files
+    const { mkdirSync: mkDir, writeFileSync: writeF } = await import('node:fs')
+    mkDir(join(wsDir, 'wiki', 'entries'), { recursive: true })
+    writeF(join(wsDir, 'wiki', 'entries', 'entry-22936d9616.md'), '# rule', 'utf8')
+    assert.equal(main.resolveWorkspaceSourcePath(wsDir, 'wiki/entries/entry-22936d9616.md'), 'wiki/entries/entry-22936d9616.md')
+    assert.equal(main.resolveWorkspaceSourcePath(wsDir, '../escape.md'), '')
+    assert.equal(main.resolveWorkspaceSourcePath(wsDir, 'wiki/entries/missing.md'), '')
+
+    // file:/// Markdown links normalize into safe workspace-relative paths and reject outside/missing files
+    const uriPath = `file:///${wsDir.replace(/\\/g, '/').replace(/^\/?/, '')}/wiki/entries/entry-22936d9616.md#L1-L5`
+    const normOk = main.normalizeOpenFilePath(uriPath, wsDir)
+    assert.equal(normOk.ok, true)
+    if (normOk.ok) assert.equal(normOk.path, 'wiki/entries/entry-22936d9616.md')
+    const normOutside = main.normalizeOpenFilePath('file:///C:/nonexistent/outside.ts', wsDir)
+    assert.equal(normOutside.ok, false)
+
+    // Relative paths resolve strictly against the original Markdown file's directory first (never .evolve/.preview/), then workspace root
+    mkDir(join(wsDir, '.evolve', 'runs', 'ew-supplement-grill', 'run-001', 'outputs'), { recursive: true })
+    writeF(join(wsDir, '.evolve', 'runs', 'ew-supplement-grill', 'run-001', 'report.md'), '# report', 'utf8')
+    writeF(join(wsDir, '.evolve', 'runs', 'ew-supplement-grill', 'run-001', 'outputs', 'grill-report.md'), '# grill', 'utf8')
+    writeF(join(wsDir, '.evolve', 'runs', 'ew-supplement-grill', 'run-001', 'outputs', 'terminology.md'), '# terms', 'utf8')
+    const fromReport = main.normalizeOpenFilePath('outputs/grill-report.md', wsDir, {
+      basePath: '.evolve/runs/ew-supplement-grill/run-001/report.md',
+    })
+    assert.equal(fromReport.ok, true)
+    if (fromReport.ok) assert.equal(fromReport.path, '.evolve/runs/ew-supplement-grill/run-001/outputs/grill-report.md')
+    const siblingInOutputs = main.normalizeOpenFilePath('./terminology.md', wsDir, {
+      basePath: '.evolve/runs/ew-supplement-grill/run-001/outputs/grill-report.md',
+    })
+    assert.equal(siblingInOutputs.ok, true)
+    if (siblingInOutputs.ok) assert.equal(siblingInOutputs.path, '.evolve/runs/ew-supplement-grill/run-001/outputs/terminology.md')
+    // Preview cache path must never be used as basePath or sourcePath
+    assert.equal(main.resolveWorkspaceSourcePath(wsDir, '.evolve/.preview/foo.evolve-md'), '')
+    const missingFromPreview = main.normalizeOpenFilePath('./terminology.md', wsDir, {
+      basePath: '.evolve/.preview/fake.evolve-md',
+    })
+    assert.equal(missingFromPreview.ok, false)
+
+    const focusRes = await handlers.get('panel.focusKb')?.({ id: 'entries/entry-22936d9616', scope: 'project' }, { signal: new AbortController().signal })
+    assert.equal(focusRes.ok, true)
+    assert.deepEqual(postedCommands[0], { command: 'open-kb', id: 'entries/entry-22936d9616', scope: 'project' })
+    await main.deactivate()
+  } finally {
+    rmSync(wsDir, { recursive: true, force: true })
+  }
+
+  // 5. Panel openMarkdownReader respects readerMode (editor vs modal) and falls back cleanly when editor unavailable
+  const panelFiles = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/capabilities.js',
+    'src/panel/core/api.js',
+    'src/panel/core/navigation.js',
+    'src/panel/core/markdown.js',
+    'src/panel/core/agent-launch.js',
+    'src/panel/tabs/sessions.js',
+    'src/panel/tabs/doctor.js',
+  ]
+  const combined = panelFiles.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+  const makeEl = () => ({
+    hidden: true, disabled: false, value: '', textContent: '', innerHTML: '', className: '',
+    dataset: {} as Record<string, string>,
+    classList: { toggle() {}, add() {}, remove() {} },
+    addEventListener() {}, setAttribute() {}, querySelector: () => null, querySelectorAll: () => [],
+  })
+  const domMap: Record<string, ReturnType<typeof makeEl>> = {
+    'artifact-backdrop': makeEl(), 'artifact-modal-title': makeEl(), 'artifact-modal-meta': makeEl(),
+    'artifact-target-lang': makeEl(), 'artifact-translate-btn': makeEl(), 'artifact-translate-label': makeEl(),
+    'artifact-toggle-view': makeEl(), 'artifact-toggle-raw': makeEl(), 'artifact-copy-btn': makeEl(),
+    'artifact-open-editor-btn': makeEl(), 'artifact-modal-banner': makeEl(), 'artifact-modal-body': makeEl(),
+    'floating-tooltip': makeEl(),
+  }
+  const previewRpcCalls: any[] = []
+  let editorAvailable = true
+  const routeRes = await vm.runInNewContext(
+    `(async function() {
+      ${combined}
+      function loadActiveTab() {}
+      function renderBody() {}
+      function renderTabs() {}
+      function refreshAll() {}
+      function getCurrentWsPath() { return '/repo'; }
+
+      state.readerMode = 'editor';
+      const openedWide = await openMarkdownReader({ id: 'kb-1', title: 'Doc 1', text: '# Hello', forceMarkdown: true });
+      const modalAfterWide = state.artifactModal.open;
+
+      // Fallback when desktop editor unavailable
+      editorAvailable = false;
+      const openedFallback = await openMarkdownReader({ id: 'kb-2', title: 'Doc 2', text: '# Fallback', forceMarkdown: true });
+      const modalAfterFallback = state.artifactModal.open;
+
+      // Explicit modal mode never invokes panel.openMarkdownPreview
+      closeArtifactModal();
+      editorAvailable = true;
+      await setReaderMode('modal');
+      const countBeforeModal = previewRpcCalls.length;
+      await openMarkdownReader({ id: 'kb-3', title: 'Doc 3', text: '# Modal Only', forceMarkdown: true });
+      const callsInModalMode = previewRpcCalls.length - countBeforeModal;
+      const modalAfterModalMode = state.artifactModal.open;
+
+      // Doctor settings tab renders readerMode selector
+      const docBody = makeEl();
+      state.status = { state: 'connected', version: '0.12.0', apiVersion: 2, capabilities: [], workspace: { path: '/repo' } };
+      renderDoctorTab(docBody, { storage: { mode: 'evolve' } });
+      const hasReaderSettingSelect = docBody.innerHTML.includes('id="ui-reader-mode-select"');
+
+      return { openedWide, modalAfterWide, openedFallback, modalAfterFallback, callsInModalMode, modalAfterModalMode, hasReaderSettingSelect };
+    })()`,
+    {
+      window: {
+        orca: {
+          settings: { set: async () => {} },
+          storage: { set: async () => {} },
+          plugin: {
+            request: async (name: string, input: any) => {
+              if (name === 'panel.openMarkdownPreview') {
+                previewRpcCalls.push(input)
+                return editorAvailable ? { opened: true, path: '.evolve/.preview/doc.evolve-md' } : { opened: false, fallback: true }
+              }
+              return {}
+            },
+          },
+        },
+        addEventListener() {},
+      },
+      document: {
+        getElementById: (id: string) => domMap[id] || null,
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener() {},
+        documentElement: { lang: 'zh-CN' },
+      },
+      localStorage: { getItem: () => null, setItem() {} },
+      navigator: { language: 'zh-CN' },
+      console, Date, Math, JSON, Intl, Array, Object, Map, Set, RegExp, Number, String, Boolean, Promise, Error, setTimeout, clearTimeout,
+      previewRpcCalls, makeEl,
+      get editorAvailable() { return editorAvailable },
+      set editorAvailable(v: boolean) { editorAvailable = v },
+    },
+  ) as any
+
+  assert.equal(routeRes.openedWide, true)
+  assert.equal(routeRes.modalAfterWide, false)
+  assert.equal(routeRes.openedFallback, false)
+  assert.equal(routeRes.modalAfterFallback, true)
+  assert.equal(routeRes.callsInModalMode, 0)
+  assert.equal(routeRes.modalAfterModalMode, true)
+  assert.equal(routeRes.hasReaderSettingSelect, true)
+})
+
+test('workspace.changed posts workspace.switched without blocking on slow workspaces/select and coalesces rapid switches', async () => {
+  const tmpRoot = mkdtempSync(resolve(tmpdir(), 'evolve-orca-switch-'))
+  const wsARoot = resolve(tmpRoot, 'ws-a')
+  const wsBRoot = resolve(tmpRoot, 'ws-b')
+  const wsCRoot = resolve(tmpRoot, 'ws-c')
+  mkdirSync(wsARoot, { recursive: true })
+  mkdirSync(wsBRoot, { recursive: true })
+  mkdirSync(wsCRoot, { recursive: true })
+  try {
+    const mockServerCli = resolve(tmpRoot, 'mock-switch-server.mjs')
+    writeFileSync(
+      mockServerCli,
+      `
+        import http from 'node:http';
+        const token = process.env.EVOLVE_PANEL_TOKEN || '';
+        const rootIdx = process.argv.indexOf('--root');
+        let currentRoot = rootIdx !== -1 ? process.argv[rootIdx + 1] : process.cwd();
+        const selectLog = [];
+        const server = http.createServer((req, res) => {
+          if (req.headers['x-evolve-token'] !== token) {
+            res.writeHead(401, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'unauthorized' }));
+            return;
+          }
+          const url = new URL(req.url || '/', 'http://127.0.0.1');
+          if (url.pathname === '/api/v1/events') {
+            res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+            res.write(': ok\\n\\n');
+            return;
+          }
+          if (url.pathname === '/api/v1/health') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ version: '0.12.0', apiVersion: 2, capabilities: [] }));
+            return;
+          }
+          if (url.pathname === '/api/v1/workspaces/select' && req.method === 'POST') {
+            let body = '';
+            req.on('data', (chunk) => { body += chunk; });
+            req.on('end', () => {
+              const parsed = JSON.parse(body || '{}');
+              setTimeout(() => {
+                currentRoot = parsed.root || currentRoot;
+                selectLog.push(currentRoot);
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: true, root: currentRoot }));
+              }, 220);
+            });
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ currentRoot, selectLog, counts: {} }));
+        });
+        server.listen(0, '127.0.0.1', () => {
+          const addr = server.address();
+          process.stdout.write(JSON.stringify({ url: 'http://127.0.0.1:' + addr.port, root: currentRoot, apiVersion: 2 }) + '\\n');
+        });
+      `,
+      'utf8',
+    )
+
+    main.resetWorkerCachesForTest()
+    main.resetTrackedTasksForTest()
+    const workspaces = [
+      { id: 'ws-a', kind: 'worktree', name: 'repo-a', project: 'repo-a', path: wsARoot, branch: 'main', hostId: 'local' },
+      { id: 'ws-b', kind: 'worktree', name: 'repo-b', project: 'repo-b', path: wsBRoot, branch: 'feat/b', hostId: 'local' },
+      { id: 'ws-c', kind: 'worktree', name: 'repo-c', project: 'repo-c', path: wsCRoot, branch: 'feat/c', hostId: 'local' },
+    ]
+    let focusedId = 'ws-a'
+    const host = mockHost({
+      settings: { evolveBin: `"${process.execPath}" "${mockServerCli}"`, autoFollowWorkspace: true },
+      results: {
+        'workspace.readContext': () => {
+          const ws = workspaces.find((w) => w.id === focusedId)!
+          return { workspaceId: ws.id, branch: ws.branch, displayName: ws.name, terminals: [] }
+        },
+        'workspace.list': { workspaces, truncated: false },
+        'statusBar.update': { ok: true },
+      },
+    })
+
+    const worker = await mountWorker(main, { host })
+    try {
+      const initial = await worker.request('panel.status')
+      assert.equal(initial.state, 'connected')
+      assert.equal(initial.workspace.path, wsARoot)
+      const switchedCountBefore = worker.posts.filter((p) => p.event === 'workspace.switched').length
+
+      // Switch A -> B: workspace.switched must fire immediately without waiting for the 220ms backend select
+      focusedId = 'ws-b'
+      const t0 = Date.now()
+      await worker.emit('workspace.changed', {
+        context: { workspaceId: 'ws-b', branch: 'feat/b', displayName: 'repo-b', terminals: [] },
+      })
+      const emitElapsed = Date.now() - t0
+      assert.ok(emitElapsed < 180, `workspace.changed should not block on slow workspaces/select (took ${emitElapsed}ms)`)
+      const switchedPosts1 = worker.posts.filter((p) => p.event === 'workspace.switched').slice(switchedCountBefore)
+      assert.equal(switchedPosts1.length, 1)
+      assert.equal((switchedPosts1[0].payload as { workspaceId?: string }).workspaceId, 'ws-b')
+
+      // Rapid switch B -> C while B's select is still in flight
+      focusedId = 'ws-c'
+      await worker.emit('workspace.changed', {
+        context: { workspaceId: 'ws-c', branch: 'feat/c', displayName: 'repo-c', terminals: [] },
+      })
+      const switchedPosts2 = worker.posts.filter((p) => p.event === 'workspace.switched').slice(switchedCountBefore)
+      assert.equal(switchedPosts2.length, 2)
+      assert.equal((switchedPosts2[1].payload as { workspaceId?: string }).workspaceId, 'ws-c')
+
+      // Subsequent bootstrap + GET must wait for coalesced select and read C (never stale A or B)
+      const boot = await worker.request('panel.bootstrap')
+      assert.equal(boot.status.state, 'connected')
+      assert.equal(boot.status.workspace.path, wsCRoot)
+      const ov = await worker.request('panel.request', { method: 'GET', path: '/api/v1/overview' })
+      assert.equal(ov.status, 200)
+      assert.equal((ov.data as { currentRoot?: string }).currentRoot, wsCRoot)
+    } finally {
+      await worker.deactivate()
+    }
+  } finally {
+    rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+  }
+})
+
+test('panel switches workspace immediately with cold skeleton and hot cached progress bar', async () => {
+  const vm = await import('node:vm')
+  const makeStubEl = () => {
+    const el: Record<string, any> = {
+      textContent: '',
+      innerHTML: '',
+      value: '',
+      className: '',
+      disabled: false,
+      hidden: false,
+      style: {} as Record<string, string>,
+      dataset: {} as Record<string, string>,
+      attributes: {} as Record<string, string>,
+      classList: { add() {}, remove() {}, toggle() {}, contains() { return false } },
+      setAttribute(k: string, v: string) { el.attributes[k] = v },
+      removeAttribute(k: string) { delete el.attributes[k] },
+      getAttribute(k: string) { return el.attributes[k] ?? null },
+      addEventListener() {},
+      removeEventListener() {},
+      querySelector() { return null },
+      querySelectorAll() { return [] },
+      getBoundingClientRect() { return { left: 0, top: 0, width: 100, height: 20, bottom: 20 } },
+      closest() { return null },
+      matches() { return false },
+    }
+    return el
+  }
+  const elements = new Map<string, ReturnType<typeof makeStubEl>>()
+  const getEl = (id: string) => {
+    let el = elements.get(id)
+    if (!el) {
+      el = makeStubEl()
+      if (id === 'ws-progress' || id === 'floating-tooltip') el.hidden = true
+      elements.set(id, el)
+    }
+    return el
+  }
+
+  const hostEventHandlers = new Map<string, Array<(payload: unknown) => void>>()
+  const pluginEventHandlers = new Map<string, Array<(payload: unknown) => void>>()
+  let currentBootWorkspace = {
+    workspaceId: 'ws-a',
+    kind: 'worktree',
+    project: 'proj-a',
+    name: 'proj-a',
+    branch: 'main',
+    path: '/repo-a',
+    hostId: 'local',
+    remoteReason: null,
+  }
+  let bootGate: Promise<void> | null = null
+  let releaseBootGate: (() => void) | null = null
+  const lockBootGate = () => {
+    bootGate = new Promise<void>((resolveGate) => { releaseBootGate = resolveGate })
+  }
+  const unlockBootGate = () => {
+    const r = releaseBootGate
+    bootGate = null
+    releaseBootGate = null
+    if (r) r()
+  }
+
+  const ctx: Record<string, unknown> = {
+    window: {
+      orca: {
+        locale: 'zh-CN',
+        on(event: string, fn: (payload: unknown) => void) {
+          const list = hostEventHandlers.get(event) || []
+          list.push(fn)
+          hostEventHandlers.set(event, list)
+          return { dispose() {} }
+        },
+        plugin: {
+          on(event: string, fn: (payload: unknown) => void) {
+            const list = pluginEventHandlers.get(event) || []
+            list.push(fn)
+            pluginEventHandlers.set(event, list)
+            return { dispose() {} }
+          },
+          async request(method: string, payload?: unknown) {
+            if (method === 'panel.bootstrap') {
+              if (bootGate) await bootGate
+              return {
+                status: { state: 'connected', version: '0.12.0', apiVersion: 2, capabilities: ['telemetry'], workspace: currentBootWorkspace },
+                snapshot: {},
+                fresh: {},
+              }
+            }
+            if (method === 'panel.tasks') return { tasks: [], externalLocks: [], modelContext: null }
+            if (method === 'panel.request') {
+              const p = payload as { path?: string }
+              if (p?.path === '/api/v1/overview') {
+                return { status: 200, data: { counts: { pendingChanges: currentBootWorkspace.workspaceId === 'ws-a' ? 2 : 0 } } }
+              }
+              if (p?.path === '/api/v1/triage') {
+                return {
+                  status: 200,
+                  data: {
+                    pendingChanges: [],
+                    openConflicts: [],
+                    reminders: [{ id: `rem-${currentBootWorkspace.workspaceId}`, message: `Hello ${currentBootWorkspace.project}` }],
+                    unharvested: [],
+                    closeoutJobs: [],
+                    hookJobs: [],
+                    harvests: [],
+                  },
+                }
+              }
+              if (p?.path === '/api/v1/wiki/changes') return { status: 200, data: [] }
+              return { status: 200, data: {} }
+            }
+            return {}
+          },
+        },
+        settings: { get: async (k: string) => (k === 'autoFollowWorkspace' ? true : null) },
+        storage: { get: async () => null, set: async () => {} },
+      },
+      addEventListener() {},
+      innerWidth: 800,
+      innerHeight: 600,
+    },
+    navigator: { language: 'zh-CN' },
+    document: {
+      documentElement: { lang: 'zh-CN' },
+      getElementById: getEl,
+      addEventListener() {},
+      querySelectorAll() { return [] },
+      activeElement: null,
+    },
+    requestAnimationFrame(fn: () => void) { fn() },
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    Date,
+    Math,
+    JSON,
+    Array,
+    Object,
+    Set,
+    Map,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Error,
+    Promise,
+    URLSearchParams,
+    console,
+  }
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/controls.js',
+    'src/panel/core/capabilities.js',
+    'src/panel/core/api.js',
+    'src/panel/core/navigation.js',
+    'src/panel/core/markdown.js',
+    'src/panel/core/charts.js',
+    'src/panel/core/command-bar.js',
+    'src/panel/core/activity.js',
+    'src/panel/core/agent-launch.js',
+    'src/panel/tabs/triage.js',
+    'src/panel/tabs/kb.js',
+    'src/panel/tabs/telemetry.js',
+    'src/panel/tabs/sessions.js',
+    'src/panel/tabs/codegraph.js',
+    'src/panel/tabs/doctor.js',
+    'src/panel/main.js',
+  ]
+  const src = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+  vm.createContext(ctx)
+  vm.runInContext(src, ctx)
+
+  const tick = async () => {
+    await new Promise((r) => setTimeout(r, 30))
+  }
+  await tick()
+
+  // Initial load renders Workspace A
+  assert.equal(getEl('ws-name').textContent, 'proj-a')
+  assert.equal(getEl('ws-progress').hidden, true)
+  assert.match(getEl('body').innerHTML, /Hello proj-a/)
+
+  // Same-workspace terminal change must NOT trigger skeleton or switching progress
+  for (const fn of hostEventHandlers.get('workspace.changed') || []) {
+    fn({ context: { workspaceId: 'ws-a', branch: 'main', displayName: 'proj-a', terminals: [{ id: 't-1' }] } })
+  }
+  assert.equal(getEl('ws-progress').hidden, true)
+  assert.doesNotMatch(getEl('body').innerHTML, /ws-loading-shell/)
+
+  // Cold switch A -> B: host workspace.changed updates header and renders skeleton immediately
+  lockBootGate()
+  const wsB = {
+    workspaceId: 'ws-b',
+    kind: 'worktree',
+    project: 'proj-b',
+    name: 'proj-b',
+    branch: 'feat/fast',
+    path: '/repo-b',
+    hostId: 'local',
+    remoteReason: null,
+  }
+  currentBootWorkspace = wsB
+  for (const fn of hostEventHandlers.get('workspace.changed') || []) {
+    fn({ context: { workspaceId: 'ws-b', branch: 'feat/fast', displayName: 'proj-b', terminals: [] } })
+  }
+  assert.equal(getEl('ws-name').textContent, 'proj-b')
+  assert.equal(getEl('ws-branch').textContent, 'feat/fast')
+  assert.equal(getEl('ws-progress').hidden, false)
+  assert.match(getEl('status-dot').className, /switching/)
+  assert.match(getEl('body').innerHTML, /ws-loading-shell/)
+  assert.match(getEl('body').innerHTML, /skel-card/)
+  assert.doesNotMatch(getEl('body').innerHTML, /Hello proj-a/)
+
+  // Worker workspace.switched arrives and triggers refreshAll (still gated)
+  for (const fn of pluginEventHandlers.get('workspace.switched') || []) {
+    fn(wsB)
+  }
+  assert.equal(getEl('ws-progress').hidden, false)
+  assert.match(getEl('body').innerHTML, /skel-card/)
+
+  // Release bootstrap gate: real B data renders and progress clears
+  unlockBootGate()
+  await tick()
+  assert.equal(getEl('ws-progress').hidden, true)
+  assert.match(getEl('status-dot').className, /\bok\b/)
+  assert.match(getEl('body').innerHTML, /Hello proj-b/)
+
+  // Hot switch B -> A (cached in workspaceMemoryCache): renders cached A immediately + top progress bar, NO skeleton flash
+  lockBootGate()
+  currentBootWorkspace = {
+    workspaceId: 'ws-a',
+    kind: 'worktree',
+    project: 'proj-a',
+    name: 'proj-a',
+    branch: 'main',
+    path: '/repo-a',
+    hostId: 'local',
+    remoteReason: null,
+  }
+  for (const fn of hostEventHandlers.get('workspace.changed') || []) {
+    fn({ context: { workspaceId: 'ws-a', branch: 'main', displayName: 'proj-a', terminals: [] } })
+  }
+  assert.equal(getEl('ws-name').textContent, 'proj-a')
+  assert.equal(getEl('ws-progress').hidden, false)
+  assert.match(getEl('body').innerHTML, /Hello proj-a/)
+  assert.doesNotMatch(getEl('body').innerHTML, /skel-card/)
+
+  for (const fn of pluginEventHandlers.get('workspace.switched') || []) {
+    fn(currentBootWorkspace)
+  }
+  unlockBootGate()
+  await tick()
+  assert.equal(getEl('ws-progress').hidden, true)
+  assert.match(getEl('status-dot').className, /\bok\b/)
 })

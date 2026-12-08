@@ -4,10 +4,10 @@ set -eu
 staged="$(git diff --cached --name-only --diff-filter=ACMRD)"
 
 if printf '%s\n' "$staged" | grep -Eq '^(src/panel/.+|scripts/build-panel\.mjs)$'; then
-  echo "[pre-commit] Rebuilding panel.html from src/panel/ sources..."
+  echo "[pre-commit] Rebuilding panel.html and reader.html from src/panel/ sources..."
   node scripts/build-panel.mjs
-  git add panel.html
-elif printf '%s\n' "$staged" | grep -Eq '^panel\.html$'; then
-  echo "[pre-commit] Verifying panel.html matches src/panel/ sources..."
+  git add panel.html reader.html
+elif printf '%s\n' "$staged" | grep -Eq '^(panel|reader)\.html$'; then
+  echo "[pre-commit] Verifying panel.html and reader.html match src/panel/ sources..."
   node scripts/build-panel.mjs --check
 fi

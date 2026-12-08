@@ -108,7 +108,7 @@ async function openKbItem(target) {
   const kind = (typeof target === 'object' && target.kind && target.kind !== 'all') ? target.kind : undefined;
   const switchingTab = state.tab !== 'kb';
   state.tab = 'kb';
-  state.kbDetail = { loading: true, error: null, id, scope, kind, data: null, editing: false, confirmDelete: false };
+  state.kbDetail = { loading: true, error: null, id, scope, kind, data: null, editing: false, confirmDelete: false, rawMode: false, expandedBody: false, copiedBody: false, copiedId: false, lastFeedback: '' };
   renderTabs();
   renderBody();
   if (switchingTab && !state.data.kb) {
@@ -120,7 +120,7 @@ async function openKbItem(target) {
     if (kind) query.kind = kind;
     const detail = await api('GET', '/api/v1/kb/item', { query });
     if (state.kbDetail && state.kbDetail.id === id) {
-      state.kbDetail = { loading: false, error: null, id, scope, kind, data: detail, editing: false, confirmDelete: false };
+      state.kbDetail = { loading: false, error: null, id, scope, kind, data: detail, editing: false, confirmDelete: false, rawMode: false, expandedBody: false, copiedBody: false, copiedId: false, lastFeedback: '' };
       renderBody();
     }
   } catch (err) {
@@ -280,6 +280,37 @@ function resolveKnowledgeNodeMeta(rawId, hint = {}, index = null) {
   };
 }
 
+const KB_WIKI_ICON_SVG = '<svg class="storage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2.5h5.2L12.5 5.8V13.5H4V2.5z"/><path d="M9 2.5v3.5h3.5"/><path d="M6.2 8.8h3.6M6.2 11h2.4"/></svg>';
+const KB_DB_ICON_SVG = '<svg class="storage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="8" cy="4.2" rx="4.5" ry="1.8"/><path d="M3.5 4.2v7.6c0 1 2 1.8 4.5 1.8s4.5-.8 4.5-1.8V4.2"/><path d="M3.5 8c0 1 2 1.8 4.5 1.8s4.5-.8 4.5-1.8"/></svg>';
+
+function getKbStorageKind(rec) {
+  if (!rec || typeof rec !== 'object') return 'memory';
+  if (rec.storageKind === 'wiki') return 'wiki';
+  if (rec.storageKind === 'memory') return 'memory';
+  if (rec.kind === 'constraint' || rec.kind === 'reference' || rec.kind === 'wiki') return 'wiki';
+  if (rec.kind === 'episodic' || rec.kind === 'memory' || rec.recordKind === 'fuzzy') return 'memory';
+  const rid = String(rec.rawId || rec.id || '');
+  if (rid.startsWith('entries/') || String(rec.path || '').startsWith('wiki/')) return 'wiki';
+  return 'memory';
+}
+
+function matchesKbStorageFilter(rec, storageFilter) {
+  if (!storageFilter || storageFilter === 'all') return true;
+  return getKbStorageKind(rec) === storageFilter;
+}
+
+function renderKbStorageBadge(rec, opts = {}) {
+  const storage = getKbStorageKind(rec);
+  const isWiki = storage === 'wiki';
+  const label = isWiki
+    ? (opts.verbose ? tr('Wiki 文件', 'Wiki File') : 'Wiki')
+    : (opts.verbose ? tr('DB 记忆库', 'DB Memory') : 'DB');
+  const tip = isWiki
+    ? tr('Wiki Markdown 文件（wiki/entries/*.md，受治理草案修改与版本控制）', 'Wiki Markdown file (wiki/entries/*.md, governed via staged proposals)')
+    : tr('SQLite 数据库记忆（memory.db，支持热/温/模糊/深层分层与直接编辑）', 'SQLite database memory (memory.db, tiered lifecycle and direct editing)');
+  return `<span class="storage-badge ${isWiki ? 'is-wiki' : 'is-db'}" data-tip="${escapeHtml(tip)}">${isWiki ? KB_WIKI_ICON_SVG : KB_DB_ICON_SVG}<span>${escapeHtml(label)}</span></span>`;
+}
+
 const MOD_CHEVRON_SVG = '<svg class="row-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"/></svg>';
 
 function normalizeModuleLayout(saved, defaults, legacyCollapsed = null) {
@@ -313,16 +344,18 @@ function renderReorderableModules(modDefs, layout, opts) {
     const tag = mod.tag || 'div';
     const extraAttrs = mod.extraAttrs ? ` ${mod.extraAttrs}` : '';
     const rawControls = String(mod.controlsHtml || '').trim();
-    const controlCount = rawControls
-      ? ((rawControls.match(/<(?:button|select|a)\b/gi) || []).length || 1)
+    const visibleControlsHtml = rawControls.replace(/<button\b[^>]*\brole=["']menuitem["'][^>]*>[\s\S]*?<\/button>/gi, '');
+    const controlCount = visibleControlsHtml
+      ? ((visibleControlsHtml.match(/<(?:button|select|a)\b/gi) || []).length || 1)
       : 0;
     const headClasses = [
       'cg-mod-head',
       controlCount > 0 ? 'has-controls' : '',
       controlCount > 1 ? 'has-multi-controls' : '',
     ].filter(Boolean).join(' ');
+    const manyAttr = controlCount > 2 ? ' data-many-controls="1"' : '';
     return `<${tag}${extraAttrs} class="card cg-mod ${collapsed ? 'collapsed' : ''}" data-${modAttr}="${id}" draggable="true">
-      <div class="${headClasses}">
+      <div class="${headClasses}"${manyAttr}>
         <div class="cg-mod-trigger" data-${toggleAttr}="${id}" aria-expanded="${collapsed ? 'false' : 'true'}">
           <span class="cg-grip" data-tip="${tr('拖拽可调整模块顺序', 'Drag to reorder')}" aria-hidden="true">⋮⋮</span>
           <span class="card-title">${mod.titleHtml}</span>

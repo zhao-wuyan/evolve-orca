@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Evolve Reader</title>
+  <style>
+/* @STYLES */
+  </style>
+</head>
+<body>
+  <div class="reader-shell">
+    <header class="reader-bar">
+      <div class="reader-title-group">
+        <button id="reader-back-btn" class="btn sm ghost" type="button" hidden>← 返回</button>
+        <span id="reader-storage-badge" class="storage-badge" hidden></span>
+        <div class="reader-heading-wrap">
+          <h1 id="reader-title" class="reader-title">Evolve Reader</h1>
+          <div id="reader-meta" class="reader-meta mono"></div>
+        </div>
+      </div>
+      <div class="reader-actions">
+        <select id="reader-target-lang" class="select sm reader-lang-sel" aria-label="翻译目标语言">
+          <option value="zh-CN">简体中文</option>
+          <option value="en">English</option>
+          <option value="ja">日本語</option>
+          <option value="ko">한국어</option>
+        </select>
+        <button id="reader-translate-btn" class="btn sm ai" type="button"><span class="ai-spark" aria-hidden="true">✦</span> <span id="reader-translate-label">译成中文</span></button>
+        <button id="reader-toggle-view" class="btn sm ghost" type="button" hidden>看原文</button>
+        <button id="reader-toggle-width" class="btn sm ghost" type="button">全宽</button>
+        <button id="reader-toggle-raw" class="btn sm ghost" type="button">源码</button>
+        <button id="reader-copy-btn" class="btn sm ghost" type="button">复制</button>
+        <button id="reader-source-btn" class="btn sm ghost" type="button" hidden>打开源文件</button>
+        <button id="reader-locate-btn" class="btn sm ghost" type="button" hidden>侧栏定位</button>
+      </div>
+    </header>
+    <div id="reader-banner" class="artifact-modal-banner" hidden></div>
+    <main class="reader-scroll" id="reader-scroll">
+      <article class="reader-article" id="reader-body">
+        <div class="muted">正在加载文档…</div>
+      </article>
+    </main>
+    <div id="floating-tooltip" class="floating-tooltip" role="tooltip" hidden></div>
+  </div>
+  <script>
+/* @SCRIPTS */
+  </script>
+</body>
+</html>

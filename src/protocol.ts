@@ -104,7 +104,9 @@ export interface PanelActionResult {
 }
 
 export interface PanelCommandPayload {
-  command: 'quick-search' | 'focus-triage' | 'refresh'
+  command: 'quick-search' | 'focus-triage' | 'refresh' | 'open-kb'
+  id?: string
+  scope?: string
 }
 
 export interface TaskResultSummary {
@@ -277,6 +279,41 @@ export interface TranslateTextResponse {
   error?: string
 }
 
+export interface SessionArtifactRef {
+  id: string
+  path: string
+  runId?: string
+  label?: string
+}
+
+export interface OpenMarkdownPreviewInput {
+  id?: string
+  title: string
+  meta?: string
+  text: string
+  rawMode?: boolean
+  storage?: 'wiki' | 'memory' | ''
+  kbId?: string
+  kbScope?: string
+  sourcePath?: string
+  sessionId?: string
+  runId?: string
+  artifactPath?: string
+  artifactMap?: SessionArtifactRef[]
+}
+
+export interface OpenMarkdownPreviewResponse {
+  opened: boolean
+  fallback?: boolean
+  path?: string
+  reason?: string
+}
+
+export interface FocusKbInput {
+  id: string
+  scope?: string
+}
+
 declare module 'orca' {
   interface PluginRequests {
     'panel.status': { output: BackendStatus }
@@ -288,7 +325,11 @@ declare module 'orca' {
     'panel.cancelTask': { input: { taskId: string }; output: { cancelled: boolean } }
     'panel.clearTasks': { output: { ok: true } }
     'panel.reconnect': { input?: { root?: string }; output: BackendStatus }
-    'panel.openFile': { input: { path: string; workspaceId?: string }; output: { opened: boolean; reason?: string } }
+    'panel.openFile': { input: { path: string; workspaceId?: string; basePath?: string }; output: { opened: boolean; reason?: string } }
+    'panel.openMarkdownPreview': { input: OpenMarkdownPreviewInput; output: OpenMarkdownPreviewResponse }
+    'panel.previewHeartbeat': { input: { path: string }; output: { ok: boolean } }
+    'panel.cleanupPreview': { input: { path: string }; output: { removed: boolean } }
+    'panel.focusKb': { input: FocusKbInput; output: { ok: boolean } }
     'panel.listOrcaAgents': { input?: { force?: boolean }; output: OrcaAgentsListResponse }
     'panel.listOrcaAgentModels': { input: { agent: string; force?: boolean }; output: OrcaAgentModelsResponse }
     'panel.launchOrcaAgent': { input: LaunchOrcaAgentInput; output: LaunchOrcaAgentResponse }

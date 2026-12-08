@@ -42,177 +42,6 @@ function artifactLangShortLabel(code) {
   return code;
 }
 
-function isMarkdownArtifact(title, meta, text) {
-  const hint = `${title || ''} ${meta || ''}`.toLowerCase();
-  if (/\.(?:md|markdown|mdx)\b/.test(hint)) return true;
-  if (/\.(?:json|jsonl|yaml|yml|toml|log|txt|xml|csv|ts|js|css|html)\b/.test(hint)) return false;
-  const src = String(text || '').trim();
-  if (!src) return false;
-  if (/^\s*[\[{]/.test(src)) {
-    try { JSON.parse(src); return false; } catch {}
-  }
-  if (/^---\r?\n[\s\S]+?\r?\n---\r?\n[\s\S]*^#{1,6}\s+/m.test(src)) return true;
-  let signals = 0;
-  if (/^#{1,6}\s+\S/m.test(src)) signals += 2;
-  if (/^```/m.test(src)) signals += 1;
-  if (/^\s*[-*+]\s+\S/m.test(src)) signals += 1;
-  if (/\*\*[^*\n]+\*\*/.test(src)) signals += 1;
-  return signals >= 2;
-}
-
-function renderMarkdownInline(raw) {
-  const codeSlots = [];
-  const withPlaceholders = String(raw || '').replace(/`([^`\n]+)`/g, (_, code) => {
-    const idx = codeSlots.length;
-    codeSlots.push(`<code>${escapeHtml(code)}</code>`);
-    return `\u0000CODE${idx}\u0000`;
-  });
-  let html = escapeHtml(withPlaceholders);
-  html = html.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (full, label, rawUrl) => {
-    const url = rawUrl.replace(/&amp;/g, '&');
-    if (!/^(?:https?:|mailto:)/i.test(url)) return full;
-    return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" data-ext-url="${escapeHtml(url)}">${label}</a>`;
-  });
-  html = html.replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>');
-  html = html.replace(/~~([^~\n]+?)~~/g, '<del>$1</del>');
-  html = html.replace(/(^|[^*\w])\*([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>');
-  return html.replace(/\u0000CODE(\d+)\u0000/g, (_, idx) => codeSlots[Number(idx)] || '');
-}
-
-function splitMarkdownTableRow(line) {
-  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
-  return trimmed.split('|').map((cell) => cell.trim());
-}
-
-function renderArtifactMarkdown(rawText) {
-  let src = String(rawText || '').replace(/\r\n?/g, '\n');
-  const blocks = [];
-  const fmMatch = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(src);
-  if (fmMatch && /:/.test(fmMatch[1])) {
-    const fmBody = fmMatch[1].trim();
-    const fmLines = fmBody ? fmBody.split('\n').length : 0;
-    blocks.push(
-      `<details class="md-frontmatter"><summary>YAML Frontmatter (${fmLines} ${tr('行', 'lines')})</summary><pre>${escapeHtml(fmBody)}</pre></details>`,
-    );
-    src = src.slice(fmMatch[0].length);
-  }
-
-  const lines = src.split('\n');
-  let i = 0;
-  const isSpecialStart = (ln, nextLn) => {
-    const t = ln.trim();
-    if (!t) return true;
-    if (/^```/.test(t)) return true;
-    if (/^#{1,6}\s+/.test(t)) return true;
-    if (/^(?:---+|\*\*\*+|___+)\s*$/.test(t)) return true;
-    if (/^>\s?/.test(t)) return true;
-    if (/^\s*[-*+]\s+/.test(ln) || /^\s*\d+\.\s+/.test(ln)) return true;
-    if (ln.includes('|') && typeof nextLn === 'string' && /^\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(nextLn.trim())) return true;
-    return false;
-  };
-
-  while (i < lines.length) {
-    const line = lines[i];
-    const trimmed = line.trim();
-    if (!trimmed) {
-      i += 1;
-      continue;
-    }
-    const fenceMatch = /^```([^\s`]*)/.exec(trimmed);
-    if (fenceMatch) {
-      const lang = fenceMatch[1] || '';
-      const codeLines = [];
-      i += 1;
-      while (i < lines.length && !/^```\s*$/.test(lines[i].trim())) {
-        codeLines.push(lines[i]);
-        i += 1;
-      }
-      if (i < lines.length) i += 1;
-      blocks.push(
-        `<div class="md-code-block">${lang ? `<div class="md-code-lang">${escapeHtml(lang)}</div>` : ''}<pre><code>${escapeHtml(codeLines.join('\n'))}</code></pre></div>`,
-      );
-      continue;
-    }
-    const headMatch = /^(#{1,6})\s+(.+?)\s*#*$/.exec(trimmed);
-    if (headMatch) {
-      const level = headMatch[1].length;
-      blocks.push(`<h${level}>${renderMarkdownInline(headMatch[2])}</h${level}>`);
-      i += 1;
-      continue;
-    }
-    if (/^(?:---+|\*\*\*+|___+)\s*$/.test(trimmed)) {
-      blocks.push('<hr/>');
-      i += 1;
-      continue;
-    }
-    if (/^>\s?/.test(trimmed)) {
-      const qLines = [];
-      while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
-        qLines.push(renderMarkdownInline(lines[i].trim().replace(/^>\s?/, '')));
-        i += 1;
-      }
-      blocks.push(`<blockquote>${qLines.join('<br/>')}</blockquote>`);
-      continue;
-    }
-    if (
-      line.includes('|') &&
-      i + 1 < lines.length &&
-      /^\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(lines[i + 1].trim())
-    ) {
-      const headers = splitMarkdownTableRow(line);
-      i += 2;
-      const rows = [];
-      while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
-        rows.push(splitMarkdownTableRow(lines[i]));
-        i += 1;
-      }
-      const thead = `<thead><tr>${headers.map((h) => `<th>${renderMarkdownInline(h)}</th>`).join('')}</tr></thead>`;
-      const tbody = rows.length
-        ? `<tbody>${rows.map((r) => `<tr>${headers.map((_, ci) => `<td>${renderMarkdownInline(r[ci] || '')}</td>`).join('')}</tr>`).join('')}</tbody>`
-        : '';
-      blocks.push(`<div class="md-table-wrap"><table class="md-table">${thead}${tbody}</table></div>`);
-      continue;
-    }
-    const ulMatch = /^(\s*)[-*+]\s+(.+)$/.exec(line);
-    if (ulMatch) {
-      const items = [];
-      while (i < lines.length) {
-        const m = /^(\s*)[-*+]\s+(.+)$/.exec(lines[i]);
-        if (!m) break;
-        const pad = Math.min(Math.floor(m[1].length / 2), 3) * 14;
-        items.push(`<li${pad ? ` style="margin-left:${pad}px;"` : ''}>${renderMarkdownInline(m[2])}</li>`);
-        i += 1;
-      }
-      blocks.push(`<ul>${items.join('')}</ul>`);
-      continue;
-    }
-    const olMatch = /^(\s*)\d+\.\s+(.+)$/.exec(line);
-    if (olMatch) {
-      const items = [];
-      while (i < lines.length) {
-        const m = /^(\s*)\d+\.\s+(.+)$/.exec(lines[i]);
-        if (!m) break;
-        const pad = Math.min(Math.floor(m[1].length / 2), 3) * 14;
-        items.push(`<li${pad ? ` style="margin-left:${pad}px;"` : ''}>${renderMarkdownInline(m[2])}</li>`);
-        i += 1;
-      }
-      blocks.push(`<ol>${items.join('')}</ol>`);
-      continue;
-    }
-    const paraLines = [];
-    while (i < lines.length && !isSpecialStart(lines[i], lines[i + 1])) {
-      paraLines.push(renderMarkdownInline(lines[i]));
-      i += 1;
-    }
-    if (paraLines.length) {
-      blocks.push(`<p>${paraLines.join('<br/>')}</p>`);
-    } else {
-      i += 1;
-    }
-  }
-  return `<div class="md-view">${blocks.join('')}</div>`;
-}
-
 function renderArtifactModal() {
   const backdrop = $('artifact-backdrop');
   if (!backdrop) return;
@@ -229,20 +58,38 @@ function renderArtifactModal() {
 
   const titleEl = $('artifact-modal-title');
   const metaEl = $('artifact-modal-meta');
+  const backBtn = $('artifact-back-btn');
   const langSel = $('artifact-target-lang');
   const transBtn = $('artifact-translate-btn');
   const transLabel = $('artifact-translate-label');
   const toggleBtn = $('artifact-toggle-view');
   const rawBtn = $('artifact-toggle-raw');
   const copyBtn = $('artifact-copy-btn');
+  const openEditorBtn = $('artifact-open-editor-btn');
   const bannerEl = $('artifact-modal-banner');
   const bodyEl = $('artifact-modal-body');
   const displayText = showingTranslated && cachedTrans ? cachedTrans.text : (m.text || '');
-  const isMd = Boolean(!m.loading && !m.error && displayText && isMarkdownArtifact(m.title || m.id, m.meta, displayText));
+  const isMd = Boolean(!m.loading && !m.error && displayText && (m.forceMarkdown || isMarkdownArtifact(m.title || m.id, m.meta, displayText)));
+  const parsedJson = (!m.loading && !m.error && displayText && !isMd && typeof parseJsonArtifact === 'function')
+    ? parseJsonArtifact(m.title || m.id, m.meta, displayText)
+    : null;
+  const isStructured = isMd || Boolean(parsedJson);
   const useMdRender = isMd && !m.rawMode;
+  const useJsonRender = Boolean(parsedJson) && !m.rawMode;
 
   if (titleEl) titleEl.textContent = m.title || m.id || 'report.md';
   if (metaEl) metaEl.textContent = m.meta || '';
+  if (backBtn) {
+    const hist = Array.isArray(m.history) ? m.history : [];
+    const prev = hist.length ? hist[hist.length - 1] : null;
+    backBtn.hidden = !prev;
+    if (prev) {
+      const prevTitle = prev.title || prev.id || '';
+      backBtn.dataset.tip = prevTitle
+        ? tr(`返回上一篇：${prevTitle}`, `Back to: ${prevTitle}`)
+        : tr('返回上一篇', 'Back');
+    }
+  }
   if (langSel) {
     if (langSel.value !== targetLang) langSel.value = targetLang;
     langSel.disabled = Boolean(m.loading || m.translating);
@@ -272,12 +119,14 @@ function renderArtifactModal() {
     }
   }
   if (rawBtn) {
-    if (isMd && !m.loading) {
+    if (isStructured && !m.loading) {
       rawBtn.hidden = false;
-      rawBtn.textContent = m.rawMode ? tr('渲染', 'Rendered') : tr('源码', 'Raw');
+      rawBtn.textContent = m.rawMode
+        ? (parsedJson ? tr('树形', 'Tree') : tr('渲染', 'Rendered'))
+        : tr('源码', 'Raw');
       rawBtn.dataset.tip = m.rawMode
-        ? tr('切换回 Markdown 排版视图', 'Switch back to rendered Markdown view')
-        : tr('查看原始 Markdown 纯文本', 'Inspect raw Markdown source text');
+        ? (parsedJson ? tr('切换回可折叠 JSON 树视图', 'Switch back to collapsible JSON tree') : tr('切换回 Markdown 排版视图', 'Switch back to rendered Markdown view'))
+        : tr('查看原始纯文本', 'Inspect raw source text');
     } else {
       rawBtn.hidden = true;
     }
@@ -286,6 +135,11 @@ function renderArtifactModal() {
     copyBtn.disabled = Boolean(m.loading || !m.text);
     copyBtn.textContent = m.copied ? tr('已复制', 'Copied') : tr('复制', 'Copy');
     copyBtn.dataset.tip = tr('复制当前显示的原文或译文内容', 'Copy the currently displayed text');
+  }
+  if (openEditorBtn) {
+    openEditorBtn.disabled = Boolean(m.loading || !m.text);
+    openEditorBtn.textContent = tr('主区打开', 'Open Wide');
+    openEditorBtn.dataset.tip = tr('在 Orca 主工作区标签页中宽屏阅读此文档', 'Open this document in an Orca main editor tab');
   }
   if (bannerEl) {
     if (m.translateError) {
@@ -316,6 +170,11 @@ function renderArtifactModal() {
         ? `<div class="muted" style="margin-top:8px;font-size:11px;">${escapeHtml(tr('…（后端返回内容已截断）', '…(truncated by backend)'))}</div>`
         : '';
       bodyEl.innerHTML = `${renderArtifactMarkdown(displayText)}${truncHtml}`;
+    } else if (useJsonRender && typeof renderJsonTree === 'function') {
+      const truncHtml = (!showingTranslated && m.truncated)
+        ? `<div class="muted" style="margin-top:8px;font-size:11px;">${escapeHtml(tr('…（后端返回内容已截断）', '…(truncated by backend)'))}</div>`
+        : '';
+      bodyEl.innerHTML = `${renderJsonTree(parsedJson.value)}${truncHtml}`;
     } else {
       const truncNote = (!showingTranslated && m.truncated)
         ? `\n${tr('…（后端返回内容已截断）', '…(truncated by backend)')}`
@@ -342,44 +201,230 @@ function closeArtifactModal() {
     id: '',
     title: '',
     meta: '',
+    storage: '',
+    kbId: '',
+    kbScope: 'local',
     text: '',
     truncated: false,
     targetLang: '',
     view: 'original',
     rawMode: false,
+    forceMarkdown: false,
     translating: false,
     translateError: null,
     translations: {},
     copied: false,
+    history: [],
   };
   if (typeof hideTooltip === 'function') hideTooltip();
   renderArtifactModal();
 }
 
-async function openArtifactModal(sessionId, artifactId, displayTitle) {
-  if (!sessionId || !artifactId) return;
-  const reqWs = typeof getCurrentWsPath === 'function' ? getCurrentWsPath() : '';
-  const seq = ++artifactModalSeq;
+function snapshotArtifactModalState(m) {
+  if (!m || !m.open || m.loading) return null;
+  return {
+    sessionId: m.sessionId || '',
+    runId: m.runId || '',
+    artifactPath: m.artifactPath || '',
+    artifactMap: Array.isArray(m.artifactMap) ? m.artifactMap : [],
+    id: m.id || '',
+    title: m.title || '',
+    meta: m.meta || '',
+    storage: m.storage || '',
+    kbId: m.kbId || '',
+    kbScope: m.kbScope || 'local',
+    sourcePath: m.sourcePath || '',
+    text: m.text || '',
+    truncated: Boolean(m.truncated),
+    targetLang: m.targetLang || '',
+    view: m.view || 'original',
+    rawMode: Boolean(m.rawMode),
+    forceMarkdown: Boolean(m.forceMarkdown),
+    translations: m.translations && typeof m.translations === 'object' ? m.translations : {},
+  };
+}
+
+function goBackArtifactModal() {
+  const m = state.artifactModal;
+  if (!m || !m.open || !Array.isArray(m.history) || m.history.length === 0) return;
+  artifactModalSeq += 1;
+  if (artifactCopyTimer) {
+    clearTimeout(artifactCopyTimer);
+    artifactCopyTimer = null;
+  }
+  const nextHistory = m.history.slice(0, -1);
+  const prev = m.history[m.history.length - 1];
+  state.artifactModal = {
+    open: true,
+    loading: false,
+    error: null,
+    ...prev,
+    translating: false,
+    translateError: null,
+    copied: false,
+    history: nextHistory,
+  };
+  if (typeof hideTooltip === 'function') hideTooltip();
+  renderArtifactModal();
+}
+
+function buildWorkflowArtifactRefs(wfData) {
+  if (!wfData || typeof wfData !== 'object') return [];
+  const raw = wfData.artifacts;
+  const aliases = (wfData.aliases && typeof wfData.aliases === 'object') ? wfData.aliases : {};
+  const aliasById = new Map();
+  for (const [k, v] of Object.entries(aliases)) {
+    if (v) aliasById.set(String(v), k);
+  }
+  const out = [];
+  if (Array.isArray(raw)) {
+    for (const a of raw) {
+      if (!a || typeof a !== 'object') continue;
+      const id = String(a.id || a.artifact_id || a.alias || '');
+      const path = String(a.path || '');
+      if (!id || !path) continue;
+      const runId = String(a.run_id || a.runId || '');
+      const label = runId ? `${runId} / ${path}` : (a.alias || path || id);
+      out.push({ id, path, runId, label });
+    }
+  } else if (raw && typeof raw === 'object') {
+    for (const [artKey, a] of Object.entries(raw)) {
+      if (!a || typeof a !== 'object') continue;
+      const id = String(a.id || artKey);
+      const path = String(a.path || '');
+      if (!id || !path) continue;
+      const runId = String(a.run_id || a.runId || '');
+      const alias = aliasById.get(id);
+      const label = runId ? `${runId} / ${path}` : (alias ? `${alias} (${path})` : path);
+      out.push({ id, path, runId, label });
+    }
+  }
+  return out;
+}
+
+async function openMarkdownInEditor(opts = {}) {
+  const text = String(opts.text || '');
+  if (!text) return false;
+  if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') {
+    return false;
+  }
+  try {
+    const res = await window.orca.plugin.request('panel.openMarkdownPreview', {
+      id: String(opts.id || opts.kbId || 'preview'),
+      title: String(opts.title || opts.id || 'Evolve Reader'),
+      meta: String(opts.meta || ''),
+      text,
+      rawMode: Boolean(opts.rawMode),
+      storage: opts.storage === 'wiki' || opts.storage === 'memory' ? opts.storage : '',
+      kbId: String(opts.kbId || ''),
+      kbScope: String(opts.kbScope || 'local'),
+      sourcePath: String(opts.sourcePath || ''),
+      sessionId: String(opts.sessionId || ''),
+      runId: String(opts.runId || ''),
+      artifactPath: String(opts.artifactPath || ''),
+      artifactMap: Array.isArray(opts.artifactMap) ? opts.artifactMap : [],
+    }, { timeoutMs: 15000 });
+    return Boolean(res && res.opened);
+  } catch {
+    return false;
+  }
+}
+
+async function openMarkdownReader(opts = {}) {
+  const mode = typeof resolveReaderMode === 'function' ? resolveReaderMode(state.readerMode) : (state.readerMode || 'editor');
+  if (mode === 'editor' && !opts.forceModal) {
+    const opened = await openMarkdownInEditor(opts);
+    if (opened) return true;
+  }
+  openInlineTextModal(opts);
+  return false;
+}
+
+function openInlineTextModal(opts = {}) {
+  const text = String(opts.text || '');
+  if (!text) return;
+  artifactModalSeq += 1;
+  if (artifactCopyTimer) {
+    clearTimeout(artifactCopyTimer);
+    artifactCopyTimer = null;
+  }
   const defaultLang = (state.artifactModal && state.artifactModal.targetLang) || getDefaultArtifactTargetLang();
   state.artifactModal = {
     open: true,
-    loading: true,
+    loading: false,
     error: null,
-    sessionId,
-    id: artifactId,
-    title: displayTitle || artifactId,
-    meta: '',
-    text: '',
+    sessionId: '',
+    id: String(opts.id || 'document'),
+    title: String(opts.title || opts.id || 'document'),
+    meta: String(opts.meta || ''),
+    storage: opts.storage === 'wiki' || opts.storage === 'memory' ? opts.storage : '',
+    kbId: String(opts.kbId || ''),
+    kbScope: String(opts.kbScope || 'local'),
+    sourcePath: String(opts.sourcePath || ''),
+    text,
     truncated: false,
     targetLang: defaultLang,
     view: 'original',
-    rawMode: false,
+    rawMode: Boolean(opts.rawMode),
+    forceMarkdown: Boolean(opts.forceMarkdown),
     translating: false,
     translateError: null,
     translations: {},
     copied: false,
+    history: [],
   };
+  if (typeof hideTooltip === 'function') hideTooltip();
   renderArtifactModal();
+}
+
+async function openArtifactModal(sessionId, artifactId, displayTitle, explicitRunId = '', opts = {}) {
+  if (!sessionId || !artifactId) return;
+  const reqWs = typeof getCurrentWsPath === 'function' ? getCurrentWsPath() : '';
+  const seq = ++artifactModalSeq;
+  const defaultLang = (state.artifactModal && state.artifactModal.targetLang) || getDefaultArtifactTargetLang();
+  const wfData = state.wfDetail && state.wfDetail.id === sessionId ? state.wfDetail.data : null;
+  const builtRefs = buildWorkflowArtifactRefs(wfData);
+  const artifactMap = builtRefs.length
+    ? builtRefs
+    : ((state.artifactModal && Array.isArray(state.artifactModal.artifactMap)) ? state.artifactModal.artifactMap : []);
+  let nextHistory = [];
+  if (opts && opts.pushHistory && state.artifactModal && state.artifactModal.open) {
+    const existing = Array.isArray(state.artifactModal.history) ? state.artifactModal.history : [];
+    const snap = snapshotArtifactModalState(state.artifactModal);
+    nextHistory = snap ? [...existing, snap] : existing;
+  }
+  const preferEditor = !(opts && opts.pushHistory)
+    && (typeof resolveReaderMode === 'function' ? resolveReaderMode(state.readerMode) : (state.readerMode || 'editor')) === 'editor';
+  if (!preferEditor) {
+    state.artifactModal = {
+      open: true,
+      loading: true,
+      error: null,
+      sessionId,
+      runId: String(explicitRunId || ''),
+      artifactPath: '',
+      artifactMap,
+      id: artifactId,
+      title: displayTitle || artifactId,
+      meta: '',
+      storage: '',
+      kbId: '',
+      kbScope: 'local',
+      sourcePath: '',
+      text: '',
+      truncated: false,
+      targetLang: defaultLang,
+      view: 'original',
+      rawMode: false,
+      forceMarkdown: false,
+      translating: false,
+      translateError: null,
+      translations: {},
+      copied: false,
+      history: nextHistory,
+    };
+    renderArtifactModal();
+  }
   try {
     const res = await api('GET', '/api/v1/sessions/artifact', {
       query: { sessionId, artifactId },
@@ -390,20 +435,93 @@ async function openArtifactModal(sessionId, artifactId, displayTitle) {
     if (res && res.path) metaParts.push(res.path);
     if (res && typeof res.sizeBytes === 'number') metaParts.push(`${res.sizeBytes} B`);
     if (res && res.sha256) metaParts.push(shortHash(res.sha256));
+    const meta = metaParts.join(' · ');
+    const title = displayTitle || artifactId;
+    const matchedMeta = artifactMap.find((a) => a.id === artifactId || (res && res.artifactId && a.id === res.artifactId));
+    const runMatch = /\b(run-\d+[a-z0-9_-]*)\b/i.exec(`${title} ${artifactId}`);
+    const runId = String(explicitRunId || (matchedMeta && matchedMeta.runId) || (runMatch ? runMatch[1] : ''));
+    const logicalArtifactPath = String((res && res.path) || (matchedMeta && matchedMeta.path) || '');
+    const cleanRelPath = logicalArtifactPath.replace(/\\/g, '/').replace(/^\.\//, '');
+    const exactSourcePath = (res && (res.filePath || res.relativePath))
+      ? String(res.filePath || res.relativePath)
+      : (sessionId && runId && cleanRelPath && !cleanRelPath.startsWith('..')
+        ? `.evolve/runs/${sessionId}/${runId}/${cleanRelPath}`
+        : '');
+    if (preferEditor) {
+      const isMd = isMarkdownArtifact(title, meta, text);
+      const isJson = !isMd && typeof parseJsonArtifact === 'function' && Boolean(parseJsonArtifact(title, meta, text));
+      const opened = await openMarkdownInEditor({
+        id: `${sessionId}-${artifactId}`,
+        title,
+        meta,
+        text,
+        sourcePath: exactSourcePath,
+        sessionId,
+        runId,
+        artifactPath: logicalArtifactPath,
+        artifactMap,
+        rawMode: !(isMd || isJson),
+      });
+      if (opened) {
+        if (state.artifactModal && state.artifactModal.open) closeArtifactModal();
+        return;
+      }
+    }
     state.artifactModal = {
-      ...state.artifactModal,
+      open: true,
       loading: false,
       error: null,
+      sessionId,
+      runId,
+      artifactPath: logicalArtifactPath,
+      artifactMap,
+      id: artifactId,
+      title,
+      meta,
+      storage: '',
+      kbId: '',
+      kbScope: 'local',
+      sourcePath: exactSourcePath,
       text,
-      meta: metaParts.join(' · '),
       truncated: Boolean(res && res.truncated),
+      targetLang: defaultLang,
+      view: 'original',
+      rawMode: false,
+      forceMarkdown: false,
+      translating: false,
+      translateError: null,
+      translations: {},
+      copied: false,
+      history: nextHistory,
     };
   } catch (err) {
     if (seq !== artifactModalSeq || (typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs)) return;
     state.artifactModal = {
-      ...state.artifactModal,
+      open: true,
       loading: false,
       error: err instanceof Error ? err.message : String(err),
+      sessionId,
+      runId: String(explicitRunId || ''),
+      artifactPath: '',
+      artifactMap,
+      id: artifactId,
+      title: displayTitle || artifactId,
+      meta: '',
+      storage: '',
+      kbId: '',
+      kbScope: 'local',
+      sourcePath: '',
+      text: '',
+      truncated: false,
+      targetLang: defaultLang,
+      view: 'original',
+      rawMode: false,
+      forceMarkdown: false,
+      translating: false,
+      translateError: null,
+      translations: {},
+      copied: false,
+      history: nextHistory,
     };
   }
   renderArtifactModal();
@@ -458,19 +576,8 @@ async function copyActiveArtifactText() {
   const targetLang = m.targetLang || getDefaultArtifactTargetLang();
   const cachedTrans = (m.translations && m.translations[targetLang]) || null;
   const content = (m.view === 'translated' && cachedTrans && cachedTrans.text) ? cachedTrans.text : m.text;
-  try {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      await navigator.clipboard.writeText(content);
-    } else if (typeof document.createElement === 'function') {
-      const ta = document.createElement('textarea');
-      ta.value = content;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      ta.remove();
-    }
+  const copied = await copyTextSilently(content);
+  if (copied) {
     m.copied = true;
     renderArtifactModal();
     if (artifactCopyTimer) clearTimeout(artifactCopyTimer);
@@ -481,8 +588,6 @@ async function copyActiveArtifactText() {
         renderArtifactModal();
       }
     }, 1500);
-  } catch {
-    // Ignore clipboard rejection in restricted frames
   }
 }
 
@@ -504,13 +609,18 @@ function renderSessionWfDetailInner(wfDet, wfArt) {
     const artifacts = Array.isArray(s.artifacts)
       ? s.artifacts.map((a) => ({
           id: a.id || a.artifact_id || a.alias,
+          runId: a.run_id || a.runId || '',
           label: a.alias || a.kind || a.id || a.artifact_id,
         })).filter((a) => Boolean(a.id))
       : (s.artifacts && typeof s.artifacts === 'object')
-        ? Object.keys(s.artifacts).map((artKey) => ({
-            id: artKey,
-            label: aliasByArtId.has(artKey) ? `${aliasByArtId.get(artKey)} (${shortLabel(artKey, 16)})` : artKey,
-          }))
+        ? Object.keys(s.artifacts).map((artKey) => {
+            const meta = s.artifacts[artKey] || {};
+            return {
+              id: artKey,
+              runId: meta.run_id || meta.runId || '',
+              label: aliasByArtId.has(artKey) ? `${aliasByArtId.get(artKey)} (${shortLabel(artKey, 16)})` : artKey,
+            };
+          })
         : [];
     const pendingStepDec = steps.find((st) => st.decision_ref && !st.decision && st.status !== 'skipped');
     const pendingDecId = (pendingStepDec && pendingStepDec.decision_ref)
@@ -558,7 +668,7 @@ function renderSessionWfDetailInner(wfDet, wfArt) {
                     <span class="pill ${statusPillClass(run.status)}">${escapeHtml(tStatus(run.status || ''))}</span>
                     ${run.verdict ? `<span class="pill ${run.verdict === 'done' ? 'ok' : 'warn'}">${escapeHtml(tStatus(run.verdict))}</span>` : ''}
                   </div>
-                  <button type="button" class="link-chip" data-wf-artifact="report.md" data-wf-artifact-label="${escapeHtml(`${run.id} / report.md`)}" data-tip="${tr('在阅读弹框中查看 report.md，支持只读多语言翻译', 'Open report.md in reader modal with read-only translation')}">report.md</button>
+                  <button type="button" class="link-chip" data-wf-artifact="report.md" data-wf-run-id="${escapeHtml(run.id)}" data-wf-artifact-label="${escapeHtml(`${run.id} / report.md`)}" data-tip="${tr('在阅读器中查看 report.md，支持只读多语言翻译', 'Open report.md in reader with read-only translation')}">report.md</button>
                 </div>
                 ${(run.started_at || run.finished_at) ? `<div class="muted mono" style="font-size:10.5px;">${escapeHtml(run.started_at || '')}${run.finished_at ? ` → ${escapeHtml(run.finished_at)}` : ''}</div>` : ''}
                 ${run.summary ? `<div class="muted" style="font-size:11.5px;">${escapeHtml(run.summary)}</div>` : ''}
@@ -573,7 +683,7 @@ function renderSessionWfDetailInner(wfDet, wfArt) {
                 </div>` : ''}
                 ${runArts.length ? `<div class="chip-bar">
                   <span class="muted" style="font-size:11px;">${tr('Run 产物', 'Run Artifacts')}:</span>
-                  ${runArts.map((a) => `<button type="button" class="link-chip" data-wf-artifact="${escapeHtml(a.id)}">${escapeHtml(a.path || a.id)}</button>`).join('')}
+                  ${runArts.map((a) => `<button type="button" class="link-chip" data-wf-artifact="${escapeHtml(a.id)}" data-wf-run-id="${escapeHtml(run.id)}" data-wf-artifact-label="${escapeHtml(`${run.id} / ${a.path || a.id}`)}">${escapeHtml(a.path || a.id)}</button>`).join('')}
                 </div>` : ''}
               </div>`;
             };
@@ -607,7 +717,7 @@ function renderSessionWfDetailInner(wfDet, wfArt) {
       ${artifacts.length ? `<div class="lineage-grid">
         <div class="muted">${tr('封存产物', 'Sealed Artifacts')} (${artifacts.length}):</div>
         <div class="chip-bar">
-          ${artifacts.slice(0, 20).map((a) => `<button type="button" class="link-chip" data-wf-artifact="${escapeHtml(a.id)}" data-wf-artifact-label="${escapeHtml(a.label)}" data-tip="${tr('在阅读弹框中打开产物，支持只读 LLM 翻译', 'Open artifact in reader modal with read-only LLM translation')}">${escapeHtml(a.label)}</button>`).join('')}
+          ${artifacts.slice(0, 20).map((a) => `<button type="button" class="link-chip" data-wf-artifact="${escapeHtml(a.id)}"${a.runId ? ` data-wf-run-id="${escapeHtml(a.runId)}"` : ''} data-wf-artifact-label="${escapeHtml(a.label)}" data-tip="${tr('在阅读器中打开产物，支持只读 LLM 翻译', 'Open artifact in reader with read-only LLM translation')}">${escapeHtml(a.label)}</button>`).join('')}
         </div>
       </div>` : ''}
       ${pendingDecId ? `<form id="wf-decide-form" class="inline-form" data-decision-id="${escapeHtml(pendingDecId)}">
@@ -1097,7 +1207,8 @@ function bindSessionsTabEvents(body) {
       const reqSessionId = state.wfDetail.id;
       const artifactId = btn.dataset.wfArtifact;
       const label = btn.dataset.wfArtifactLabel || artifactId;
-      void openArtifactModal(reqSessionId, artifactId, label);
+      const runId = btn.dataset.wfRunId || '';
+      void openArtifactModal(reqSessionId, artifactId, label, runId);
     });
   });
   bindSkillActionButtons(body, {

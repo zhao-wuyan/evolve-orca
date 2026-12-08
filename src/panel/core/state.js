@@ -6,6 +6,7 @@ const DOCTOR_MODULE_DEFAULTS = ['connection', 'features', 'storage', 'model', 'h
 const state = {
   langPref: 'auto',
   lang: resolveUiLang('auto'),
+  readerMode: 'editor',
   status: null,
   overview: null,
   tab: 'triage',
@@ -67,6 +68,7 @@ const state = {
   kbQuery: '',
   kbSearchMode: 'merged',
   kbScope: 'local',
+  kbStorage: 'all',
   kbKind: 'all',
   kbStatus: 'active',
   kbTier: 'top',
@@ -96,15 +98,20 @@ const state = {
     id: '',
     title: '',
     meta: '',
+    storage: '',
+    kbId: '',
+    kbScope: 'local',
     text: '',
     truncated: false,
     targetLang: '',
     view: 'original',
     rawMode: false,
+    forceMarkdown: false,
     translating: false,
     translateError: null,
     translations: {},
     copied: false,
+    history: [],
   },
   conflictView: {
     groupByTarget: true,
@@ -145,6 +152,9 @@ const state = {
     copiedFeedback: false,
   },
   loading: false,
+  switchingWorkspace: false,
+  switchingFromCache: false,
+  autoFollowWorkspace: true,
   refreshing: false,
   refreshFeedback: '',
   error: null,
@@ -349,6 +359,26 @@ async function setUiLanguage(pref) {
   try {
     if (window.orca && window.orca.storage && typeof window.orca.storage.set === 'function') {
       await window.orca.storage.set('uiLanguage', normalized);
+    }
+  } catch {}
+}
+
+function resolveReaderMode(pref) {
+  return pref === 'modal' ? 'modal' : 'editor';
+}
+
+async function setReaderMode(pref) {
+  const normalized = resolveReaderMode(pref);
+  state.readerMode = normalized;
+  renderBody();
+  try {
+    if (window.orca && window.orca.settings && typeof window.orca.settings.set === 'function') {
+      await window.orca.settings.set('readerMode', normalized);
+    }
+  } catch {}
+  try {
+    if (window.orca && window.orca.storage && typeof window.orca.storage.set === 'function') {
+      await window.orca.storage.set('readerMode', normalized);
     }
   } catch {}
 }

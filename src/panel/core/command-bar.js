@@ -318,13 +318,17 @@ function renderCommandBarList() {
     html += cb.kbHits.map((h) => {
       const i = idx++;
       const sel = i === cb.activeIndex ? 'selected' : '';
+      const preview = typeof stripMarkdownPreview === 'function'
+        ? stripMarkdownPreview(h.snippet || h.content || '', 100)
+        : String(h.snippet || h.content || '').slice(0, 100);
       return `<div class="cmd-item ${sel}" data-cmd-idx="${i}">
         <div class="row-main">
           <div class="row-body">
             <span class="row-title clamp-2">${escapeHtml(formatKbTitle(h))}</span>
-            <div class="muted clamp-2" style="font-size:11px;">${escapeHtml((h.snippet || h.content || '').slice(0, 100))}</div>
+            ${preview ? `<div class="muted clamp-2" style="font-size:11px;">${escapeHtml(preview)}</div>` : ''}
           </div>
           <div class="row-aside">
+            ${typeof renderKbStorageBadge === 'function' ? renderKbStorageBadge(h) : ''}
             <span class="pill">${escapeHtml(tEpiType(h.type) || tKind(h.kind || h.storageKind) || 'kb')}</span>
           </div>
         </div>

@@ -1,8 +1,9 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { unlink as unlinkAsync } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, resolve } from 'node:path'
+import { dirname, isAbsolute, relative, resolve } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import type {
   BackendStatus,
@@ -11,6 +12,8 @@ import type {
   LaunchOrcaAgentInput,
   LaunchOrcaAgentResponse,
   ModelContextSummary,
+  OpenMarkdownPreviewInput,
+  OpenMarkdownPreviewResponse,
   OrcaAgentLaunchModelPref,
   OrcaAgentLaunchPref,
   OrcaAgentModelOption,
@@ -694,6 +697,8 @@ interface WorkspaceRow {
 
 let activeBackend: RunningBackend | null = null
 let startPromise: Promise<RunningBackend> | null = null
+let pendingBackendRoot: string | null = null
+let workspaceSelectPromise: Promise<void> | null = null
 let activeWorkspace: WorkspaceSnapshot = emptyWorkspace()
 
 function emptyWorkspace(): WorkspaceSnapshot {
@@ -1137,9 +1142,20 @@ function writeModelApiKeySafely(root: string, scope: 'project' | 'global', rawAp
   writeFileSync(configPath, `${JSON.stringify(existing, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
 }
 
-async function resolveFocusedWorkspace(orca: OrcaWorkerApi): Promise<WorkspaceSnapshot> {
+type WorkspaceContextInput = {
+  workspaceId?: string
+  branch?: string
+  displayName?: string
+} | null
+
+async function resolveFocusedWorkspace(
+  orca: OrcaWorkerApi,
+  preloadedContext?: WorkspaceContextInput,
+): Promise<WorkspaceSnapshot> {
   try {
-    const context = await orca.host.call('workspace.readContext', {})
+    const context = preloadedContext !== undefined
+      ? preloadedContext
+      : await orca.host.call('workspace.readContext', {})
     if (!context) {
       workspaceResolvedAt = Date.now()
       return emptyWorkspace()
@@ -1204,7 +1220,10 @@ async function stopBackend(): Promise<void> {
   const backend = activeBackend
   activeBackend = null
   startPromise = null
+  pendingBackendRoot = null
+  workspaceSelectPromise = null
   clearStatusBarTimers()
+  cleanupAllPreviewLeases()
   if (!backend) return
   invalidateHttpGetCache(backend.root, true, true)
   inFlightHttpGets.clear()
@@ -1394,25 +1413,52 @@ async function spawnBackend(orca: OrcaWorkerApi, root: string): Promise<RunningB
   return backend
 }
 
+async function syncBackendRoot(backend: RunningBackend, targetRoot: string): Promise<void> {
+  if (backend.root === targetRoot && !workspaceSelectPromise && !pendingBackendRoot) {
+    return
+  }
+  pendingBackendRoot = targetRoot
+  if (!workspaceSelectPromise) {
+    workspaceSelectPromise = (async () => {
+      while (pendingBackendRoot && activeBackend === backend && backend.child.exitCode === null) {
+        const desiredRoot = pendingBackendRoot
+        if (backend.root === desiredRoot) {
+          if (pendingBackendRoot === desiredRoot) pendingBackendRoot = null
+          break
+        }
+        const prevRoot = backend.root
+        await fetch(`${backend.url}/api/v1/workspaces/select`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Evolve-Token': backend.token,
+          },
+          body: JSON.stringify({ root: desiredRoot }),
+          signal: AbortSignal.timeout(5_000),
+        }).catch(() => undefined)
+        if (activeBackend !== backend || backend.child.exitCode !== null) break
+        backend.root = desiredRoot
+        invalidateHttpGetCache(prevRoot)
+        if (pendingBackendRoot === desiredRoot) {
+          pendingBackendRoot = null
+          break
+        }
+      }
+    })().finally(() => {
+      workspaceSelectPromise = null
+    })
+  }
+  await workspaceSelectPromise
+}
+
 async function ensureBackend(orca: OrcaWorkerApi, explicitRoot?: string): Promise<RunningBackend> {
   const targetRoot = explicitRoot ?? activeWorkspace.path
   if (!targetRoot) {
     throw new Error(activeWorkspace.remoteReason ?? 'No active local Orca workspace detected.')
   }
   if (activeBackend && activeBackend.child.exitCode === null) {
-    if (activeBackend.root !== targetRoot) {
-      const prevRoot = activeBackend.root
-      await fetch(`${activeBackend.url}/api/v1/workspaces/select`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Evolve-Token': activeBackend.token,
-        },
-        body: JSON.stringify({ root: targetRoot }),
-        signal: AbortSignal.timeout(5_000),
-      }).catch(() => undefined)
-      activeBackend.root = targetRoot
-      invalidateHttpGetCache(prevRoot)
+    if (activeBackend.root !== targetRoot || workspaceSelectPromise || pendingBackendRoot) {
+      await syncBackendRoot(activeBackend, targetRoot)
     }
     return activeBackend
   }
@@ -1421,7 +1467,12 @@ async function ensureBackend(orca: OrcaWorkerApi, explicitRoot?: string): Promis
       startPromise = null
     })
   }
-  return startPromise
+  const backend = await startPromise
+  const latestRoot = explicitRoot ?? activeWorkspace.path ?? targetRoot
+  if (activeBackend === backend && backend.child.exitCode === null && latestRoot && backend.root !== latestRoot) {
+    await syncBackendRoot(backend, latestRoot)
+  }
+  return backend
 }
 
 function raceWithAbortSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -2564,7 +2615,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { ok: true as const }
   })
 
-  orca.panels.handle('panel.openFile', async ({ path, workspaceId }) => {
+  orca.panels.handle('panel.openFile', async ({ path, workspaceId, basePath }) => {
     const locale = await getWorkerLocale(orca)
     const isZh = locale === 'zh-CN'
     const targetWorkspaceId = workspaceId ?? activeWorkspace.workspaceId
@@ -2574,8 +2625,15 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!orca.host.has('editor.open')) {
       return { opened: false, reason: isZh ? '桌面端 Orca 才支持直接打开编辑器标签页。' : 'Opening editor tabs is supported in Orca Desktop only.' }
     }
+    const normalized = normalizeOpenFilePath(path, activeWorkspace.path, { basePath })
+    if (!normalized.ok) {
+      return {
+        opened: false,
+        reason: isZh ? normalized.reasonZh : normalized.reasonEn,
+      }
+    }
     try {
-      const res = await orca.host.call('editor.open', { workspaceId: targetWorkspaceId, path })
+      const res = await orca.host.call('editor.open', { workspaceId: targetWorkspaceId, path: normalized.path })
       return { opened: Boolean(res.opened) }
     } catch {
       return {
@@ -2585,6 +2643,109 @@ export default function activate(orca: OrcaWorkerApi): void {
           : 'This client (mobile/browser) does not support opening editor tabs directly.',
       }
     }
+  })
+
+  orca.panels.handle('panel.openMarkdownPreview', async (input): Promise<OpenMarkdownPreviewResponse> => {
+    const locale = await getWorkerLocale(orca)
+    const isZh = locale === 'zh-CN'
+    const targetWorkspaceId = activeWorkspace.workspaceId
+    const targetWorkspacePath = activeWorkspace.path
+    if (!targetWorkspaceId || !targetWorkspacePath || !existsSync(targetWorkspacePath)) {
+      return {
+        opened: false,
+        fallback: true,
+        reason: isZh ? '当前未检测到可用的本地工作区。' : 'No available local workspace detected.',
+      }
+    }
+    if (!orca.host.has('editor.open')) {
+      return {
+        opened: false,
+        fallback: true,
+        reason: isZh ? '仅桌面端 Orca 支持在主工作区标签页中打开阅读器。' : 'Main editor tab preview is supported in Orca Desktop only.',
+      }
+    }
+    const rawText = typeof input?.text === 'string' ? input.text : ''
+    if (!rawText) {
+      return {
+        opened: false,
+        fallback: true,
+        reason: isZh ? '预览内容为空。' : 'Preview content is empty.',
+      }
+    }
+    try {
+      const previewDir = resolve(targetWorkspacePath, '.evolve', '.preview')
+      mkdirSync(previewDir, { recursive: true })
+      const giPath = resolve(previewDir, '.gitignore')
+      if (!existsSync(giPath)) {
+        writeFileSync(giPath, '*\n', 'utf8')
+      }
+      const slug = sanitizePreviewSlug(input?.id || input?.title || 'preview')
+      const fileName = `${slug}.evolve-md`
+      const absPath = resolve(previewDir, fileName)
+      const relPath = `.evolve/.preview/${fileName}`
+      const verifiedSourcePath = resolveWorkspaceSourcePath(
+        targetWorkspacePath,
+        input?.sourcePath,
+      )
+      writeFileSync(
+        absPath,
+        buildPreviewDocumentContent({
+          ...input,
+          sourcePath: verifiedSourcePath,
+        }, relPath),
+        'utf8',
+      )
+      registerPreviewLease(targetWorkspacePath, relPath, absPath, true)
+      prunePreviewCacheDir(previewDir, 20)
+      const res = await orca.host.call('editor.open', { workspaceId: targetWorkspaceId, path: relPath })
+      if (res && res.opened) {
+        return { opened: true, path: relPath }
+      }
+      await cleanupPreviewLease(targetWorkspacePath, relPath)
+      return {
+        opened: false,
+        fallback: true,
+        reason: isZh ? '宿主未能打开主区阅读标签页。' : 'Host did not open the editor tab.',
+      }
+    } catch (error) {
+      orca.log(`panel.openMarkdownPreview failed: ${error instanceof Error ? error.message : String(error)}`)
+      return {
+        opened: false,
+        fallback: true,
+        reason: isZh
+          ? '当前客户端不支持直接打开主区阅读标签页，已回退至侧栏弹框。'
+          : 'This client cannot open main editor tabs; fell back to sidebar modal.',
+      }
+    }
+  })
+
+  orca.panels.handle('panel.previewHeartbeat', async (input) => {
+    const relPath = typeof input?.path === 'string' ? input.path.trim() : ''
+    const wsRoot = activeWorkspace.path
+    if (!relPath || !wsRoot) return { ok: false }
+    const absPath = resolveSafePreviewFilePath(wsRoot, relPath)
+    if (!absPath) return { ok: false }
+    registerPreviewLease(wsRoot, relPath, absPath, false)
+    return { ok: true }
+  })
+
+  orca.panels.handle('panel.cleanupPreview', async (input) => {
+    const relPath = typeof input?.path === 'string' ? input.path.trim() : ''
+    const wsRoot = activeWorkspace.path
+    if (!relPath || !wsRoot) return { removed: false }
+    const removed = await cleanupPreviewLease(wsRoot, relPath)
+    return { removed }
+  })
+
+  orca.panels.handle('panel.focusKb', async (input) => {
+    const id = typeof input?.id === 'string' ? input.id.trim() : ''
+    if (!id) return { ok: false }
+    orca.panels.post('panel.command', {
+      command: 'open-kb',
+      id,
+      ...(typeof input?.scope === 'string' && input.scope ? { scope: input.scope } : {}),
+    })
+    return { ok: true }
   })
 
   orca.panels.handle('panel.listOrcaAgents', async (input, { signal }) => {
@@ -2619,11 +2780,17 @@ export default function activate(orca: OrcaWorkerApi): void {
     return writeAgentLaunchPrefToDisk(input)
   })
 
-  orca.events.on('workspace.changed', async () => {
+  let workspaceChangeSeq = 0
+  orca.events.on('workspace.changed', async (payload) => {
+    const seq = ++workspaceChangeSeq
     const autoFollow = await orca.settings.get('autoFollowWorkspace')
-    if (autoFollow === false) return
+    if (autoFollow === false || seq !== workspaceChangeSeq) return
     const prev = activeWorkspace
-    const next = await resolveFocusedWorkspace(orca)
+    const preloadedContext = payload && typeof payload === 'object' && 'context' in payload
+      ? payload.context
+      : undefined
+    const next = await resolveFocusedWorkspace(orca, preloadedContext)
+    if (seq !== workspaceChangeSeq) return
     const changed = next.workspaceId !== prev.workspaceId || next.path !== prev.path
     const metaChanged =
       next.name !== prev.name ||
@@ -2639,16 +2806,20 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
       return
     }
-    if (next.remoteReason || !next.path) {
-      await stopBackend()
-    } else if (activeBackend) {
-      try {
-        await ensureBackend(orca, next.path)
-      } catch {
-        // Panel will display latest status on refresh
-      }
-    }
+    // Notify the panel immediately so it can switch headers / skeleton / cached snapshot
+    // without blocking on backend `workspaces/select` or shutdown.
     orca.panels.post('workspace.switched', next)
+    if (next.remoteReason || !next.path) {
+      void stopBackend().then(() => {
+        if (seq !== workspaceChangeSeq) return
+        orca.panels.post('backend.status', buildStatus('disconnected', next.remoteReason))
+        void syncStatusBar(orca, null)
+      })
+    } else if (activeBackend) {
+      void ensureBackend(orca, next.path).catch(() => {
+        // Panel will display latest status on refresh
+      })
+    }
     scheduleStatusBarSync(orca, STATUS_BAR_FALLBACK_DELAY_MS, Date.now())
   })
 
@@ -2711,6 +2882,7 @@ export async function deactivate(): Promise<void> {
     warmupTimer = null
   }
   clearStatusBarTimers()
+  const previewCleanupPromise = cleanupAllPreviewLeases(250)
   for (const cancel of Array.from(runningTaskCancels.values())) {
     try {
       cancel()
@@ -2719,7 +2891,7 @@ export async function deactivate(): Promise<void> {
     }
   }
   runningTaskCancels.clear()
-  await stopBackend()
+  await Promise.allSettled([stopBackend(), previewCleanupPromise])
   activeWorkspace = emptyWorkspace()
   httpGetCache.clear()
   inFlightHttpGets.clear()
@@ -3884,5 +4056,256 @@ async function translateTextWithEvolveLlm(
   } finally {
     clearTimeout(timer)
     signal.removeEventListener('abort', onAbort)
+  }
+}
+
+const PREVIEW_LEASE_GRACE_MS = 45_000
+const PREVIEW_LEASE_TTL_MS = 35_000
+const PREVIEW_SWEEP_INTERVAL_MS = 20_000
+
+const activePreviewLeases = new Map<string, { absPath: string; expiresAt: number }>()
+let previewSweepTimer: ReturnType<typeof setInterval> | null = null
+
+function isPreviewCacheRelativePath(relPath: string): boolean {
+  const norm = String(relPath || '').replace(/\\/g, '/').replace(/^\.\//, '')
+  return norm.startsWith('.evolve/.preview/')
+}
+
+export function normalizeOpenFilePath(
+  rawPath: string,
+  workspaceRoot: string | null,
+  ctx?: { basePath?: string },
+): { ok: true; path: string } | { ok: false; reasonZh: string; reasonEn: string } {
+  let candidate = String(rawPath || '').trim()
+  if (!candidate) {
+    return { ok: false, reasonZh: '文件路径为空。', reasonEn: 'File path is empty.' }
+  }
+  const isFileUri = /^file:\/\//i.test(candidate)
+  if (isFileUri) {
+    candidate = candidate.replace(/^file:\/\//i, '')
+  }
+  const hashIdx = candidate.indexOf('#')
+  if (hashIdx >= 0) candidate = candidate.slice(0, hashIdx)
+  const queryIdx = candidate.indexOf('?')
+  if (queryIdx >= 0) candidate = candidate.slice(0, queryIdx)
+  if (isFileUri) {
+    try {
+      candidate = decodeURIComponent(candidate)
+    } catch {}
+    if (/^\/[a-zA-Z]:[\\/]/.test(candidate)) {
+      candidate = candidate.slice(1)
+    }
+  }
+  if (!candidate) {
+    return { ok: false, reasonZh: '文件路径为空。', reasonEn: 'File path is empty.' }
+  }
+  if (workspaceRoot && isAbsolute(candidate)) {
+    const rootResolved = resolve(workspaceRoot)
+    const absResolved = resolve(candidate)
+    const rel = relative(rootResolved, absResolved)
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+      return {
+        ok: false,
+        reasonZh: `文件不在当前工作区内：${candidate}`,
+        reasonEn: `File is outside the active workspace: ${candidate}`,
+      }
+    }
+    if (!existsSync(absResolved)) {
+      return {
+        ok: false,
+        reasonZh: `目标文件不存在：${rel.replace(/\\/g, '/')}`,
+        reasonEn: `Target file does not exist: ${rel.replace(/\\/g, '/')}`,
+      }
+    }
+    return { ok: true, path: rel.replace(/\\/g, '/') }
+  }
+  if (workspaceRoot && !isAbsolute(candidate)) {
+    const rootResolved = resolve(workspaceRoot)
+    const candidates: string[] = []
+    const rawBase = String(ctx?.basePath || '').trim()
+    if (rawBase && !isPreviewCacheRelativePath(rawBase)) {
+      const baseAbs = isAbsolute(rawBase) ? resolve(rawBase) : resolve(rootResolved, rawBase)
+      const baseRel = relative(rootResolved, baseAbs)
+      if (baseRel && !baseRel.startsWith('..') && !isAbsolute(baseRel)) {
+        candidates.push(resolve(dirname(baseAbs), candidate))
+      }
+    }
+    candidates.push(resolve(rootResolved, candidate))
+    for (const absCand of candidates) {
+      const rel = relative(rootResolved, absCand)
+      if (!rel || rel.startsWith('..') || isAbsolute(rel)) continue
+      try {
+        if (existsSync(absCand) && statSync(absCand).isFile()) {
+          return { ok: true, path: rel.replace(/\\/g, '/') }
+        }
+      } catch {}
+    }
+    if (ctx && 'basePath' in ctx) {
+      return {
+        ok: false,
+        reasonZh: `目标文件不存在：${candidate}`,
+        reasonEn: `Target file does not exist: ${candidate}`,
+      }
+    }
+  }
+  return { ok: true, path: candidate }
+}
+
+export function resolveSafePreviewFilePath(workspaceRoot: string, relPath: string): string | null {
+  if (!workspaceRoot || !relPath) return null
+  const normalized = relPath.replace(/\\/g, '/').replace(/^\.\//, '')
+  const match = /^\.evolve\/\.preview\/([a-zA-Z0-9._-]+\.evolve-md)$/.exec(normalized)
+  if (!match || match[1].includes('..')) return null
+  const previewDir = resolve(workspaceRoot, '.evolve', '.preview')
+  const absPath = resolve(previewDir, match[1])
+  const rel = relative(previewDir, absPath)
+  if (!rel || rel.startsWith('..') || isAbsolute(rel) || rel.includes('/') || rel.includes('\\')) return null
+  return absPath
+}
+
+export function resolveWorkspaceSourcePath(workspaceRoot: string, rawPath?: string): string {
+  if (!workspaceRoot || !rawPath) return ''
+  let trimmed = String(rawPath).trim()
+  if (!trimmed) return ''
+  const hashIdx = trimmed.indexOf('#')
+  if (hashIdx >= 0) trimmed = trimmed.slice(0, hashIdx)
+  const queryIdx = trimmed.indexOf('?')
+  if (queryIdx >= 0) trimmed = trimmed.slice(0, queryIdx)
+  if (!trimmed || isPreviewCacheRelativePath(trimmed)) return ''
+  const rootResolved = resolve(workspaceRoot)
+  const absCand = isAbsolute(trimmed) ? resolve(trimmed) : resolve(rootResolved, trimmed)
+  const rel = relative(rootResolved, absCand)
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) return ''
+  const relNorm = rel.replace(/\\/g, '/')
+  if (isPreviewCacheRelativePath(relNorm)) return ''
+  try {
+    if (existsSync(absCand) && statSync(absCand).isFile()) {
+      return relNorm
+    }
+  } catch {}
+  return ''
+}
+
+function previewLeaseKey(workspaceRoot: string, relPath: string): string {
+  return `${resolve(workspaceRoot)}::${relPath.replace(/\\/g, '/')}`
+}
+
+function ensurePreviewSweepTimer(): void {
+  if (previewSweepTimer || activePreviewLeases.size === 0) return
+  previewSweepTimer = setInterval(() => {
+    const now = Date.now()
+    for (const [key, lease] of Array.from(activePreviewLeases.entries())) {
+      if (now >= lease.expiresAt) {
+        activePreviewLeases.delete(key)
+        void unlinkAsync(lease.absPath).catch(() => {})
+      }
+    }
+    if (activePreviewLeases.size === 0 && previewSweepTimer) {
+      clearInterval(previewSweepTimer)
+      previewSweepTimer = null
+    }
+  }, PREVIEW_SWEEP_INTERVAL_MS)
+  if (typeof previewSweepTimer.unref === 'function') {
+    previewSweepTimer.unref()
+  }
+}
+
+function registerPreviewLease(workspaceRoot: string, relPath: string, absPath: string, initial: boolean): void {
+  const key = previewLeaseKey(workspaceRoot, relPath)
+  const ttl = initial ? PREVIEW_LEASE_GRACE_MS : PREVIEW_LEASE_TTL_MS
+  activePreviewLeases.set(key, { absPath, expiresAt: Date.now() + ttl })
+  ensurePreviewSweepTimer()
+}
+
+export async function cleanupPreviewLease(workspaceRoot: string, relPath: string): Promise<boolean> {
+  const absPath = resolveSafePreviewFilePath(workspaceRoot, relPath)
+  if (!absPath) return false
+  activePreviewLeases.delete(previewLeaseKey(workspaceRoot, relPath))
+  if (activePreviewLeases.size === 0 && previewSweepTimer) {
+    clearInterval(previewSweepTimer)
+    previewSweepTimer = null
+  }
+  try {
+    await unlinkAsync(absPath)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function cleanupAllPreviewLeases(timeoutMs = 250): Promise<void> {
+  if (previewSweepTimer) {
+    clearInterval(previewSweepTimer)
+    previewSweepTimer = null
+  }
+  const paths = Array.from(activePreviewLeases.values(), (lease) => lease.absPath)
+  activePreviewLeases.clear()
+  if (paths.length === 0) return
+  let timer: ReturnType<typeof setTimeout> | null = null
+  try {
+    await Promise.race([
+      Promise.allSettled(paths.map((p) => unlinkAsync(p).catch(() => {}))),
+      new Promise<void>((resolveTimer) => {
+        timer = setTimeout(resolveTimer, Math.max(50, timeoutMs))
+        if (typeof timer.unref === 'function') timer.unref()
+      }),
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+export function sanitizePreviewSlug(raw: string): string {
+  const str = String(raw || 'preview').trim()
+  const base = str
+    .replace(/^entries\//i, '')
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/^[._-]+|[._-]+$/g, '')
+    .slice(0, 42)
+  const hash = createHash('sha256').update(str).digest('hex').slice(0, 8)
+  return base ? `${base}-${hash}` : `doc-${hash}`
+}
+
+export function buildPreviewDocumentContent(input: OpenMarkdownPreviewInput, previewPath = ''): string {
+  const metaPayload: Record<string, unknown> = {
+    id: String(input?.id || input?.kbId || 'preview'),
+    title: String(input?.title || input?.id || 'Evolve Reader'),
+    meta: String(input?.meta || ''),
+    storage: input?.storage === 'wiki' || input?.storage === 'memory' ? input.storage : '',
+    kbId: String(input?.kbId || ''),
+    kbScope: String(input?.kbScope || 'local'),
+    sourcePath: String(input?.sourcePath || ''),
+    sessionId: String(input?.sessionId || ''),
+    runId: String(input?.runId || ''),
+    artifactPath: String(input?.artifactPath || ''),
+    artifactMap: Array.isArray(input?.artifactMap) ? input.artifactMap.slice(0, 60) : [],
+    previewPath: String(previewPath || ''),
+    rawMode: Boolean(input?.rawMode),
+  }
+  const safeJson = JSON.stringify(metaPayload).replace(/-->/g, '--\\u003e')
+  const body = String(input?.text || '').replace(/\r\n?/g, '\n')
+  return `<!-- EVOLVE_READER_META:${safeJson} -->\n${body}`
+}
+
+export function prunePreviewCacheDir(dirPath: string, maxFiles = 20): void {
+  try {
+    const entries = readdirSync(dirPath)
+      .filter((name) => name.endsWith('.evolve-md'))
+      .map((name) => {
+        const full = resolve(dirPath, name)
+        let mtimeMs = 0
+        try {
+          mtimeMs = statSync(full).mtimeMs
+        } catch {}
+        return { full, mtimeMs }
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs)
+    for (const stale of entries.slice(Math.max(1, maxFiles))) {
+      try {
+        unlinkSync(stale.full)
+      } catch {}
+    }
+  } catch {
+    // Best-effort cleanup
   }
 }

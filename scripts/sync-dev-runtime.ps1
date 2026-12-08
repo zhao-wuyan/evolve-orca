@@ -23,7 +23,7 @@ New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $TargetDir "src") | Out-Null
 
 # Copy only plugin runtime files; never copy .evolve/, .git/, or SQLite WAL files.
-foreach ($file in @("orca-plugin.json", "panel.html", "tsconfig.json", "README.md")) {
+foreach ($file in @("orca-plugin.json", "panel.html", "reader.html", "tsconfig.json", "README.md")) {
   $srcPath = Join-Path $RepoRoot $file
   if (Test-Path $srcPath) {
     Copy-Item -Path $srcPath -Destination (Join-Path $TargetDir $file) -Force

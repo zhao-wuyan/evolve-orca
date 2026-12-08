@@ -345,6 +345,15 @@ function buildDoctorEnvMods(d, ctx) {
           <span class="kv-key">${tr('能力集', 'Capabilities')}</span>
           <span class="kv-val mono" ${caps.length ? `data-tip="${escapeHtml(caps.join(', '))}"` : ''}>${escapeHtml(caps.join(', ') || '-')}</span>
         </div>
+        <div class="kv-line">
+          <span class="kv-key">${tr('MD 预览', 'MD Preview')}</span>
+          <span class="kv-val">
+            <select id="ui-reader-mode-select" class="select sm" style="max-width:220px;" aria-label="${tr('MD 预览方式', 'MD preview mode')}" data-tip="${tr('切换知识库与会话报告的默认阅读方式：Orca 主区宽屏阅读标签页（非桌面端自动回退），或插件侧栏内弹框。', 'Choose default Markdown preview surface: Orca main editor tab (wide, auto-falls back on web) or inline sidebar modal.')}">
+              <option value="editor" ${(state.readerMode || 'editor') === 'editor' ? 'selected' : ''}>${tr('Orca 主区阅读页（宽屏）', 'Orca Editor Tab (Wide)')}</option>
+              <option value="modal" ${state.readerMode === 'modal' ? 'selected' : ''}>${tr('插件侧栏内弹框', 'Sidebar Panel Modal')}</option>
+            </select>
+          </span>
+        </div>
       </div>`,
     };
     envMods.features = {
@@ -367,18 +376,68 @@ function buildDoctorEnvMods(d, ctx) {
       ${supportedFeatureCount < featureList.length ? `<div class="muted" style="font-size:11px;margin-top:4px;">${tr('升级本地 self-evolving-workflow CLI 后重载插件即可自动解锁以上未启用能力。', 'Upgrade your local self-evolving-workflow CLI and reload to unlock the remaining features automatically.')}</div>` : ''}`,
     };
     if (storage) {
+      const storageItems = [
+        {
+          label: '.evolve',
+          ready: Boolean(storage.hasEvolveDir),
+          tip: tr(
+            '作用：项目级 Evolve 运行目录，存放配置、本地数据库、Skill 与运行产物。\n判定：检测项目根目录是否存在 .evolve/ 目录。\n开启：运行 evolve init 或 evolve kb init（首次写入记忆时也会自动创建）。',
+            'Role: Project-level Evolve runtime directory for config, local DBs, Skills, and run artifacts.\nCheck: Exists when .evolve/ is present at workspace root.\nEnable: Run `evolve init` or `evolve kb init` (also auto-created on first memory write).',
+          ),
+        },
+        {
+          label: 'Wiki',
+          ready: Boolean(storage.hasWiki),
+          tip: tr(
+            '作用：受治理的正式知识库（Markdown 约束与参考文档），可提交进 Git 共享。\n判定：检测项目 wiki/ 目录及 Wiki 条目/索引是否已初始化。\n开启：运行 evolve kb init，或在「知识库」页点「+ 提议 Wiki」创建首条条目。',
+            'Role: Governed formal knowledge base (Markdown constraints & references tracked in Git).\nCheck: Exists when project wiki/ entries or index are initialized.\nEnable: Run `evolve kb init` or click "+ Wiki" in the Knowledge tab.',
+          ),
+        },
+        {
+          label: tr('记忆库', 'Memory DB'),
+          ready: Boolean(storage.hasMemoryDb),
+          tip: tr(
+            '作用：SQLite 情景记忆库，保存决策、根因修复及热/温/模糊/深层记忆。\n判定：检测 .evolve/memory.db（兼容旧路径 .agent-memory/memory.db）是否存在。\n开启：在「知识库」页点「+ 新建记忆」、运行 evolve kb add，或通过宿主 Hook 自动抽取生成。',
+            'Role: SQLite episodic memory database for confirmed fixes, decisions, and tiered memories.\nCheck: Exists when .evolve/memory.db (or legacy .agent-memory/memory.db) exists.\nEnable: Click "+ Memory" in Knowledge tab, run `evolve kb add`, or enable host hooks.',
+          ),
+        },
+        {
+          label: tr('统计库', 'Telemetry DB'),
+          ready: Boolean(storage.hasTelemetryDb),
+          tip: tr(
+            '作用：知识检索与使用遥测库，驱动「健康度」页的查询热点、零命中率与使用反馈统计。\n判定：检测 .evolve/telemetry.db 文件是否存在。\n开启：无需单独配置——执行一次 evolve search / evolve kb search / evolve kb feedback 或访问健康度分析后会自动创建。',
+            'Role: Retrieval & usage telemetry store powering Health hotspots, zero-hit rate, and feedback metrics.\nCheck: Exists when .evolve/telemetry.db is present.\nEnable: Auto-created on first `evolve search`, `evolve kb search`, `evolve kb feedback`, or analytics query.',
+          ),
+        },
+        {
+          label: tr('代码图', 'CodeGraph'),
+          ready: Boolean(storage.hasCodeGraph),
+          tip: tr(
+            '作用：本地 AST 符号与调用关系索引，支撑「代码图」页检索符号、调用链与影响面。\n判定：检测项目 .codegraph/codegraph.db 索引文件是否存在。\n开启：在「代码图」页点击同步/重建，或在终端运行 evolve code build（后续用 evolve code sync 增量更新）。',
+            'Role: Local AST symbol & call-graph index powering the CodeGraph tab and impact analysis.\nCheck: Exists when .codegraph/codegraph.db is present.\nEnable: Build from the CodeGraph tab or run `evolve code build` (`evolve code sync` afterwards).',
+          ),
+        },
+        {
+          label: tr('工作流库', 'Workflow DB'),
+          ready: Boolean(storage.hasWorkflowDb),
+          tip: tr(
+            '作用：Evolve 编排会话（Session / Run / 决策 / 产物）状态数据库，驱动「会话 → Evolve 会话」。\n判定：检测 .evolve/workflow.db 文件是否存在。\n开启：使用 /ew-orchestrate 或运行 evolve session create 创建首个工作流会话时自动创建。',
+            'Role: State database for Evolve Sessions, Runs, decisions, and artifacts shown in the Sessions tab.\nCheck: Exists when .evolve/workflow.db is present.\nEnable: Auto-created when starting your first workflow via `/ew-orchestrate` or `evolve session create`.',
+          ),
+        },
+      ];
+      const storageModeTip = storage.mode === '.evolve'
+        ? tr('当前存储模式：标准 .evolve/ 目录结构', 'Current storage mode: standard .evolve/ layout')
+        : storage.mode === '.agent-memory'
+          ? tr('当前存储模式：兼容旧版 .agent-memory/ 目录（可通过 evolve kb storage 迁移）', 'Current storage mode: legacy .agent-memory/ layout (migrate via `evolve kb storage`)')
+          : tr('当前工作区尚未初始化 .evolve/ 目录，运行 evolve init 或 evolve kb init 即可初始化', 'Workspace not initialized yet; run `evolve init` or `evolve kb init`');
       envMods.storage = {
         id: 'storage',
-        titleHtml: tr('存储状态', 'Storage'),
-        badgeHtml: `<span class="pill">${escapeHtml(storage.mode || 'evolve')}</span>`,
+        titleHtml: `${tr('存储状态', 'Storage')} ${helpIcon(tr('展示当前工作区 6 项本地持久化存储的就绪状态。悬停任意子项可查看其作用、文件检测依据与开启方式。', 'Shows readiness of the 6 local workspace stores. Hover any item for its role, file check, and how to enable it.'))}`,
+        badgeHtml: `<span class="pill" data-tip="${escapeHtml(storageModeTip)}">${escapeHtml(storage.mode || 'evolve')}</span>`,
         controlsHtml: '',
         bodyHtml: `<div class="metrics">
-          <div class="row-item"><div class="card-head"><span>.evolve</span>${boolPill(storage.hasEvolveDir)}</div></div>
-          <div class="row-item"><div class="card-head"><span>Wiki</span>${boolPill(storage.hasWiki)}</div></div>
-          <div class="row-item"><div class="card-head"><span>${tr('记忆库', 'Memory DB')}</span>${boolPill(storage.hasMemoryDb)}</div></div>
-          <div class="row-item"><div class="card-head"><span>${tr('统计库', 'Telemetry DB')}</span>${boolPill(storage.hasTelemetryDb)}</div></div>
-          <div class="row-item"><div class="card-head"><span>${tr('代码图', 'CodeGraph')}</span>${boolPill(storage.hasCodeGraph)}</div></div>
-          <div class="row-item"><div class="card-head"><span>${tr('工作流库', 'Workflow DB')}</span>${boolPill(storage.hasWorkflowDb)}</div></div>
+          ${storageItems.map((it) => `<div class="row-item" tabindex="0" style="cursor:help;" data-tip="${escapeHtml(it.tip)}"><div class="card-head"><span>${escapeHtml(it.label)}</span>${boolPill(it.ready)}</div></div>`).join('')}
         </div>`,
       };
     }
@@ -600,6 +659,12 @@ function bindDoctorTabEvents(body, ctx) {
   if (langSel) {
     langSel.addEventListener('change', () => {
       void setUiLanguage(langSel.value);
+    });
+  }
+  const readerModeSel = $('ui-reader-mode-select');
+  if (readerModeSel) {
+    readerModeSel.addEventListener('change', () => {
+      void setReaderMode(readerModeSel.value);
     });
   }
   body.querySelectorAll('[data-doctor-section]').forEach((btn) => {

@@ -99,7 +99,7 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  flex: 1 1 160px;
+  flex: 1 1 120px;
   order: 1;
   cursor: pointer;
   user-select: none;

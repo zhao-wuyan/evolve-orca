@@ -32,6 +32,16 @@
         "ui": "html"
       }
     ],
+    "customEditors": [
+      {
+        "id": "evolve-reader",
+        "title": "Evolve Reader",
+        "extensions": [
+          ".evolve-md"
+        ],
+        "entry": "reader.html"
+      }
+    ],
     "commands": [
       {
         "id": "evolve.refreshStatus",
@@ -94,6 +104,21 @@
           "en"
         ],
         "default": "auto"
+      },
+      {
+        "key": "readerMode",
+        "title": "Markdown reader mode",
+        "description": "Choose where Markdown previews (KB entries and session reports) open: Orca main editor tab (wide) or inline modal inside the sidebar panel.",
+        "type": "string",
+        "enum": [
+          "editor",
+          "modal"
+        ],
+        "enumLabels": [
+          "Orca Editor Tab (Wide)",
+          "Sidebar Panel Modal"
+        ],
+        "default": "editor"
       }
     ]
   },

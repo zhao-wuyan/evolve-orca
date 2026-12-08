@@ -22,6 +22,19 @@ export const STYLE_FILES = [
   'src/panel/styles/widgets.css',
 ]
 
+export const READER_STYLE_FILES = [
+  'src/panel/styles/base.css',
+  'src/panel/styles/components.css',
+  'src/panel/styles/widgets.css',
+  'src/panel/reader/reader.css',
+]
+
+export const READER_SCRIPT_FILES = [
+  'src/panel/core/i18n.js',
+  'src/panel/core/markdown.js',
+  'src/panel/reader/reader.js',
+]
+
 export const SCRIPT_FILES = [
   'src/panel/core/i18n.js',
   'src/panel/core/state.js',
@@ -29,6 +42,7 @@ export const SCRIPT_FILES = [
   'src/panel/core/capabilities.js',
   'src/panel/core/api.js',
   'src/panel/core/navigation.js',
+  'src/panel/core/markdown.js',
   'src/panel/core/charts.js',
   'src/panel/core/command-bar.js',
   'src/panel/core/activity.js',
@@ -183,13 +197,41 @@ export function buildPanelHtml(repoRoot = DEFAULT_ROOT) {
   return { html, bytes }
 }
 
+export function buildReaderHtml(repoRoot = DEFAULT_ROOT) {
+  const templatePath = resolve(repoRoot, 'src/panel/reader/template.html')
+  const template = readNormalized(templatePath)
+
+  if (!template.includes('/* @STYLES */') || !template.includes('/* @SCRIPTS */')) {
+    throw new Error('src/panel/reader/template.html must contain /* @STYLES */ and /* @SCRIPTS */ markers')
+  }
+
+  const styles = READER_STYLE_FILES.map((rel) => compactCss(readNormalized(resolve(repoRoot, rel)))).join('\n')
+  const innerScripts = READER_SCRIPT_FILES.map((rel) => compactJs(readNormalized(resolve(repoRoot, rel)))).join('\n')
+  const wrappedScript = `(() => {\n'use strict';\n${innerScripts}\n})();`
+
+  new vm.Script(wrappedScript, { filename: 'reader.html' })
+
+  const banner = '<!-- GENERATED FILE: edit sources under src/panel/ and run `node scripts/build-panel.mjs` -->'
+  const withBanner = template.replace(/^<!DOCTYPE html>\n/, `<!DOCTYPE html>\n${banner}\n`)
+  const html =
+    withBanner.replace('/* @STYLES */', () => styles).replace('/* @SCRIPTS */', () => wrappedScript) + '\n'
+
+  const bytes = Buffer.byteLength(html, 'utf8')
+  if (bytes >= MAX_BYTES) {
+    throw new Error(`Generated reader.html exceeds Orca 10 MiB limit (${bytes} bytes)`)
+  }
+  return { html, bytes }
+}
+
 const isCli =
   process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))
 
 if (isCli) {
   const checkOnly = process.argv.includes('--check')
   const outPath = resolve(DEFAULT_ROOT, 'panel.html')
+  const readerOutPath = resolve(DEFAULT_ROOT, 'reader.html')
   const { html, bytes } = buildPanelHtml(DEFAULT_ROOT)
+  const { html: readerHtml, bytes: readerBytes } = buildReaderHtml(DEFAULT_ROOT)
 
   if (checkOnly) {
     const current = readFileSync(outPath, 'utf8').replace(/\r\n/g, '\n')
@@ -197,9 +239,19 @@ if (isCli) {
       console.error('panel.html is out of date with src/panel/ sources. Run: node scripts/build-panel.mjs')
       process.exit(1)
     }
-    console.log(`panel.html is up to date (${(bytes / 1024).toFixed(1)} KB, ${STYLE_FILES.length} CSS + ${SCRIPT_FILES.length} JS modules).`)
+    const currentReader = readFileSync(readerOutPath, 'utf8').replace(/\r\n/g, '\n')
+    if (currentReader !== readerHtml) {
+      console.error('reader.html is out of date with src/panel/ sources. Run: node scripts/build-panel.mjs')
+      process.exit(1)
+    }
+    console.log(
+      `panel.html is up to date (${(bytes / 1024).toFixed(1)} KB, ${STYLE_FILES.length} CSS + ${SCRIPT_FILES.length} JS modules); reader.html is up to date (${(readerBytes / 1024).toFixed(1)} KB).`,
+    )
   } else {
     writeFileSync(outPath, html, 'utf8')
-    console.log(`Built panel.html (${(bytes / 1024).toFixed(1)} KB from ${STYLE_FILES.length} CSS + ${SCRIPT_FILES.length} JS modules).`)
+    writeFileSync(readerOutPath, readerHtml, 'utf8')
+    console.log(
+      `Built panel.html (${(bytes / 1024).toFixed(1)} KB from ${STYLE_FILES.length} CSS + ${SCRIPT_FILES.length} JS modules) and reader.html (${(readerBytes / 1024).toFixed(1)} KB).`,
+    )
   }
 }

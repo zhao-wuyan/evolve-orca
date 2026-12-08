@@ -12,7 +12,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { buildPanelHtml } from './build-panel.mjs'
+import { buildPanelHtml, buildReaderHtml } from './build-panel.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const DEFAULT_ROOT = resolve(__dirname, '..')
@@ -163,6 +163,30 @@ export function validateReleaseState(repoRoot = DEFAULT_ROOT, options = {}) {
     } catch (err) {
       errors.push(`Failed to validate panel.html: ${err.message}`)
     }
+  }
+
+  const readerPath = resolve(repoRoot, 'reader.html')
+  if (existsSync(readerPath)) {
+    try {
+      const { html } = buildReaderHtml(repoRoot)
+      const current = readFileSync(readerPath, 'utf8').replace(/\r\n/g, '\n')
+      if (current !== html) {
+        errors.push('reader.html is out of sync with src/panel/ sources (run `node scripts/build-panel.mjs`)')
+      }
+      if (/<script\b[^>]*\bsrc\s*=/i.test(current)) {
+        errors.push('reader.html must not load external scripts')
+      }
+      if (/<link\b[^>]*rel\s*=\s*["']stylesheet["']/i.test(current)) {
+        errors.push('reader.html must not load external stylesheets')
+      }
+      if (/\bfetch\s*\(/.test(current)) {
+        errors.push('reader.html must not call fetch() directly')
+      }
+    } catch (err) {
+      errors.push(`Failed to validate reader.html: ${err.message}`)
+    }
+  } else if (Array.isArray(manifest.contributes?.customEditors) && manifest.contributes.customEditors.some((e) => e.entry === 'reader.html')) {
+    errors.push('Missing reader.html')
   }
 
   const changelogPath = resolve(repoRoot, 'CHANGELOG.md')

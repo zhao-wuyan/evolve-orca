@@ -1,7 +1,9 @@
-async function openFileInOrca(filePath) {
+async function openFileInOrca(filePath, extra) {
   if (!filePath) return;
   try {
-    const res = await window.orca.plugin.request('panel.openFile', { path: filePath });
+    const payload = { path: filePath };
+    if (extra && typeof extra.basePath === 'string') payload.basePath = extra.basePath;
+    const res = await window.orca.plugin.request('panel.openFile', payload);
     if (!res || !res.opened) {
       state.notice = {
         tone: 'ok',

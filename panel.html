@@ -57,6 +57,7 @@ min-height: 0;
 overflow-x: hidden;
 }
 .topbar {
+position: relative;
 display: flex;
 align-items: center;
 justify-content: space-between;
@@ -66,6 +67,32 @@ border-bottom: 1px solid var(--border);
 background: var(--bg);
 flex-shrink: 0;
 min-width: 0;
+}
+.ws-progress {
+position: absolute;
+left: 0;
+right: 0;
+bottom: -1px;
+height: 2px;
+overflow: hidden;
+pointer-events: none;
+background: color-mix(in srgb, var(--border) 50%, transparent);
+}
+.ws-progress::after {
+content: '';
+position: absolute;
+top: 0;
+bottom: 0;
+left: 0;
+width: 42%;
+border-radius: 999px;
+background: linear-gradient(
+90deg,
+transparent,
+color-mix(in srgb, var(--primary) 72%, var(--fg) 28%),
+transparent
+);
+animation: wsProgressSlide 1.05s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 .ws-meta {
 display: flex;
@@ -90,6 +117,11 @@ flex-shrink: 0;
 }
 .dot.ok { background: var(--ok); }
 .dot.err { background: var(--danger); }
+.dot.switching {
+background: var(--warn);
+box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 24%, transparent);
+animation: wsDotPulse 1.1s ease-in-out infinite;
+}
 .ws-name {
 font-weight: 600;
 font-size: 13px;
@@ -391,6 +423,106 @@ font-family: var(--font-mono);
 font-variant-numeric: tabular-nums;
 margin-top: 2px;
 }
+.ws-loading-shell {
+display: flex;
+flex-direction: column;
+gap: 10px;
+}
+.ws-loading-bar {
+display: flex;
+align-items: center;
+gap: 8px;
+padding: 2px 2px 4px;
+color: var(--muted-fg);
+font-size: 11.5px;
+}
+.ws-spinner {
+width: 13px;
+height: 13px;
+border-radius: 999px;
+border: 1.8px solid color-mix(in srgb, var(--muted-fg) 28%, transparent);
+border-top-color: var(--fg);
+flex-shrink: 0;
+animation: wsSpin 0.72s linear infinite;
+}
+.skel-card {
+background: var(--card);
+border: 1px solid var(--border);
+border-radius: var(--r-panel);
+padding: 11px 12px;
+display: flex;
+flex-direction: column;
+gap: 9px;
+}
+.skel-row {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 10px;
+}
+.skel-line,
+.skel-pill {
+position: relative;
+overflow: hidden;
+background: color-mix(in srgb, var(--muted) 86%, var(--fg) 6%);
+border-radius: var(--r-badge);
+}
+.skel-line {
+height: 10px;
+}
+.skel-line.title {
+height: 12px;
+width: 38%;
+}
+.skel-line.wide { width: 82%; }
+.skel-line.mid { width: 64%; }
+.skel-line.short { width: 46%; }
+.skel-pill {
+height: 16px;
+width: 44px;
+flex-shrink: 0;
+}
+.skel-line::after,
+.skel-pill::after {
+content: '';
+position: absolute;
+inset: 0;
+transform: translateX(-100%);
+background: linear-gradient(
+90deg,
+transparent,
+color-mix(in srgb, var(--fg) 9%, transparent),
+transparent
+);
+animation: wsShimmer 1.35s ease-in-out infinite;
+}
+@keyframes wsProgressSlide {
+0% { transform: translateX(-110%); }
+100% { transform: translateX(350%); }
+}
+@keyframes wsDotPulse {
+0%, 100% { opacity: 1; transform: scale(1); }
+50% { opacity: 0.48; transform: scale(0.86); }
+}
+@keyframes wsSpin {
+to { transform: rotate(360deg); }
+}
+@keyframes wsShimmer {
+100% { transform: translateX(100%); }
+}
+@media (prefers-reduced-motion: reduce) {
+.ws-progress::after,
+.dot.switching,
+.ws-spinner,
+.skel-line::after,
+.skel-pill::after {
+animation: none;
+}
+.ws-progress::after {
+width: 100%;
+opacity: 0.45;
+}
+}
 .row-item {
 display: flex;
 flex-direction: column;
@@ -492,7 +624,7 @@ display: flex;
 align-items: center;
 gap: 6px;
 min-width: 0;
-flex: 1 1 160px;
+flex: 1 1 120px;
 order: 1;
 cursor: pointer;
 user-select: none;
@@ -1548,6 +1680,10 @@ align-items: flex-start;
 justify-content: center;
 padding: 28px 12px 12px;
 }
+#artifact-backdrop {
+align-items: center;
+padding: 18px 14px;
+}
 .modal-backdrop[hidden] { display: none; }
 .cmd-modal {
 width: min(460px, 100%);
@@ -1574,18 +1710,33 @@ box-shadow: 0 18px 46px rgba(0, 0, 0, 0.5);
 overflow: hidden;
 }
 .artifact-modal-head {
-justify-content: space-between;
-flex-wrap: wrap;
-row-gap: 6px;
+flex-direction: column;
+align-items: stretch;
+gap: 7px;
 padding: 9px 10px;
+}
+.artifact-modal-top {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 8px;
+min-width: 0;
+width: 100%;
 }
 .artifact-modal-title-wrap {
 display: flex;
 align-items: baseline;
 gap: 8px;
 min-width: 0;
-flex: 1 1 160px;
+flex: 1 1 0%;
 overflow: hidden;
+}
+.artifact-modal-title-wrap > .card-title {
+overflow: hidden;
+text-overflow: ellipsis;
+white-space: nowrap;
+min-width: 0;
+flex: 0 1 auto;
 }
 .artifact-modal-title-wrap > .muted {
 font-size: 10.5px;
@@ -1593,13 +1744,20 @@ overflow: hidden;
 text-overflow: ellipsis;
 white-space: nowrap;
 min-width: 0;
+flex: 1 2 auto;
 }
 .artifact-modal-actions {
-display: inline-flex;
+display: flex;
 align-items: center;
+justify-content: flex-end;
 gap: 5px;
 flex-wrap: wrap;
-flex-shrink: 0;
+min-width: 0;
+width: 100%;
+}
+.artifact-back-btn {
+margin-right: auto;
+padding: 0 7px;
 }
 .artifact-modal-banner {
 padding: 6px 12px;
@@ -1671,7 +1829,7 @@ gap: 3px;
 .md-view blockquote {
 margin: 0;
 padding: 5px 10px;
-border-left: 3px solid var(--border-float);
+border-left: 2px solid var(--border-float);
 background: color-mix(in srgb, var(--muted) 55%, transparent);
 border-radius: 0 var(--r-ctrl) var(--r-ctrl) 0;
 color: var(--muted-fg);
@@ -1689,8 +1847,63 @@ border-radius: var(--r-badge);
 background: var(--muted);
 border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
 color: var(--fg);
-word-break: break-all;
+word-break: normal;
+overflow-wrap: anywhere;
 }
+.md-view .md-wikilink {
+appearance: none;
+display: inline-flex;
+align-items: center;
+vertical-align: baseline;
+padding: 0 5px;
+margin: 0 1px;
+border: 1px solid color-mix(in srgb, #3b82f6 38%, var(--border));
+border-radius: var(--r-badge);
+background: color-mix(in srgb, #3b82f6 12%, var(--muted));
+color: color-mix(in srgb, #3b82f6 55%, var(--fg));
+font-family: var(--font-mono);
+font-size: 11px;
+line-height: 1.5;
+cursor: pointer;
+transition: background 120ms ease, border-color 120ms ease;
+}
+.md-view .md-wikilink:hover {
+background: color-mix(in srgb, #3b82f6 20%, var(--muted));
+border-color: color-mix(in srgb, #3b82f6 58%, var(--border));
+}
+.md-view .md-wikilink:focus-visible,
+.md-view .md-filelink:focus-visible {
+outline: 2px solid var(--ring);
+outline-offset: 1px;
+}
+.md-view .md-filelink {
+appearance: none;
+display: inline;
+padding: 0 3px;
+margin: 0;
+border: 0;
+border-radius: var(--r-badge);
+background: transparent;
+color: color-mix(in srgb, #3b82f6 65%, var(--fg));
+font: inherit;
+text-decoration: underline;
+text-underline-offset: 2px;
+cursor: pointer;
+transition: background 120ms ease;
+}
+.md-view .md-filelink:hover {
+background: color-mix(in srgb, #3b82f6 14%, transparent);
+}
+.md-view.kb-md-view {
+font-size: 12px;
+line-height: 1.66;
+gap: 7px;
+max-width: 74ch;
+}
+.md-view.kb-md-view h1 { font-size: 14.5px; margin: 4px 0 2px; }
+.md-view.kb-md-view h2 { font-size: 13px; margin: 8px 0 2px; }
+.md-view.kb-md-view h3 { font-size: 12.25px; margin: 6px 0 1px; }
+.md-view.kb-md-view h4, .md-view.kb-md-view h5, .md-view.kb-md-view h6 { font-size: 12px; }
 .md-code-block {
 border: 1px solid var(--border);
 border-radius: var(--r-ctrl);
@@ -1729,13 +1942,16 @@ border-radius: var(--r-ctrl);
 width: 100%;
 border-collapse: collapse;
 font-size: 11.5px;
+table-layout: auto;
 }
 .md-table th, .md-table td {
-padding: 5px 8px;
+padding: 6px 9px;
 border-bottom: 1px solid var(--border);
 border-right: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
 text-align: left;
 vertical-align: top;
+word-break: normal;
+overflow-wrap: break-word;
 }
 .md-table th:last-child, .md-table td:last-child { border-right: 0; }
 .md-table tr:last-child td { border-bottom: 0; }
@@ -1743,9 +1959,21 @@ vertical-align: top;
 background: var(--card);
 font-weight: 600;
 color: var(--fg);
+white-space: nowrap;
+}
+.md-table th.md-col-compact,
+.md-table td.md-col-compact {
+white-space: nowrap;
+width: 1%;
+}
+.md-table td.md-col-med {
+min-width: 96px;
+}
+.md-table td:not(.md-col-compact):not(.md-col-med) {
+min-width: 180px;
 }
 .md-view a {
-color: #93c5fd;
+color: color-mix(in srgb, #3b82f6 65%, var(--fg));
 text-decoration: underline;
 text-underline-offset: 2px;
 }
@@ -1772,6 +2000,130 @@ line-height: 1.48;
 white-space: pre-wrap;
 word-break: break-word;
 color: var(--muted-fg);
+}
+.json-view {
+display: flex;
+flex-direction: column;
+gap: 8px;
+font-family: var(--font-mono);
+font-size: 11.5px;
+line-height: 1.58;
+}
+.json-toolbar {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 8px;
+flex-wrap: wrap;
+padding-bottom: 6px;
+border-bottom: 1px solid var(--border);
+}
+.json-root-meta {
+font-size: 11px;
+}
+.json-toolbar-actions {
+display: inline-flex;
+align-items: center;
+gap: 4px;
+}
+.json-toolbar-actions .btn.sm {
+height: 22px;
+padding: 0 7px;
+font-size: 10.5px;
+}
+.json-tree-root {
+display: flex;
+flex-direction: column;
+gap: 2px;
+}
+.json-node {
+margin: 0;
+}
+.json-summary {
+list-style: none;
+cursor: pointer;
+user-select: none;
+display: flex;
+align-items: baseline;
+gap: 3px;
+flex-wrap: wrap;
+padding: 1px 4px;
+border-radius: var(--r-badge);
+}
+.json-summary::-webkit-details-marker { display: none; }
+.json-summary:hover {
+background: color-mix(in srgb, var(--muted) 65%, transparent);
+}
+.json-summary:focus-visible {
+outline: 2px solid var(--ring);
+outline-offset: -1px;
+}
+.json-summary::before {
+content: '▸';
+display: inline-block;
+width: 11px;
+font-size: 10px;
+color: var(--muted-fg);
+flex-shrink: 0;
+transition: transform 120ms ease;
+}
+.json-node[open] > .json-summary::before {
+transform: rotate(90deg);
+color: var(--fg);
+}
+.json-node[open] > .json-summary .json-close-inline {
+display: none;
+}
+.json-node:not([open]) > .json-close-line {
+display: none;
+}
+.json-children {
+margin-left: 7px;
+padding-left: 12px;
+border-left: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+display: flex;
+flex-direction: column;
+gap: 2px;
+}
+.json-close-line {
+padding-left: 15px;
+}
+.json-leaf {
+padding: 1px 4px 1px 15px;
+overflow-wrap: anywhere;
+word-break: normal;
+}
+.json-key {
+color: color-mix(in srgb, #2563eb 52%, var(--fg));
+font-weight: 500;
+}
+.json-str {
+color: color-mix(in srgb, #059669 56%, var(--fg));
+}
+.json-num {
+color: color-mix(in srgb, #d97706 62%, var(--fg));
+}
+.json-bool {
+color: color-mix(in srgb, #0284c7 62%, var(--fg));
+font-weight: 600;
+}
+.json-null {
+color: var(--muted-fg);
+font-style: italic;
+}
+.json-punct {
+color: var(--muted-fg);
+}
+.json-meta {
+font-size: 10.5px;
+color: var(--muted-fg);
+padding: 0 3px;
+}
+.json-trunc-note {
+font-family: var(--font-sans);
+font-size: 11px;
+padding-top: 6px;
+border-top: 1px dashed var(--border);
 }
 .cmd-head {
 display: flex;
@@ -1919,14 +2271,14 @@ input[type="checkbox"] { width: 16px; height: 16px; }
 .cmd-item { padding: 10px; }
 }
 @media (max-width: 600px) {
-.cg-mod-head.has-multi-controls > .cg-mod-trigger {
+.cg-mod-head[data-many-controls="1"] > .cg-mod-trigger {
 flex: 1 1 calc(100% - 30px);
 }
-.cg-mod-head.has-multi-controls > .cg-mod-toggle-btn {
+.cg-mod-head[data-many-controls="1"] > .cg-mod-toggle-btn {
 order: 2;
 margin-left: auto;
 }
-.cg-mod-head.has-multi-controls > .cg-mod-actions {
+.cg-mod-head[data-many-controls="1"] > .cg-mod-actions {
 order: 3;
 flex: 1 0 100%;
 justify-content: flex-start;
@@ -1953,6 +2305,19 @@ padding: 12px 8px calc(12px + env(safe-area-inset-bottom, 0px));
 .floating-tooltip { pointer-events: auto; }
 }
 @media (max-width: 460px) {
+.cg-mod-head.has-multi-controls > .cg-mod-trigger {
+flex: 1 1 calc(100% - 30px);
+}
+.cg-mod-head.has-multi-controls > .cg-mod-toggle-btn {
+order: 2;
+margin-left: auto;
+}
+.cg-mod-head.has-multi-controls > .cg-mod-actions {
+order: 3;
+flex: 1 0 100%;
+justify-content: flex-start;
+gap: 5px;
+}
 .skill-row-ver:not(.is-upgrade) { display: none; }
 .host-link-stats-full { display: none; }
 .host-link-stats-short { display: inline; }
@@ -3099,9 +3464,338 @@ font-size: 11px;
 color: var(--muted-fg);
 line-height: 1.45;
 }
+.storage-badge {
+display: inline-flex;
+align-items: center;
+gap: 3.5px;
+padding: 2px 6px;
+border-radius: var(--r-badge);
+border: 1px solid var(--border);
+font-family: var(--font-mono);
+font-size: 10px;
+font-weight: 600;
+line-height: 1.2;
+white-space: nowrap;
+flex-shrink: 0;
+letter-spacing: 0.01em;
+}
+.storage-badge .storage-icon {
+width: 11px;
+height: 11px;
+flex-shrink: 0;
+opacity: 0.9;
+}
+.storage-badge.is-wiki {
+color: color-mix(in srgb, #2563eb 48%, var(--fg));
+background: color-mix(in srgb, #2563eb 11%, var(--card));
+border-color: color-mix(in srgb, #2563eb 34%, var(--border));
+}
+.storage-badge.is-db {
+color: color-mix(in srgb, #0d9488 52%, var(--fg));
+background: color-mix(in srgb, #0d9488 12%, var(--card));
+border-color: color-mix(in srgb, #0d9488 36%, var(--border));
+}
+.kb-detail-head {
+display: flex;
+align-items: flex-start;
+justify-content: space-between;
+gap: 10px;
+flex-wrap: wrap;
+}
+.kb-detail-ident {
+display: flex;
+flex-direction: column;
+gap: 5px;
+min-width: 0;
+flex: 1 1 240px;
+}
+.kb-detail-loc {
+display: flex;
+align-items: center;
+gap: 6px;
+min-width: 0;
+flex-wrap: wrap;
+}
+.kb-loc-text {
+font-size: 10.5px;
+overflow-wrap: anywhere;
+min-width: 0;
+}
+.kb-copy-id-btn {
+height: 20px;
+padding: 0 6px;
+font-size: 10px;
+}
+.kb-detail-tags {
+display: flex;
+align-items: center;
+gap: 4px;
+flex-wrap: wrap;
+}
+.kb-tag-pill {
+background: transparent;
+border: 1px solid var(--border);
+}
+.kb-detail-actions {
+display: flex;
+gap: 4px;
+flex-shrink: 0;
+flex-wrap: wrap;
+justify-content: flex-end;
+align-items: center;
+}
+.kb-doc-box {
+border: 1px solid var(--border);
+border-radius: var(--r-ctrl);
+background: var(--bg);
+overflow: hidden;
+display: flex;
+flex-direction: column;
+}
+.kb-doc-bar {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 8px;
+flex-wrap: wrap;
+padding: 5px 9px;
+border-bottom: 1px solid var(--border);
+background: color-mix(in srgb, var(--card) 70%, var(--bg));
+}
+.kb-doc-meta {
+font-size: 10.5px;
+color: var(--muted-fg);
+font-variant-numeric: tabular-nums;
+}
+.kb-doc-tools {
+display: inline-flex;
+align-items: center;
+gap: 3px;
+flex-wrap: wrap;
+}
+.kb-doc-tools .btn.sm {
+height: 21px;
+padding: 0 6px;
+font-size: 10.5px;
+}
+.kb-doc-content {
+padding: 11px 13px;
+overflow-y: auto;
+overscroll-behavior: contain;
+}
+.kb-doc-content.is-clamped {
+max-height: 360px;
+}
+.kb-doc-content.is-expanded {
+max-height: none;
+}
+.kb-doc-raw {
+margin: 0;
+font-family: var(--font-mono);
+font-size: 11.5px;
+line-height: 1.58;
+white-space: pre-wrap;
+word-break: break-word;
+color: var(--fg);
+}
+.kb-feedback-bar {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 8px;
+flex-wrap: wrap;
+padding: 6px 8px;
+border-radius: var(--r-ctrl);
+background: color-mix(in srgb, var(--bg) 60%, var(--card));
+border: 1px solid var(--border);
+}
+.kb-feedback-label {
+font-size: 11px;
+white-space: nowrap;
+}
+.kb-feedback-group {
+display: inline-flex;
+align-items: center;
+gap: 4px;
+flex-wrap: wrap;
+}
+.kb-feedback-sep {
+width: 1px;
+height: 14px;
+background: var(--border);
+margin: 0 2px;
+}
+.btn.active-fb {
+border-color: var(--ok);
+color: var(--ok);
+background: rgba(34, 197, 94, 0.1);
+}
+.btn.danger.active-fb {
+border-color: var(--danger);
+color: var(--danger);
+background: rgba(239, 68, 68, 0.14);
+}
+.kb-folds {
+display: flex;
+flex-direction: column;
+gap: 6px;
+}
+.kb-fold {
+border: 1px solid var(--border);
+border-radius: var(--r-ctrl);
+background: var(--bg);
+overflow: hidden;
+}
+.kb-fold.kb-conflicts-fold.has-open {
+border-color: color-mix(in srgb, var(--danger) 38%, var(--border));
+}
+.kb-fold-summary {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 8px;
+padding: 6px 9px;
+cursor: pointer;
+user-select: none;
+list-style: none;
+font-size: 11.5px;
+transition: background 120ms ease;
+}
+.kb-fold-summary::-webkit-details-marker { display: none; }
+.kb-fold-summary:hover {
+background: color-mix(in srgb, var(--muted) 55%, transparent);
+}
+.kb-fold-summary:focus-visible {
+outline: 2px solid var(--ring);
+outline-offset: -2px;
+}
+.kb-fold-left {
+display: inline-flex;
+align-items: center;
+gap: 6px;
+flex-wrap: wrap;
+min-width: 0;
+flex: 1;
+}
+.kb-fold-left::before {
+content: '▸';
+display: inline-block;
+font-size: 10px;
+color: var(--muted-fg);
+transition: transform 140ms ease;
+width: 9px;
+}
+.kb-fold[open] > .kb-fold-summary .kb-fold-left::before {
+transform: rotate(90deg);
+color: var(--fg);
+}
+.kb-fold-title {
+font-weight: 500;
+color: var(--fg);
+}
+.kb-fold-sub {
+font-size: 10.5px;
+}
+.kb-fold-right {
+display: inline-flex;
+align-items: center;
+gap: 4px;
+flex-shrink: 0;
+}
+.kb-fold-body {
+display: flex;
+flex-direction: column;
+gap: 5px;
+padding: 7px 9px;
+border-top: 1px solid var(--border);
+font-size: 11.5px;
+}
+.kb-conflict-row {
+display: flex;
+align-items: flex-start;
+justify-content: space-between;
+gap: 8px;
+padding: 5px 0;
+border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+.kb-conflict-row:first-child { padding-top: 1px; }
+.kb-conflict-row:last-child { padding-bottom: 1px; border-bottom: 0; }
+.kb-conflict-main {
+display: flex;
+flex-direction: column;
+gap: 2px;
+min-width: 0;
+flex: 1;
+}
+.kb-conflict-head {
+display: flex;
+align-items: center;
+gap: 5px;
+flex-wrap: wrap;
+}
+.kb-conflict-name {
+font-weight: 500;
+color: var(--fg);
+font-size: 11.5px;
+}
+.kb-dup-pill {
+font-size: 10px;
+padding: 1px 5px;
+}
+.kb-conflict-reason {
+font-size: 10.5px;
+line-height: 1.45;
+}
+.kb-conflict-aside {
+display: inline-flex;
+align-items: center;
+gap: 5px;
+flex-shrink: 0;
+}
+.kb-fold-more {
+font-size: 10.5px;
+padding-top: 3px;
+}
+.kb-rel-row {
+align-items: center;
+gap: 5px;
+}
+.kb-rel-label {
+font-size: 11px;
+min-width: 60px;
+}
+.kb-member-row {
+padding: 4px 0;
+border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+.kb-member-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.kb-sources-list {
+gap: 3px;
+}
+.kb-source-item {
+font-size: 10.5px;
+overflow-wrap: anywhere;
+line-height: 1.45;
+padding: 2px 0;
+}
+.kb-history-item {
+padding: 3px 0;
+border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+.kb-history-item:last-child { border-bottom: 0; padding-bottom: 0; }
 @media (max-width: 560px) {
 .conflict-compare, .agent-launch-grid {
 grid-template-columns: 1fr;
+}
+.kb-detail-actions {
+justify-content: flex-start;
+}
+}
+@media (prefers-reduced-motion: reduce) {
+.kb-fold-left::before,
+.kb-fold-summary,
+.md-view .md-wikilink {
+transition: none;
 }
 }
   </style>
@@ -3120,6 +3814,7 @@ grid-template-columns: 1fr;
         <button id="btn-cmdk" class="btn sm" type="button" data-tip="跨源统一检索知识库、代码图谱与快捷 Skill（Cmd/Ctrl+K）"><span class="kb-shortcut-label">⌘K</span><span class="touch-search-label">搜索</span></button>
         <button id="btn-refresh" class="btn sm" type="button" data-tip="跳过缓存强制刷新当前工作区的全部面板数据">刷新</button>
       </div>
+      <div id="ws-progress" class="ws-progress" aria-hidden="true" hidden></div>
     </header>
 
     <nav class="tabs" id="tabs"></nav>
@@ -3162,11 +3857,15 @@ grid-template-columns: 1fr;
     <div id="artifact-backdrop" class="modal-backdrop" hidden>
       <div class="artifact-modal" role="dialog" aria-modal="true" aria-label="产物预览">
         <div class="cmd-head artifact-modal-head">
-          <div class="artifact-modal-title-wrap">
-            <span id="artifact-modal-title" class="card-title mono">report.md</span>
-            <span id="artifact-modal-meta" class="muted mono"></span>
+          <div class="artifact-modal-top">
+            <div class="artifact-modal-title-wrap">
+              <span id="artifact-modal-title" class="card-title mono">report.md</span>
+              <span id="artifact-modal-meta" class="muted mono"></span>
+            </div>
+            <button id="artifact-close" class="btn sm" type="button">Esc</button>
           </div>
           <div class="artifact-modal-actions">
+            <button id="artifact-back-btn" class="btn sm ghost artifact-back-btn" type="button" hidden aria-label="返回上一篇" data-tip="返回上一篇"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 3.5L6 8l4.5 4.5"/></svg></button>
             <select id="artifact-target-lang" class="select sm" style="width:94px;" aria-label="翻译目标语言">
               <option value="zh-CN">简体中文</option>
               <option value="en">English</option>
@@ -3177,7 +3876,7 @@ grid-template-columns: 1fr;
             <button id="artifact-toggle-view" class="btn sm ghost" type="button" hidden>看原文</button>
             <button id="artifact-toggle-raw" class="btn sm ghost" type="button" hidden>源码</button>
             <button id="artifact-copy-btn" class="btn sm ghost" type="button" data-tip="复制当前显示的原文或译文内容">复制</button>
-            <button id="artifact-close" class="btn sm" type="button">Esc</button>
+            <button id="artifact-open-editor-btn" class="btn sm ghost" type="button" data-tip="在 Orca 主工作区标签页中宽屏阅读">主区打开</button>
           </div>
         </div>
         <div id="artifact-modal-banner" class="artifact-modal-banner" hidden></div>
@@ -3368,6 +4067,7 @@ const DOCTOR_MODULE_DEFAULTS = ['connection', 'features', 'storage', 'model', 'h
 const state = {
 langPref: 'auto',
 lang: resolveUiLang('auto'),
+readerMode: 'editor',
 status: null,
 overview: null,
 tab: 'triage',
@@ -3429,6 +4129,7 @@ workspaceTerminalsError: null,
 kbQuery: '',
 kbSearchMode: 'merged',
 kbScope: 'local',
+kbStorage: 'all',
 kbKind: 'all',
 kbStatus: 'active',
 kbTier: 'top',
@@ -3458,15 +4159,20 @@ sessionId: '',
 id: '',
 title: '',
 meta: '',
+storage: '',
+kbId: '',
+kbScope: 'local',
 text: '',
 truncated: false,
 targetLang: '',
 view: 'original',
 rawMode: false,
+forceMarkdown: false,
 translating: false,
 translateError: null,
 translations: {},
 copied: false,
+history: [],
 },
 conflictView: {
 groupByTarget: true,
@@ -3507,6 +4213,9 @@ launchError: null,
 copiedFeedback: false,
 },
 loading: false,
+switchingWorkspace: false,
+switchingFromCache: false,
+autoFollowWorkspace: true,
 refreshing: false,
 refreshFeedback: '',
 error: null,
@@ -3697,6 +4406,24 @@ await window.orca.settings.set('language', normalized);
 try {
 if (window.orca && window.orca.storage && typeof window.orca.storage.set === 'function') {
 await window.orca.storage.set('uiLanguage', normalized);
+}
+} catch {}
+}
+function resolveReaderMode(pref) {
+return pref === 'modal' ? 'modal' : 'editor';
+}
+async function setReaderMode(pref) {
+const normalized = resolveReaderMode(pref);
+state.readerMode = normalized;
+renderBody();
+try {
+if (window.orca && window.orca.settings && typeof window.orca.settings.set === 'function') {
+await window.orca.settings.set('readerMode', normalized);
+}
+} catch {}
+try {
+if (window.orca && window.orca.storage && typeof window.orca.storage.set === 'function') {
+await window.orca.storage.set('readerMode', normalized);
 }
 } catch {}
 }
@@ -4212,10 +4939,12 @@ state.kbTopics = null;
 state.kbTopicsScope = '';
 }
 }
-async function openFileInOrca(filePath) {
+async function openFileInOrca(filePath, extra) {
 if (!filePath) return;
 try {
-const res = await window.orca.plugin.request('panel.openFile', { path: filePath });
+const payload = { path: filePath };
+if (extra && typeof extra.basePath === 'string') payload.basePath = extra.basePath;
+const res = await window.orca.plugin.request('panel.openFile', payload);
 if (!res || !res.opened) {
 state.notice = {
 tone: 'ok',
@@ -4517,7 +5246,7 @@ const scope = (typeof target === 'object' && target.scope) ? target.scope : stat
 const kind = (typeof target === 'object' && target.kind && target.kind !== 'all') ? target.kind : undefined;
 const switchingTab = state.tab !== 'kb';
 state.tab = 'kb';
-state.kbDetail = { loading: true, error: null, id, scope, kind, data: null, editing: false, confirmDelete: false };
+state.kbDetail = { loading: true, error: null, id, scope, kind, data: null, editing: false, confirmDelete: false, rawMode: false, expandedBody: false, copiedBody: false, copiedId: false, lastFeedback: '' };
 renderTabs();
 renderBody();
 if (switchingTab && !state.data.kb) {
@@ -4529,7 +5258,7 @@ if (scope) query.scope = scope;
 if (kind) query.kind = kind;
 const detail = await api('GET', '/api/v1/kb/item', { query });
 if (state.kbDetail && state.kbDetail.id === id) {
-state.kbDetail = { loading: false, error: null, id, scope, kind, data: detail, editing: false, confirmDelete: false };
+state.kbDetail = { loading: false, error: null, id, scope, kind, data: detail, editing: false, confirmDelete: false, rawMode: false, expandedBody: false, copiedBody: false, copiedId: false, lastFeedback: '' };
 renderBody();
 }
 } catch (err) {
@@ -4682,6 +5411,33 @@ isCandidate: false,
 isFallbackHash: /^[0-9a-f-]{16,}$/i.test(id),
 };
 }
+const KB_WIKI_ICON_SVG = '<svg class="storage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2.5h5.2L12.5 5.8V13.5H4V2.5z"/><path d="M9 2.5v3.5h3.5"/><path d="M6.2 8.8h3.6M6.2 11h2.4"/></svg>';
+const KB_DB_ICON_SVG = '<svg class="storage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="8" cy="4.2" rx="4.5" ry="1.8"/><path d="M3.5 4.2v7.6c0 1 2 1.8 4.5 1.8s4.5-.8 4.5-1.8V4.2"/><path d="M3.5 8c0 1 2 1.8 4.5 1.8s4.5-.8 4.5-1.8"/></svg>';
+function getKbStorageKind(rec) {
+if (!rec || typeof rec !== 'object') return 'memory';
+if (rec.storageKind === 'wiki') return 'wiki';
+if (rec.storageKind === 'memory') return 'memory';
+if (rec.kind === 'constraint' || rec.kind === 'reference' || rec.kind === 'wiki') return 'wiki';
+if (rec.kind === 'episodic' || rec.kind === 'memory' || rec.recordKind === 'fuzzy') return 'memory';
+const rid = String(rec.rawId || rec.id || '');
+if (rid.startsWith('entries/') || String(rec.path || '').startsWith('wiki/')) return 'wiki';
+return 'memory';
+}
+function matchesKbStorageFilter(rec, storageFilter) {
+if (!storageFilter || storageFilter === 'all') return true;
+return getKbStorageKind(rec) === storageFilter;
+}
+function renderKbStorageBadge(rec, opts = {}) {
+const storage = getKbStorageKind(rec);
+const isWiki = storage === 'wiki';
+const label = isWiki
+? (opts.verbose ? tr('Wiki 文件', 'Wiki File') : 'Wiki')
+: (opts.verbose ? tr('DB 记忆库', 'DB Memory') : 'DB');
+const tip = isWiki
+? tr('Wiki Markdown 文件（wiki/entries/*.md，受治理草案修改与版本控制）', 'Wiki Markdown file (wiki/entries/*.md, governed via staged proposals)')
+: tr('SQLite 数据库记忆（memory.db，支持热/温/模糊/深层分层与直接编辑）', 'SQLite database memory (memory.db, tiered lifecycle and direct editing)');
+return `<span class="storage-badge ${isWiki ? 'is-wiki' : 'is-db'}" data-tip="${escapeHtml(tip)}">${isWiki ? KB_WIKI_ICON_SVG : KB_DB_ICON_SVG}<span>${escapeHtml(label)}</span></span>`;
+}
 const MOD_CHEVRON_SVG = '<svg class="row-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"/></svg>';
 function normalizeModuleLayout(saved, defaults, legacyCollapsed = null) {
 const rawOrder = saved && typeof saved === 'object' && Array.isArray(saved.order)
@@ -4713,16 +5469,18 @@ const tip = collapsed ? tr('展开此模块', 'Expand section') : tr('收起此�
 const tag = mod.tag || 'div';
 const extraAttrs = mod.extraAttrs ? ` ${mod.extraAttrs}` : '';
 const rawControls = String(mod.controlsHtml || '').trim();
-const controlCount = rawControls
-? ((rawControls.match(/<(?:button|select|a)\b/gi) || []).length || 1)
+const visibleControlsHtml = rawControls.replace(/<button\b[^>]*\brole=["']menuitem["'][^>]*>[\s\S]*?<\/button>/gi, '');
+const controlCount = visibleControlsHtml
+? ((visibleControlsHtml.match(/<(?:button|select|a)\b/gi) || []).length || 1)
 : 0;
 const headClasses = [
 'cg-mod-head',
 controlCount > 0 ? 'has-controls' : '',
 controlCount > 1 ? 'has-multi-controls' : '',
 ].filter(Boolean).join(' ');
+const manyAttr = controlCount > 2 ? ' data-many-controls="1"' : '';
 return `<${tag}${extraAttrs} class="card cg-mod ${collapsed ? 'collapsed' : ''}" data-${modAttr}="${id}" draggable="true">
-      <div class="${headClasses}">
+      <div class="${headClasses}"${manyAttr}>
         <div class="cg-mod-trigger" data-${toggleAttr}="${id}" aria-expanded="${collapsed ? 'false' : 'true'}">
           <span class="cg-grip" data-tip="${tr('拖拽可调整模块顺序', 'Drag to reorder')}" aria-hidden="true">⋮⋮</span>
           <span class="card-title">${mod.titleHtml}</span>
@@ -4974,6 +5732,391 @@ state.codeSelected = { loading: false, error: err instanceof Error ? err.message
 renderBody();
 }
 }
+}
+function isMarkdownArtifact(title, meta, text) {
+const hint = `${title || ''} ${meta || ''}`.toLowerCase();
+if (/\.(?:md|markdown|mdx)\b/.test(hint)) return true;
+if (/\.(?:json|jsonl|yaml|yml|toml|log|txt|xml|csv|ts|js|css|html)\b/.test(hint)) return false;
+const src = String(text || '').trim();
+if (!src) return false;
+if (/^\s*[\[{]/.test(src)) {
+try { JSON.parse(src); return false; } catch {}
+}
+if (/^---\r?\n[\s\S]+?\r?\n---\r?\n[\s\S]*^#{1,6}\s+/m.test(src)) return true;
+let signals = 0;
+if (/^#{1,6}\s+\S/m.test(src)) signals += 2;
+if (/^```/m.test(src)) signals += 1;
+  if (/^\s*[-*+]\s+\S/m.test(src)) signals += 1;
+  if (/^\s*\d+\.\s+\S/m.test(src)) signals += 1;
+  if (/\*\*[^*\n]+\*\*/.test(src)) signals += 1;
+  if (/`[^`\n]+`/.test(src)) signals += 1;
+return signals >= 2;
+}
+function normalizeWikiLinkTarget(rawTarget) {
+const clean = String(rawTarget || '').trim();
+if (!clean) return '';
+if (clean.includes('/')) return clean;
+if (/^entry-/i.test(clean)) return `entries/${clean}`;
+return clean;
+}
+function renderMarkdownInline(raw, opts = {}) {
+const enableWikilinks = opts && opts.wikilinks !== false;
+const codeSlots = [];
+const withPlaceholders = String(raw || '').replace(/`([^`\n]+)`/g, (_, code) => {
+    const idx = codeSlots.length;
+    codeSlots.push(`<code>${escapeHtml(code)}</code>`);
+    return `\u0000CODE${idx}\u0000`;
+  });
+  let html = escapeHtml(withPlaceholders);
+  if (enableWikilinks) {
+    html = html.replace(/\[\[([^\]|\n]+?)(?:\|([^\]\n]+?))?\]\]/g, (full, rawTarget, rawAlias) => {
+      const target = normalizeWikiLinkTarget(rawTarget);
+      if (!target) return full;
+      let display = rawAlias ? rawAlias.trim() : rawTarget.trim();
+      if (!rawAlias && typeof resolveKnowledgeNodeMeta === 'function') {
+        const meta = resolveKnowledgeNodeMeta(target);
+        if (meta && meta.label && !meta.isFallbackHash) {
+          display = shortLabel(meta.label, 42);
+        }
+      }
+      return `<button type="button" class="md-wikilink" data-open-kb="${escapeHtml(target)}" data-tip="${escapeHtml(target)}">${escapeHtml(display)}</button>`;
+    });
+  }
+  html = html.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (full, label, rawUrl) => {
+    const url = rawUrl.replace(/&amp;/g, '&');
+    if (/^file:\/\//i.test(url)) {
+      let tip = url;
+      try {
+        tip = decodeURIComponent(url.replace(/^file:\/+/i, (m) => (m.length >= 8 ? '/' : '')).replace(/^\/([a-zA-Z]:\/)/, '$1'));
+      } catch {}
+      return `<button type="button" class="md-filelink" data-open-md-file="${escapeHtml(url)}" data-tip="${escapeHtml(tip)}">${label}</button>`;
+    }
+    if (/^(?:https?:|mailto:)/i.test(url)) {
+      return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" data-ext-url="${escapeHtml(url)}">${label}</a>`;
+    }
+    if (!url.startsWith('#') && !url.startsWith('//') && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(url)) {
+      return `<button type="button" class="md-filelink" data-open-md-file="${escapeHtml(url)}" data-tip="${escapeHtml(url)}">${label}</button>`;
+    }
+    return full;
+  });
+  html = html.replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>');
+  html = html.replace(/~~([^~\n]+?)~~/g, '<del>$1</del>');
+  html = html.replace(/(^|[^*\w])\*([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>');
+  return html.replace(/\u0000CODE(\d+)\u0000/g, (_, idx) => codeSlots[Number(idx)] || '');
+}
+
+function splitMarkdownTableRow(line) {
+  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return trimmed.split('|').map((cell) => cell.trim());
+}
+
+function renderArtifactMarkdown(rawText, opts = {}) {
+  let src = String(rawText || '').replace(/\r\n?/g, '\n');
+  const blocks = [];
+  const fmMatch = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(src);
+  if (fmMatch && /:/.test(fmMatch[1])) {
+    const fmBody = fmMatch[1].trim();
+    const fmLines = fmBody ? fmBody.split('\n').length : 0;
+    blocks.push(
+      `<details class="md-frontmatter"><summary>YAML Frontmatter (${fmLines} ${tr('行', 'lines')})</summary><pre>${escapeHtml(fmBody)}</pre></details>`,
+    );
+    src = src.slice(fmMatch[0].length);
+  }
+
+  const lines = src.split('\n');
+  let i = 0;
+  const isSpecialStart = (ln, nextLn) => {
+    const t = ln.trim();
+    if (!t) return true;
+    if (/^```/.test(t)) return true;
+if (/^#{1,6}\s+/.test(t)) return true;
+if (/^(?:---+|\*\*\*+|___+)\s*$/.test(t)) return true;
+if (/^>\s?/.test(t)) return true;
+if (/^\s*[-*+]\s+/.test(ln) || /^\s*\d+\.\s+/.test(ln)) return true;
+if (ln.includes('|') && typeof nextLn === 'string' && /^\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(nextLn.trim())) return true;
+return false;
+};
+while (i < lines.length) {
+const line = lines[i];
+const trimmed = line.trim();
+if (!trimmed) {
+i += 1;
+continue;
+}
+const fenceMatch = /^```([^\s`]*)/.exec(trimmed);
+if (fenceMatch) {
+const lang = fenceMatch[1] || '';
+const codeLines = [];
+i += 1;
+while (i < lines.length && !/^```\s*$/.test(lines[i].trim())) {
+        codeLines.push(lines[i]);
+        i += 1;
+      }
+      if (i < lines.length) i += 1;
+      blocks.push(
+        `<div class="md-code-block">${lang ? `<div class="md-code-lang">${escapeHtml(lang)}</div>` : ''}<pre><code>${escapeHtml(codeLines.join('\n'))}</code></pre></div>`,
+      );
+      continue;
+    }
+    const headMatch = /^(#{1,6})\s+(.+?)\s*#*$/.exec(trimmed);
+    if (headMatch) {
+      const level = headMatch[1].length;
+      blocks.push(`<h${level}>${renderMarkdownInline(headMatch[2], opts)}</h${level}>`);
+      i += 1;
+      continue;
+    }
+    if (/^(?:---+|\*\*\*+|___+)\s*$/.test(trimmed)) {
+      blocks.push('<hr/>');
+      i += 1;
+      continue;
+    }
+    if (/^>\s?/.test(trimmed)) {
+      const qLines = [];
+      while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+        qLines.push(renderMarkdownInline(lines[i].trim().replace(/^>\s?/, ''), opts));
+        i += 1;
+      }
+      blocks.push(`<blockquote>${qLines.join('<br/>')}</blockquote>`);
+      continue;
+    }
+    if (
+      line.includes('|') &&
+      i + 1 < lines.length &&
+      /^\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(lines[i + 1].trim())
+    ) {
+      const headers = splitMarkdownTableRow(line);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+        rows.push(splitMarkdownTableRow(lines[i]));
+        i += 1;
+      }
+      const colClasses = headers.map((h, ci) => {
+        const plainH = stripMarkdownPreview(h, 0);
+        let maxCellLen = plainH.length;
+        for (const r of rows) {
+          const cellLen = stripMarkdownPreview(r[ci] || '', 0).length;
+          if (cellLen > maxCellLen) maxCellLen = cellLen;
+        }
+        if (maxCellLen <= 14) return ' class="md-col-compact"';
+        if (maxCellLen <= 28) return ' class="md-col-med"';
+        return '';
+      });
+      const thead = `<thead><tr>${headers.map((h, ci) => `<th${colClasses[ci]}>${renderMarkdownInline(h, opts)}</th>`).join('')}</tr></thead>`;
+      const tbody = rows.length
+        ? `<tbody>${rows.map((r) => `<tr>${headers.map((_, ci) => `<td${colClasses[ci]}>${renderMarkdownInline(r[ci] || '', opts)}</td>`).join('')}</tr>`).join('')}</tbody>`
+        : '';
+      blocks.push(`<div class="md-table-wrap"><table class="md-table">${thead}${tbody}</table></div>`);
+      continue;
+    }
+    const ulMatch = /^(\s*)[-*+]\s+(.+)$/.exec(line);
+    if (ulMatch) {
+      const items = [];
+      while (i < lines.length) {
+        const m = /^(\s*)[-*+]\s+(.+)$/.exec(lines[i]);
+        if (!m) break;
+        const pad = Math.min(Math.floor(m[1].length / 2), 3) * 14;
+        items.push(`<li${pad ? ` style="margin-left:${pad}px;"` : ''}>${renderMarkdownInline(m[2], opts)}</li>`);
+        i += 1;
+      }
+      blocks.push(`<ul>${items.join('')}</ul>`);
+      continue;
+    }
+    const olMatch = /^(\s*)\d+\.\s+(.+)$/.exec(line);
+    if (olMatch) {
+      const items = [];
+      while (i < lines.length) {
+        const m = /^(\s*)\d+\.\s+(.+)$/.exec(lines[i]);
+        if (!m) break;
+        const pad = Math.min(Math.floor(m[1].length / 2), 3) * 14;
+        items.push(`<li${pad ? ` style="margin-left:${pad}px;"` : ''}>${renderMarkdownInline(m[2], opts)}</li>`);
+        i += 1;
+      }
+      blocks.push(`<ol>${items.join('')}</ol>`);
+      continue;
+    }
+    const paraLines = [];
+    while (i < lines.length && !isSpecialStart(lines[i], lines[i + 1])) {
+      paraLines.push(renderMarkdownInline(lines[i], opts));
+      i += 1;
+    }
+    if (paraLines.length) {
+      blocks.push(`<p>${paraLines.join('<br/>')}</p>`);
+    } else {
+      i += 1;
+    }
+  }
+  const extraClass = opts && opts.compact ? ' kb-md-view' : '';
+  return `<div class="md-view${extraClass}">${blocks.join('')}</div>`;
+}
+
+function stripMarkdownPreview(rawText, maxLen = 160) {
+  let src = String(rawText || '').replace(/\r\n?/g, '\n');
+  src = src.replace(/^---\n[\s\S]*?\n---(?:\n|$)/, '');
+  src = src
+    .replace(/```[^\n]*\n([\s\S]*?)```/g, ' $1 ')
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/^\s*>\s?/gm, '')
+    .replace(/^\s*[-*+]\s+/gm, '· ')
+    .replace(/\[\[([^\]|\n]+?)\|([^\]\n]+?)\]\]/g, '$2')
+    .replace(/\[\[([^\]\n]+?)\]\]/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)\s]+\)/g, '$1')
+    .replace(/\*\*([^*\n]+?)\*\*/g, '$1')
+    .replace(/~~([^~\n]+?)~~/g, '$1')
+    .replace(/(^|[^*\w])\*([^*\n]+?)\*(?!\*)/g, '$1$2')
+    .replace(/`([^`\n]+)`/g, '$1')
+.replace(/\s+/g, ' ')
+.trim();
+if (!maxLen || src.length <= maxLen) return src;
+return `${src.slice(0, maxLen - 1)}…`;
+}
+async function copyTextSilently(text) {
+const value = String(text || '');
+if (!value) return false;
+try {
+if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+await navigator.clipboard.writeText(value);
+return true;
+}
+if (typeof document !== 'undefined' && typeof document.createElement === 'function' && document.body) {
+const ta = document.createElement('textarea');
+ta.value = value;
+ta.style.position = 'fixed';
+ta.style.opacity = '0';
+document.body.appendChild(ta);
+ta.select();
+const ok = typeof document.execCommand === 'function' ? document.execCommand('copy') : false;
+ta.remove();
+return Boolean(ok);
+}
+} catch {
+}
+return false;
+}
+function normalizePosixSegments(raw) {
+const parts = String(raw || '').replace(/\\/g, '/').split('/');
+const out = [];
+for (const seg of parts) {
+if (!seg || seg === '.') continue;
+if (seg === '..') {
+if (out.length) out.pop();
+} else {
+out.push(seg);
+}
+}
+return out.join('/');
+}
+function resolveLogicalRelativePath(baseFilePath, rawLink) {
+let clean = String(rawLink || '').trim();
+const hashIdx = clean.indexOf('#');
+if (hashIdx >= 0) clean = clean.slice(0, hashIdx);
+const queryIdx = clean.indexOf('?');
+if (queryIdx >= 0) clean = clean.slice(0, queryIdx);
+clean = clean.replace(/\\/g, '/');
+if (!clean) return '';
+const baseNorm = normalizePosixSegments(baseFilePath || '');
+const baseDir = baseNorm.includes('/') ? baseNorm.slice(0, baseNorm.lastIndexOf('/')) : '';
+return normalizePosixSegments(baseDir ? `${baseDir}/${clean}` : clean);
+}
+function findMatchingSessionArtifact(artifactMap, rawLink, currentArtifactPath, currentRunId) {
+if (!Array.isArray(artifactMap) || artifactMap.length === 0) return null;
+let clean = String(rawLink || '').trim();
+if (!clean || /^file:\/\//i.test(clean) || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(clean)) return null;
+const hashIdx = clean.indexOf('#');
+if (hashIdx >= 0) clean = clean.slice(0, hashIdx);
+const queryIdx = clean.indexOf('?');
+if (queryIdx >= 0) clean = clean.slice(0, queryIdx);
+const direct = normalizePosixSegments(clean);
+const relativeToCurrent = resolveLogicalRelativePath(currentArtifactPath || '', clean);
+const targets = [relativeToCurrent, direct].filter(Boolean);
+if (!targets.length) return null;
+const matchesPath = (a) => {
+const p = normalizePosixSegments(a && a.path ? a.path : '');
+return Boolean(p && targets.includes(p));
+};
+if (currentRunId) {
+const sameRun = artifactMap.find((a) => a && a.runId === currentRunId && matchesPath(a));
+if (sameRun) return sameRun;
+}
+const allHits = artifactMap.filter(matchesPath);
+if (allHits.length === 1) return allHits[0];
+return null;
+}
+function parseJsonArtifact(title, meta, text) {
+const src = String(text || '').trim();
+if (!src || src.length > 1500000) return null;
+const first = src[0];
+if (first !== '{' && first !== '[') return null;
+try {
+return { ok: true, value: JSON.parse(src) };
+} catch {
+return null;
+}
+}
+function renderJsonTree(value, opts = {}) {
+const defaultOpenDepth = typeof opts.defaultOpenDepth === 'number' ? opts.defaultOpenDepth : 2;
+const maxNodes = typeof opts.maxNodes === 'number' ? opts.maxNodes : 2500;
+let renderedCount = 0;
+let truncated = false;
+const renderPrimitive = (v) => {
+if (v === null) return '<span class="json-null">null</span>';
+if (typeof v === 'boolean') return `<span class="json-bool">${v ? 'true' : 'false'}</span>`;
+if (typeof v === 'number') return `<span class="json-num">${escapeHtml(String(v))}</span>`;
+return `<span class="json-str">"${escapeHtml(String(v))}"</span>`;
+};
+const buildNode = (val, keyLabel, depth) => {
+renderedCount += 1;
+if (renderedCount > maxNodes) {
+truncated = true;
+return '';
+}
+const keyHtml = keyLabel !== null
+? `<span class="json-key">"${escapeHtml(String(keyLabel))}"</span><span class="json-punct">: </span>`
+: '';
+if (val === null || typeof val !== 'object') {
+return `<div class="json-leaf">${keyHtml}${renderPrimitive(val)}</div>`;
+}
+const isArr = Array.isArray(val);
+const entries = isArr ? val.map((item, idx) => [idx, item]) : Object.entries(val);
+const openChar = isArr ? '[' : '{';
+const closeChar = isArr ? ']' : '}';
+if (entries.length === 0) {
+return `<div class="json-leaf">${keyHtml}<span class="json-punct">${openChar}${closeChar}</span></div>`;
+}
+const countLabel = isArr
+? tr(`${entries.length} 项`, `${entries.length} items`)
+: tr(`${entries.length} 键`, `${entries.length} keys`);
+const previewHint = !isArr && depth > 0
+? entries.slice(0, 3).map(([k]) => String(k)).join(', ') + (entries.length > 3 ? ', …' : '')
+: '';
+const isOpen = depth < defaultOpenDepth;
+const childrenHtml = entries.map(([k, child]) => buildNode(child, isArr ? null : k, depth + 1)).join('');
+return `<details class="json-node" data-json-depth="${depth}"${isOpen ? ' open' : ''}>
+      <summary class="json-summary">${keyHtml}<span class="json-punct">${openChar}</span><span class="json-meta">${escapeHtml(countLabel)}${previewHint ? ` · ${escapeHtml(previewHint)}` : ''}</span><span class="json-punct json-close-inline">${closeChar}</span></summary>
+      <div class="json-children">${childrenHtml}</div>
+      <div class="json-close-line"><span class="json-punct">${closeChar}</span></div>
+    </details>`;
+};
+const rootSummary = Array.isArray(value)
+? `JSON Array · ${tr(`${value.length} 项`, `${value.length} items`)}`
+: (value && typeof value === 'object')
+? `JSON Object · ${tr(`${Object.keys(value).length} 键`, `${Object.keys(value).length} keys`)}`
+: 'JSON';
+const treeBody = buildNode(value, null, 0);
+const truncBanner = truncated
+? `<div class="muted json-trunc-note">${tr(`节点超过 ${maxNodes} 个已截断，可点击右上角「源码」查看完整 JSON。`, `Truncated after ${maxNodes} nodes; switch to Raw to inspect the full JSON.`)}</div>`
+: '';
+return `<div class="json-view">
+    <div class="json-toolbar">
+      <span class="muted mono json-root-meta">${escapeHtml(rootSummary)}</span>
+      <div class="json-toolbar-actions">
+        <button type="button" class="btn sm ghost" data-json-tree-action="expand-all">${tr('全部展开', 'Expand All')}</button>
+        <button type="button" class="btn sm ghost" data-json-tree-action="collapse-all">${tr('全部折叠', 'Collapse')}</button>
+      </div>
+    </div>
+    <div class="json-tree-root">${treeBody}</div>
+    ${truncBanner}
+  </div>`;
 }
 function renderKnowledgeLineageSvg(lineage, conflicts, filterMode = 'all') {
 const rawEdges = [];
@@ -5816,13 +6959,17 @@ html += `<div class="cmd-group-label">${tr('知识库（Wiki 与记忆）', 'Kno
 html += cb.kbHits.map((h) => {
 const i = idx++;
 const sel = i === cb.activeIndex ? 'selected' : '';
+const preview = typeof stripMarkdownPreview === 'function'
+? stripMarkdownPreview(h.snippet || h.content || '', 100)
+: String(h.snippet || h.content || '').slice(0, 100);
 return `<div class="cmd-item ${sel}" data-cmd-idx="${i}">
         <div class="row-main">
           <div class="row-body">
             <span class="row-title clamp-2">${escapeHtml(formatKbTitle(h))}</span>
-            <div class="muted clamp-2" style="font-size:11px;">${escapeHtml((h.snippet || h.content || '').slice(0, 100))}</div>
+            ${preview ? `<div class="muted clamp-2" style="font-size:11px;">${escapeHtml(preview)}</div>` : ''}
           </div>
           <div class="row-aside">
+            ${typeof renderKbStorageBadge === 'function' ? renderKbStorageBadge(h) : ''}
             <span class="pill">${escapeHtml(tEpiType(h.type) || tKind(h.kind || h.storageKind) || 'kb')}</span>
           </div>
         </div>
@@ -9688,15 +10835,161 @@ renderBody();
 }
 const KB_CHEVRON_SVG = '<svg class="row-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"/></svg>';
 const KB_TOPIC_CARET_SVG = '<svg class="topic-caret" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"/></svg>';
-function renderKbLineageRow(label, rows, idPicker) {
-if (!Array.isArray(rows) || rows.length === 0) return '';
-return `<div class="field-row">
-    <span class="muted">${label}:</span>
-    ${rows.map((r) => {
-      const targetId = typeof r === 'string' ? r : idPicker(r);
-      return targetId
-        ? `<button type="button" class="link-chip" data-open-kb="${escapeHtml(targetId)}">${escapeHtml(String(targetId).slice(0, 28))}</button>`
-        : '';
+let kbBodyCopyTimer = null;
+let kbIdCopyTimer = null;
+function isKbConflictUnresolved(c) {
+const st = String((c && c.status) || '').toLowerCase();
+return !st || st === 'open' || st === 'unresolved' || st === 'pending';
+}
+function groupKbConflicts(rows, recId, labelIndex) {
+const byTarget = new Map();
+let totalOpenConflicts = 0;
+let totalOpenOverlaps = 0;
+let totalResolved = 0;
+for (const r of rows) {
+if (!r) continue;
+const isStr = typeof r === 'string';
+const rawTarget = isStr ? r : (r.right_id === recId ? r.left_id : (r.right_id || r.left_id || r.id));
+const targetId = String(rawTarget || '').trim();
+if (!targetId) continue;
+const unresolved = isStr ? true : isKbConflictUnresolved(r);
+const rel = isStr ? 'conflict' : String(r.relation || 'conflict').toLowerCase();
+const isOverlap = rel === 'overlap';
+const targetKind = isStr ? '' : (r.right_id === recId ? (r.left_kind || '') : (r.right_kind || r.left_kind || ''));
+const reason = isStr ? '' : String((unresolved ? r.reason : (r.resolution_rationale || r.reason)) || '').trim();
+const status = isStr ? 'open' : String(r.status || (unresolved ? 'open' : 'resolved')).toLowerCase();
+let g = byTarget.get(targetId);
+if (!g) {
+const meta = typeof resolveKnowledgeNodeMeta === 'function'
+? resolveKnowledgeNodeMeta(targetId, { kind: targetKind, reason }, labelIndex)
+: { id: targetId, label: targetId, isCandidate: targetId.startsWith('candidate:') };
+g = {
+targetId,
+label: meta.label || targetId,
+isCandidate: Boolean(meta.isCandidate || targetId.startsWith('candidate:')),
+openConflicts: 0,
+openOverlaps: 0,
+resolved: 0,
+total: 0,
+reason: '',
+latestStatus: status,
+};
+byTarget.set(targetId, g);
+}
+g.total += 1;
+if (unresolved) {
+if (isOverlap) {
+g.openOverlaps += 1;
+totalOpenOverlaps += 1;
+} else {
+g.openConflicts += 1;
+totalOpenConflicts += 1;
+}
+if (reason && !g.reason) g.reason = reason;
+} else {
+g.resolved += 1;
+totalResolved += 1;
+if (reason && !g.reason) g.reason = reason;
+if (g.openConflicts === 0 && g.openOverlaps === 0) g.latestStatus = status;
+}
+}
+const groups = Array.from(byTarget.values()).sort((a, b) => {
+const scoreA = a.openConflicts * 1000 + a.openOverlaps * 100 + a.total;
+const scoreB = b.openConflicts * 1000 + b.openOverlaps * 100 + b.total;
+return scoreB - scoreA;
+});
+return {
+groups,
+totalRaw: totalOpenConflicts + totalOpenOverlaps + totalResolved,
+totalOpenConflicts,
+totalOpenOverlaps,
+totalResolved,
+};
+}
+function renderKbConflictsFold(conflicts, recId, labelIndex) {
+if (!Array.isArray(conflicts) || conflicts.length === 0) return '';
+const agg = groupKbConflicts(conflicts, recId, labelIndex);
+if (!agg.groups.length) return '';
+const openTotal = agg.totalOpenConflicts + agg.totalOpenOverlaps;
+const maxShow = 12;
+const shown = agg.groups.slice(0, maxShow);
+const moreCount = Math.max(0, agg.groups.length - shown.length);
+return `<details class="kb-fold kb-conflicts-fold${openTotal > 0 ? ' has-open' : ''}">
+    <summary class="kb-fold-summary">
+      <span class="kb-fold-left">
+        <span class="kb-fold-title">${tr('关联冲突', 'Conflicts')}</span>
+        ${agg.totalOpenConflicts > 0 ? `<span class="pill err">${tRel('conflict')} ${agg.totalOpenConflicts}</span>` : ''}
+        ${agg.totalOpenOverlaps > 0 ? `<span class="pill warn">${tRel('overlap')} ${agg.totalOpenOverlaps}</span>` : ''}
+        ${agg.totalResolved > 0 ? `<span class="pill">${tr('已裁决', 'Resolved')} ${agg.totalResolved}</span>` : ''}
+        ${agg.totalRaw > agg.groups.length ? `<span class="muted kb-fold-sub">${tr(`${agg.groups.length} 个去重对象`, `${agg.groups.length} unique`)}</span>` : ''}
+      </span>
+      <span class="kb-fold-right">
+        ${openTotal > 0 ? `<button type="button" class="btn sm" data-jump-triage-conflicts="1" data-stop-summary data-tip="${tr('前往「待处理 → 冲突」对未决冲突进行裁决', 'Go to Inbox → Conflicts to resolve open conflicts')}">${tr('去裁决', 'Resolve')}</button>` : ''}
+      </span>
+    </summary>
+    <div class="kb-fold-body">
+      ${shown.map((g) => {
+        const gOpen = g.openConflicts + g.openOverlaps;
+        const pillCls = g.openConflicts > 0
+          ? 'err'
+          : (g.openOverlaps > 0
+            ? 'warn'
+            : (g.latestStatus === 'resolved_merged' || g.latestStatus === 'resolved_superseded' ? 'ok' : ''));
+        const pillText = g.openConflicts > 0
+          ? tRel('conflict')
+          : (g.openOverlaps > 0 ? tRel('overlap') : (tStatus(g.latestStatus) || tr('已裁决', 'Resolved')));
+        const actionHtml = !g.isCandidate
+          ? `<button type="button" class="link-chip" data-open-kb="${escapeHtml(g.targetId)}" data-tip="${escapeHtml(g.targetId)}">${tr('查看', 'Open')}</button>`
+          : (gOpen > 0
+            ? `<button type="button" class="link-chip" data-jump-triage-conflicts="1" data-tip="${tr('候选条目请在「待处理 → 冲突」裁决', 'Review candidate conflicts in Inbox → Conflicts')}">${tr('去待处理', 'Inbox')}</button>`
+            : '');
+        return `<div class="kb-conflict-row">
+          <div class="kb-conflict-main">
+            <div class="kb-conflict-head">
+              <span class="kb-conflict-name clamp-2" data-tip="${escapeHtml(g.targetId)}">${escapeHtml(g.label)}</span>
+              ${g.total > 1 ? `<span class="pill kb-dup-pill" data-tip="${escapeHtml(tr(`合并了 ${g.total} 条指向同一对象的冲突记录`, `Grouped ${g.total} conflict records for this target`))}">×${g.total}</span>` : ''}
+            </div>
+            ${g.reason ? `<div class="muted kb-conflict-reason">${escapeHtml(shortLabel(g.reason, 110))}</div>` : ''}
+          </div>
+          <div class="kb-conflict-aside">
+            <span class="pill ${pillCls}">${escapeHtml(pillText)}</span>
+            ${actionHtml}
+          </div>
+        </div>`;
+      }).join('')}
+      ${moreCount > 0 ? `<div class="muted kb-fold-more">${openTotal > 0
+        ? tr(`另有 ${moreCount} 个关联对象，请点击「去裁决」在待处理中查看全部`, `${moreCount} more target(s) — click Resolve to inspect all in Inbox`)
+        : tr(`另有 ${moreCount} 个已裁决历史对象`, `${moreCount} more resolved target(s)`)}</div>` : ''}
+    </div>
+  </details>`;
+}
+function collectKbLineageTargets(rows, idPicker) {
+if (!Array.isArray(rows) || rows.length === 0) return [];
+const seen = new Set();
+const out = [];
+for (const r of rows) {
+const raw = typeof r === 'string' ? r : idPicker(r);
+const id = String(raw || '').trim();
+if (!id || seen.has(id)) continue;
+seen.add(id);
+out.push(id);
+}
+return out;
+}
+function renderKbLineageGroupRow(label, ids, labelIndex) {
+if (!ids.length) return '';
+return `<div class="field-row kb-rel-row">
+    <span class="muted kb-rel-label">${escapeHtml(label)}</span>
+    ${ids.map((targetId) => {
+      const isCand = targetId.startsWith('candidate:');
+      const meta = typeof resolveKnowledgeNodeMeta === 'function'
+        ? resolveKnowledgeNodeMeta(targetId, {}, labelIndex)
+        : { label: targetId };
+      const display = shortLabel(meta.label || targetId, 34);
+      if (isCand) {
+        return `<span class="pill" data-tip="${escapeHtml(targetId)}">${escapeHtml(display)}</span>`;
+      }
+      return `<button type="button" class="link-chip" data-open-kb="${escapeHtml(targetId)}" data-tip="${escapeHtml(targetId)}">${escapeHtml(display)}</button>`;
     }).join('')}
   </div>`;
 }
@@ -9706,7 +10999,7 @@ if (detail.id === itemId) return true;
 const rec = detail.data && detail.data.record;
 return Boolean(rec && (rec.rawId === itemId || rec.id === itemId));
 }
-function renderKbDetailInner(detail) {
+function renderKbDetailInner(detail, opts = {}) {
 if (!detail) return '';
 if (detail.loading) {
 return `<div class="muted">${tr('正在加载详情…', 'Loading details…')}</div>`;
@@ -9720,44 +11013,175 @@ const sources = detail.data.sources || [];
 const history = detail.data.history || [];
 const backlinks = detail.data.backlinks || [];
 const lineage = detail.data.lineage || {};
-const isEpisodic = rec.kind === 'episodic' || rec.storageKind === 'memory';
+const storageKind = getKbStorageKind(rec);
+const isWiki = storageKind === 'wiki';
+const isEpisodic = !isWiki;
 const recId = rec.rawId || rec.id;
-const lineageHtml = [
-renderKbLineageRow(tr('取代', 'Supersedes'), lineage.supersedes, (r) => r.target_id || r.to_id || r.id),
-renderKbLineageRow(tr('被取代', 'Superseded by'), lineage.superseded_by, (r) => r.source_id || r.from_id || r.id),
-renderKbLineageRow(tr('合并', 'Merges'), lineage.merges, (r) => r.target_id || r.to_id || r.id),
-renderKbLineageRow(tr('并入', 'Merged into'), lineage.merged_into, (r) => r.source_id || r.from_id || r.id),
-renderKbLineageRow(tr('晋升至', 'Promotes to'), lineage.promotes_to, (r) => r.target_id || r.to_id || r.id),
-renderKbLineageRow(tr('晋升自', 'Promoted from'), lineage.promoted_from, (r) => r.source_id || r.from_id || r.id),
-renderKbLineageRow(tr('聚簇折叠成员', 'Consolidates'), lineage.consolidates, (r) => r.target_id || r.to_id || r.id),
-renderKbLineageRow(tr('归属模糊记忆', 'Consolidated into'), lineage.consolidated_into, (r) => r.source_id || r.from_id || r.id),
-renderKbLineageRow(tr('层级升温', 'Tier promotions'), lineage.tier_promotions, (r) => (r.to_id === recId ? r.from_id : r.to_id) || r.id),
-renderKbLineageRow(tr('关联冲突', 'Conflicts'), lineage.conflicts, (r) => r.right_id === recId ? r.left_id : (r.right_id || r.left_id)),
-].filter(Boolean).join('');
 const isFuzzy = rec.recordKind === 'fuzzy' || rec.tier === 'fuzzy';
 const fuzzyMembers = Array.isArray(rec.fuzzyMembers) ? rec.fuzzyMembers : [];
 const parentFuzzyIds = Array.isArray(rec.parentFuzzyIds) ? rec.parentFuzzyIds : [];
-return `
-      <div class="card-head">
-        <div class="meta-line" style="flex:1;">
-          <span class="pill ${statusPillClass(rec.status)}">${escapeHtml(isFuzzy ? tKind('fuzzy') : tKind(rec.kind || rec.storageKind || 'kb'))}</span>
-          ${rec.tier ? `<span class="pill">${escapeHtml(tTier(rec.tier))}</span>` : ''}
-          ${rec.topic ? `<span class="pill" data-tip="${escapeHtml(rec.topic)}">${escapeHtml(formatTopicLabel(rec.topic, 28))}</span>` : ''}
-          <span>${escapeHtml([tScope(rec.scope || 'project'), tStatus(rec.status || 'active'), tEpiType(rec.type), rec.scene, rec.synthesisMode ? `mode:${rec.synthesisMode}` : '', rec.version ? `v${rec.version}` : ''].filter(Boolean).join(' · '))}</span>
-          ${(rec.categories || []).map((cat) => `<span class="pill">${escapeHtml(cat)}</span>`).join('')}
-          ${(rec.tags || []).map((tg) => `<span class="pill">#${escapeHtml(tg)}</span>`).join('')}
+const labelIndex = typeof buildKnowledgeLabelIndex === 'function' ? buildKnowledgeLabelIndex() : null;
+const relationRows = [
+{ label: tr('取代', 'Supersedes'), ids: collectKbLineageTargets(lineage.supersedes, (r) => r.target_id || r.to_id || r.id) },
+{ label: tr('被取代', 'Superseded by'), ids: collectKbLineageTargets(lineage.superseded_by, (r) => r.source_id || r.from_id || r.id) },
+{ label: tr('合并', 'Merges'), ids: collectKbLineageTargets(lineage.merges, (r) => r.target_id || r.to_id || r.id) },
+{ label: tr('并入', 'Merged into'), ids: collectKbLineageTargets(lineage.merged_into, (r) => r.source_id || r.from_id || r.id) },
+{ label: tr('晋升至', 'Promotes to'), ids: collectKbLineageTargets(lineage.promotes_to, (r) => r.target_id || r.to_id || r.id) },
+{ label: tr('晋升自', 'Promoted from'), ids: collectKbLineageTargets(lineage.promoted_from, (r) => r.source_id || r.from_id || r.id) },
+{ label: tr('聚簇折叠成员', 'Consolidates'), ids: collectKbLineageTargets(lineage.consolidates, (r) => r.target_id || r.to_id || r.id) },
+{ label: tr('归属模糊记忆', 'Consolidated into'), ids: collectKbLineageTargets([...(lineage.consolidated_into || []), ...parentFuzzyIds], (r) => r.source_id || r.from_id || r.id) },
+{ label: tr('层级升温', 'Tier promotions'), ids: collectKbLineageTargets(lineage.tier_promotions, (r) => (r.to_id === recId ? r.from_id : r.to_id) || r.id) },
+{ label: tr('反向引用', 'Backlinks'), ids: collectKbLineageTargets(backlinks, (r) => r) },
+].filter((row) => row.ids.length > 0);
+const relationTotal = relationRows.reduce((sum, row) => sum + row.ids.length, 0);
+const relationsFoldHtml = relationTotal > 0
+? `<details class="kb-fold">
+        <summary class="kb-fold-summary">
+          <span class="kb-fold-left">
+            <span class="kb-fold-title">${tr('血缘与引用', 'Lineage & Backlinks')}</span>
+            <span class="pill">${relationTotal}</span>
+          </span>
+        </summary>
+        <div class="kb-fold-body">
+          ${relationRows.map((row) => renderKbLineageGroupRow(row.label, row.ids, labelIndex)).join('')}
         </div>
-        <div style="display:flex;gap:4px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end;">
+      </details>`
+: '';
+const conflictsFoldHtml = renderKbConflictsFold(lineage.conflicts, recId, labelIndex);
+const fuzzyMembersFoldHtml = fuzzyMembers.length
+? `<details class="kb-fold">
+        <summary class="kb-fold-summary">
+          <span class="kb-fold-left">
+            <span class="kb-fold-title">${tr('折叠成员记忆', 'Folded Member Memories')}</span>
+            <span class="pill">${fuzzyMembers.length}</span>
+          </span>
+        </summary>
+        <div class="kb-fold-body">
+          ${fuzzyMembers.map((m) => {
+            const mRec = m.member || {};
+            const preview = typeof stripMarkdownPreview === 'function'
+              ? stripMarkdownPreview(mRec.content || mRec.snippet || '', 120)
+              : String(mRec.content || mRec.snippet || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+            return `<div class="kb-member-row">
+              <div class="chip-bar" style="gap:4px;align-items:center;">
+                <button type="button" class="link-chip" data-open-kb="${escapeHtml(m.memberId)}">${escapeHtml(String(m.memberId).slice(0, 16))}</button>
+                <span class="pill">${escapeHtml(tStatus(m.state || 'folded'))}</span>
+                ${mRec.tier ? `<span class="pill">${escapeHtml(tTier(mRec.tier))}</span>` : ''}
+              </div>
+              ${preview ? `<div class="muted clamp-2" style="font-size:11px;margin-top:2px;">${escapeHtml(preview)}</div>` : ''}
+            </div>`;
+          }).join('')}
+        </div>
+      </details>`
+: '';
+const allSources = [];
+const seenSources = new Set();
+for (const s of (rec.sources || [])) {
+const val = String(s || '').trim();
+if (val && !seenSources.has(val)) {
+seenSources.add(val);
+allSources.push(val);
+}
+}
+for (const s of sources) {
+const val = String((s && (s.source_ref || s.session_id)) || (typeof s === 'string' ? s : JSON.stringify(s))).trim();
+if (val && !seenSources.has(val)) {
+seenSources.add(val);
+allSources.push(val);
+}
+}
+const sourcesFoldHtml = allSources.length
+? `<details class="kb-fold">
+        <summary class="kb-fold-summary">
+          <span class="kb-fold-left">
+            <span class="kb-fold-title">${tr('来源证据', 'Sources')}</span>
+            <span class="pill">${allSources.length}</span>
+          </span>
+        </summary>
+        <div class="kb-fold-body kb-sources-list">
+          ${allSources.map((src) => `<div class="mono muted kb-source-item">${escapeHtml(src)}</div>`).join('')}
+        </div>
+      </details>`
+: '';
+const historyFoldHtml = history.length
+? `<details class="kb-fold">
+        <summary class="kb-fold-summary">
+          <span class="kb-fold-left">
+            <span class="kb-fold-title">${tr('修订历史', 'History')}</span>
+            <span class="pill">${history.length}</span>
+          </span>
+        </summary>
+        <div class="kb-fold-body">
+          ${history.slice(0, 8).map((h) => `<div class="kb-history-item">
+            <div class="muted" style="font-size:11px;"><span class="mono">v${h.version ?? '?'}</span>${h.reason ? ` · ${escapeHtml(h.reason)}` : ''} · <span class="mono">${escapeHtml(h.archivedAt || h.archived_at || h.updated_at || '')}</span></div>
+            ${h.content ? `<div class="muted clamp-2" style="font-size:11px;padding-left:8px;">${escapeHtml(stripMarkdownPreview(h.content, 140))}</div>` : ''}
+          </div>`).join('')}
+        </div>
+      </details>`
+: '';
+const rawContent = String(rec.content || rec.snippet || '');
+const lineCount = rawContent ? rawContent.replace(/\r\n?/g, '\n').split('\n').length : 0;
+const isLongContent = rawContent.length > 420 || lineCount > 9;
+const rawMode = Boolean(detail.rawMode);
+const expandedBody = Boolean(detail.expandedBody);
+const useMarkdown = Boolean(!rawMode && rawContent && typeof renderArtifactMarkdown === 'function');
+const wikiFilePath = rec.path || (isWiki ? `wiki/${recId}.md` : '');
+const locText = isWiki
+? (wikiFilePath || String(recId))
+: `memory.db · ${recId}`;
+const statusFacts = [
+tScope(rec.scope || 'project'),
+tStatus(rec.status || 'active'),
+rec.authority ? rec.authority : '',
+!opts.inline && isWiki ? tKind(rec.kind || 'wiki') : '',
+!opts.inline && isEpisodic ? (isFuzzy ? tKind('fuzzy') : (tEpiType(rec.type) || tKind('episodic'))) : '',
+rec.scene || '',
+rec.synthesisMode ? `mode:${rec.synthesisMode}` : '',
+rec.version ? `v${rec.version}` : '',
+].filter(Boolean);
+const hasSecondaryTags = Boolean(
+rec.tier
+|| rec.topic
+|| (rec.categories && rec.categories.length)
+|| (rec.tags && rec.tags.length),
+);
+const lastFb = String(detail.lastFeedback || '');
+const foldsHtml = [
+conflictsFoldHtml,
+fuzzyMembersFoldHtml,
+relationsFoldHtml,
+sourcesFoldHtml,
+historyFoldHtml,
+].filter(Boolean).join('');
+return `
+      <div class="kb-detail-head">
+        <div class="kb-detail-ident">
+          <div class="meta-line">
+            ${renderKbStorageBadge(rec, { verbose: true })}
+            <span class="pill ${statusPillClass(rec.status)}">${escapeHtml(tStatus(rec.status || 'active'))}</span>
+            <span>${escapeHtml(statusFacts.filter((f) => f !== tStatus(rec.status || 'active')).join(' · '))}</span>
+          </div>
+          <div class="kb-detail-loc">
+            <span class="mono muted kb-loc-text" data-tip="${escapeHtml(String(recId))}">${escapeHtml(locText)}</span>
+            <button type="button" class="btn sm ghost kb-copy-id-btn" id="btn-kb-copy-id" data-tip="${tr('复制条目标识符', 'Copy record ID')}">${detail.copiedId ? tr('已复制', 'Copied') : tr('复制 ID', 'Copy ID')}</button>
+          </div>
+          ${hasSecondaryTags ? `<div class="kb-detail-tags">
+            ${rec.tier ? `<span class="pill">${escapeHtml(tTier(rec.tier))}</span>` : ''}
+            ${rec.topic ? `<span class="pill" data-tip="${escapeHtml(rec.topic)}">${escapeHtml(formatTopicLabel(rec.topic, 28))}</span>` : ''}
+            ${(rec.categories || []).map((cat) => `<span class="pill kb-tag-pill">${escapeHtml(cat)}</span>`).join('')}
+            ${(rec.tags || []).map((tg) => `<span class="pill kb-tag-pill">#${escapeHtml(tg)}</span>`).join('')}
+          </div>` : ''}
+        </div>
+        <div class="kb-detail-actions">
           ${isFuzzy && isFeatureSupported('kbTierFilter') ? `<button class="btn sm" type="button" data-drill-fuzzy="${escapeHtml(recId)}" data-drill-label="${escapeHtml(formatKbTitle(rec))}" data-tip="${tr('进入该模糊摘要节点，查看被折叠进来的底层成员记忆', 'Drill into this fuzzy summary to inspect its folded member memories')}">${tr('簇内下钻', 'Drill Down')}</button>` : ''}
           ${isEpisodic ? `<button class="btn sm" type="button" id="btn-kb-edit">${detail.editing ? tr('取消编辑', 'Cancel') : tr('编辑', 'Edit')}</button>` : ''}
           ${isEpisodic ? `<button class="btn sm danger" type="button" id="btn-kb-del-toggle">${tr('删除', 'Delete')}</button>` : ''}
-          ${!isEpisodic && rec.scope === 'project' ? `<button class="btn sm ghost" type="button" data-open-file="wiki/${escapeHtml(recId)}.md">${tr('打开文件', 'Open File')}</button>` : ''}
-          ${!isEpisodic ? `<button class="btn sm" type="button" data-wiki-quick="update" data-tip="${tr('基于当前条目起草受治理的 Wiki 内容更新草案', 'Draft a governed Wiki content update based on this entry')}">${tr('起草更新', 'Update')}</button>` : ''}
-          ${!isEpisodic && rec.kind === 'reference' ? `<button class="btn sm" type="button" data-wiki-quick="promote" data-tip="${tr('将该参考条目晋升为必须遵守的硬约束（constraint）草案', 'Propose promoting this reference into an enforceable constraint')}">${tr('晋升约束', 'Promote')}</button>` : ''}
-          ${!isEpisodic && rec.status !== 'deprecated' ? `<button class="btn sm danger" type="button" data-wiki-quick="retire" data-tip="${tr('起草该条目的退役草案，审核应用后不再作为活跃规则注入', 'Draft retiring this entry so it is no longer injected as active guidance')}">${tr('起草退役', 'Retire')}</button>` : ''}
+          ${isWiki && rec.scope === 'project' ? `<button class="btn sm ghost" type="button" data-open-file="${escapeHtml(wikiFilePath)}">${tr('打开文件', 'Open File')}</button>` : ''}
+          ${isWiki ? `<button class="btn sm" type="button" data-wiki-quick="update" data-tip="${tr('基于当前条目起草受治理的 Wiki 内容更新草案', 'Draft a governed Wiki content update based on this entry')}">${tr('起草更新', 'Update')}</button>` : ''}
+          ${isWiki && rec.kind === 'reference' ? `<button class="btn sm" type="button" data-wiki-quick="promote" data-tip="${tr('将该参考条目晋升为必须遵守的硬约束（constraint）草案', 'Propose promoting this reference into an enforceable constraint')}">${tr('晋升约束', 'Promote')}</button>` : ''}
+          ${isWiki && rec.status !== 'deprecated' ? `<button class="btn sm danger" type="button" data-wiki-quick="retire" data-tip="${tr('起草该条目的退役草案，审核应用后不再作为活跃规则注入', 'Draft retiring this entry so it is no longer injected as active guidance')}">${tr('起草退役', 'Retire')}</button>` : ''}
         </div>
       </div>
-      <div class="muted mono" style="word-break:break-all;font-size:10.5px;">ID ${escapeHtml(recId)}${rec.authority ? ` · ${escapeHtml(rec.authority)}` : ''}</div>
       ${detail.confirmDelete ? `<div class="inline-form">
         <div style="color:var(--danger);font-weight:500;">${tr('确认删除这条情景记忆？（历史版本会归档至 memory_history）', 'Delete this episodic memory? (Previous versions stay archived in memory_history)')}</div>
         <div class="field-row" style="justify-content:flex-end;">
@@ -9782,52 +11206,32 @@ return `
           <button class="btn sm ghost" type="button" id="btn-kb-edit-cancel">${tr('取消', 'Cancel')}</button>
           <button class="btn sm primary" type="submit">${tr('保存更新', 'Save')}</button>
         </div>
-      </form>` : `<div class="detail-body">${escapeHtml(rec.content || rec.snippet || '')}</div>`}
-      <div class="field-row">
-        <span class="muted" style="font-size:11px;">${tr('使用反馈', 'Feedback')}</span>
-        <button class="btn sm" type="button" data-kb-feedback="adopted">${tr('采纳', 'Adopted')}</button>
-        <button class="btn sm" type="button" data-kb-feedback="helpful">${tr('有帮助', 'Helpful')}</button>
-        <button class="btn sm" type="button" data-kb-feedback="ineffective">${tr('无效', 'Ineffective')}</button>
-        <button class="btn sm" type="button" data-kb-feedback="not_applicable">${tr('不适用', 'N/A')}</button>
-        <button class="btn sm danger" type="button" data-kb-feedback="conflict">${tr('冲突', 'Conflict')}</button>
+      </form>` : `<div class="kb-doc-box">
+        <div class="kb-doc-bar">
+          <span class="kb-doc-meta mono">${rawMode ? tr('源码', 'Raw') : 'Markdown'}${lineCount ? ` · ${lineCount} ${tr('行', 'lines')}` : ''}</span>
+          <div class="kb-doc-tools">
+            <button type="button" class="btn sm ghost" id="btn-kb-toggle-raw" data-tip="${rawMode ? tr('切换回 Markdown 排版视图', 'Switch back to Markdown rendered view') : tr('查看原始纯文本', 'View raw source text')}">${rawMode ? tr('排版', 'Rendered') : tr('源码', 'Raw')}</button>
+            ${isLongContent ? `<button type="button" class="btn sm ghost" id="btn-kb-toggle-expand">${expandedBody ? tr('收起高度', 'Collapse') : tr('展开全部', 'Expand')}</button>` : ''}
+            <button type="button" class="btn sm ghost" id="btn-kb-copy-body" data-tip="${tr('复制正文内容到剪贴板', 'Copy body content to clipboard')}">${detail.copiedBody ? tr('已复制', 'Copied') : tr('复制', 'Copy')}</button>
+            <button type="button" class="btn sm ghost" id="btn-kb-open-reader" data-tip="${(state.readerMode || 'editor') === 'editor' ? tr('在 Orca 主工作区标签页中宽屏阅读，支持双链串读与只读翻译（可在配置中切换为侧栏弹框）', 'Open in wide Orca main editor tab with wikilinks & translation (switchable in Settings)') : tr('在侧栏阅读弹框中查看，支持只读翻译与源码切换（可在配置中切换为主区宽屏标签页）', 'Open in sidebar reader modal with translation (switchable in Settings)')}">${(state.readerMode || 'editor') === 'editor' ? tr('宽屏阅读', 'Open Wide') : tr('弹框阅读', 'Reader')}</button>
+          </div>
+        </div>
+        <div class="kb-doc-content${expandedBody ? ' is-expanded' : ''}${isLongContent && !expandedBody ? ' is-clamped' : ''}">
+          ${useMarkdown ? renderArtifactMarkdown(rawContent, { wikilinks: true, compact: true }) : `<pre class="kb-doc-raw">${escapeHtml(rawContent)}</pre>`}
+        </div>
+      </div>`}
+      <div class="kb-feedback-bar">
+        <span class="muted kb-feedback-label">${tr('使用反馈', 'Feedback')}</span>
+        <div class="kb-feedback-group">
+          <button class="btn sm${lastFb === 'adopted' ? ' active-fb' : ''}" type="button" data-kb-feedback="adopted">${tr('采纳', 'Adopted')}</button>
+          <button class="btn sm${lastFb === 'helpful' ? ' active-fb' : ''}" type="button" data-kb-feedback="helpful">${tr('有帮助', 'Helpful')}</button>
+          <button class="btn sm${lastFb === 'ineffective' ? ' active-fb' : ''}" type="button" data-kb-feedback="ineffective">${tr('无效', 'Ineffective')}</button>
+          <button class="btn sm${lastFb === 'not_applicable' ? ' active-fb' : ''}" type="button" data-kb-feedback="not_applicable">${tr('不适用', 'N/A')}</button>
+          <span class="kb-feedback-sep" aria-hidden="true"></span>
+          <button class="btn sm danger${lastFb === 'conflict' ? ' active-fb' : ''}" type="button" data-kb-feedback="conflict">${tr('冲突', 'Conflict')}</button>
+        </div>
       </div>
-      ${fuzzyMembers.length ? `<div class="lineage-grid">
-        <div class="muted">${tr('折叠成员记忆', 'Folded Member Memories')} (${fuzzyMembers.length}):</div>
-        ${fuzzyMembers.map((m) => {
-          const mRec = m.member || {};
-          const preview = String(mRec.content || mRec.snippet || '').replace(/\s+/g, ' ').trim().slice(0, 120);
-          return `<div class="row-item" style="padding:4px 0;">
-            <div class="chip-bar" style="gap:4px;align-items:center;">
-              <button type="button" class="link-chip" data-open-kb="${escapeHtml(m.memberId)}">${escapeHtml(String(m.memberId).slice(0, 16))}</button>
-              <span class="pill">${escapeHtml(tStatus(m.state || 'folded'))}</span>
-              ${mRec.tier ? `<span class="pill">${escapeHtml(tTier(mRec.tier))}</span>` : ''}
-            </div>
-            ${preview ? `<div class="muted clamp-2" style="font-size:11px;margin-top:2px;">${escapeHtml(preview)}</div>` : ''}
-          </div>`;
-        }).join('')}
-      </div>` : ''}
-      ${parentFuzzyIds.length ? `<div class="lineage-grid">
-        <div class="field-row">
-          <span class="muted">${tr('归属模糊记忆', 'Parent Fuzzy')}:</span>
-          ${parentFuzzyIds.map((fid) => `<button type="button" class="link-chip" data-open-kb="${escapeHtml(fid)}">${escapeHtml(String(fid).slice(0, 22))}</button>`).join('')}
-        </div>
-      </div>` : ''}
-      ${backlinks.length ? `<div class="lineage-grid">
-        <div class="field-row">
-          <span class="muted">${tr('反向引用', 'Backlinks')}:</span>
-          ${backlinks.map((bl) => `<button type="button" class="link-chip" data-open-kb="${escapeHtml(bl)}">${escapeHtml(bl)}</button>`).join('')}
-        </div>
-      </div>` : ''}
-      ${lineageHtml ? `<div class="lineage-grid">${lineageHtml}</div>` : ''}
-      ${(rec.sources && rec.sources.length) || sources.length ? `<div class="lineage-grid">
-        <div class="muted">${tr('来源证据', 'Sources')}:</div>
-        ${(rec.sources || []).map((src) => `<div class="mono muted" style="word-break:break-all;">• ${escapeHtml(src)}</div>`).join('')}
-        ${sources.map((src) => `<div class="mono muted" style="word-break:break-all;">• ${escapeHtml(src.source_ref || src.session_id || JSON.stringify(src))}</div>`).join('')}
-      </div>` : ''}
-      ${history.length ? `<div class="lineage-grid">
-        <div class="muted">${tr('修订历史', 'History')} (${history.length}):</div>
-        ${history.slice(0, 5).map((h) => `<div class="muted" style="font-size:11px;"><span class="mono">v${h.version ?? '?'}</span>${h.reason ? ` · ${escapeHtml(h.reason)}` : ''} · <span class="mono">${escapeHtml(h.archivedAt || h.archived_at || h.updated_at || '')}</span>${h.content ? `<div class="muted clamp-2" style="padding-left:8px;">${escapeHtml(String(h.content).slice(0, 140))}</div>` : ''}</div>`).join('')}
-      </div>` : ''}`;
+      ${foldsHtml ? `<div class="kb-folds">${foldsHtml}</div>` : ''}`;
 }
 function renderKbFormsHtml(wd, stagedCh) {
 const stagedHtml = stagedCh
@@ -9956,15 +11360,18 @@ function buildKbCuratePrompt(visibleItems, kbScopeSummaryText) {
 const sampleItems = visibleItems.slice(0, 18).map((item) => {
 const itemId = String(item.rawId || item.id || '');
 const headline = shortLabel(formatKbTitle(item).replace(/\s+/g, ' '), 72);
+const storageTag = getKbStorageKind(item) === 'wiki' ? 'wiki' : 'db';
 const kindTag = String(item.type || item.kind || item.storageKind || 'kb');
 const tierTag = item.tier ? `/${item.tier}` : '';
-return `- ${itemId} [${kindTag}${tierTag}] ${headline}`;
+return `- ${itemId} [${storageTag}:${kindTag}${tierTag}] ${headline}`;
 });
 const more = Math.max(0, visibleItems.length - sampleItems.length);
+const storageStr = state.kbStorage && state.kbStorage !== 'all' ? `, storage=${state.kbStorage}` : '';
+const storageStrZh = state.kbStorage && state.kbStorage !== 'all' ? `，storage=${state.kbStorage === 'wiki' ? 'Wiki' : 'DB'}` : '';
 if (state.lang === 'en') {
 return [
 `Use ew-knowledge / ew-knowledge-curate to govern and clean up the current Knowledge Base view (${kbScopeSummaryText}).`,
-`Filters: scope=${state.kbScope || 'local'}, status=${state.kbStatus || 'active'}, kind=${state.kbKind || 'all'}, tier=${state.kbTier || 'top'}${state.kbTopic ? `, topic=${state.kbTopic}` : ''}${state.kbQuery ? `, query="${state.kbQuery}"` : ''}${state.kbWithinFuzzyId ? `, withinFuzzy=${state.kbWithinFuzzyId}` : ''}.`,
+`Filters: scope=${state.kbScope || 'local'}, status=${state.kbStatus || 'active'}${storageStr}, kind=${state.kbKind || 'all'}, tier=${state.kbTier || 'top'}${state.kbTopic ? `, topic=${state.kbTopic}` : ''}${state.kbQuery ? `, query="${state.kbQuery}"` : ''}${state.kbWithinFuzzyId ? `, withinFuzzy=${state.kbWithinFuzzyId}` : ''}.`,
 '',
 sampleItems.length ? `Current page sample (${visibleItems.length} shown):` : 'No items currently listed under this filter.',
 ...sampleItems,
@@ -9979,7 +11386,7 @@ more ? `- (+${more} more on this page)` : '',
 }
 return [
 `请按 ew-knowledge 与 ew-knowledge-curate 技能治理当前知识库视图（${kbScopeSummaryText}）。`,
-`当前筛选条件：scope=${state.kbScope || 'local'}，status=${state.kbStatus || 'active'}，kind=${state.kbKind || 'all'}，tier=${state.kbTier || 'top'}${state.kbTopic ? `，topic=${state.kbTopic}` : ''}${state.kbQuery ? `，query="${state.kbQuery}"` : ''}${state.kbWithinFuzzyId ? `，withinFuzzy=${state.kbWithinFuzzyId}` : ''}。`,
+`当前筛选条件：scope=${state.kbScope || 'local'}，status=${state.kbStatus || 'active'}${storageStrZh}，kind=${state.kbKind || 'all'}，tier=${state.kbTier || 'top'}${state.kbTopic ? `，topic=${state.kbTopic}` : ''}${state.kbQuery ? `，query="${state.kbQuery}"` : ''}${state.kbWithinFuzzyId ? `，withinFuzzy=${state.kbWithinFuzzyId}` : ''}。`,
 '',
 sampleItems.length ? `当前页条目样本（本页 ${visibleItems.length} 条）：` : '当前筛选下暂无条目。',
 ...sampleItems,
@@ -9993,7 +11400,9 @@ more ? `- （本页另有 ${more} 条）` : '',
 ].filter(Boolean).join('\n');
 }
 function renderKbTab(body, d, counts) {
-const items = (d && d.results) || [];
+const kbStorage = state.kbStorage || 'all';
+const rawItems = (d && d.results) || [];
+const items = kbStorage === 'all' ? rawItems : rawItems.filter((it) => matchesKbStorageFilter(it, kbStorage));
 const detail = state.kbDetail;
 const visibleItems = items.slice(0, 40);
 const detailMatchedInline = Boolean(detail && visibleItems.some((item) => matchesKbDetailEntry(detail, item.rawId || item.id)));
@@ -10003,7 +11412,7 @@ const fallbackDetailHtml = (detail && !detailMatchedInline)
           <span class="card-title clamp-2" style="flex:1;">${escapeHtml(detail.data && detail.data.record ? formatKbTitle(detail.data.record) : (detail.loading ? tr('条目详情', 'Entry Details') : tr('加载详情失败', 'Failed to load details')))}</span>
           <button class="btn sm ghost" type="button" id="btn-kb-detail-close">${tr('收起', 'Close')}</button>
         </div>
-        ${renderKbDetailInner(detail)}
+        ${renderKbDetailInner(detail, { inline: false })}
       </div>`
 : '';
 const wd = state.kbWikiDraft || { operation: 'create', mode: 'reference', scope: state.kbScope === 'global' ? 'global' : 'project', entry: '', title: '', categories: 'coding', entryScope: 'project', body: '', evidence: 'manual:evolve-studio' };
@@ -10033,14 +11442,29 @@ state.kbQuery
         </div>
       </div>`
 : '';
-const showTierControls = (state.kbKind === 'all' || state.kbKind === 'episodic') && isFeatureSupported('kbTierFilter');
+const showTierControls = kbStorage !== 'wiki' && (state.kbKind === 'all' || state.kbKind === 'episodic') && isFeatureSupported('kbTierFilter');
 const topicList = Array.isArray(state.kbTopics) ? state.kbTopics : [];
 const sortedTopics = [...topicList].sort((a, b) => (Number(b && b.total) || 0) - (Number(a && a.total) || 0));
 const activeTopicDisplay = state.kbTopic ? formatTopicLabel(state.kbTopic, 22) : '';
 const showTopicPicker = showTierControls && !state.kbWithinFuzzyId && (sortedTopics.length > 0 || Boolean(state.kbTopic));
+const kindOptions = kbStorage === 'wiki'
+? [
+{ id: 'all', label: tr('全部 Wiki', 'All Wiki') },
+{ id: 'constraint', label: tKind('constraint') },
+{ id: 'reference', label: tKind('reference') },
+]
+: kbStorage === 'memory'
+? []
+: [
+{ id: 'all', label: tr('全部', 'All') },
+{ id: 'constraint', label: tKind('constraint') },
+{ id: 'reference', label: tKind('reference') },
+{ id: 'episodic', label: tKind('episodic') },
+];
 const kbViewSummaryParts = [
 tScope(state.kbScope || 'local'),
 tStatus(state.kbStatus || 'active'),
+kbStorage === 'wiki' ? 'Wiki' : (kbStorage === 'memory' ? tr('DB 记忆', 'DB Memory') : ''),
 state.kbKind && state.kbKind !== 'all' ? tKind(state.kbKind) : tr('全部类型', 'All kinds'),
 state.kbTopic ? `${tr('主题', 'Topic')}:${shortLabel(state.kbTopic, 18)}` : '',
 state.kbQuery ? `${tr('词', 'Q')}:"${shortLabel(state.kbQuery, 16)}"` : '',
@@ -10072,7 +11496,12 @@ body.innerHTML = `
           <button type="button" class="chip ${state.kbSearchMode === 'context' ? 'active' : ''}" data-kb-mode="context" data-tip="${tr('模拟 Agent Knowledge Gate：按约束/参考/记忆三层返回当前上下文命中。', 'Simulates Agent Knowledge Gate: returns constraints, references, and episodic hits.')}">${tr('上下文门禁', 'Context Gate')}</button>
         </div>
         <div class="field-row">
-          <select id="kb-status-select" class="select sm" style="width:94px;" aria-label="${tr('条目状态筛选', 'Filter by status')}">
+          <select id="kb-storage-select" class="select sm" style="width:92px;" aria-label="${tr('存储来源筛选', 'Filter by storage source')}" data-tip="${tr('按存储介质筛选：Wiki Markdown 文件（wiki/entries/）或 SQLite 数据库记忆（memory.db）', 'Filter by storage backend: Wiki Markdown files or SQLite DB memories')}">
+            <option value="all" ${kbStorage === 'all' ? 'selected' : ''}>${tr('全部来源', 'All Sources')}</option>
+            <option value="wiki" ${kbStorage === 'wiki' ? 'selected' : ''}>${tr('Wiki 文件', 'Wiki Files')}</option>
+            <option value="memory" ${kbStorage === 'memory' ? 'selected' : ''}>${tr('DB 记忆', 'DB Memory')}</option>
+          </select>
+          <select id="kb-status-select" class="select sm" style="width:86px;" aria-label="${tr('条目状态筛选', 'Filter by status')}">
             <option value="active" ${state.kbStatus === 'active' ? 'selected' : ''}>${tStatus('active')}</option>
             <option value="needs_review" ${state.kbStatus === 'needs_review' ? 'selected' : ''}>${tStatus('needs_review')}</option>
             <option value="deprecated" ${state.kbStatus === 'deprecated' ? 'selected' : ''}>${tStatus('deprecated')}</option>
@@ -10087,17 +11516,14 @@ body.innerHTML = `
       </div>
       <div class="toolbar-row">
         <div class="chip-bar">
-          ${[
-            { id: 'all', label: tr('全部', 'All') },
-            { id: 'constraint', label: tKind('constraint') },
-            { id: 'reference', label: tKind('reference') },
-            { id: 'episodic', label: tKind('episodic') },
-          ].map((k) => `<button type="button" class="chip ${state.kbKind === k.id ? 'active' : ''}" data-kb-kind="${k.id}">${k.label}</button>`).join('')}
+          ${kindOptions.length
+            ? kindOptions.map((k) => `<button type="button" class="chip ${state.kbKind === k.id ? 'active' : ''}" data-kb-kind="${k.id}">${k.label}</button>`).join('')
+            : `<span class="storage-badge is-db">${KB_DB_ICON_SVG}<span>${tr('仅显示 DB 情景记忆', 'DB Episodic Only')}</span></span>`}
         </div>
         <div class="field-row">
           ${kbCurateBtnHtml}
-          <button class="btn sm" type="button" id="btn-new-episodic" data-tip="${tr('手动录入一条情景记忆（经验、决策或已验证修复）', 'Manually record an episodic memory (decision, root cause, or verified fix)')}">${tr('+ 新建记忆', '+ Memory')}</button>
-          <button class="btn sm" type="button" id="btn-new-wiki" data-tip="${tr('起草受治理的 Wiki 变更草案（走 propose → 审核 → apply 流程）', 'Draft a governed Wiki change proposal (propose → review → apply)')}">${tr('+ 提议 Wiki', '+ Wiki')}</button>
+          <button class="btn sm" type="button" id="btn-new-episodic" data-tip="${tr('手动录入一条情景记忆（写入 memory.db 数据库）', 'Manually record an episodic memory into memory.db')}">${tr('+ 新建记忆', '+ Memory')}</button>
+          <button class="btn sm" type="button" id="btn-new-wiki" data-tip="${tr('起草受治理的 Wiki 变更草案（写入 wiki/entries/，走 propose → 审核 → apply 流程）', 'Draft a governed Wiki change proposal (propose → review → apply)')}">${tr('+ 提议 Wiki', '+ Wiki')}</button>
         </div>
       </div>
       ${showTierControls && !state.kbWithinFuzzyId ? `<div class="kb-subbar">
@@ -10167,19 +11593,25 @@ body.innerHTML = `
           : '';
         const topicPill = item.topic ? `<span class="pill" data-tip="${escapeHtml(item.topic)}">${escapeHtml(formatTopicLabel(item.topic, 18))}</span>` : '';
         const isOpen = matchesKbDetailEntry(detail, itemId);
+        const cleanSummary = !isOpen
+          ? (typeof stripMarkdownPreview === 'function'
+            ? stripMarkdownPreview(item.snippet || item.content || '', 160)
+            : String(item.snippet || item.content || '').slice(0, 160))
+          : '';
         const expandedPreview = !isOpen && Array.isArray(item.expandedMembers) && item.expandedMembers.length
-          ? `<div style="margin-top:4px;padding-left:8px;border-left:2px solid var(--border);">
-              ${item.expandedMembers.slice(0, 3).map((em) => `<div class="muted clamp-2" style="font-size:11px;">↳ <span class="mono">${escapeHtml(String(em.rawId || em.id).slice(0, 12))}</span>: ${escapeHtml(String(em.content || em.snippet || '').slice(0, 100))}</div>`).join('')}
+          ? `<div style="margin-top:4px;padding-left:8px;border-left:1px solid var(--border);">
+              ${item.expandedMembers.slice(0, 3).map((em) => `<div class="muted clamp-2" style="font-size:11px;">↳ <span class="mono">${escapeHtml(String(em.rawId || em.id).slice(0, 12))}</span>: ${escapeHtml(stripMarkdownPreview(em.content || em.snippet || '', 100))}</div>`).join('')}
             </div>`
           : '';
         return `<div class="row-item accordion ${isOpen ? 'expanded' : ''}">
           <div class="row-main row-toggle" data-kb-id="${escapeHtml(itemId)}" data-kb-scope="${escapeHtml(item.scope || state.kbScope)}" data-kb-kind="${escapeHtml(item.kind || '')}" aria-expanded="${isOpen ? 'true' : 'false'}">
             <div class="row-body">
               <span class="row-title clamp-2">${escapeHtml(headline)}</span>
-              ${isOpen ? '' : `<div class="muted clamp-2" style="font-size:11.5px;">${escapeHtml((item.snippet || item.content || '').slice(0, 160))}</div>`}
+              ${cleanSummary ? `<div class="muted clamp-2" style="font-size:11.5px;">${escapeHtml(cleanSummary)}</div>` : ''}
               ${expandedPreview}
             </div>
             <div class="row-aside">
+              ${renderKbStorageBadge(item)}
               <span class="pill ${isFuzzyItem ? 'warn' : ''}">${escapeHtml(badge)}</span>
               ${tierPill}
               ${topicPill}
@@ -10187,7 +11619,7 @@ body.innerHTML = `
               ${KB_CHEVRON_SVG}
             </div>
           </div>
-          ${isOpen ? `<div class="row-expand">${renderKbDetailInner(detail)}</div>` : ''}
+          ${isOpen ? `<div class="row-expand">${renderKbDetailInner(detail, { inline: true })}</div>` : ''}
         </div>`;
       }).join('') : `<div class="muted">${tr('暂无匹配的知识条目', 'No matching knowledge records')}</div>`}
       ${pag && (pag.previousPage || pag.nextPage) ? `<div class="card-foot">
@@ -10246,9 +11678,37 @@ state.kbTopicFilter = '';
 state.kbPage = 1;
 void loadActiveTab();
 });
+const storageSel = $('kb-storage-select');
+if (storageSel) {
+storageSel.addEventListener('change', (e) => {
+const next = e.target.value || 'all';
+if (next === (state.kbStorage || 'all')) return;
+state.kbStorage = next;
+if (next === 'wiki') {
+if (state.kbKind === 'episodic') state.kbKind = 'all';
+state.kbWithinFuzzyId = '';
+state.kbWithinFuzzyLabel = '';
+state.kbTopic = '';
+} else if (next === 'memory') {
+state.kbKind = 'episodic';
+} else if (state.kbKind === 'episodic') {
+state.kbKind = 'all';
+}
+state.kbTopicDropdownOpen = false;
+state.kbTopicFilter = '';
+state.kbPage = 1;
+void loadActiveTab();
+});
+}
 body.querySelectorAll('[data-kb-kind]').forEach((btn) => {
 btn.addEventListener('click', () => {
-state.kbKind = btn.dataset.kbKind;
+const nextKind = btn.dataset.kbKind;
+state.kbKind = nextKind;
+if ((nextKind === 'constraint' || nextKind === 'reference') && state.kbStorage === 'memory') {
+state.kbStorage = 'all';
+} else if (nextKind === 'episodic' && state.kbStorage === 'wiki') {
+state.kbStorage = 'all';
+}
 state.kbTopicDropdownOpen = false;
 state.kbTopicFilter = '';
 state.kbPage = 1;
@@ -10603,10 +12063,131 @@ kind: el.dataset.kbKind || undefined,
 });
 });
 body.querySelectorAll('[data-open-kb]').forEach((el) => {
-el.addEventListener('click', () => {
-void openKbItem({ id: el.dataset.openKb, scope: state.kbScope });
+el.addEventListener('click', (e) => {
+e.stopPropagation();
+const targetId = el.dataset.openKb;
+if (!targetId || String(targetId).startsWith('candidate:')) return;
+void openKbItem({ id: targetId, scope: state.kbScope });
 });
 });
+body.querySelectorAll('[data-stop-summary]').forEach((el) => {
+el.addEventListener('click', (e) => {
+e.stopPropagation();
+});
+});
+body.querySelectorAll('[data-jump-triage-conflicts]').forEach((btn) => {
+btn.addEventListener('click', (e) => {
+e.stopPropagation();
+state.tab = 'triage';
+state.triageFilter = 'conflicts';
+renderTabs();
+void loadActiveTab();
+});
+});
+body.querySelectorAll('.kb-doc-content [data-open-md-file]').forEach((btn) => {
+btn.addEventListener('click', (e) => {
+e.preventDefault();
+e.stopPropagation();
+const target = btn.dataset && btn.dataset.openMdFile;
+if (!target) return;
+const rec = state.kbDetail && state.kbDetail.data && state.kbDetail.data.record;
+const recId = rec ? (rec.rawId || rec.id || '') : '';
+const basePath = rec && getKbStorageKind(rec) === 'wiki' && rec.scope === 'project'
+? (rec.path || `wiki/${recId}.md`)
+: '';
+void openFileInOrca(target, { basePath });
+});
+});
+body.querySelectorAll('.kb-doc-content a[data-ext-url]').forEach((link) => {
+link.addEventListener('click', (e) => {
+const url = link.dataset && link.dataset.extUrl;
+if (url && window.orca && window.orca.shell && typeof window.orca.shell.openExternal === 'function') {
+e.preventDefault();
+void window.orca.shell.openExternal(url).catch(() => {});
+}
+});
+});
+const toggleRawBtn = $('btn-kb-toggle-raw');
+if (toggleRawBtn && state.kbDetail) {
+toggleRawBtn.addEventListener('click', () => {
+state.kbDetail.rawMode = !state.kbDetail.rawMode;
+renderBody();
+});
+}
+const toggleExpandBtn = $('btn-kb-toggle-expand');
+if (toggleExpandBtn && state.kbDetail) {
+toggleExpandBtn.addEventListener('click', () => {
+state.kbDetail.expandedBody = !state.kbDetail.expandedBody;
+renderBody();
+});
+}
+const copyBodyBtn = $('btn-kb-copy-body');
+if (copyBodyBtn && state.kbDetail && state.kbDetail.data && state.kbDetail.data.record) {
+copyBodyBtn.addEventListener('click', async () => {
+const rec = state.kbDetail.data.record;
+const content = String(rec.content || rec.snippet || '');
+if (typeof copyTextSilently === 'function' && await copyTextSilently(content)) {
+state.kbDetail.copiedBody = true;
+renderBody();
+if (kbBodyCopyTimer) clearTimeout(kbBodyCopyTimer);
+kbBodyCopyTimer = setTimeout(() => {
+kbBodyCopyTimer = null;
+if (state.kbDetail) {
+state.kbDetail.copiedBody = false;
+renderBody();
+}
+}, 1500);
+}
+});
+}
+const copyIdBtn = $('btn-kb-copy-id');
+if (copyIdBtn && state.kbDetail && state.kbDetail.data && state.kbDetail.data.record) {
+copyIdBtn.addEventListener('click', async () => {
+const rec = state.kbDetail.data.record;
+const copyVal = String(rec.rawId || rec.id || '');
+if (typeof copyTextSilently === 'function' && await copyTextSilently(copyVal)) {
+state.kbDetail.copiedId = true;
+renderBody();
+if (kbIdCopyTimer) clearTimeout(kbIdCopyTimer);
+kbIdCopyTimer = setTimeout(() => {
+kbIdCopyTimer = null;
+if (state.kbDetail) {
+state.kbDetail.copiedId = false;
+renderBody();
+}
+}, 1500);
+}
+});
+}
+const openReaderBtn = $('btn-kb-open-reader');
+if (openReaderBtn && state.kbDetail && state.kbDetail.data && state.kbDetail.data.record) {
+openReaderBtn.addEventListener('click', () => {
+const rec = state.kbDetail.data.record;
+const recId = rec.rawId || rec.id || '';
+const storage = getKbStorageKind(rec);
+const storageLabel = storage === 'wiki' ? 'Wiki' : 'DB';
+const sourcePath = storage === 'wiki' && rec.scope === 'project'
+? (rec.path || `wiki/${recId}.md`)
+: '';
+const readerPayload = {
+id: recId,
+title: formatKbTitle(rec),
+meta: `${storageLabel} · ${recId}`,
+storage,
+kbId: recId,
+kbScope: rec.scope || state.kbScope || 'local',
+sourcePath,
+text: String(rec.content || rec.snippet || ''),
+rawMode: Boolean(state.kbDetail.rawMode),
+forceMarkdown: true,
+};
+if (typeof openMarkdownReader === 'function') {
+void openMarkdownReader(readerPayload);
+} else if (typeof openInlineTextModal === 'function') {
+openInlineTextModal(readerPayload);
+}
+});
+}
 const closeDetailBtn = $('btn-kb-detail-close');
 if (closeDetailBtn) {
 closeDetailBtn.addEventListener('click', () => {
@@ -10715,8 +12296,10 @@ scope: rec.scope || state.kbScope,
 },
 });
 state.notice = { tone: 'ok', title: tr(`已记录反馈 (${tStatus(outcome)})`, `Feedback recorded (${tStatus(outcome)})`), detail: rec.title || rec.id };
+if (state.kbDetail) state.kbDetail.lastFeedback = outcome;
 if ((outcome === 'adopted' || outcome === 'helpful') && (rec.kind === 'episodic' || rec.storageKind === 'memory')) {
 await openKbItem({ id: rec.rawId || rec.id, scope: rec.scope || state.kbScope, kind: 'episodic' });
+if (state.kbDetail) state.kbDetail.lastFeedback = outcome;
 void loadActiveTab();
 } else {
 renderBody();
@@ -11575,173 +13158,6 @@ if (code === 'ja') return state.lang === 'en' ? 'Japanese' : '日文';
 if (code === 'ko') return state.lang === 'en' ? 'Korean' : '韩文';
 return code;
 }
-function isMarkdownArtifact(title, meta, text) {
-const hint = `${title || ''} ${meta || ''}`.toLowerCase();
-if (/\.(?:md|markdown|mdx)\b/.test(hint)) return true;
-if (/\.(?:json|jsonl|yaml|yml|toml|log|txt|xml|csv|ts|js|css|html)\b/.test(hint)) return false;
-const src = String(text || '').trim();
-if (!src) return false;
-if (/^\s*[\[{]/.test(src)) {
-try { JSON.parse(src); return false; } catch {}
-}
-if (/^---\r?\n[\s\S]+?\r?\n---\r?\n[\s\S]*^#{1,6}\s+/m.test(src)) return true;
-let signals = 0;
-if (/^#{1,6}\s+\S/m.test(src)) signals += 2;
-if (/^```/m.test(src)) signals += 1;
-  if (/^\s*[-*+]\s+\S/m.test(src)) signals += 1;
-  if (/\*\*[^*\n]+\*\*/.test(src)) signals += 1;
-  return signals >= 2;
-}
-
-function renderMarkdownInline(raw) {
-  const codeSlots = [];
-  const withPlaceholders = String(raw || '').replace(/`([^`\n]+)`/g, (_, code) => {
-const idx = codeSlots.length;
-codeSlots.push(`<code>${escapeHtml(code)}</code>`);
-return `\u0000CODE${idx}\u0000`;
-});
-let html = escapeHtml(withPlaceholders);
-html = html.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (full, label, rawUrl) => {
-const url = rawUrl.replace(/&amp;/g, '&');
-if (!/^(?:https?:|mailto:)/i.test(url)) return full;
-return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" data-ext-url="${escapeHtml(url)}">${label}</a>`;
-});
-html = html.replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>');
-html = html.replace(/~~([^~\n]+?)~~/g, '<del>$1</del>');
-html = html.replace(/(^|[^*\w])\*([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>');
-return html.replace(/\u0000CODE(\d+)\u0000/g, (_, idx) => codeSlots[Number(idx)] || '');
-}
-function splitMarkdownTableRow(line) {
-const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
-return trimmed.split('|').map((cell) => cell.trim());
-}
-function renderArtifactMarkdown(rawText) {
-let src = String(rawText || '').replace(/\r\n?/g, '\n');
-const blocks = [];
-const fmMatch = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(src);
-if (fmMatch && /:/.test(fmMatch[1])) {
-const fmBody = fmMatch[1].trim();
-const fmLines = fmBody ? fmBody.split('\n').length : 0;
-blocks.push(
-`<details class="md-frontmatter"><summary>YAML Frontmatter (${fmLines} ${tr('行', 'lines')})</summary><pre>${escapeHtml(fmBody)}</pre></details>`,
-);
-src = src.slice(fmMatch[0].length);
-}
-const lines = src.split('\n');
-let i = 0;
-const isSpecialStart = (ln, nextLn) => {
-const t = ln.trim();
-if (!t) return true;
-if (/^```/.test(t)) return true;
-    if (/^#{1,6}\s+/.test(t)) return true;
-    if (/^(?:---+|\*\*\*+|___+)\s*$/.test(t)) return true;
-    if (/^>\s?/.test(t)) return true;
-    if (/^\s*[-*+]\s+/.test(ln) || /^\s*\d+\.\s+/.test(ln)) return true;
-    if (ln.includes('|') && typeof nextLn === 'string' && /^\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(nextLn.trim())) return true;
-    return false;
-  };
-
-  while (i < lines.length) {
-    const line = lines[i];
-    const trimmed = line.trim();
-    if (!trimmed) {
-      i += 1;
-      continue;
-    }
-    const fenceMatch = /^```([^\s`]*)/.exec(trimmed);
-    if (fenceMatch) {
-      const lang = fenceMatch[1] || '';
-      const codeLines = [];
-      i += 1;
-      while (i < lines.length && !/^```\s*$/.test(lines[i].trim())) {
-codeLines.push(lines[i]);
-i += 1;
-}
-if (i < lines.length) i += 1;
-blocks.push(
-`<div class="md-code-block">${lang ? `<div class="md-code-lang">${escapeHtml(lang)}</div>` : ''}<pre><code>${escapeHtml(codeLines.join('\n'))}</code></pre></div>`,
-);
-continue;
-}
-const headMatch = /^(#{1,6})\s+(.+?)\s*#*$/.exec(trimmed);
-if (headMatch) {
-const level = headMatch[1].length;
-blocks.push(`<h${level}>${renderMarkdownInline(headMatch[2])}</h${level}>`);
-i += 1;
-continue;
-}
-if (/^(?:---+|\*\*\*+|___+)\s*$/.test(trimmed)) {
-blocks.push('<hr/>');
-i += 1;
-continue;
-}
-if (/^>\s?/.test(trimmed)) {
-const qLines = [];
-while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
-qLines.push(renderMarkdownInline(lines[i].trim().replace(/^>\s?/, '')));
-i += 1;
-}
-blocks.push(`<blockquote>${qLines.join('<br/>')}</blockquote>`);
-continue;
-}
-if (
-line.includes('|') &&
-i + 1 < lines.length &&
-/^\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(lines[i + 1].trim())
-) {
-const headers = splitMarkdownTableRow(line);
-i += 2;
-const rows = [];
-while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
-rows.push(splitMarkdownTableRow(lines[i]));
-i += 1;
-}
-const thead = `<thead><tr>${headers.map((h) => `<th>${renderMarkdownInline(h)}</th>`).join('')}</tr></thead>`;
-const tbody = rows.length
-? `<tbody>${rows.map((r) => `<tr>${headers.map((_, ci) => `<td>${renderMarkdownInline(r[ci] || '')}</td>`).join('')}</tr>`).join('')}</tbody>`
-: '';
-blocks.push(`<div class="md-table-wrap"><table class="md-table">${thead}${tbody}</table></div>`);
-continue;
-}
-const ulMatch = /^(\s*)[-*+]\s+(.+)$/.exec(line);
-if (ulMatch) {
-const items = [];
-while (i < lines.length) {
-const m = /^(\s*)[-*+]\s+(.+)$/.exec(lines[i]);
-if (!m) break;
-const pad = Math.min(Math.floor(m[1].length / 2), 3) * 14;
-items.push(`<li${pad ? ` style="margin-left:${pad}px;"` : ''}>${renderMarkdownInline(m[2])}</li>`);
-i += 1;
-}
-blocks.push(`<ul>${items.join('')}</ul>`);
-continue;
-}
-const olMatch = /^(\s*)\d+\.\s+(.+)$/.exec(line);
-if (olMatch) {
-const items = [];
-while (i < lines.length) {
-const m = /^(\s*)\d+\.\s+(.+)$/.exec(lines[i]);
-if (!m) break;
-const pad = Math.min(Math.floor(m[1].length / 2), 3) * 14;
-items.push(`<li${pad ? ` style="margin-left:${pad}px;"` : ''}>${renderMarkdownInline(m[2])}</li>`);
-i += 1;
-}
-blocks.push(`<ol>${items.join('')}</ol>`);
-continue;
-}
-const paraLines = [];
-while (i < lines.length && !isSpecialStart(lines[i], lines[i + 1])) {
-paraLines.push(renderMarkdownInline(lines[i]));
-i += 1;
-}
-if (paraLines.length) {
-blocks.push(`<p>${paraLines.join('<br/>')}</p>`);
-} else {
-i += 1;
-}
-}
-return `<div class="md-view">${blocks.join('')}</div>`;
-}
 function renderArtifactModal() {
 const backdrop = $('artifact-backdrop');
 if (!backdrop) return;
@@ -11757,19 +13173,37 @@ const cachedTrans = (m.translations && m.translations[targetLang]) || null;
 const showingTranslated = m.view === 'translated' && Boolean(cachedTrans && cachedTrans.text);
 const titleEl = $('artifact-modal-title');
 const metaEl = $('artifact-modal-meta');
+const backBtn = $('artifact-back-btn');
 const langSel = $('artifact-target-lang');
 const transBtn = $('artifact-translate-btn');
 const transLabel = $('artifact-translate-label');
 const toggleBtn = $('artifact-toggle-view');
 const rawBtn = $('artifact-toggle-raw');
 const copyBtn = $('artifact-copy-btn');
+const openEditorBtn = $('artifact-open-editor-btn');
 const bannerEl = $('artifact-modal-banner');
 const bodyEl = $('artifact-modal-body');
 const displayText = showingTranslated && cachedTrans ? cachedTrans.text : (m.text || '');
-const isMd = Boolean(!m.loading && !m.error && displayText && isMarkdownArtifact(m.title || m.id, m.meta, displayText));
+const isMd = Boolean(!m.loading && !m.error && displayText && (m.forceMarkdown || isMarkdownArtifact(m.title || m.id, m.meta, displayText)));
+const parsedJson = (!m.loading && !m.error && displayText && !isMd && typeof parseJsonArtifact === 'function')
+? parseJsonArtifact(m.title || m.id, m.meta, displayText)
+: null;
+const isStructured = isMd || Boolean(parsedJson);
 const useMdRender = isMd && !m.rawMode;
+const useJsonRender = Boolean(parsedJson) && !m.rawMode;
 if (titleEl) titleEl.textContent = m.title || m.id || 'report.md';
 if (metaEl) metaEl.textContent = m.meta || '';
+if (backBtn) {
+const hist = Array.isArray(m.history) ? m.history : [];
+const prev = hist.length ? hist[hist.length - 1] : null;
+backBtn.hidden = !prev;
+if (prev) {
+const prevTitle = prev.title || prev.id || '';
+backBtn.dataset.tip = prevTitle
+? tr(`返回上一篇：${prevTitle}`, `Back to: ${prevTitle}`)
+: tr('返回上一篇', 'Back');
+}
+}
 if (langSel) {
 if (langSel.value !== targetLang) langSel.value = targetLang;
 langSel.disabled = Boolean(m.loading || m.translating);
@@ -11799,12 +13233,14 @@ toggleBtn.hidden = true;
 }
 }
 if (rawBtn) {
-if (isMd && !m.loading) {
+if (isStructured && !m.loading) {
 rawBtn.hidden = false;
-rawBtn.textContent = m.rawMode ? tr('渲染', 'Rendered') : tr('源码', 'Raw');
+rawBtn.textContent = m.rawMode
+? (parsedJson ? tr('树形', 'Tree') : tr('渲染', 'Rendered'))
+: tr('源码', 'Raw');
 rawBtn.dataset.tip = m.rawMode
-? tr('切换回 Markdown 排版视图', 'Switch back to rendered Markdown view')
-: tr('查看原始 Markdown 纯文本', 'Inspect raw Markdown source text');
+? (parsedJson ? tr('切换回可折叠 JSON 树视图', 'Switch back to collapsible JSON tree') : tr('切换回 Markdown 排版视图', 'Switch back to rendered Markdown view'))
+: tr('查看原始纯文本', 'Inspect raw source text');
 } else {
 rawBtn.hidden = true;
 }
@@ -11813,6 +13249,11 @@ if (copyBtn) {
 copyBtn.disabled = Boolean(m.loading || !m.text);
 copyBtn.textContent = m.copied ? tr('已复制', 'Copied') : tr('复制', 'Copy');
 copyBtn.dataset.tip = tr('复制当前显示的原文或译文内容', 'Copy the currently displayed text');
+}
+if (openEditorBtn) {
+openEditorBtn.disabled = Boolean(m.loading || !m.text);
+openEditorBtn.textContent = tr('主区打开', 'Open Wide');
+openEditorBtn.dataset.tip = tr('在 Orca 主工作区标签页中宽屏阅读此文档', 'Open this document in an Orca main editor tab');
 }
 if (bannerEl) {
 if (m.translateError) {
@@ -11843,6 +13284,11 @@ const truncHtml = (!showingTranslated && m.truncated)
 ? `<div class="muted" style="margin-top:8px;font-size:11px;">${escapeHtml(tr('…（后端返回内容已截断）', '…(truncated by backend)'))}</div>`
 : '';
 bodyEl.innerHTML = `${renderArtifactMarkdown(displayText)}${truncHtml}`;
+} else if (useJsonRender && typeof renderJsonTree === 'function') {
+const truncHtml = (!showingTranslated && m.truncated)
+? `<div class="muted" style="margin-top:8px;font-size:11px;">${escapeHtml(tr('…（后端返回内容已截断）', '…(truncated by backend)'))}</div>`
+: '';
+bodyEl.innerHTML = `${renderJsonTree(parsedJson.value)}${truncHtml}`;
 } else {
 const truncNote = (!showingTranslated && m.truncated)
 ? `\n${tr('…（后端返回内容已截断）', '…(truncated by backend)')}`
@@ -11868,43 +13314,223 @@ sessionId: '',
 id: '',
 title: '',
 meta: '',
+storage: '',
+kbId: '',
+kbScope: 'local',
 text: '',
 truncated: false,
 targetLang: '',
 view: 'original',
 rawMode: false,
+forceMarkdown: false,
 translating: false,
 translateError: null,
 translations: {},
 copied: false,
+history: [],
 };
 if (typeof hideTooltip === 'function') hideTooltip();
 renderArtifactModal();
 }
-async function openArtifactModal(sessionId, artifactId, displayTitle) {
+function snapshotArtifactModalState(m) {
+if (!m || !m.open || m.loading) return null;
+return {
+sessionId: m.sessionId || '',
+runId: m.runId || '',
+artifactPath: m.artifactPath || '',
+artifactMap: Array.isArray(m.artifactMap) ? m.artifactMap : [],
+id: m.id || '',
+title: m.title || '',
+meta: m.meta || '',
+storage: m.storage || '',
+kbId: m.kbId || '',
+kbScope: m.kbScope || 'local',
+sourcePath: m.sourcePath || '',
+text: m.text || '',
+truncated: Boolean(m.truncated),
+targetLang: m.targetLang || '',
+view: m.view || 'original',
+rawMode: Boolean(m.rawMode),
+forceMarkdown: Boolean(m.forceMarkdown),
+translations: m.translations && typeof m.translations === 'object' ? m.translations : {},
+};
+}
+function goBackArtifactModal() {
+const m = state.artifactModal;
+if (!m || !m.open || !Array.isArray(m.history) || m.history.length === 0) return;
+artifactModalSeq += 1;
+if (artifactCopyTimer) {
+clearTimeout(artifactCopyTimer);
+artifactCopyTimer = null;
+}
+const nextHistory = m.history.slice(0, -1);
+const prev = m.history[m.history.length - 1];
+state.artifactModal = {
+open: true,
+loading: false,
+error: null,
+...prev,
+translating: false,
+translateError: null,
+copied: false,
+history: nextHistory,
+};
+if (typeof hideTooltip === 'function') hideTooltip();
+renderArtifactModal();
+}
+function buildWorkflowArtifactRefs(wfData) {
+if (!wfData || typeof wfData !== 'object') return [];
+const raw = wfData.artifacts;
+const aliases = (wfData.aliases && typeof wfData.aliases === 'object') ? wfData.aliases : {};
+const aliasById = new Map();
+for (const [k, v] of Object.entries(aliases)) {
+if (v) aliasById.set(String(v), k);
+}
+const out = [];
+if (Array.isArray(raw)) {
+for (const a of raw) {
+if (!a || typeof a !== 'object') continue;
+const id = String(a.id || a.artifact_id || a.alias || '');
+const path = String(a.path || '');
+if (!id || !path) continue;
+const runId = String(a.run_id || a.runId || '');
+const label = runId ? `${runId} / ${path}` : (a.alias || path || id);
+out.push({ id, path, runId, label });
+}
+} else if (raw && typeof raw === 'object') {
+for (const [artKey, a] of Object.entries(raw)) {
+if (!a || typeof a !== 'object') continue;
+const id = String(a.id || artKey);
+const path = String(a.path || '');
+if (!id || !path) continue;
+const runId = String(a.run_id || a.runId || '');
+const alias = aliasById.get(id);
+const label = runId ? `${runId} / ${path}` : (alias ? `${alias} (${path})` : path);
+out.push({ id, path, runId, label });
+}
+}
+return out;
+}
+async function openMarkdownInEditor(opts = {}) {
+const text = String(opts.text || '');
+if (!text) return false;
+if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') {
+return false;
+}
+try {
+const res = await window.orca.plugin.request('panel.openMarkdownPreview', {
+id: String(opts.id || opts.kbId || 'preview'),
+title: String(opts.title || opts.id || 'Evolve Reader'),
+meta: String(opts.meta || ''),
+text,
+rawMode: Boolean(opts.rawMode),
+storage: opts.storage === 'wiki' || opts.storage === 'memory' ? opts.storage : '',
+kbId: String(opts.kbId || ''),
+kbScope: String(opts.kbScope || 'local'),
+sourcePath: String(opts.sourcePath || ''),
+sessionId: String(opts.sessionId || ''),
+runId: String(opts.runId || ''),
+artifactPath: String(opts.artifactPath || ''),
+artifactMap: Array.isArray(opts.artifactMap) ? opts.artifactMap : [],
+}, { timeoutMs: 15000 });
+return Boolean(res && res.opened);
+} catch {
+return false;
+}
+}
+async function openMarkdownReader(opts = {}) {
+const mode = typeof resolveReaderMode === 'function' ? resolveReaderMode(state.readerMode) : (state.readerMode || 'editor');
+if (mode === 'editor' && !opts.forceModal) {
+const opened = await openMarkdownInEditor(opts);
+if (opened) return true;
+}
+openInlineTextModal(opts);
+return false;
+}
+function openInlineTextModal(opts = {}) {
+const text = String(opts.text || '');
+if (!text) return;
+artifactModalSeq += 1;
+if (artifactCopyTimer) {
+clearTimeout(artifactCopyTimer);
+artifactCopyTimer = null;
+}
+const defaultLang = (state.artifactModal && state.artifactModal.targetLang) || getDefaultArtifactTargetLang();
+state.artifactModal = {
+open: true,
+loading: false,
+error: null,
+sessionId: '',
+id: String(opts.id || 'document'),
+title: String(opts.title || opts.id || 'document'),
+meta: String(opts.meta || ''),
+storage: opts.storage === 'wiki' || opts.storage === 'memory' ? opts.storage : '',
+kbId: String(opts.kbId || ''),
+kbScope: String(opts.kbScope || 'local'),
+sourcePath: String(opts.sourcePath || ''),
+text,
+truncated: false,
+targetLang: defaultLang,
+view: 'original',
+rawMode: Boolean(opts.rawMode),
+forceMarkdown: Boolean(opts.forceMarkdown),
+translating: false,
+translateError: null,
+translations: {},
+copied: false,
+history: [],
+};
+if (typeof hideTooltip === 'function') hideTooltip();
+renderArtifactModal();
+}
+async function openArtifactModal(sessionId, artifactId, displayTitle, explicitRunId = '', opts = {}) {
 if (!sessionId || !artifactId) return;
 const reqWs = typeof getCurrentWsPath === 'function' ? getCurrentWsPath() : '';
 const seq = ++artifactModalSeq;
 const defaultLang = (state.artifactModal && state.artifactModal.targetLang) || getDefaultArtifactTargetLang();
+const wfData = state.wfDetail && state.wfDetail.id === sessionId ? state.wfDetail.data : null;
+const builtRefs = buildWorkflowArtifactRefs(wfData);
+const artifactMap = builtRefs.length
+? builtRefs
+: ((state.artifactModal && Array.isArray(state.artifactModal.artifactMap)) ? state.artifactModal.artifactMap : []);
+let nextHistory = [];
+if (opts && opts.pushHistory && state.artifactModal && state.artifactModal.open) {
+const existing = Array.isArray(state.artifactModal.history) ? state.artifactModal.history : [];
+const snap = snapshotArtifactModalState(state.artifactModal);
+nextHistory = snap ? [...existing, snap] : existing;
+}
+const preferEditor = !(opts && opts.pushHistory)
+&& (typeof resolveReaderMode === 'function' ? resolveReaderMode(state.readerMode) : (state.readerMode || 'editor')) === 'editor';
+if (!preferEditor) {
 state.artifactModal = {
 open: true,
 loading: true,
 error: null,
 sessionId,
+runId: String(explicitRunId || ''),
+artifactPath: '',
+artifactMap,
 id: artifactId,
 title: displayTitle || artifactId,
 meta: '',
+storage: '',
+kbId: '',
+kbScope: 'local',
+sourcePath: '',
 text: '',
 truncated: false,
 targetLang: defaultLang,
 view: 'original',
 rawMode: false,
+forceMarkdown: false,
 translating: false,
 translateError: null,
 translations: {},
 copied: false,
+history: nextHistory,
 };
 renderArtifactModal();
+}
 try {
 const res = await api('GET', '/api/v1/sessions/artifact', {
 query: { sessionId, artifactId },
@@ -11915,20 +13541,93 @@ const metaParts = [];
 if (res && res.path) metaParts.push(res.path);
 if (res && typeof res.sizeBytes === 'number') metaParts.push(`${res.sizeBytes} B`);
 if (res && res.sha256) metaParts.push(shortHash(res.sha256));
+const meta = metaParts.join(' · ');
+const title = displayTitle || artifactId;
+const matchedMeta = artifactMap.find((a) => a.id === artifactId || (res && res.artifactId && a.id === res.artifactId));
+const runMatch = /\b(run-\d+[a-z0-9_-]*)\b/i.exec(`${title} ${artifactId}`);
+const runId = String(explicitRunId || (matchedMeta && matchedMeta.runId) || (runMatch ? runMatch[1] : ''));
+const logicalArtifactPath = String((res && res.path) || (matchedMeta && matchedMeta.path) || '');
+const cleanRelPath = logicalArtifactPath.replace(/\\/g, '/').replace(/^\.\//, '');
+const exactSourcePath = (res && (res.filePath || res.relativePath))
+? String(res.filePath || res.relativePath)
+: (sessionId && runId && cleanRelPath && !cleanRelPath.startsWith('..')
+? `.evolve/runs/${sessionId}/${runId}/${cleanRelPath}`
+: '');
+if (preferEditor) {
+const isMd = isMarkdownArtifact(title, meta, text);
+const isJson = !isMd && typeof parseJsonArtifact === 'function' && Boolean(parseJsonArtifact(title, meta, text));
+const opened = await openMarkdownInEditor({
+id: `${sessionId}-${artifactId}`,
+title,
+meta,
+text,
+sourcePath: exactSourcePath,
+sessionId,
+runId,
+artifactPath: logicalArtifactPath,
+artifactMap,
+rawMode: !(isMd || isJson),
+});
+if (opened) {
+if (state.artifactModal && state.artifactModal.open) closeArtifactModal();
+return;
+}
+}
 state.artifactModal = {
-...state.artifactModal,
+open: true,
 loading: false,
 error: null,
+sessionId,
+runId,
+artifactPath: logicalArtifactPath,
+artifactMap,
+id: artifactId,
+title,
+meta,
+storage: '',
+kbId: '',
+kbScope: 'local',
+sourcePath: exactSourcePath,
 text,
-meta: metaParts.join(' · '),
 truncated: Boolean(res && res.truncated),
+targetLang: defaultLang,
+view: 'original',
+rawMode: false,
+forceMarkdown: false,
+translating: false,
+translateError: null,
+translations: {},
+copied: false,
+history: nextHistory,
 };
 } catch (err) {
 if (seq !== artifactModalSeq || (typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs)) return;
 state.artifactModal = {
-...state.artifactModal,
+open: true,
 loading: false,
 error: err instanceof Error ? err.message : String(err),
+sessionId,
+runId: String(explicitRunId || ''),
+artifactPath: '',
+artifactMap,
+id: artifactId,
+title: displayTitle || artifactId,
+meta: '',
+storage: '',
+kbId: '',
+kbScope: 'local',
+sourcePath: '',
+text: '',
+truncated: false,
+targetLang: defaultLang,
+view: 'original',
+rawMode: false,
+forceMarkdown: false,
+translating: false,
+translateError: null,
+translations: {},
+copied: false,
+history: nextHistory,
 };
 }
 renderArtifactModal();
@@ -11981,19 +13680,8 @@ if (!m || !m.open || !m.text) return;
 const targetLang = m.targetLang || getDefaultArtifactTargetLang();
 const cachedTrans = (m.translations && m.translations[targetLang]) || null;
 const content = (m.view === 'translated' && cachedTrans && cachedTrans.text) ? cachedTrans.text : m.text;
-try {
-if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-await navigator.clipboard.writeText(content);
-} else if (typeof document.createElement === 'function') {
-const ta = document.createElement('textarea');
-ta.value = content;
-ta.style.position = 'fixed';
-ta.style.opacity = '0';
-document.body.appendChild(ta);
-ta.select();
-document.execCommand('copy');
-ta.remove();
-}
+const copied = await copyTextSilently(content);
+if (copied) {
 m.copied = true;
 renderArtifactModal();
 if (artifactCopyTimer) clearTimeout(artifactCopyTimer);
@@ -12004,7 +13692,6 @@ state.artifactModal.copied = false;
 renderArtifactModal();
 }
 }, 1500);
-} catch {
 }
 }
 const SESSIONS_CHEVRON_SVG = '<svg class="row-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"/></svg>';
@@ -12024,13 +13711,18 @@ if (targetArtId) aliasByArtId.set(String(targetArtId), aliasName);
 const artifacts = Array.isArray(s.artifacts)
 ? s.artifacts.map((a) => ({
 id: a.id || a.artifact_id || a.alias,
+runId: a.run_id || a.runId || '',
 label: a.alias || a.kind || a.id || a.artifact_id,
 })).filter((a) => Boolean(a.id))
 : (s.artifacts && typeof s.artifacts === 'object')
-? Object.keys(s.artifacts).map((artKey) => ({
+? Object.keys(s.artifacts).map((artKey) => {
+const meta = s.artifacts[artKey] || {};
+return {
 id: artKey,
+runId: meta.run_id || meta.runId || '',
 label: aliasByArtId.has(artKey) ? `${aliasByArtId.get(artKey)} (${shortLabel(artKey, 16)})` : artKey,
-}))
+};
+})
 : [];
 const pendingStepDec = steps.find((st) => st.decision_ref && !st.decision && st.status !== 'skipped');
 const pendingDecId = (pendingStepDec && pendingStepDec.decision_ref)
@@ -12078,7 +13770,7 @@ return `
                     <span class="pill ${statusPillClass(run.status)}">${escapeHtml(tStatus(run.status || ''))}</span>
                     ${run.verdict ? `<span class="pill ${run.verdict === 'done' ? 'ok' : 'warn'}">${escapeHtml(tStatus(run.verdict))}</span>` : ''}
                   </div>
-                  <button type="button" class="link-chip" data-wf-artifact="report.md" data-wf-artifact-label="${escapeHtml(`${run.id} / report.md`)}" data-tip="${tr('在阅读弹框中查看 report.md，支持只读多语言翻译', 'Open report.md in reader modal with read-only translation')}">report.md</button>
+                  <button type="button" class="link-chip" data-wf-artifact="report.md" data-wf-run-id="${escapeHtml(run.id)}" data-wf-artifact-label="${escapeHtml(`${run.id} / report.md`)}" data-tip="${tr('在阅读器中查看 report.md，支持只读多语言翻译', 'Open report.md in reader with read-only translation')}">report.md</button>
                 </div>
                 ${(run.started_at || run.finished_at) ? `<div class="muted mono" style="font-size:10.5px;">${escapeHtml(run.started_at || '')}${run.finished_at ? ` → ${escapeHtml(run.finished_at)}` : ''}</div>` : ''}
                 ${run.summary ? `<div class="muted" style="font-size:11.5px;">${escapeHtml(run.summary)}</div>` : ''}
@@ -12093,7 +13785,7 @@ return `
                 </div>` : ''}
                 ${runArts.length ? `<div class="chip-bar">
                   <span class="muted" style="font-size:11px;">${tr('Run 产物', 'Run Artifacts')}:</span>
-                  ${runArts.map((a) => `<button type="button" class="link-chip" data-wf-artifact="${escapeHtml(a.id)}">${escapeHtml(a.path || a.id)}</button>`).join('')}
+                  ${runArts.map((a) => `<button type="button" class="link-chip" data-wf-artifact="${escapeHtml(a.id)}" data-wf-run-id="${escapeHtml(run.id)}" data-wf-artifact-label="${escapeHtml(`${run.id} / ${a.path || a.id}`)}">${escapeHtml(a.path || a.id)}</button>`).join('')}
                 </div>` : ''}
               </div>`;
             };
@@ -12127,7 +13819,7 @@ return `
       ${artifacts.length ? `<div class="lineage-grid">
         <div class="muted">${tr('封存产物', 'Sealed Artifacts')} (${artifacts.length}):</div>
         <div class="chip-bar">
-          ${artifacts.slice(0, 20).map((a) => `<button type="button" class="link-chip" data-wf-artifact="${escapeHtml(a.id)}" data-wf-artifact-label="${escapeHtml(a.label)}" data-tip="${tr('在阅读弹框中打开产物，支持只读 LLM 翻译', 'Open artifact in reader modal with read-only LLM translation')}">${escapeHtml(a.label)}</button>`).join('')}
+          ${artifacts.slice(0, 20).map((a) => `<button type="button" class="link-chip" data-wf-artifact="${escapeHtml(a.id)}"${a.runId ? ` data-wf-run-id="${escapeHtml(a.runId)}"` : ''} data-wf-artifact-label="${escapeHtml(a.label)}" data-tip="${tr('在阅读器中打开产物，支持只读 LLM 翻译', 'Open artifact in reader with read-only LLM translation')}">${escapeHtml(a.label)}</button>`).join('')}
         </div>
       </div>` : ''}
       ${pendingDecId ? `<form id="wf-decide-form" class="inline-form" data-decision-id="${escapeHtml(pendingDecId)}">
@@ -12607,7 +14299,8 @@ if (!state.wfDetail) return;
 const reqSessionId = state.wfDetail.id;
 const artifactId = btn.dataset.wfArtifact;
 const label = btn.dataset.wfArtifactLabel || artifactId;
-void openArtifactModal(reqSessionId, artifactId, label);
+const runId = btn.dataset.wfRunId || '';
+void openArtifactModal(reqSessionId, artifactId, label, runId);
 });
 });
 bindSkillActionButtons(body, {
@@ -13694,6 +15387,15 @@ bodyHtml: `<div class="kv-list">
           <span class="kv-key">${tr('能力集', 'Capabilities')}</span>
           <span class="kv-val mono" ${caps.length ? `data-tip="${escapeHtml(caps.join(', '))}"` : ''}>${escapeHtml(caps.join(', ') || '-')}</span>
         </div>
+        <div class="kv-line">
+          <span class="kv-key">${tr('MD 预览', 'MD Preview')}</span>
+          <span class="kv-val">
+            <select id="ui-reader-mode-select" class="select sm" style="max-width:220px;" aria-label="${tr('MD 预览方式', 'MD preview mode')}" data-tip="${tr('切换知识库与会话报告的默认阅读方式：Orca 主区宽屏阅读标签页（非桌面端自动回退），或插件侧栏内弹框。', 'Choose default Markdown preview surface: Orca main editor tab (wide, auto-falls back on web) or inline sidebar modal.')}">
+              <option value="editor" ${(state.readerMode || 'editor') === 'editor' ? 'selected' : ''}>${tr('Orca 主区阅读页（宽屏）', 'Orca Editor Tab (Wide)')}</option>
+              <option value="modal" ${state.readerMode === 'modal' ? 'selected' : ''}>${tr('插件侧栏内弹框', 'Sidebar Panel Modal')}</option>
+            </select>
+          </span>
+        </div>
       </div>`,
 };
 envMods.features = {
@@ -13716,18 +15418,68 @@ bodyHtml: `${featureList.map((feat) => `<div class="row-item" data-tip="${escape
       ${supportedFeatureCount < featureList.length ? `<div class="muted" style="font-size:11px;margin-top:4px;">${tr('升级本地 self-evolving-workflow CLI 后重载插件即可自动解锁以上未启用能力。', 'Upgrade your local self-evolving-workflow CLI and reload to unlock the remaining features automatically.')}</div>` : ''}`,
 };
 if (storage) {
+const storageItems = [
+{
+label: '.evolve',
+ready: Boolean(storage.hasEvolveDir),
+tip: tr(
+'作用：项目级 Evolve 运行目录，存放配置、本地数据库、Skill 与运行产物。\n判定：检测项目根目录是否存在 .evolve/ 目录。\n开启：运行 evolve init 或 evolve kb init（首次写入记忆时也会自动创建）。',
+'Role: Project-level Evolve runtime directory for config, local DBs, Skills, and run artifacts.\nCheck: Exists when .evolve/ is present at workspace root.\nEnable: Run `evolve init` or `evolve kb init` (also auto-created on first memory write).',
+),
+},
+{
+label: 'Wiki',
+ready: Boolean(storage.hasWiki),
+tip: tr(
+'作用：受治理的正式知识库（Markdown 约束与参考文档），可提交进 Git 共享。\n判定：检测项目 wiki/ 目录及 Wiki 条目/索引是否已初始化。\n开启：运行 evolve kb init，或在「知识库」页点「+ 提议 Wiki」创建首条条目。',
+'Role: Governed formal knowledge base (Markdown constraints & references tracked in Git).\nCheck: Exists when project wiki/ entries or index are initialized.\nEnable: Run `evolve kb init` or click "+ Wiki" in the Knowledge tab.',
+),
+},
+{
+label: tr('记忆库', 'Memory DB'),
+ready: Boolean(storage.hasMemoryDb),
+tip: tr(
+'作用：SQLite 情景记忆库，保存决策、根因修复及热/温/模糊/深层记忆。\n判定：检测 .evolve/memory.db（兼容旧路径 .agent-memory/memory.db）是否存在。\n开启：在「知识库」页点「+ 新建记忆」、运行 evolve kb add，或通过宿主 Hook 自动抽取生成。',
+'Role: SQLite episodic memory database for confirmed fixes, decisions, and tiered memories.\nCheck: Exists when .evolve/memory.db (or legacy .agent-memory/memory.db) exists.\nEnable: Click "+ Memory" in Knowledge tab, run `evolve kb add`, or enable host hooks.',
+),
+},
+{
+label: tr('统计库', 'Telemetry DB'),
+ready: Boolean(storage.hasTelemetryDb),
+tip: tr(
+'作用：知识检索与使用遥测库，驱动「健康度」页的查询热点、零命中率与使用反馈统计。\n判定：检测 .evolve/telemetry.db 文件是否存在。\n开启：无需单独配置——执行一次 evolve search / evolve kb search / evolve kb feedback 或访问健康度分析后会自动创建。',
+'Role: Retrieval & usage telemetry store powering Health hotspots, zero-hit rate, and feedback metrics.\nCheck: Exists when .evolve/telemetry.db is present.\nEnable: Auto-created on first `evolve search`, `evolve kb search`, `evolve kb feedback`, or analytics query.',
+),
+},
+{
+label: tr('代码图', 'CodeGraph'),
+ready: Boolean(storage.hasCodeGraph),
+tip: tr(
+'作用：本地 AST 符号与调用关系索引，支撑「代码图」页检索符号、调用链与影响面。\n判定：检测项目 .codegraph/codegraph.db 索引文件是否存在。\n开启：在「代码图」页点击同步/重建，或在终端运行 evolve code build（后续用 evolve code sync 增量更新）。',
+'Role: Local AST symbol & call-graph index powering the CodeGraph tab and impact analysis.\nCheck: Exists when .codegraph/codegraph.db is present.\nEnable: Build from the CodeGraph tab or run `evolve code build` (`evolve code sync` afterwards).',
+),
+},
+{
+label: tr('工作流库', 'Workflow DB'),
+ready: Boolean(storage.hasWorkflowDb),
+tip: tr(
+'作用：Evolve 编排会话（Session / Run / 决策 / 产物）状态数据库，驱动「会话 → Evolve 会话」。\n判定：检测 .evolve/workflow.db 文件是否存在。\n开启：使用 /ew-orchestrate 或运行 evolve session create 创建首个工作流会话时自动创建。',
+'Role: State database for Evolve Sessions, Runs, decisions, and artifacts shown in the Sessions tab.\nCheck: Exists when .evolve/workflow.db is present.\nEnable: Auto-created when starting your first workflow via `/ew-orchestrate` or `evolve session create`.',
+),
+},
+];
+const storageModeTip = storage.mode === '.evolve'
+? tr('当前存储模式：标准 .evolve/ 目录结构', 'Current storage mode: standard .evolve/ layout')
+: storage.mode === '.agent-memory'
+? tr('当前存储模式：兼容旧版 .agent-memory/ 目录（可通过 evolve kb storage 迁移）', 'Current storage mode: legacy .agent-memory/ layout (migrate via `evolve kb storage`)')
+: tr('当前工作区尚未初始化 .evolve/ 目录，运行 evolve init 或 evolve kb init 即可初始化', 'Workspace not initialized yet; run `evolve init` or `evolve kb init`');
 envMods.storage = {
 id: 'storage',
-titleHtml: tr('存储状态', 'Storage'),
-badgeHtml: `<span class="pill">${escapeHtml(storage.mode || 'evolve')}</span>`,
+titleHtml: `${tr('存储状态', 'Storage')} ${helpIcon(tr('展示当前工作区 6 项本地持久化存储的就绪状态。悬停任意子项可查看其作用、文件检测依据与开启方式。', 'Shows readiness of the 6 local workspace stores. Hover any item for its role, file check, and how to enable it.'))}`,
+badgeHtml: `<span class="pill" data-tip="${escapeHtml(storageModeTip)}">${escapeHtml(storage.mode || 'evolve')}</span>`,
 controlsHtml: '',
 bodyHtml: `<div class="metrics">
-          <div class="row-item"><div class="card-head"><span>.evolve</span>${boolPill(storage.hasEvolveDir)}</div></div>
-          <div class="row-item"><div class="card-head"><span>Wiki</span>${boolPill(storage.hasWiki)}</div></div>
-          <div class="row-item"><div class="card-head"><span>${tr('记忆库', 'Memory DB')}</span>${boolPill(storage.hasMemoryDb)}</div></div>
-          <div class="row-item"><div class="card-head"><span>${tr('统计库', 'Telemetry DB')}</span>${boolPill(storage.hasTelemetryDb)}</div></div>
-          <div class="row-item"><div class="card-head"><span>${tr('代码图', 'CodeGraph')}</span>${boolPill(storage.hasCodeGraph)}</div></div>
-          <div class="row-item"><div class="card-head"><span>${tr('工作流库', 'Workflow DB')}</span>${boolPill(storage.hasWorkflowDb)}</div></div>
+          ${storageItems.map((it) => `<div class="row-item" tabindex="0" style="cursor:help;" data-tip="${escapeHtml(it.tip)}"><div class="card-head"><span>${escapeHtml(it.label)}</span>${boolPill(it.ready)}</div></div>`).join('')}
         </div>`,
 };
 }
@@ -13944,6 +15696,12 @@ const langSel = $('ui-lang-select');
 if (langSel) {
 langSel.addEventListener('change', () => {
 void setUiLanguage(langSel.value);
+});
+}
+const readerModeSel = $('ui-reader-mode-select');
+if (readerModeSel) {
+readerModeSel.addEventListener('change', () => {
+void setReaderMode(readerModeSel.value);
 });
 }
 body.querySelectorAll('[data-doctor-section]').forEach((btn) => {
@@ -14408,7 +16166,9 @@ tipLines.push(`${tr('分支', 'Branch')}: ${branch}`);
 if (path) {
 tipLines.push(`${tr('路径', 'Path')}: ${path}`);
 }
-if (st && st.state === 'connected') {
+if (state.switchingWorkspace) {
+tipLines.push(tr('状态: 正在切换工作区…', 'Status: Switching workspace…'));
+} else if (st && st.state === 'connected') {
 const ver = st.version ? ` · Evolve ${st.version}` : '';
 tipLines.push(tr(`状态: 已连接${ver}`, `Status: Connected${ver}`));
 } else if (st && st.state === 'error') {
@@ -14426,7 +16186,19 @@ tooltip: tipLines.join('\n'),
 function renderHeader() {
 const st = state.status;
 const dot = $('status-dot');
-dot.className = 'dot ' + (st && st.state === 'connected' ? 'ok' : st && st.state === 'error' ? 'err' : '');
+dot.className = 'dot ' + (
+state.switchingWorkspace
+? 'switching'
+: st && st.state === 'connected'
+? 'ok'
+: st && st.state === 'error'
+? 'err'
+: ''
+);
+const wsProgress = $('ws-progress');
+if (wsProgress) {
+wsProgress.hidden = !state.switchingWorkspace;
+}
 const meta = formatWorkspaceHeaderMeta(st);
 $('ws-name').textContent = meta.primary;
 const sub = $('ws-worktree');
@@ -14502,21 +16274,38 @@ const SNAPSHOT_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_MEM_WORKSPACES = 4;
 const MAX_STORED_WORKSPACES = 3;
 const workspaceMemoryCache = new Map();
+const workspaceIdToPath = new Map();
+const workspaceMetaCache = new Map();
 let persistedSnapshots = {};
 let activeWsPath = '';
+let activeWsId = '';
 let tabLoadSeq = 0;
+let refreshSeq = 0;
 let prefetchGen = 0;
 let prefetchTimer = null;
 let sseMutationTimer = null;
 let persistSnapshotTimer = null;
 let refreshFeedbackTimer = null;
+let wsSwitchFallbackTimer = null;
 function getCurrentWsPath() {
 return (state.status && state.status.workspace && state.status.workspace.path) || activeWsPath || '';
 }
-function saveWorkspaceToMemory(wsPath) {
+function getCurrentWsId() {
+return (state.status && state.status.workspace && state.status.workspace.workspaceId) || activeWsId || '';
+}
+function saveWorkspaceToMemory(wsPath, wsId) {
 if (!wsPath) return;
+const effectiveId = wsId || (state.status && state.status.workspace && state.status.workspace.workspaceId) || '';
+if (effectiveId) workspaceIdToPath.set(effectiveId, wsPath);
+const hasAnyData = Boolean(
+state.overview
+|| state.codeOverview
+|| (state.data && Object.keys(state.data).some((k) => Boolean(state.data[k]))),
+);
+if (!hasAnyData) return;
 if (workspaceMemoryCache.has(wsPath)) workspaceMemoryCache.delete(wsPath);
 workspaceMemoryCache.set(wsPath, {
+workspaceId: effectiveId,
 overview: state.overview,
 data: { ...state.data },
 wikiChanges: Array.isArray(state.wikiChanges) ? [...state.wikiChanges] : [],
@@ -14529,12 +16318,38 @@ const oldest = workspaceMemoryCache.keys().next().value;
 if (oldest !== undefined) workspaceMemoryCache.delete(oldest);
 }
 }
-function hydrateWorkspaceSnapshot(wsPath) {
-if (!wsPath) return false;
-const mem = workspaceMemoryCache.get(wsPath);
-const src = mem || (persistedSnapshots && persistedSnapshots[wsPath]);
+function findSnapshotSource(wsPath, wsId) {
+let resolvedPath = wsPath || (wsId && workspaceIdToPath.get(wsId)) || '';
+if (resolvedPath) {
+const mem = workspaceMemoryCache.get(resolvedPath);
+if (mem) return { path: resolvedPath, src: mem };
+const stored = persistedSnapshots && persistedSnapshots[resolvedPath];
+if (stored) return { path: resolvedPath, src: stored };
+}
+if (wsId) {
+for (const [p, entry] of workspaceMemoryCache.entries()) {
+if (entry && entry.workspaceId === wsId) {
+workspaceIdToPath.set(wsId, p);
+return { path: p, src: entry };
+}
+}
+if (persistedSnapshots && typeof persistedSnapshots === 'object') {
+for (const [p, entry] of Object.entries(persistedSnapshots)) {
+if (entry && entry.workspaceId === wsId) {
+workspaceIdToPath.set(wsId, p);
+return { path: p, src: entry };
+}
+}
+}
+}
+return null;
+}
+function hydrateWorkspaceSnapshot(wsPath, wsId) {
+const found = findSnapshotSource(wsPath, wsId);
+const src = found && found.src;
 if (!src || typeof src !== 'object') return false;
 if (typeof src.savedAt === 'number' && Date.now() - src.savedAt > SNAPSHOT_TTL_MS) return false;
+if (found.path && !activeWsPath) activeWsPath = found.path;
 let restored = false;
 if (!state.overview && src.overview) {
 state.overview = src.overview;
@@ -14580,6 +16395,7 @@ if (state.data.exporters) data.exporters = state.data.exporters;
 if (state.data.doctor) data.doctor = state.data.doctor;
 if (state.codeOverview) data.codegraph = [];
 const snap = {
+workspaceId: getCurrentWsId() || '',
 overview: state.overview || null,
 data,
 wikiChanges: Array.isArray(state.wikiChanges) ? state.wikiChanges.slice(0, 15).map((ch) => ({
@@ -14663,7 +16479,7 @@ activeTabFresh: Boolean(!force && fresh[state.tab] && state.data[state.tab]),
 function schedulePersistSnapshot() {
 const wsPath = getCurrentWsPath();
 if (!wsPath) return;
-saveWorkspaceToMemory(wsPath);
+saveWorkspaceToMemory(wsPath, getCurrentWsId());
 if (persistSnapshotTimer) clearTimeout(persistSnapshotTimer);
 persistSnapshotTimer = setTimeout(() => {
 persistSnapshotTimer = null;
@@ -14795,8 +16611,42 @@ await new Promise((r) => setTimeout(r, 60));
 }
 }
 }
+function renderWorkspaceSkeleton(body, mode) {
+let label;
+if (mode === 'switch') {
+const meta = formatWorkspaceHeaderMeta(state.status);
+const targetName = meta && meta.primary && meta.primary !== 'Evolve Studio' ? meta.primary : '';
+label = targetName
+? tr(`正在切换至 ${targetName}…`, `Switching to ${targetName}…`)
+: tr('正在切换工作区…', 'Switching workspace…');
+} else if (mode === 'connect') {
+label = tr('正在连接本机 Evolve 服务…', 'Connecting to local Evolve backend…');
+} else {
+label = tr('加载中…', 'Loading…');
+}
+body.innerHTML = `<div class="ws-loading-shell" role="status" aria-live="polite">
+    <div class="ws-loading-bar">
+      <span class="ws-spinner" aria-hidden="true"></span>
+      <span>${escapeHtml(label)}</span>
+    </div>
+    <div class="skel-card" aria-hidden="true">
+      <div class="skel-row"><span class="skel-line title"></span><span class="skel-pill"></span></div>
+      <div class="skel-line wide"></div>
+      <div class="skel-line mid"></div>
+    </div>
+    <div class="skel-card" aria-hidden="true">
+      <div class="skel-row"><span class="skel-line title"></span><span class="skel-pill"></span></div>
+      <div class="skel-line wide"></div>
+      <div class="skel-line short"></div>
+    </div>
+  </div>`;
+}
 function renderBody() {
 const body = $('body');
+if (state.switchingWorkspace && !state.data[state.tab]) {
+renderWorkspaceSkeleton(body, 'switch');
+return;
+}
 if (!state.status) {
 if (state.data[state.tab]) {
 const d = state.data[state.tab];
@@ -14808,7 +16658,7 @@ if (state.tab === 'sessions') { renderSessionsTab(body, d, counts); return; }
 if (state.tab === 'codegraph') { renderCodeGraphTab(body, d, counts); return; }
 if (state.tab === 'doctor') { renderDoctorTab(body, d, counts); return; }
 }
-body.innerHTML = `<div class="empty">${tr('正在连接本机 Evolve 服务…', 'Connecting to local Evolve backend…')}</div>`;
+renderWorkspaceSkeleton(body, 'connect');
 return;
 }
 if (state.status.state !== 'connected') {
@@ -14823,7 +16673,7 @@ body.innerHTML = `<div class="card">
 return;
 }
 if (!state.data[state.tab] && (state.loading || state.tabDirty[state.tab])) {
-body.innerHTML = `<div class="empty">${tr('加载中…', 'Loading…')}</div>`;
+renderWorkspaceSkeleton(body, 'tab');
 return;
 }
 const d = state.data[state.tab];
@@ -14923,21 +16773,64 @@ renderTabs();
 } else if (reqTab === 'kb') {
 const canFilterTiers = isFeatureSupported('kbTierFilter');
 if (!canFilterTiers) sanitizeUnsupportedFeatureState();
+const kbStorage = state.kbStorage || 'all';
+const effectiveKind = kbStorage === 'memory'
+? 'episodic'
+: (kbStorage === 'wiki' && state.kbKind === 'episodic' ? 'all' : (state.kbKind || 'all'));
+const fetchWikiPair = kbStorage === 'wiki' && effectiveKind === 'all';
 const kbParams = { scope: state.kbScope, limit: 40, page: state.kbPage || 1 };
-if (state.kbKind && state.kbKind !== 'all') kbParams.kind = state.kbKind;
+if (!fetchWikiPair && effectiveKind && effectiveKind !== 'all') kbParams.kind = effectiveKind;
 if (canFilterTiers) {
 if (state.kbWithinFuzzyId) {
 kbParams.withinFuzzyId = state.kbWithinFuzzyId;
-} else if (state.kbTier && state.kbTier !== 'top') {
+} else if (kbStorage !== 'wiki' && state.kbTier && state.kbTier !== 'top') {
 kbParams.tier = state.kbTier;
 }
-if (state.kbTopic) kbParams.topic = state.kbTopic;
-if (state.kbKind === 'all' || state.kbKind === 'episodic') {
+if (kbStorage !== 'wiki' && state.kbTopic) kbParams.topic = state.kbTopic;
+if (kbStorage !== 'wiki' && (effectiveKind === 'all' || effectiveKind === 'episodic')) {
 void loadKbTopics(state.kbScope, force);
 }
 }
+const mergeWikiLists = (cItems, rItems) => {
+const seen = new Set();
+const merged = [];
+for (const it of [...cItems, ...rItems]) {
+if (!it || typeof it !== 'object') continue;
+const k = String(it.rawId || it.id || '');
+if (k && seen.has(k)) continue;
+if (k) seen.add(k);
+merged.push(it);
+}
+return merged;
+};
 if (state.kbQuery) {
 const mode = state.kbSearchMode === 'context' ? 'context' : 'merged';
+if (fetchWikiPair && mode === 'merged') {
+const [cRes, rRes] = await Promise.allSettled([
+api('GET', '/api/v1/kb/search', {
+...reqExtra,
+query: { ...kbParams, kind: 'constraint', q: state.kbQuery, mode: 'merged', from: 'kb' },
+}),
+api('GET', '/api/v1/kb/search', {
+...reqExtra,
+query: { ...kbParams, kind: 'reference', q: state.kbQuery, mode: 'merged', from: 'kb' },
+}),
+]);
+if (seq !== tabLoadSeq || getCurrentWsPath() !== reqWs) return;
+if (cRes.status === 'rejected' && rRes.status === 'rejected') throw cRes.reason;
+const cVal = cRes.status === 'fulfilled' ? cRes.value : null;
+const rVal = rRes.status === 'fulfilled' ? rRes.value : null;
+const primaryRes = cVal || rVal;
+state.kbPagination = null;
+state.kbContextSummary = null;
+state.kbSearchBackend = (primaryRes && primaryRes.knowledge_backend && typeof primaryRes.knowledge_backend === 'object')
+? primaryRes.knowledge_backend
+: null;
+const cResults = Array.isArray(cVal && cVal.results) ? cVal.results.filter((it) => it.source !== 'code') : [];
+const rResults = Array.isArray(rVal && rVal.results) ? rVal.results.filter((it) => it.source !== 'code') : [];
+const merged = mergeWikiLists(cResults, rResults).sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0));
+state.data.kb = { results: merged };
+} else {
 const res = await api('GET', '/api/v1/kb/search', {
 ...reqExtra,
 query: {
@@ -14945,7 +16838,7 @@ query: {
 q: state.kbQuery,
 mode,
 from: 'kb',
-...(canFilterTiers && state.kbExpandFuzzy && !state.kbWithinFuzzyId ? { expandFuzzy: true } : {}),
+...(canFilterTiers && kbStorage !== 'wiki' && state.kbExpandFuzzy && !state.kbWithinFuzzyId ? { expandFuzzy: true } : {}),
 },
 });
 if (seq !== tabLoadSeq || getCurrentWsPath() !== reqWs) return;
@@ -14954,9 +16847,9 @@ state.kbSearchBackend = (res && res.knowledge_backend && typeof res.knowledge_ba
 ? res.knowledge_backend
 : null;
 if (mode === 'context') {
-const cList = Array.isArray(res && res.constraints) ? res.constraints : [];
-const rList = Array.isArray(res && res.references) ? res.references : [];
-const eList = Array.isArray(res && res.episodic) ? res.episodic : [];
+const cList = kbStorage === 'memory' ? [] : (Array.isArray(res && res.constraints) ? res.constraints : []);
+const rList = kbStorage === 'memory' ? [] : (Array.isArray(res && res.references) ? res.references : []);
+const eList = kbStorage === 'wiki' ? [] : (Array.isArray(res && res.episodic) ? res.episodic : []);
 state.kbContextSummary = {
 constraints: cList.length,
 references: rList.length,
@@ -14967,10 +16860,39 @@ state.data.kb = { results: [...cList, ...rList, ...eList] };
 } else {
 state.kbContextSummary = null;
 const results = Array.isArray(res && res.results)
-? res.results.filter((item) => item.source !== 'code')
+? res.results.filter((item) => item.source !== 'code' && matchesKbStorageFilter(item, kbStorage))
 : [];
 state.data.kb = { results };
 }
+}
+} else if (fetchWikiPair) {
+state.kbContextSummary = null;
+state.kbSearchBackend = null;
+const [cRes, rRes] = await Promise.allSettled([
+api('GET', '/api/v1/kb/list', {
+...reqExtra,
+query: { ...kbParams, kind: 'constraint', status: state.kbStatus || 'active' },
+}),
+api('GET', '/api/v1/kb/list', {
+...reqExtra,
+query: { ...kbParams, kind: 'reference', status: state.kbStatus || 'active' },
+}),
+]);
+if (seq !== tabLoadSeq || getCurrentWsPath() !== reqWs) return;
+if (cRes.status === 'rejected' && rRes.status === 'rejected') throw cRes.reason;
+const cVal = cRes.status === 'fulfilled' ? cRes.value : null;
+const rVal = rRes.status === 'fulfilled' ? rRes.value : null;
+const cItems = Array.isArray(cVal && cVal.results) ? cVal.results : [];
+const rItems = Array.isArray(rVal && rVal.results) ? rVal.results : [];
+const cPag = cVal && cVal.pagination;
+const rPag = rVal && rVal.pagination;
+const hasPrev = Boolean((cPag && cPag.previousPage) || (rPag && rPag.previousPage));
+const hasNext = Boolean((cPag && cPag.nextPage) || (rPag && rPag.nextPage));
+const curPage = state.kbPage || 1;
+state.data.kb = { results: mergeWikiLists(cItems, rItems) };
+state.kbPagination = (hasPrev || hasNext)
+? { page: curPage, previousPage: hasPrev ? Math.max(1, curPage - 1) : null, nextPage: hasNext ? curPage + 1 : null }
+: null;
 } else {
 state.kbContextSummary = null;
 state.kbSearchBackend = null;
@@ -15084,6 +17006,7 @@ renderBody();
 async function refreshAll(force = false, opts = {}) {
 const isManual = Boolean(opts && opts.manual);
 if (isManual && state.refreshing) return;
+const myRefreshSeq = ++refreshSeq;
 if (isManual) {
 if (refreshFeedbackTimer) {
 clearTimeout(refreshFeedbackTimer);
@@ -15114,32 +17037,50 @@ state.status = opts.status;
 } else if (needStatusCheck) {
 try {
 const boot = await window.orca.plugin.request('panel.bootstrap');
+if (myRefreshSeq !== refreshSeq) return;
 if (boot && boot.status) {
 state.status = boot.status;
 bootstrapFresh = applyBootstrapSnapshot(boot, force);
 } else {
-state.status = await window.orca.plugin.request('panel.status');
+const nextStatus = await window.orca.plugin.request('panel.status');
+if (myRefreshSeq !== refreshSeq) return;
+state.status = nextStatus;
 }
 } catch {
+if (myRefreshSeq !== refreshSeq) return;
 try {
-state.status = await window.orca.plugin.request('panel.status');
+const nextStatus = await window.orca.plugin.request('panel.status');
+if (myRefreshSeq !== refreshSeq) return;
+state.status = nextStatus;
 } catch (err) {
+if (myRefreshSeq !== refreshSeq) return;
 state.error = err instanceof Error ? err.message : String(err);
 }
 }
 }
+if (myRefreshSeq !== refreshSeq) return;
 const wsPath = (state.status && state.status.workspace && state.status.workspace.path) || '';
+const wsId = (state.status && state.status.workspace && state.status.workspace.workspaceId) || '';
 if (wsPath) activeWsPath = wsPath;
+if (wsId) activeWsId = wsId;
+if (wsId && wsPath) workspaceIdToPath.set(wsId, wsPath);
+if (wsId && state.status && state.status.workspace) {
+workspaceMetaCache.set(wsId, { ...state.status.workspace });
+}
 sanitizeUnsupportedFeatureState();
 renderHeader();
 if (!state.status || state.status.state !== 'connected') {
+state.switchingWorkspace = false;
+state.switchingFromCache = false;
+state.loading = false;
 state.overview = null;
+renderHeader();
 renderTabs();
 renderBody();
 return;
 }
-if (wsPath && !state.data[state.tab]) {
-hydrateWorkspaceSnapshot(wsPath);
+if ((wsPath || wsId) && !state.data[state.tab]) {
+hydrateWorkspaceSnapshot(wsPath, wsId);
 }
 renderTabs();
 if (state.data[state.tab]) {
@@ -15150,7 +17091,7 @@ const overviewPromise = bootstrapFresh.overviewFresh
 ? Promise.resolve()
 : api('GET', '/api/v1/overview', force ? { bypassCache: true } : {})
 .then((ov) => {
-if (getCurrentWsPath() !== wsPath) return;
+if (myRefreshSeq !== refreshSeq || getCurrentWsPath() !== wsPath) return;
 state.overview = ov;
 renderTabs();
 if (state.tab === 'triage' && state.data.triage && !isInteractiveFormActive()) {
@@ -15158,7 +17099,7 @@ renderBody();
 }
 })
 .catch(() => {
-if (getCurrentWsPath() !== wsPath) return;
+if (myRefreshSeq !== refreshSeq || getCurrentWsPath() !== wsPath) return;
 if (!state.overview) {
 state.overview = null;
 renderTabs();
@@ -15168,11 +17109,19 @@ const tabPromise = bootstrapFresh.activeTabFresh
 ? Promise.resolve()
 : loadActiveTab({ force });
 await Promise.allSettled([overviewPromise, tabPromise]);
-if (getCurrentWsPath() !== wsPath) return;
+if (myRefreshSeq !== refreshSeq || getCurrentWsPath() !== wsPath) return;
+state.switchingWorkspace = false;
+state.switchingFromCache = false;
 state.lastRefreshFinishedAt = Date.now();
+renderHeader();
 schedulePersistSnapshot();
 scheduleIdlePrefetch(wsPath);
 } finally {
+if (myRefreshSeq === refreshSeq && state.switchingWorkspace) {
+state.switchingWorkspace = false;
+state.switchingFromCache = false;
+renderHeader();
+}
 if (isManual) {
 state.refreshing = false;
 state.refreshFeedback = state.error ? '' : 'ok';
@@ -15271,6 +17220,12 @@ artifactCloseBtn.addEventListener('click', () => {
 if (typeof closeArtifactModal === 'function') closeArtifactModal();
 });
 }
+const artifactBackBtn = $('artifact-back-btn');
+if (artifactBackBtn) {
+artifactBackBtn.addEventListener('click', () => {
+if (typeof goBackArtifactModal === 'function') goBackArtifactModal();
+});
+}
 const artifactBackdrop = $('artifact-backdrop');
 if (artifactBackdrop) {
 artifactBackdrop.addEventListener('click', (e) => {
@@ -15319,6 +17274,40 @@ if (typeof renderArtifactModal === 'function') renderArtifactModal();
 const artifactModalBody = $('artifact-modal-body');
 if (artifactModalBody) {
 artifactModalBody.addEventListener('click', (e) => {
+const jsonActBtn = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-json-tree-action]') : null;
+if (jsonActBtn && jsonActBtn.dataset && jsonActBtn.dataset.jsonTreeAction) {
+e.preventDefault();
+const act = jsonActBtn.dataset.jsonTreeAction;
+const nodes = artifactModalBody.querySelectorAll('details.json-node');
+nodes.forEach((el) => {
+if (act === 'expand-all') el.open = true;
+else if (act === 'collapse-all') el.open = el.dataset.jsonDepth === '0';
+});
+return;
+}
+const kbBtn = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-open-kb]') : null;
+if (kbBtn && kbBtn.dataset && kbBtn.dataset.openKb) {
+e.preventDefault();
+const targetId = kbBtn.dataset.openKb;
+if (typeof closeArtifactModal === 'function') closeArtifactModal();
+void openKbItem({ id: targetId, scope: state.kbScope });
+return;
+}
+const mdFileBtn = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-open-md-file]') : null;
+if (mdFileBtn && mdFileBtn.dataset && mdFileBtn.dataset.openMdFile) {
+e.preventDefault();
+const target = mdFileBtn.dataset.openMdFile;
+const m = state.artifactModal;
+if (m && m.sessionId && typeof findMatchingSessionArtifact === 'function') {
+const matched = findMatchingSessionArtifact(m.artifactMap, target, m.artifactPath || '', m.runId || '');
+if (matched && typeof openArtifactModal === 'function') {
+void openArtifactModal(m.sessionId, matched.id, matched.label || matched.path, matched.runId || m.runId || '', { pushHistory: true });
+return;
+}
+}
+void openFileInOrca(target, { basePath: (m && m.sourcePath) || '' });
+return;
+}
 const link = e.target && typeof e.target.closest === 'function' ? e.target.closest('a[data-ext-url]') : null;
 if (!link) return;
 const url = link.dataset && link.dataset.extUrl;
@@ -15332,6 +17321,38 @@ const artifactCopyBtn = $('artifact-copy-btn');
 if (artifactCopyBtn) {
 artifactCopyBtn.addEventListener('click', () => {
 if (typeof copyActiveArtifactText === 'function') void copyActiveArtifactText();
+});
+}
+const artifactOpenEditorBtn = $('artifact-open-editor-btn');
+if (artifactOpenEditorBtn) {
+artifactOpenEditorBtn.addEventListener('click', async () => {
+const m = state.artifactModal;
+if (!m || !m.open || !m.text || typeof openMarkdownInEditor !== 'function') return;
+const opened = await openMarkdownInEditor({
+id: m.kbId || (m.sessionId ? `${m.sessionId}-${m.id}` : m.id),
+title: m.title || m.id,
+meta: m.meta || '',
+storage: m.storage || '',
+kbId: m.kbId || '',
+kbScope: m.kbScope || state.kbScope || 'local',
+sourcePath: m.sourcePath || '',
+sessionId: m.sessionId || '',
+runId: m.runId || '',
+artifactPath: m.artifactPath || '',
+artifactMap: Array.isArray(m.artifactMap) ? m.artifactMap : [],
+text: m.text,
+rawMode: Boolean(m.rawMode),
+});
+if (opened && typeof closeArtifactModal === 'function') {
+closeArtifactModal();
+} else if (!opened) {
+state.notice = {
+tone: 'warn',
+title: tr('无法打开主工作区阅读标签页', 'Cannot open main editor reader tab'),
+detail: tr('仅桌面端 Orca 关联本地工作区时支持宽屏标签页预览。', 'Wide editor tab preview requires Orca Desktop with an active local workspace.'),
+};
+renderBody();
+}
 });
 }
 document.addEventListener('keydown', (e) => {
@@ -15382,20 +17403,17 @@ if (state.agentLaunch && state.agentLaunch.open && state.agentLaunch.modelDropdo
 positionModelPopover();
 }
 });
-window.orca.plugin.on('backend.status', (next) => {
-state.status = next;
-renderHeader();
-renderBody();
-});
-window.orca.plugin.on('workspace.switched', (nextWs) => {
-cancelIdlePrefetch();
-const prevPath = getCurrentWsPath();
-if (prevPath) saveWorkspaceToMemory(prevPath);
-const nextPath = (nextWs && nextWs.path) || '';
-activeWsPath = nextPath;
+function clearWsSwitchFallbackTimer() {
+if (wsSwitchFallbackTimer) {
+clearTimeout(wsSwitchFallbackTimer);
+wsSwitchFallbackTimer = null;
+}
+}
+function resetWorkspaceViewState() {
 state.overview = null;
 state.data = {};
 state.wikiChanges = [];
+state.error = null;
 state.notice = null;
 state.kbDetail = null;
 state.kbFormMode = null;
@@ -15455,17 +17473,162 @@ state.conflictView.batchProgress = '';
 state.agentLaunch.modelsCache = {};
 if (state.agentLaunch.open) closeLaunchAgentModal();
 if (state.artifactModal && state.artifactModal.open) closeArtifactModal();
-if (nextPath) {
-if (state.status && nextWs) {
-state.status = { ...state.status, workspace: nextWs };
-renderHeader();
 }
-if (hydrateWorkspaceSnapshot(nextPath)) {
+function beginWorkspaceSwitch(nextWs, opts = {}) {
+const fromHostEvent = Boolean(opts && opts.fromHostEvent);
+clearWsSwitchFallbackTimer();
+cancelIdlePrefetch();
+if (sseMutationTimer) {
+clearTimeout(sseMutationTimer);
+sseMutationTimer = null;
+}
+const prevPath = getCurrentWsPath();
+const prevId = getCurrentWsId();
+if (prevPath) saveWorkspaceToMemory(prevPath, prevId);
+const nextId = (nextWs && nextWs.workspaceId) || '';
+const knownPath = (nextWs && nextWs.path) || (nextId && workspaceIdToPath.get(nextId)) || '';
+if (nextId && nextWs && nextWs.path) {
+workspaceIdToPath.set(nextId, nextWs.path);
+workspaceMetaCache.set(nextId, { ...nextWs });
+}
+activeWsId = nextId;
+activeWsPath = knownPath;
+tabLoadSeq += 1;
+workspaceTerminalsSeq += 1;
+refreshSeq += 1;
+resetWorkspaceViewState();
+const isDisconnectedNext = !fromHostEvent && Boolean(!nextWs || nextWs.remoteReason || !nextWs.path);
+if (isDisconnectedNext) {
+state.switchingWorkspace = false;
+state.switchingFromCache = false;
+state.loading = false;
+state.status = {
+...(state.status || { version: null, apiVersion: null, capabilities: [] }),
+state: 'disconnected',
+workspace: nextWs || null,
+error: (nextWs && nextWs.remoteReason) || null,
+};
+} else {
+state.switchingWorkspace = true;
+const prevStatus = state.status;
+state.status = {
+...(prevStatus || { version: null, apiVersion: null, capabilities: [] }),
+state: 'connected',
+workspace: {
+...(nextWs || {}),
+...(knownPath && !(nextWs && nextWs.path) ? { path: knownPath } : {}),
+},
+error: null,
+};
+const hydrated = hydrateWorkspaceSnapshot(knownPath, nextId);
+state.switchingFromCache = Boolean(hydrated);
+state.loading = !hydrated;
+}
+renderHeader();
+renderTabs();
+renderBody();
+if (fromHostEvent && !isDisconnectedNext) {
+wsSwitchFallbackTimer = setTimeout(() => {
+wsSwitchFallbackTimer = null;
+if (state.switchingWorkspace) {
+void refreshAll(false, { checkStatus: true });
+}
+}, 700);
+}
+}
+window.orca.plugin.on('backend.status', (next) => {
+if (
+state.switchingWorkspace
+&& activeWsId
+&& next
+&& next.workspace
+&& next.workspace.workspaceId
+&& next.workspace.workspaceId !== activeWsId
+) {
+return;
+}
+state.status = next;
+if (next && next.workspace) {
+if (next.workspace.workspaceId) activeWsId = next.workspace.workspaceId;
+if (next.workspace.path) activeWsPath = next.workspace.path;
+if (next.workspace.workspaceId && next.workspace.path) {
+workspaceIdToPath.set(next.workspace.workspaceId, next.workspace.path);
+}
+}
+if (next && next.state !== 'connected') {
+state.switchingWorkspace = false;
+state.switchingFromCache = false;
+state.loading = false;
+}
+renderHeader();
+renderBody();
+});
+if (window.orca && typeof window.orca.on === 'function') {
+try {
+window.orca.on('workspace.changed', (payload) => {
+if (state.autoFollowWorkspace === false) return;
+const ctx = payload && typeof payload === 'object' ? payload.context : null;
+const nextId = ctx && typeof ctx.workspaceId === 'string' ? ctx.workspaceId : '';
+const curId = getCurrentWsId();
+if (!ctx || !nextId) {
+if (curId || activeWsPath) {
+beginWorkspaceSwitch(null, { fromHostEvent: true });
+}
+return;
+}
+if (!curId && !activeWsPath && !state.status) {
+activeWsId = nextId;
+return;
+}
+if (nextId === curId) return;
+const knownMeta = workspaceMetaCache.get(nextId);
+const previewWs = {
+workspaceId: nextId,
+kind: (knownMeta && knownMeta.kind) || null,
+project: (knownMeta && knownMeta.project) || null,
+name: ctx.displayName || (knownMeta && knownMeta.name) || null,
+branch: ctx.branch || (knownMeta && knownMeta.branch) || null,
+path: workspaceIdToPath.get(nextId) || (knownMeta && knownMeta.path) || null,
+hostId: (knownMeta && knownMeta.hostId) || null,
+remoteReason: (knownMeta && knownMeta.remoteReason) || null,
+};
+beginWorkspaceSwitch(previewWs, { fromHostEvent: true });
+});
+} catch {}
+}
+window.orca.plugin.on('workspace.switched', (nextWs) => {
+clearWsSwitchFallbackTimer();
+const nextId = (nextWs && nextWs.workspaceId) || '';
+const nextPath = (nextWs && nextWs.path) || '';
+if (nextId && nextPath) {
+workspaceIdToPath.set(nextId, nextPath);
+workspaceMetaCache.set(nextId, { ...nextWs });
+}
+const alreadyPrepared = Boolean(state.switchingWorkspace && nextId && activeWsId === nextId);
+if (nextWs && (nextWs.remoteReason || !nextWs.path)) {
+beginWorkspaceSwitch(nextWs, { fromHostEvent: false });
+return;
+}
+if (!alreadyPrepared) {
+beginWorkspaceSwitch(nextWs, { fromHostEvent: false });
+} else {
+activeWsPath = nextPath;
+state.status = {
+...(state.status || { state: 'connected', version: null, apiVersion: null, capabilities: [] }),
+workspace: nextWs,
+};
+if (!state.data[state.tab] && nextPath) {
+const hydrated = hydrateWorkspaceSnapshot(nextPath, nextId);
+if (hydrated) {
+state.switchingFromCache = true;
+state.loading = false;
+}
+}
+renderHeader();
 renderTabs();
 renderBody();
 }
-}
-void refreshAll(true, { checkStatus: true });
+void refreshAll(false, { checkStatus: true });
 });
 window.orca.plugin.on('panel.event', (payload) => {
 if (payload && payload.event === 'task') {
@@ -15514,6 +17677,8 @@ renderTabs();
 void refreshAll();
 } else if (cmd === 'refresh') {
 void refreshAll(true, { checkStatus: true, manual: true });
+} else if (cmd === 'open-kb' && payload && payload.id) {
+void openKbItem({ id: payload.id, scope: payload.scope || state.kbScope });
 }
 });
 applyStaticI18n();
@@ -15524,6 +17689,9 @@ const hasStorage = Boolean(window.orca && window.orca.storage && typeof window.o
 const [
 settingLang,
 storedLang,
+settingReaderMode,
+storedReaderMode,
+settingAutoFollow,
 savedLayout,
 savedTriageLayout,
 savedTriageCollapsed,
@@ -15535,6 +17703,9 @@ savedAgentLaunchPref,
 ] = await Promise.all([
 hasSettings ? window.orca.settings.get('language').catch(() => null) : Promise.resolve(null),
 hasStorage ? window.orca.storage.get('uiLanguage').catch(() => null) : Promise.resolve(null),
+hasSettings ? window.orca.settings.get('readerMode').catch(() => null) : Promise.resolve(null),
+hasStorage ? window.orca.storage.get('readerMode').catch(() => null) : Promise.resolve(null),
+hasSettings ? window.orca.settings.get('autoFollowWorkspace').catch(() => null) : Promise.resolve(null),
 hasStorage ? window.orca.storage.get('codeGraphLayout').catch(() => null) : Promise.resolve(null),
 hasStorage ? window.orca.storage.get('triageLayout').catch(() => null) : Promise.resolve(null),
 hasStorage ? window.orca.storage.get('triageCollapsed').catch(() => null) : Promise.resolve(null),
@@ -15544,6 +17715,16 @@ hasStorage ? window.orca.storage.get('doctorLayout').catch(() => null) : Promise
 hasStorage ? window.orca.storage.get(SNAPSHOT_STORAGE_KEY).catch(() => null) : Promise.resolve(null),
 hasStorage ? window.orca.storage.get('orcaAgentLaunchPref').catch(() => null) : Promise.resolve(null),
 ]);
+state.autoFollowWorkspace = settingAutoFollow !== false;
+if (hasSettings && typeof window.orca.settings.onDidChange === 'function') {
+try {
+window.orca.settings.onDidChange((change) => {
+if (change && change.key === 'autoFollowWorkspace') {
+state.autoFollowWorkspace = change.newValue !== false;
+}
+});
+} catch {}
+}
 let savedLang = settingLang;
 if ((!savedLang || savedLang === 'auto') && (storedLang === 'zh-CN' || storedLang === 'en' || storedLang === 'auto')) {
 savedLang = storedLang;
@@ -15554,6 +17735,10 @@ state.lang = resolveUiLang(savedLang);
 applyStaticI18n();
 renderTabs();
 }
+const savedReaderMode = settingReaderMode === 'editor' || settingReaderMode === 'modal'
+? settingReaderMode
+: (storedReaderMode === 'editor' || storedReaderMode === 'modal' ? storedReaderMode : 'editor');
+state.readerMode = resolveReaderMode(savedReaderMode);
 if (savedLayout && typeof savedLayout === 'object' && !Array.isArray(savedLayout)) {
 state.codeLayout = normalizeModuleLayout(savedLayout, CODE_MODULE_DEFAULTS);
 if (state.tab === 'codegraph' && state.codeOverview) renderBody();
@@ -15573,8 +17758,14 @@ if (state.tab === 'doctor' && state.data.doctor) renderBody();
 await hydrateAgentLaunchPrefFromStores(savedAgentLaunchPref);
 if (savedSnapshots && typeof savedSnapshots === 'object' && !Array.isArray(savedSnapshots)) {
 persistedSnapshots = savedSnapshots;
+for (const [p, entry] of Object.entries(savedSnapshots)) {
+if (entry && typeof entry.workspaceId === 'string' && entry.workspaceId) {
+workspaceIdToPath.set(entry.workspaceId, p);
+}
+}
 const wsPath = getCurrentWsPath();
-if (wsPath && !state.data[state.tab] && hydrateWorkspaceSnapshot(wsPath)) {
+const wsId = getCurrentWsId();
+if ((wsPath || wsId) && !state.data[state.tab] && hydrateWorkspaceSnapshot(wsPath, wsId)) {
 renderTabs();
 renderBody();
 }
