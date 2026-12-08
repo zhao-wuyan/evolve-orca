@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-08
+
+### Added
+- **Automatic Remote Workspace Support (`src/remote-transport.ts`)**: connects automatically to Paired Orca Server, SSH, and WSL workspaces via 3-tier transport negotiation (**SSH Tunnel** → **LAN / Tailscale Direct Relay** → **E2EE Terminal Frame Relay**) using a PTY-safe chunked compressed Node.js bootstrapper, with remote host/transport badges in the panel header.
+- **Per-Host Keep-Alive Pool & Persistent Transport Memory**: keeps local and remote backends warm independently across host switches (up to 4 hosts, 12-minute idle auto-reap with automatic tab cleanup) and persists winning per-host transports (`remoteTransportPrefsV1`) and resolved remote workspace mappings (`remoteWorkspaceIndexV1`) in `orca.storage`.
+- **Remote Plugin Settings**: added `remoteTransport` (`auto` / `ssh` / `terminal`), `remoteSshTargets`, and `remoteEvolveBin` in `orca-plugin.json`.
+- **Unit & Integration Tests (`src/remote-transport.test.ts` & `src/worker.test.ts`)**: added coverage for SSH/WSL parsing, chunked PTY bootstrapper, LAN/frame RPC, string cursor paging, remote workspace discovery hints, and backend pool reuse.
+
+### Changed
+- **Streamlined Bilingual README & Dedicated Guides**: moved quick start and a compact screenshot feature table to the top of `README.md` / `README.en.md`, and extracted full documentation into `docs/guide.md` / `docs/guide.en.md`.
+- **Opt-In MCP Server**: removed automatic `contributes.mcpServers` injection from `orca-plugin.json` so new workspaces stay clean by default unless `evolve kb mcp` is manually configured in Orca Settings.
+
+### Fixed
+- Fixed remote workspace discovery blocking on offline environments, missing `runtimeId` / remote terminal ID hints, string `nextCursor` / `latestCursor` paging in `orca terminal read`, Linux 4096-byte PTY line truncation on bridge startup, and cross-host `desiredHostKey` switching in `ensureBackend`.
+
 ## [0.6.0] - 2026-12-08
 
 ### Added

@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "evolve",
   "name": "Evolve Studio",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Orca-native visual workbench for Self-Evolving Workflow (Triage, Knowledge Base, Telemetry, Sessions, CodeGraph, and Doctor).",
   "author": {
     "name": "zhao-wuyan",
