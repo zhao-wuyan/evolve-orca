@@ -4,39 +4,113 @@ function buildProjectSkillEvolvePrompt() {
       'Run /workflow-evolve to review recent run history, reminders, and knowledge signals for this project.',
       '',
       'Steps:',
-      '1. Collect incremental signals from host histories, reminders, and memory (`evolve kb reminders`, recent sessions).',
-      '2. Identify confirmed Skill or workflow defects (separate from ordinary code bugs) and propose minimal Skill modifications or new deterministic checks.',
-      '3. Present your findings and wait for my explicit approval before modifying any Skill package.',
+      '1. Start with existing candidate and receipt evidence (`evolve kb closeouts`, `evolve kb candidates show`, `evolve kb reminders`) without repeating model extraction by default; supplement with local `evolve history collect` / `evolve history search --signals-only` only when attribution is unresolved.',
+      '2. Apply Four-Way Triage to separate deterministic repo checks, Wiki updates (`ew-knowledge`), targeted Skill modifications (`patch`/`consolidate`/`retire`), and new Skill creation (`ew-skill-design`).',
+      '3. Present the evolution strategy and wait for my explicit approval before modifying any Skill package; after applying, verify with `evolve skill validate --all --working-tree` and sync via `evolve skill sync`.',
     ].join('\n');
   }
   return [
     '请运行 /workflow-evolve 对当前项目做一轮 Skill 自我演进评估。',
     '',
     '请按以下步骤执行：',
-    '1. 收集近期宿主会话历史、提醒信号与工作记忆中的演进线索；',
-    '2. 筛选出真正属于 Skill 或流程缺陷的问题（排除普通代码/测试排错），提出最小化的 Skill 改进或新增确定性检查方案；',
-    '3. 先输出诊断与变更建议，等我明确批准后再修改任何 Skill 文件并执行校验。',
+    '1. 优先复用已有收尾与提醒证据（`evolve kb closeouts`、`evolve kb candidates show`、`evolve kb reminders`），默认不重复模型抽取；仅在归因不明时补充纯本地 `evolve history collect` / `evolve history search --signals-only`；',
+    '2. 按四路分流区分确定性代码检查、Wiki 更新（`ew-knowledge`）、Skill 定向修改（`patch`/`consolidate`/`retire`）与新 Skill 创建（`ew-skill-design`）；',
+    '3. 先输出《自进化策略》等我明确批准后再修改任何 Skill 文件，完成后运行 `evolve skill validate --all --working-tree` 校验并按需执行 `evolve skill sync`。',
   ].join('\n');
 }
 
-function renderDoctorTab(body, d, counts) {
-  const st = state.status;
-  const storage = (d && d.storage) || null;
-  const model = (d && d.model) || null;
-  const hooks = (d && Array.isArray(d.hooks)) ? d.hooks : [];
-  const backlog = (d && d.backlog) || null;
-  const exporters = (d && Array.isArray(d.exporters)) ? d.exporters : [];
-  const docSec = state.doctorSection || 'env';
-  const boolPill = (ok, yesText = tr('已就绪', 'Ready'), noText = tr('未启用', 'Off')) =>
-    `<span class="pill ${ok ? '' : 'warn'}" style="${ok ? 'color:var(--ok);' : ''}">${ok ? yesText : noText}</span>`;
+function doctorBoolPill(ok, yesText = tr('已就绪', 'Ready'), noText = tr('未启用', 'Off')) {
+  return `<span class="pill ${ok ? '' : 'warn'}" style="${ok ? 'color:var(--ok);' : ''}">${ok ? yesText : noText}</span>`;
+}
 
-  const renderSkillsSection = () => {
-    const skStatus = state.skillStatus;
-    const skLinks = state.skillLinks;
-    const skVal = state.skillValidate;
-    const skLearn = state.skillLearnings;
-    const targets = (skStatus && Array.isArray(skStatus.targets)) ? skStatus.targets : [];
-    const primaryTarget = targets[0] || null;
+function buildSkillConsolidatePrompt() {
+  const entry = (state.skillLearnings && state.skillLearnings.entry) || '';
+  const dLearn = (state.skillLearnings && state.skillLearnings.data) || {};
+  const reasons = Array.isArray(dLearn.reasons) ? dLearn.reasons.join('; ') : '';
+  if (state.lang === 'en') {
+    return [
+      `Use the ew-skill-design skill to consolidate bloated inline learnings in \`${entry}\`.`,
+      reasons ? `Triggers: ${reasons}` : '',
+      `Stats: total=${dLearn.total ?? 0}, inline=${dLearn.inline ?? 0}, observed_runs=${dLearn.observed_runs ?? 0}.`,
+      '',
+      'Review inline learnings, fold durable rules cleanly into the Skill instructions/references, bump frontmatter `version`, present the diff plan for my approval, and run `evolve skill validate --all --working-tree` (plus `evolve skill sync` if needed) after applying.',
+    ].filter(Boolean).join('\n');
+  }
+  return [
+    `请按 ew-skill-design 技能整合 \`${entry}\` 中膨胀的内联学习条目。`,
+    reasons ? `触发原因：${reasons}` : '',
+    `统计信息：总条目=${dLearn.total ?? 0}，内联=${dLearn.inline ?? 0}，观测运行=${dLearn.observed_runs ?? 0}。`,
+    '',
+    '请先审查所有内联学习条目，将可复用规则精炼归入 Skill 正文或 references 并递增 frontmatter `version`，输出变更方案等我确认后再落盘，执行 `evolve skill validate --all --working-tree` 校验并按需同步宿主（`evolve skill sync`）。',
+  ].filter(Boolean).join('\n');
+}
+
+function buildSkillValFixPrompt() {
+  const skValNow = state.skillValidate;
+  const failed = Array.isArray(skValNow && skValNow.failedResults)
+    ? skValNow.failedResults
+    : ((skValNow && Array.isArray(skValNow.results)) ? skValNow.results.filter((r) => !r.ok) : []);
+  const lines = failed.slice(0, 12).map((r) => `- ${r.command}: ${r.error || 'validation failed'}`);
+  if (state.lang === 'en') {
+    return [
+      `Use the ew-skill-design skill to fix ${failed.length} failed Skill contract validation check(s).`,
+      '',
+      'Failed checks:',
+      ...lines,
+      '',
+      'Inspect each failing Skill package (`SKILL.md`, frontmatter, required links, contract schema), propose minimal fixes for my approval, and re-run `evolve skill validate --all --working-tree` to verify.',
+    ].join('\n');
+  }
+  return [
+    `请按 ew-skill-design 技能修复当前项目的 ${failed.length} 项 Skill 契约校验失败。`,
+    '',
+    '失败项列表：',
+    ...lines,
+    '',
+    '请逐一检查失败的 Skill 包（`SKILL.md`、frontmatter、必读链接、契约字段），先列出修复方案等我确认后再修改，并用 `evolve skill validate --all --working-tree` 复验通过。',
+  ].join('\n');
+}
+
+function buildSkillMergeConflictPrompt() {
+  const pTarget = getPrimarySkillTarget(state.skillStatus);
+  const modNames = (Array.isArray(pTarget && pTarget.skills) ? pTarget.skills : [])
+    .filter((sk) => sk && sk.status === 'locally_modified')
+    .map((sk) => sk.name);
+  const preservedNames = Array.isArray(state.skillUpdateResult && state.skillUpdateResult.preserved)
+    ? state.skillUpdateResult.preserved
+    : [];
+  const conflictNames = Array.from(new Set([...preservedNames, ...modNames]));
+  const warnLines = Array.isArray(state.skillUpdateResult && state.skillUpdateResult.warnings)
+    ? state.skillUpdateResult.warnings.slice(0, 8)
+    : [];
+  if (state.lang === 'en') {
+    return [
+      `Use the ew-skill-design skill to resolve Skill update conflicts for: ${conflictNames.join(', ') || 'locally modified skills'}.`,
+      warnLines.length ? `\nCLI warnings:\n${warnLines.map((w) => `- ${w}`).join('\n')}` : '',
+      '',
+      'Steps:',
+      '1. Inspect `evolve skill status --format json` and compare local modifications against the bundled CLI skill version.',
+      '2. Preserve intentional project customizations while merging upstream improvements cleanly.',
+      '3. Present the diff plan for my approval before modifying `.evolve/skills/`, then run `evolve skill validate --all --working-tree` and `evolve skill link apply`.',
+    ].filter(Boolean).join('\n');
+  }
+  return [
+    `请按 ew-skill-design 技能协助处理项目 Skill 更新冲突：${conflictNames.join('、') || '本地已修改 Skill'}。`,
+    warnLines.length ? `\nCLI 告警信息：\n${warnLines.map((w) => `- ${w}`).join('\n')}` : '',
+    '',
+    '请按以下步骤执行：',
+    '1. 运行 `evolve skill status --format json`，对比本地已修改的 Skill 与当前 CLI 内置版本的差异；',
+    '2. 梳理哪些是有意保留的项目定制改动、哪些是上游新版更新，给出安全合并方案；',
+    '3. 先输出变更清单等我确认后再落盘，并运行 `evolve skill validate --all --working-tree` 与 `evolve skill link apply` 验证通过。',
+  ].filter(Boolean).join('\n');
+}
+
+function renderDoctorSkillsSection() {
+  const skStatus = state.skillStatus;
+  const skLinks = state.skillLinks;
+  const skVal = state.skillValidate;
+  const skLearn = state.skillLearnings;
+  const primaryTarget = getPrimarySkillTarget(skStatus);
     const skillList = (primaryTarget && Array.isArray(primaryTarget.skills)) ? primaryTarget.skills : [];
     const linkEntries = skLinks && Array.isArray(skLinks.links)
       ? skLinks.links
@@ -132,7 +206,7 @@ function renderDoctorTab(body, d, counts) {
       skillAssets: {
         id: 'skillAssets',
         titleHtml: `${tr('已安装 Skill 资产', 'Installed Skills')} ${helpIcon(tr('读取 evolve skill status（带文件指纹缓存），展示已安装的 Skill 包版本与校验摘要；点击「更新 Skill」可同步升级内置包，点击「经验」可查看学习沉淀压力。', 'Reads evolve skill status (fingerprint-cached) to compare installed skills against the bundled CLI version.'))}`,
-        badgeHtml: `${state.skillCachedFlags.status ? `<span class="pill">${tr('已缓存', 'Cached')}</span>` : ''}${skStatus && skStatus.bundle_version ? `<span class="pill">v${escapeHtml(skStatus.bundle_version)}</span>` : ''}`,
+        badgeHtml: `${state.skillCachedFlags.status ? `<span class="pill pill-meta">${tr('已缓存', 'Cached')}</span>` : ''}${skStatus && skStatus.bundle_version ? `<span class="pill pill-meta">v${escapeHtml(skStatus.bundle_version)}</span>` : ''}`,
         controlsHtml: `${skillEvolveBtnHtml}<button class="btn sm" type="button" id="btn-skill-update" ${busyUpdate || state.skillLoading ? 'disabled' : ''} data-tip="${escapeHtml(updateBtnTip)}">${escapeHtml(updateBtnLabel)}</button><button class="btn sm" type="button" id="btn-skill-refresh" ${state.skillLoading || busyUpdate ? 'disabled' : ''} data-tip="${tr('忽略本地指纹缓存，重新扫描 Skill 安装、链接与校验状态', 'Bypass local cache and rescan Skill install, link, and validation status')}">${state.skillLoading ? tr('刷新中…', 'Refreshing…') : tr('强制刷新', 'Force Refresh')}</button>`,
         bodyHtml: `
           ${primaryTarget && primaryTarget.summary ? `<div class="chip-bar">
@@ -159,10 +233,10 @@ function renderDoctorTab(body, d, counts) {
               <div class="row-main">
                 <div class="skill-row-id" data-tip="${escapeHtml(`${sk.name} · ${verText} · ${stLabel}`)}">
                   <span class="skill-row-name mono">${escapeHtml(sk.name)}</span>
-                  <span class="skill-row-ver">${escapeHtml(verText)}</span>
+                  <span class="skill-row-ver${sk.status === 'outdated' ? ' is-upgrade' : ''}">${escapeHtml(verText)}</span>
                 </div>
                 <div class="row-aside">
-                  <span class="pill ${sk.status === 'up_to_date' ? 'ok' : sk.status === 'outdated' || sk.status === 'locally_modified' ? 'warn' : ''}">${escapeHtml(stLabel)}</span>
+                  <span class="pill ${sk.status === 'up_to_date' ? 'ok skill-status-ok' : sk.status === 'outdated' || sk.status === 'locally_modified' ? 'warn' : ''}">${escapeHtml(stLabel)}</span>
                   <button class="btn sm ghost" type="button" data-open-file="${escapeHtml(entryPath)}">${tr('打开', 'Open')}</button>
                   <button class="btn sm ghost" type="button" data-skill-learnings="${escapeHtml(entryPath)}" ${busyLearn ? 'disabled' : ''}>${busyLearn ? tr('读取中…', 'Loading…') : (isLearnOpen ? tr('收起', 'Hide') : tr('经验', 'Learnings'))}</button>
                 </div>
@@ -190,26 +264,35 @@ function renderDoctorTab(body, d, counts) {
       skillLinks: {
         id: 'skillLinks',
         titleHtml: `${tr('多宿主 Skill 链接健康', 'Host Skill Links')} ${helpIcon(tr('检查 .evolve/skills 到各 AI 宿主目录（codex / claude / agy / omp）的符号链接/Junction 状态。', 'Checks symlinks/junctions from .evolve/skills to each AI host directory.'))}`,
-        badgeHtml: state.skillCachedFlags.links ? `<span class="pill">${tr('已缓存', 'Cached')}</span>` : '',
+        badgeHtml: state.skillCachedFlags.links ? `<span class="pill pill-meta">${tr('已缓存', 'Cached')}</span>` : '',
         controlsHtml: `<button class="btn sm" type="button" id="btn-skill-link-apply" ${busyLinkApply ? 'disabled' : ''} data-tip="${tr('将 .evolve/skills 重新链接到各 AI 宿主目录，修复缺失或损坏链接', 'Re-link .evolve/skills into AI host directories to repair missing or broken links')}">${busyLinkApply ? tr('应用中…', 'Applying…') : tr('应用/修复链接', 'Apply Links')}</button>`,
         bodyHtml: `
-          ${byHost.size ? Array.from(byHost.entries()).map(([hostName, stat]) => `<div class="row-item">
+          ${byHost.size ? Array.from(byHost.entries()).map(([hostName, stat]) => {
+            const statLineFull = `${tr('正常', 'OK')}:${stat.ok} · ${tr('缺失', 'Missing')}:${stat.missing} · ${tr('损坏', 'Broken')}:${stat.broken} · ${tr('冲突', 'Conflict')}:${stat.conflict}`;
+            const issueParts = [];
+            if (stat.missing > 0) issueParts.push(`${tr('缺失', 'Miss')}:${stat.missing}`);
+            if (stat.broken > 0) issueParts.push(`${tr('损坏', 'Brk')}:${stat.broken}`);
+            if (stat.conflict > 0) issueParts.push(`${tr('冲突', 'Conf')}:${stat.conflict}`);
+            const statLineShort = issueParts.length > 0 ? issueParts.join(' · ') : tr('全部正常', 'All OK');
+            return `<div class="row-item host-link-row">
             <div class="row-main">
-              <div class="row-body">
-                <strong class="row-title mono">${escapeHtml(hostName)}</strong>
-                <div class="muted mono">${tr('正常', 'OK')}:${stat.ok} · ${tr('缺失', 'Missing')}:${stat.missing} · ${tr('损坏', 'Broken')}:${stat.broken} · ${tr('冲突', 'Conflict')}:${stat.conflict}</div>
+              <div class="host-link-id" data-tip="${escapeHtml(`${hostName} · ${statLineFull}`)}">
+                <span class="host-link-name mono">${escapeHtml(hostName)}</span>
+                <span class="host-link-stats host-link-stats-full mono">${escapeHtml(statLineFull)}</span>
+                <span class="host-link-stats host-link-stats-short mono">${escapeHtml(statLineShort)}</span>
               </div>
               <div class="row-aside">
                 <span class="pill ${stat.broken > 0 || stat.conflict > 0 ? 'err' : stat.missing > 0 ? 'warn' : 'ok'}">${stat.ok}/${stat.total}</span>
               </div>
             </div>
-          </div>`).join('') : `<div class="muted">${tr('暂无宿主链接状态记录', 'No host link records found')}</div>`}
+          </div>`;
+          }).join('') : `<div class="muted">${tr('暂无宿主链接状态记录', 'No host link records found')}</div>`}
           ${linkWarnings.length ? `<div class="muted" style="font-size:11px;">${linkWarnings.map((w) => `• ${escapeHtml(w)}`).join('<br/>')}</div>` : ''}`,
       },
       skillValidate: {
         id: 'skillValidate',
         titleHtml: `${tr('Skill 契约校验', 'Skill Validation')} ${helpIcon(tr('运行 evolve skill validate --all --working-tree（worker 侧自动瘦身与指纹缓存），检查所有已提交 Skill 包的 frontmatter、必读链接与工作区脏状态。', 'Runs evolve skill validate --all --working-tree (slimmed & fingerprint-cached in worker).'))}`,
-        badgeHtml: state.skillCachedFlags.validate ? `<span class="pill">${tr('已缓存', 'Cached')}</span>` : '',
+        badgeHtml: state.skillCachedFlags.validate ? `<span class="pill pill-meta">${tr('已缓存', 'Cached')}</span>` : '',
         controlsHtml: `${skillValFixBtnHtml}<button class="btn sm" type="button" id="btn-skill-validate" ${busyVal ? 'disabled' : ''} data-tip="${tr('执行 evolve skill validate 检查所有 Skill 契约与工作区漂移', 'Run evolve skill validate to verify Skill contracts and working-tree drift')}">${busyVal ? tr('校验中…', 'Validating…') : (skVal ? tr('重新校验', 'Re-validate') : tr('运行全量校验', 'Validate All'))}</button>`,
         bodyHtml: `${skVal ? `
           <div class="chip-bar">
@@ -224,8 +307,14 @@ function renderDoctorTab(body, d, counts) {
     };
     const skillBannerHtml = `${state.skillError ? `<div class="err-box">${escapeHtml(state.skillError)}</div>` : ''}${state.skillLoading && !skStatus ? `<div class="empty">${tr('正在读取项目 Skill 状态与宿主链接…', 'Loading project skills and host links…')}</div>` : ''}`;
     return { bannerHtml: skillBannerHtml, modDefs: skillMods };
-  };
+}
 
+function buildDoctorEnvMods(d, ctx) {
+  const { st, storage, model, hooks, backlog, exporters } = ctx;
+  const statusObj = st && typeof st === 'object' ? st : {};
+  const wsPath = statusObj.workspace && statusObj.workspace.path ? statusObj.workspace.path : '';
+  const caps = Array.isArray(statusObj.capabilities) ? statusObj.capabilities : [];
+  const boolPill = doctorBoolPill;
   const busyModelSave = state.runningKey === 'kb-config';
   const busyProbe = state.runningKey === 'kb-doctor-llm';
   const probe = state.llmProbeResult;
@@ -233,8 +322,7 @@ function renderDoctorTab(body, d, counts) {
   const supportedFeatureCount = featureList.filter((f) => f.supported).length;
   const supportsBatchCompare = isFeatureSupported('harvestBatchCompare');
 
-  const buildEnvMods = () => {
-    const envMods = {};
+  const envMods = {};
     envMods.connection = {
       id: 'connection',
       titleHtml: tr('连接与界面设置', 'Connection & Preferences'),
@@ -247,15 +335,15 @@ function renderDoctorTab(body, d, counts) {
       bodyHtml: `<div class="kv-list">
         <div class="kv-line">
           <span class="kv-key">${tr('Evolve 版本', 'Evolve Version')}</span>
-          <span class="kv-val mono">${escapeHtml(st.version || '-')} (API v${st.apiVersion ?? '?'})</span>
+          <span class="kv-val mono">${escapeHtml(statusObj.version || '-')} (API v${statusObj.apiVersion ?? '?'})</span>
         </div>
         <div class="kv-line">
           <span class="kv-key">${tr('工作区路径', 'Workspace Path')}</span>
-          <span class="kv-val mono" ${st.workspace.path ? `data-tip="${escapeHtml(st.workspace.path)}"` : ''}>${escapeHtml(st.workspace.path || '-')}</span>
+          <span class="kv-val mono" ${wsPath ? `data-tip="${escapeHtml(wsPath)}"` : ''}>${escapeHtml(wsPath || '-')}</span>
         </div>
         <div class="kv-line">
           <span class="kv-key">${tr('能力集', 'Capabilities')}</span>
-          <span class="kv-val mono" ${(st.capabilities || []).length ? `data-tip="${escapeHtml((st.capabilities || []).join(', '))}"` : ''}>${escapeHtml((st.capabilities || []).join(', ') || '-')}</span>
+          <span class="kv-val mono" ${caps.length ? `data-tip="${escapeHtml(caps.join(', '))}"` : ''}>${escapeHtml(caps.join(', ') || '-')}</span>
         </div>
       </div>`,
     };
@@ -406,7 +494,7 @@ function renderDoctorTab(body, d, counts) {
           const usr = scopes.find((sc) => sc.scope === 'user');
           const projEnabled = Boolean(proj && ((proj.stop && proj.stop.count > 0) || (proj.session_start && proj.session_start.count > 0)));
           const usrEnabled = Boolean(usr && ((usr.stop && usr.stop.count > 0) || (usr.session_start && usr.session_start.count > 0)));
-          return `<div class="row-item">
+          return `<div class="row-item hooks-row">
             <div class="row-main">
               <div class="row-body">
                 <strong class="row-title mono">${escapeHtml(hk.host)}</strong>
@@ -441,7 +529,7 @@ function renderDoctorTab(body, d, counts) {
         id: 'exporters',
         titleHtml: tr('可用导出适配器', 'Exporters'),
         badgeHtml: `<span class="pill">${exporters.length}</span>`,
-        controlsHtml: '',
+        controlsHtml: `<button class="btn sm ghost" type="button" id="btn-doctor-jump-export" data-tip="${tr('跳转到「健康度 → 知识导出」选择适配器并执行导出', 'Jump to Health → Knowledge Export to run an export')}">${tr('去导出', 'Export')}</button>`,
         bodyHtml: `<div class="chip-bar">${exporters.map((ex) => `<span class="pill">${escapeHtml(ex.name)}</span>`).join('')}</div>`,
       };
     }
@@ -455,11 +543,20 @@ function renderDoctorTab(body, d, counts) {
       };
     }
     return envMods;
-  };
+}
+
+function renderDoctorTab(body, d, counts) {
+  const st = state.status;
+  const storage = (d && d.storage) || null;
+  const model = (d && d.model) || null;
+  const hooks = (d && Array.isArray(d.hooks)) ? d.hooks : [];
+  const backlog = (d && d.backlog) || null;
+  const exporters = (d && Array.isArray(d.exporters)) ? d.exporters : [];
+  const docSec = state.doctorSection || 'env';
 
   const sectionPayload = docSec === 'skills'
-    ? renderSkillsSection()
-    : { bannerHtml: '', modDefs: buildEnvMods() };
+    ? renderDoctorSkillsSection()
+    : { bannerHtml: '', modDefs: buildDoctorEnvMods(d, { st, storage, model, hooks, backlog, exporters }) };
   const { visibleIds: visibleDoctorIds, html: doctorSectionsHtml } = renderReorderableModules(
     sectionPayload.modDefs,
     state.doctorLayout,
@@ -485,6 +582,11 @@ function renderDoctorTab(body, d, counts) {
     ${sectionPayload.bannerHtml}
     ${doctorSectionsHtml}`;
 
+  bindDoctorTabEvents(body, { visibleDoctorIds, hooks });
+}
+
+function bindDoctorTabEvents(body, ctx) {
+  const { visibleDoctorIds, hooks } = ctx;
   bindNoticeClose();
   bindReorderableModules(body, visibleDoctorIds, state.doctorLayout, {
     modAttr: 'doc-sec',
@@ -516,6 +618,25 @@ function renderDoctorTab(body, d, counts) {
       void openFileInOrca(btn.dataset.openFile);
     });
   });
+  const jumpExportBtn = $('btn-doctor-jump-export');
+  if (jumpExportBtn) {
+    jumpExportBtn.addEventListener('click', async () => {
+      if (state.telemetryLayout && state.telemetryLayout.collapsed && state.telemetryLayout.collapsed.export) {
+        delete state.telemetryLayout.collapsed.export;
+      }
+      state.tab = 'telemetry';
+      renderTabs();
+      if (!state.tabDirty.telemetry && state.data.telemetry) {
+        renderBody();
+      } else if (typeof loadActiveTab === 'function') {
+        await loadActiveTab({ force: Boolean(state.tabDirty.telemetry && state.data.telemetry) });
+      }
+      const exportCard = $('body') && $('body').querySelector('.cg-mod[data-tel-sec="export"]');
+      if (exportCard && typeof exportCard.scrollIntoView === 'function') {
+        exportCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    });
+  }
   const toggleModelBtn = $('btn-model-form-toggle');
   if (toggleModelBtn) {
     toggleModelBtn.addEventListener('click', () => {
@@ -591,9 +712,11 @@ function renderDoctorTab(body, d, counts) {
         await runCliJsonAction(payload, 30000);
         state.modelFormOpen = false;
         state.llmProbeResult = null;
+        state.runningKey = null;
         state.notice = { tone: 'ok', title: tr(`模型配置已保存 (${tScope(scope)})`, `Model config saved (${tScope(scope)})`), detail: modelName || baseUrl || tr('配置已更新', 'Config updated') };
         await refreshAll();
       } catch (err) {
+        state.runningKey = null;
         state.notice = { tone: 'err', title: tr('保存模型配置失败', 'Failed to save model config'), detail: err instanceof Error ? err.message : String(err) };
         renderBody();
       } finally {
@@ -613,9 +736,11 @@ function renderDoctorTab(body, d, counts) {
         await runCliJsonAction({ action: 'kb-config', scope, clearModel: true }, 30000);
         state.modelFormOpen = false;
         state.llmProbeResult = null;
+        state.runningKey = null;
         state.notice = { tone: 'ok', title: tr(`已清除 ${tScope(scope)} 模型配置`, `Cleared ${tScope(scope)} model config`), detail: '' };
         await refreshAll();
       } catch (err) {
+        state.runningKey = null;
         state.notice = { tone: 'err', title: tr('清除模型配置失败', 'Failed to clear model config'), detail: err instanceof Error ? err.message : String(err) };
         renderBody();
       } finally {
@@ -665,20 +790,20 @@ function renderDoctorTab(body, d, counts) {
           detail: force ? tr('已按强制模式覆盖本地差异并刷新宿主链接。', 'Forced overwrite applied and host links refreshed.') : '',
         };
       }
+      state.runningKey = null;
       await loadSkillGovernance(true);
     } catch (err) {
+      state.runningKey = null;
       state.notice = { tone: 'err', title: tr('更新 Skill 失败', 'Skill update failed'), detail: err instanceof Error ? err.message : String(err) };
       renderBody();
     } finally {
       state.runningKey = null;
-      renderBody();
     }
   };
   const skUpdateBtn = $('btn-skill-update');
   if (skUpdateBtn) {
     skUpdateBtn.addEventListener('click', () => {
-      const skTargets = Array.isArray(state.skillStatus && state.skillStatus.targets) ? state.skillStatus.targets : [];
-      const pTarget = skTargets.find((t) => t && t.host === 'evolve') || skTargets[0] || null;
+      const pTarget = getPrimarySkillTarget(state.skillStatus);
       const pSkills = Array.isArray(pTarget && pTarget.skills) ? pTarget.skills : [];
       const hasLocalMod = pSkills.some((sk) => sk && sk.status === 'locally_modified');
       if (hasLocalMod) {
@@ -726,9 +851,11 @@ function renderDoctorTab(body, d, counts) {
       renderBody();
       try {
         await runCliJsonAction({ action: 'skill-link-apply' }, 45000);
+        state.runningKey = null;
         state.notice = { tone: 'ok', title: tr('多宿主 Skill 链接已同步修复', 'Host skill links synced'), detail: '' };
         await loadSkillGovernance(true);
       } catch (err) {
+        state.runningKey = null;
         state.notice = { tone: 'err', title: tr('应用 Skill 链接失败', 'Failed to apply skill links'), detail: err instanceof Error ? err.message : String(err) };
         renderBody();
       } finally {
@@ -763,86 +890,6 @@ function renderDoctorTab(body, d, counts) {
       }
     });
   }
-  const buildSkillConsolidatePrompt = () => {
-    const entry = (state.skillLearnings && state.skillLearnings.entry) || '';
-    const dLearn = (state.skillLearnings && state.skillLearnings.data) || {};
-    const reasons = Array.isArray(dLearn.reasons) ? dLearn.reasons.join('; ') : '';
-    if (state.lang === 'en') {
-      return [
-        `Use the ew-skill-design skill to consolidate bloated inline learnings in \`${entry}\`.`,
-        reasons ? `Triggers: ${reasons}` : '',
-        `Stats: total=${dLearn.total ?? 0}, inline=${dLearn.inline ?? 0}, observed_runs=${dLearn.observed_runs ?? 0}.`,
-        '',
-        'Review inline learnings, fold durable rules cleanly into the Skill instructions/references, present the diff plan for my approval, and run `evolve skill validate` after applying.',
-      ].filter(Boolean).join('\n');
-    }
-    return [
-      `请按 ew-skill-design 技能整合 \`${entry}\` 中膨胀的内联学习条目。`,
-      reasons ? `触发原因：${reasons}` : '',
-      `统计信息：总条目=${dLearn.total ?? 0}，内联=${dLearn.inline ?? 0}，观测运行=${dLearn.observed_runs ?? 0}。`,
-      '',
-      '请先审查所有内联学习条目，将可复用规则精炼归入 Skill 正文或 references，输出变更方案等我确认后再落盘并运行 `evolve skill validate` 校验。',
-    ].filter(Boolean).join('\n');
-  };
-  const buildSkillValFixPrompt = () => {
-    const skValNow = state.skillValidate;
-    const failed = Array.isArray(skValNow && skValNow.failedResults)
-      ? skValNow.failedResults
-      : ((skValNow && Array.isArray(skValNow.results)) ? skValNow.results.filter((r) => !r.ok) : []);
-    const lines = failed.slice(0, 12).map((r) => `- ${r.command}: ${r.error || 'validation failed'}`);
-    if (state.lang === 'en') {
-      return [
-        `Use the ew-skill-design skill to fix ${failed.length} failed Skill contract validation check(s).`,
-        '',
-        'Failed checks:',
-        ...lines,
-        '',
-        'Inspect each failing Skill package (`SKILL.md`, frontmatter, required links, contract schema), propose minimal fixes for my approval, and re-run `evolve skill validate --all --working-tree` to verify.',
-      ].join('\n');
-    }
-    return [
-      `请按 ew-skill-design 技能修复当前项目的 ${failed.length} 项 Skill 契约校验失败。`,
-      '',
-      '失败项列表：',
-      ...lines,
-      '',
-      '请逐一检查失败的 Skill 包（`SKILL.md`、frontmatter、必读链接、契约字段），先列出修复方案等我确认后再修改，并用 `evolve skill validate --all --working-tree` 复验通过。',
-    ].join('\n');
-  };
-  const buildSkillMergeConflictPrompt = () => {
-    const skTargets = Array.isArray(state.skillStatus && state.skillStatus.targets) ? state.skillStatus.targets : [];
-    const pTarget = skTargets.find((t) => t && t.host === 'evolve') || skTargets[0] || null;
-    const modNames = (Array.isArray(pTarget && pTarget.skills) ? pTarget.skills : [])
-      .filter((sk) => sk && sk.status === 'locally_modified')
-      .map((sk) => sk.name);
-    const preservedNames = Array.isArray(state.skillUpdateResult && state.skillUpdateResult.preserved)
-      ? state.skillUpdateResult.preserved
-      : [];
-    const conflictNames = Array.from(new Set([...preservedNames, ...modNames]));
-    const warnLines = Array.isArray(state.skillUpdateResult && state.skillUpdateResult.warnings)
-      ? state.skillUpdateResult.warnings.slice(0, 8)
-      : [];
-    if (state.lang === 'en') {
-      return [
-        `Use the ew-skill-design skill to resolve Skill update conflicts for: ${conflictNames.join(', ') || 'locally modified skills'}.`,
-        warnLines.length ? `\nCLI warnings:\n${warnLines.map((w) => `- ${w}`).join('\n')}` : '',
-        '',
-        'Steps:',
-        '1. Inspect `evolve skill status --format json` and compare local modifications against the bundled CLI skill version.',
-        '2. Preserve intentional project customizations while merging upstream improvements cleanly.',
-        '3. Present the diff plan for my approval before modifying `.evolve/skills/`, then run `evolve skill validate --all --working-tree` and `evolve skill link apply`.',
-      ].filter(Boolean).join('\n');
-    }
-    return [
-      `请按 ew-skill-design 技能协助处理项目 Skill 更新冲突：${conflictNames.join('、') || '本地已修改 Skill'}。`,
-      warnLines.length ? `\nCLI 告警信息：\n${warnLines.map((w) => `- ${w}`).join('\n')}` : '',
-      '',
-      '请按以下步骤执行：',
-      '1. 运行 `evolve skill status --format json`，对比本地已修改的 Skill 与当前 CLI 内置版本的差异；',
-      '2. 梳理哪些是有意保留的项目定制改动、哪些是上游新版更新，给出安全合并方案；',
-      '3. 先输出变更清单等我确认后再落盘，并运行 `evolve skill validate --all --working-tree` 与 `evolve skill link apply` 验证通过。',
-    ].filter(Boolean).join('\n');
-  };
   bindSkillActionButtons(body, {
     'doctor-skill-evolve': () => {
       openLaunchAgentModal({

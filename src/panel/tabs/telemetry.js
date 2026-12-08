@@ -3,20 +3,45 @@ function isTelemetryConflictUnresolved(c) {
   return !st || st === 'open' || st === 'contested';
 }
 
+function extractTelemetryCurateSignals(telData) {
+  const d = telData && typeof telData === 'object' ? telData : {};
+  const lint = d.lint || null;
+  const analytics = d.analytics || null;
+  const topQ = (analytics && analytics.queries && Array.isArray(analytics.queries.top_queries)) ? analytics.queries.top_queries : [];
+  const zeroHitQueries = topQ.filter((q) => (q.zero_hits || 0) > 0);
+  const truncatedQueries = (analytics && analytics.queries && Array.isArray(analytics.queries.truncated_queries)) ? analytics.queries.truncated_queries : [];
+  const promotionCandidates = (analytics && analytics.items && Array.isArray(analytics.items.promotion_candidates)) ? analytics.items.promotion_candidates : [];
+  const highHitLowRead = (analytics && analytics.items && Array.isArray(analytics.items.high_hit_low_read)) ? analytics.items.high_hit_low_read : [];
+  const findings = (lint && Array.isArray(lint.findings)) ? lint.findings : [];
+  const rawTelConflicts = Array.isArray(d.conflicts) ? d.conflicts : [];
+  const openTelConflicts = rawTelConflicts.filter(isTelemetryConflictUnresolved);
+  return {
+    lint,
+    analytics,
+    topQ,
+    zeroHitQueries,
+    truncatedQueries,
+    promotionCandidates,
+    highHitLowRead,
+    findings,
+    rawTelConflicts,
+    openTelConflicts,
+  };
+}
+
 function buildTelemetryCompositePrompt(selectedIds, ctx) {
   const ids = Array.isArray(selectedIds) ? selectedIds : [];
   if (!ids.length) return { prompt: '', scopeLabel: '' };
   const has = (id) => ids.includes(id);
   const findings = Array.isArray(ctx && ctx.findings) ? ctx.findings : [];
   const zeroHitQueries = Array.isArray(ctx && ctx.zeroHitQueries) ? ctx.zeroHitQueries : [];
+  const promotionCandidates = Array.isArray(ctx && ctx.promotionCandidates) ? ctx.promotionCandidates : [];
+  const highHitLowRead = Array.isArray(ctx && ctx.highHitLowRead) ? ctx.highHitLowRead : [];
+  const truncatedQueries = Array.isArray(ctx && ctx.truncatedQueries) ? ctx.truncatedQueries : [];
   const openTelConflicts = Array.isArray(ctx && ctx.openTelConflicts) ? ctx.openTelConflicts : [];
   const lint = ctx && ctx.lint;
   const telScopeLabel = (ctx && ctx.telScopeLabel) || tScope(state.telemetryScope || 'local');
-  const telSinceLabel = (ctx && ctx.telSinceLabel) || (state.telemetrySince === '7d'
-    ? tr('近 7 天', 'Last 7d')
-    : state.telemetrySince === '30d'
-      ? tr('近 30 天', 'Last 30d')
-      : tr('全部时间', 'All time'));
+  const telSinceLabel = (ctx && ctx.telSinceLabel) || formatTelemetrySinceLabel(state.telemetrySince);
   const summaryLine = lint && lint.summary
     ? `P0:${lint.summary.p0 ?? 0}, P1:${lint.summary.p1 ?? 0}, P2:${lint.summary.p2 ?? 0}`
     : 'no summary';
@@ -25,6 +50,19 @@ function buildTelemetryCompositePrompt(selectedIds, ctx) {
     return `- [${f.severity || 'P2'}/${f.category || 'lint'}] ${shortLabel(String(f.message || f.evidence || '').replace(/\s+/g, ' '), 90)}${tgts}`;
   });
   const zeroLines = zeroHitQueries.slice(0, 8).map((q) => `- "${q.query}" (${q.count} hits, ${q.zero_hits} zero-hits)`);
+  const promoLines = promotionCandidates.slice(0, 10).map((item) => {
+    const id = String(item.id || item.item_id || '').slice(0, 16);
+    const title = shortLabel(String(item.title || item.snippet || item.content || id).replace(/\s+/g, ' '), 84);
+    const reads = item.read_count ?? item.reads ?? 0;
+    const hits = item.search_hits ?? item.hits ?? 0;
+    return `- ${id} (reads=${reads}, hits=${hits}) ${title}`;
+  });
+  const lowReadLines = highHitLowRead.slice(0, 6).map((item) => {
+    const id = String(item.id || item.item_id || '').slice(0, 24);
+    const title = shortLabel(String(item.title || item.snippet || id).replace(/\s+/g, ' '), 72);
+    return `- ${id} (hits=${item.search_hits ?? item.hits ?? 0}, reads=${item.read_count ?? item.reads ?? 0}) ${title}`;
+  });
+  const truncLines = truncatedQueries.slice(0, 6).map((q) => `- "${q.query}" (truncated=${q.truncated ?? q.count ?? 1})`);
 
   if (ids.length === 1 && has('lint')) {
     const scopeLabel = tr(`${findings.length} 条 Lint 告警（${telScopeLabel}）`, `${findings.length} lint finding(s) (${telScopeLabel})`);
@@ -87,12 +125,47 @@ function buildTelemetryCompositePrompt(selectedIds, ctx) {
         : '针对高频零命中查询词（`evolve kb analytics`），补齐缺失的 Wiki 入口或检索关键词（通过 `evolve kb propose`）；',
     );
   }
-  if (has('freshness')) {
-    parts.push(tr('新鲜度与结构巡检', 'Freshness & structure'));
+  if (has('promotions')) {
+    parts.push(tr(`${promotionCandidates.length} 条待晋升记忆`, `${promotionCandidates.length} promotion candidate(s)`));
+    blocks.push(
+      state.lang === 'en'
+        ? [
+            promotionCandidates.length ? 'Promotion candidates from `kb analytics` (`promotion_candidates`):' : 'No promotion candidates currently reported.',
+            ...promoLines,
+            promotionCandidates.length > promoLines.length ? `- (+${promotionCandidates.length - promoLines.length} more; run \`evolve kb analytics --format compact\`)` : '',
+          ].filter(Boolean).join('\n')
+        : [
+            promotionCandidates.length ? '待晋升高频记忆（来自 `kb analytics` 的 `promotion_candidates`）：' : '当前无待晋升记忆候选。',
+            ...promoLines,
+            promotionCandidates.length > promoLines.length ? `- （另有 ${promotionCandidates.length - promoLines.length} 条，可运行 \`evolve kb analytics --format compact\` 查看）` : '',
+          ].filter(Boolean).join('\n'),
+    );
     steps.push(
       state.lang === 'en'
-        ? 'Audit entry freshness decay, episodic-vs-Wiki balance, and consolidation opportunities (`evolve kb analytics`, `evolve kb lineage`).'
-        : '巡检条目新鲜度衰减、记忆与 Wiki 结构平衡以及可合并/退役的冗余条目（`evolve kb analytics`、`evolve kb lineage`）；',
+        ? 'Inspect `promotion_candidates` with `evolve kb get <id>` and `evolve kb sources <id>`; for verified durable lessons, stage Wiki updates via `evolve kb propose` with `promoted_from: ["memory:<id>"]` (prefer folding into existing cohesive Wiki entries over fragmenting into extra pages; never invent rules just to pad counts);'
+        : '用 `evolve kb get <id>` 与 `evolve kb sources <id>` 核对 `promotion_candidates` 原文与证据，对值得长期固化的结论通过 `evolve kb propose` 附 `promoted_from: ["memory:<id>"]` 合并进现有 Wiki 或新建条目（禁止为凑数量硬拆条目）；',
+    );
+  }
+  if (has('freshness')) {
+    parts.push(tr('遥测信号与冷记忆巡检', 'Signals & consolidation'));
+    if (lowReadLines.length) {
+      blocks.push(
+        state.lang === 'en'
+          ? ['High-hit low-read entries (`high_hit_low_read`):', ...lowReadLines].join('\n')
+          : ['高命中低阅读条目（`high_hit_low_read`）：', ...lowReadLines].join('\n'),
+      );
+    }
+    if (truncLines.length) {
+      blocks.push(
+        state.lang === 'en'
+          ? ['Truncated constraint queries (`truncated_queries`):', ...truncLines].join('\n')
+          : ['高截断约束查询（`truncated_queries`）：', ...truncLines].join('\n'),
+      );
+    }
+    steps.push(
+      state.lang === 'en'
+        ? 'Audit `high_hit_low_read`, `truncated_queries`, `evolve kb lineage`, and non-conflicting cold memory folding via `evolve kb consolidate --mode auto --dry-run` (fold cold memories into `deep`/`fuzzy` without deleting originals; only supersede/retire conflicting or invalidated records);'
+        : '结合 `evolve kb analytics` 与 `evolve kb lineage` 巡检高命中低阅读（`high_hit_low_read`）、约束截断查询（`truncated_queries`）及冷记忆聚合候选（先运行 `evolve kb consolidate --mode auto --dry-run` 预演，非冲突冷记忆折叠不删除，仅对冲突/证伪记录做替换退役）；',
     );
   }
   if (has('conflicts')) {
@@ -132,19 +205,17 @@ function buildTelemetryCompositePrompt(selectedIds, ctx) {
 
 function openTelemetryCurateLaunchModal(telData, preset) {
   const d = telData || (state.data && state.data.telemetry) || {};
-  const lint = d && d.lint;
-  const analytics = d && d.analytics;
-  const topQ = (analytics && analytics.queries && analytics.queries.top_queries) || [];
-  const zeroHitQueries = topQ.filter((q) => (q.zero_hits || 0) > 0);
-  const findings = (lint && lint.findings) || [];
-  const rawTelConflicts = (d && Array.isArray(d.conflicts)) ? d.conflicts : [];
-  const openTelConflicts = rawTelConflicts.filter(isTelemetryConflictUnresolved);
+  const {
+    lint,
+    zeroHitQueries,
+    truncatedQueries,
+    promotionCandidates,
+    highHitLowRead,
+    findings,
+    openTelConflicts,
+  } = extractTelemetryCurateSignals(d);
   const telScopeLabel = tScope(state.telemetryScope || 'local');
-  const telSinceLabel = state.telemetrySince === '7d'
-    ? tr('近 7 天', 'Last 7d')
-    : state.telemetrySince === '30d'
-      ? tr('近 30 天', 'Last 30d')
-      : tr('全部时间', 'All time');
+  const telSinceLabel = formatTelemetrySinceLabel(state.telemetrySince);
 
   const options = [];
   if (findings.length) {
@@ -167,11 +238,23 @@ function openTelemetryCurateLaunchModal(telData, preset) {
       desc: tr('为高频零命中检索词补齐 Wiki 参考或别名入口', 'Fill missing Wiki coverage for repeated zero-hit queries'),
     });
   }
+  if (promotionCandidates.length) {
+    options.push({
+      id: 'promotions',
+      label: tr('待晋升记忆', 'Promotion Candidates'),
+      count: promotionCandidates.length,
+      badgeTone: 'warn',
+      skills: ['ew-knowledge-curate', 'ew-knowledge'],
+      desc: tr('核对 kb analytics 识别的高频记忆，决定是否通过 promoted_from 合并或晋升到 Wiki', 'Review high-use episodic memories from kb analytics for promoted_from Wiki promotion or merge'),
+    });
+  }
+  const signalAuditCount = highHitLowRead.length + truncatedQueries.length;
   options.push({
     id: 'freshness',
-    label: tr('新鲜度与全局巡检', 'Freshness & Structure'),
+    label: tr('遥测信号与冷记忆巡检', 'Signals & Consolidation'),
+    ...(signalAuditCount > 0 ? { count: signalAuditCount, badgeTone: 'warn' } : {}),
     skill: 'ew-knowledge-curate',
-    desc: tr('检查条目新鲜度衰减、记忆与 Wiki 失衡及聚簇整理机会', 'Audit freshness decay, KB balance, and consolidation opportunities'),
+    desc: tr('检查高命中低阅读、约束截断、血缘及非冲突冷记忆聚簇折叠机会', 'Audit high-hit low-read, truncated queries, lineage, and cold-memory consolidation'),
   });
   if (openTelConflicts.length) {
     options.push({
@@ -190,10 +273,21 @@ function openTelemetryCurateLaunchModal(telData, preset) {
   } else {
     if (findings.length) defaultSelected.add('lint');
     if (zeroHitQueries.length) defaultSelected.add('zero_hits');
+    if (promotionCandidates.length) defaultSelected.add('promotions');
     defaultSelected.add('freshness');
   }
 
-  const ctx = { findings, zeroHitQueries, openTelConflicts, lint, telScopeLabel, telSinceLabel };
+  const ctx = {
+    findings,
+    zeroHitQueries,
+    promotionCandidates,
+    highHitLowRead,
+    truncatedQueries,
+    openTelConflicts,
+    lint,
+    telScopeLabel,
+    telSinceLabel,
+  };
   openLaunchAgentModal({
     title: preset === 'lint'
       ? tr('Agent 修复健康告警 Lint', 'Fix Lint Findings w/ Agent')
@@ -204,13 +298,15 @@ function openTelemetryCurateLaunchModal(telData, preset) {
 }
 
 function renderTelemetryTab(body, d, counts) {
-  const lint = d && d.lint;
-  const analytics = d && d.analytics;
-  const topQ = (analytics && analytics.queries && analytics.queries.top_queries) || [];
-  const zeroHitQueries = topQ.filter((q) => (q.zero_hits || 0) > 0);
-  const findings = (lint && lint.findings) || [];
-  const rawTelConflicts = (d && Array.isArray(d.conflicts)) ? d.conflicts : [];
-  const openTelConflicts = rawTelConflicts.filter(isTelemetryConflictUnresolved);
+  const {
+    lint,
+    analytics,
+    topQ,
+    promotionCandidates,
+    findings,
+    rawTelConflicts,
+    openTelConflicts,
+  } = extractTelemetryCurateSignals(d);
   const resolvedTelConflicts = rawTelConflicts.filter((c) => !isTelemetryConflictUnresolved(c));
   const showResolvedConflicts = Boolean(state.telemetryShowResolvedConflicts);
   const visibleTelConflicts = showResolvedConflicts ? rawTelConflicts : openTelConflicts;
@@ -218,7 +314,7 @@ function renderTelemetryTab(body, d, counts) {
   const telCurateBtnHtml = renderSkillActionButton({
     id: 'telemetry-curate',
     label: tr('健康整理', 'Curate'),
-    tip: tr('打开 Agent 弹框按 ew-knowledge-curate 自由组合 Lint 告警、零命中热点与新鲜度巡检', 'Open Agent modal to combine Lint, zero-hit hotspots, and freshness curation'),
+    tip: tr('打开 Agent 弹框按 ew-knowledge-curate 自由组合 Lint 告警、零命中热点、待晋升记忆与遥测巡检', 'Open Agent modal to combine Lint, zero-hit hotspots, promotion candidates, and analytics curation'),
   });
   const lintFixBtnHtml = findings.length ? renderSkillActionButton({
     id: 'telemetry-lint-fix',
@@ -344,16 +440,31 @@ function renderTelemetryTab(body, d, counts) {
   const addTelSection = (secId, titleHtml, controlsHtml, bodyHtml, tag = 'div', extraAttrs = '', badgeHtml = '') => {
     modDefs[secId] = { id: secId, titleHtml, badgeHtml, controlsHtml, bodyHtml, tag, extraAttrs };
   };
-  const wikiTotalCount = counts ? (Number(counts.constraints) || 0) + (Number(counts.references) || 0) : 0;
-  const episodicTotalCount = counts ? (Number(counts.episodic) || 0) : 0;
-  const imbalanceHintHtml = (episodicTotalCount >= 20 && episodicTotalCount >= Math.max(1, wikiTotalCount) * 10)
-    ? `<div class="notice warn" style="margin-top:6px;" data-tel-imbalance-warn="1">
+  const hasScopedLintCounts = Boolean(
+    lint && lint.summary && typeof lint.summary.episodic_total === 'number' && typeof lint.summary.wiki_total === 'number',
+  );
+  const canFallbackOverviewCounts = !state.telemetryScope || state.telemetryScope === 'local';
+  const wikiTotalCount = hasScopedLintCounts
+    ? (typeof lint.summary.wiki_active === 'number' ? lint.summary.wiki_active : lint.summary.wiki_total)
+    : (canFallbackOverviewCounts && counts ? (Number(counts.constraints) || 0) + (Number(counts.references) || 0) : null);
+  const episodicTotalCount = hasScopedLintCounts
+    ? lint.summary.episodic_total
+    : (canFallbackOverviewCounts && counts ? (Number(counts.episodic) || 0) : null);
+  const promotionHintHtml = promotionCandidates.length > 0
+    ? `<div class="notice warn" style="margin-top:6px;" data-tel-promotion-warn="1">
         <div style="min-width:0;flex:1;font-size:11.5px;">
-          <strong>${tr(`知识结构失衡：记忆 ${episodicTotalCount} 条 vs Wiki ${wikiTotalCount} 条`, `KB Imbalance: ${episodicTotalCount} episodic vs ${wikiTotalCount} Wiki`)}</strong>
-          <div class="muted">${tr('建议通过右上角「健康整理」将高频记忆提纯晋升为 Wiki 条目，避免记忆库单向积压。', 'Use "Curate" above to synthesize recurring episodic memories into durable Wiki entries.')}</div>
+          <strong>${tr(`发现 ${promotionCandidates.length} 条高频记忆可评估晋升为 Wiki`, `${promotionCandidates.length} high-use episodic memor${promotionCandidates.length === 1 ? 'y' : 'ies'} ready for Wiki promotion review`)}</strong>
+          <div class="muted">${tr('来自 kb analytics（promotion_candidates）；建议通过右上角「健康整理」核对证据后合并进现有 Wiki 或新建条目（晋升建立 promotes_to 血缘后自动消除）。', 'Detected via kb analytics (promotion_candidates). Use "Curate" above to fold verified lessons into existing or new Wiki entries via promoted_from.')}</div>
         </div>
       </div>`
-    : '';
+    : (wikiTotalCount === 0 && typeof episodicTotalCount === 'number' && episodicTotalCount >= 20)
+      ? `<div class="notice warn" style="margin-top:6px;" data-tel-imbalance-warn="1">
+          <div style="min-width:0;flex:1;font-size:11.5px;">
+            <strong>${tr(`尚未建立正式 Wiki：记忆 ${episodicTotalCount} 条 vs Wiki 0 条`, `No formal Wiki entries yet: ${episodicTotalCount} episodic vs 0 Wiki`)}</strong>
+            <div class="muted">${tr('建议通过右上角「健康整理」结合 kb analytics 提纯高价值共性约束与参考手册为首批 Wiki 条目。', 'Use "Curate" above to synthesize recurring high-value episodic memories into initial Wiki entries.')}</div>
+          </div>
+        </div>`
+      : '';
   const allZeroHitWarnHtml = (analytics && analytics.queries && analytics.queries.total > 0 && analytics.queries.zero_hit_total === analytics.queries.total)
     ? `<div class="notice warn" style="margin-top:6px;" data-tel-zero-hit-warn="1">
         <div style="min-width:0;flex:1;font-size:11.5px;">
@@ -366,15 +477,15 @@ function renderTelemetryTab(body, d, counts) {
     'overview',
     tr('健康度可视化', 'Health Overview'),
     '',
-    `${lint && analytics
+    `${lint && lint.freshness && analytics && analytics.queries
       ? renderFreshnessChart(lint.freshness.wiki_avg, lint.freshness.episodic_avg, analytics.queries.total, analytics.queries.zero_hit_total)
       : `<div class="muted">${tr('暂无遥测数据', 'No telemetry data yet')}</div>`}
     ${hasTierMetrics ? renderMemoryTierBar(lint.summary) : ''}
     ${allZeroHitWarnHtml}
-    ${imbalanceHintHtml}`,
+    ${promotionHintHtml}`,
     'div',
     '',
-    lint && lint.summary ? `<span class="pill">P0:${lint.summary.p0} · P1:${lint.summary.p1} · P2:${lint.summary.p2}</span>` : '<span class="pill">SVG</span>',
+    lint && lint.summary ? `<span class="pill">P0:${lint.summary.p0 ?? 0} · P1:${lint.summary.p1 ?? 0} · P2:${lint.summary.p2 ?? 0}</span>` : '<span class="pill">SVG</span>',
   );
   if (canConsolidate) {
     addTelSection(
@@ -587,11 +698,7 @@ function renderTelemetryTab(body, d, counts) {
     state.notice = null;
     renderBody();
     try {
-      const sinceIso = state.telemetrySince === '7d'
-        ? new Date(Date.now() - 7 * 86400_000).toISOString()
-        : state.telemetrySince === '30d'
-        ? new Date(Date.now() - 30 * 86400_000).toISOString()
-        : undefined;
+      const sinceIso = resolveTelemetrySinceIso(state.telemetrySince);
       const res = await api('GET', '/api/v1/telemetry', {
         query: {
           scope: state.telemetryScope,
@@ -600,9 +707,11 @@ function renderTelemetryTab(body, d, counts) {
         },
       });
       state.data.telemetry = res;
+      state.runningKey = null;
       state.notice = { tone: 'ok', title: tr('健康检查与冲突同步完成', 'Lint & conflict sync complete'), detail: tr(`发现 ${(res && res.lint && res.lint.findings ? res.lint.findings.length : 0)} 条诊断`, `${(res && res.lint && res.lint.findings ? res.lint.findings.length : 0)} finding(s)`) };
-      await refreshAll();
+      await refreshAll(true);
     } catch (err) {
+      state.runningKey = null;
       state.notice = { tone: 'err', title: tr('运行检查失败', 'Lint failed'), detail: err instanceof Error ? err.message : String(err) };
       renderBody();
     } finally {

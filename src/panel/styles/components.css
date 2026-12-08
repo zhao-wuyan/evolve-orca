@@ -90,16 +90,22 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  row-gap: 6px;
+  flex-wrap: wrap;
   min-width: 0;
 }
 .cg-mod-trigger {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 160px;
+  order: 1;
   cursor: pointer;
   user-select: none;
+}
+.cg-mod-trigger > .card-title {
+  max-width: 100%;
 }
 .cg-grip {
   color: var(--muted-fg);
@@ -118,11 +124,17 @@
   gap: 4px;
   flex-shrink: 0;
 }
-.cg-mod-controls {
+.cg-mod-actions {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
   flex-shrink: 0;
+  order: 2;
+}
+.cg-mod-toggle-btn {
+  flex-shrink: 0;
+  order: 3;
 }
 .icon-btn {
   appearance: none;
@@ -583,14 +595,17 @@ input[type="checkbox"]:disabled {
   margin-top: -2px;
 }
 .kv-line {
-  display: flex;
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
   padding: 5px 2px;
   min-width: 0;
   font-size: 11.5px;
   line-height: 1.35;
+}
+html[lang="en"] .kv-line {
+  grid-template-columns: 98px minmax(0, 1fr);
 }
 .kv-line + .kv-line {
   border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
@@ -601,14 +616,13 @@ input[type="checkbox"]:disabled {
 .kv-key {
   color: var(--muted-fg);
   white-space: nowrap;
-  flex-shrink: 0;
 }
 .kv-val {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  text-align: right;
+  text-align: left;
 }
 .row-item.skill-row {
   padding: 5px 6px;
@@ -636,6 +650,36 @@ input[type="checkbox"]:disabled {
   color: var(--muted-fg);
   white-space: nowrap;
   flex-shrink: 0;
+}
+.row-item.host-link-row {
+  padding: 5px 6px;
+}
+.host-link-id {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+.host-link-name {
+  font-weight: 500;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.host-link-stats {
+  font-size: 11px;
+  color: var(--muted-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.host-link-stats-short {
+  display: none;
 }
 .skill-conflict-box {
   padding: 8px 10px;

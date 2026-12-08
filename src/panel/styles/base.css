@@ -72,6 +72,12 @@ html, body {
   flex: 1;
   cursor: default;
 }
+.topbar-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-shrink: 0;
+}
 
 .dot {
   width: 7px;
@@ -261,6 +267,8 @@ html, body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  row-gap: 6px;
+  flex-wrap: wrap;
   min-width: 0;
 }
 
@@ -272,6 +280,9 @@ html, body {
   align-items: center;
   gap: 5px;
   min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .help-tip {

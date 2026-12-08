@@ -45,6 +45,8 @@ function ensureConflictKbItemsLoaded(rawIds, force) {
   }
   if (!uniqueIds.length) return;
   const gen = ++conflictKbFetchGen;
+  const reqWs = typeof getCurrentWsPath === 'function' ? getCurrentWsPath() : '';
+  const isStale = () => gen !== conflictKbFetchGen || (typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs);
   for (const id of uniqueIds) {
     state.conflictItemCache[id] = { status: 'loading' };
   }
@@ -53,11 +55,13 @@ function ensureConflictKbItemsLoaded(rawIds, force) {
     let cursor = 0;
     const workers = Array.from({ length: Math.min(concurrency, uniqueIds.length) }, async () => {
       while (cursor < uniqueIds.length) {
+        if (isStale()) return;
         const id = uniqueIds[cursor++];
         try {
           const detail = await api('GET', '/api/v1/kb/item', {
             query: { id, resolved: true, includeMembers: false },
           });
+          if (isStale()) return;
           const rec = (detail && detail.record) || detail || null;
           if (rec && typeof rec === 'object') {
             state.conflictItemCache[id] = {
@@ -76,6 +80,7 @@ function ensureConflictKbItemsLoaded(rawIds, force) {
             };
           }
         } catch (err) {
+          if (isStale()) return;
           state.conflictItemCache[id] = {
             status: 'err',
             error: err instanceof Error ? err.message : String(err),
@@ -84,7 +89,7 @@ function ensureConflictKbItemsLoaded(rawIds, force) {
       }
     });
     await Promise.allSettled(workers);
-    if (gen !== conflictKbFetchGen) return;
+    if (isStale()) return;
     if (state.tab !== 'triage') return;
     const ae = document.activeElement;
     if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return;
@@ -116,6 +121,9 @@ function buildConflictCuratePrompt(list, scopeLabel, candidateLookup) {
   }
   const targetLines = Array.from(targetMap.entries()).map(([rid, cnt]) => {
     const title = getConflictTargetTitle(rid);
+    if (state.lang === 'en') {
+      return title && title !== rid ? `- ${rid} (${title}): ${cnt}` : `- ${rid}: ${cnt}`;
+    }
     return title && title !== rid ? `- ${rid}（${title}）：${cnt} 条` : `- ${rid}：${cnt} 条`;
   });
   const isSingle = items.length === 1;
@@ -132,7 +140,7 @@ function buildConflictCuratePrompt(list, scopeLabel, candidateLookup) {
         `- Right: ${c.right_id || 'evidence'}${rightTitle && rightTitle !== c.right_id ? ` (${rightTitle})` : ''}`,
         '',
         'Steps:',
-        '1. Read both full texts (read closeout candidate from .evolve/closeout.db if candidate:* and read Wiki entry via `evolve kb get <id> --memory-backend local --resolved`).',
+        '1. Read both full texts (read closeout candidates via `evolve kb closeouts` + `evolve kb candidates show <receipt-id> --project <project-id>` if `candidate:*`, and read Wiki entries via `evolve kb get <id> --resolved`).',
         '2. Summarize whether this is a real contradiction, an incremental addition, or a duplicate overlap, and recommend the resolution (`resolved_merged` / `resolved_superseded` / `dismissed`).',
         '3. If the Wiki needs an update, stage a `evolve kb propose` draft only (never edit `wiki/entries/` directly or apply without confirmation).',
         `4. ${workspaceScratchGuardrail()}`,
@@ -145,7 +153,7 @@ function buildConflictCuratePrompt(list, scopeLabel, candidateLookup) {
       `- 右侧：${c.right_id || '证据反馈'}${rightTitle && rightTitle !== c.right_id ? `（${rightTitle}）` : ''}`,
       '',
       '请按以下步骤处理：',
-      '1. 读取两边完整正文（candidate:* 从 .evolve/closeout.db 读取，Wiki 条目用 `evolve kb get <id> --memory-backend local --resolved` 读取）；',
+      '1. 读取两边完整正文（`candidate:*` 通过 `evolve kb closeouts` 与 `evolve kb candidates show <receipt-id> --project <project-id>` 读取，Wiki 条目用 `evolve kb get <id> --resolved` 读取）；',
       '2. 判断属于真实矛盾、值得吸收的新增要点，还是纯重复重叠，并给出推荐裁决（resolved_merged / resolved_superseded / dismissed）；',
       '3. 若需要更新 Wiki，仅通过 `evolve kb propose` 暂存变更提案（禁止直接改写 wiki/entries/ 或未经确认执行 apply）；',
       `4. ${workspaceScratchGuardrail()}`,
@@ -164,7 +172,7 @@ function buildConflictCuratePrompt(list, scopeLabel, candidateLookup) {
       sampleIds.length ? `Conflict IDs: ${sampleIds.join(', ')}${moreCount ? ` (+${moreCount} more; run \`evolve kb conflicts --status unresolved\`)` : ''}` : '',
       '',
       'Steps:',
-      '1. Read the full texts of the target Wiki entries (`evolve kb get <id> --memory-backend local --resolved`) and the associated closeout candidates (`.evolve/closeout.db`).',
+      '1. Read the full texts of the target Wiki entries (`evolve kb get <id> --resolved`) and the associated closeout candidates (`evolve kb closeouts` + `evolve kb candidates show <receipt-id> --project <project-id>`).',
       '2. Group and deduplicate them, then present a concise triage table:',
       '   - Real conflicts: highlight exact contradiction & recommended choice;',
       '   - Valuable incremental points: consolidate into minimal `evolve kb propose` Wiki update draft(s) (do not apply yet, never write `wiki/entries/` directly);',
@@ -181,7 +189,7 @@ function buildConflictCuratePrompt(list, scopeLabel, candidateLookup) {
     sampleIds.length ? `冲突 ID：${sampleIds.join(', ')}${moreCount ? `（另有 ${moreCount} 条，可运行 evolve kb conflicts --status unresolved 查看全集）` : ''}` : '',
     '',
     '请按以下步骤执行：',
-    '1. 读取涉及的目标 Wiki 正文（`evolve kb get <id> --memory-backend local --resolved`）及对应收尾候选原文（`.evolve/closeout.db`）；',
+    '1. 读取涉及的目标 Wiki 正文（`evolve kb get <id> --resolved`）及对应收尾候选原文（`evolve kb closeouts` 与 `evolve kb candidates show <receipt-id> --project <project-id>`）；',
     '2. 去重归类后，先给我输出一张精简裁决汇总表：',
     '   - 真实冲突（conflict）：标出具体矛盾点与建议取舍；',
     '   - 值得吸收的新增要点：合并打包成尽量少的 `evolve kb propose` 提案暂存（先不要 apply，严禁直接修改 `wiki/entries/`）；',
@@ -207,16 +215,16 @@ function buildHarvestCandidatesPrompt(candidates) {
       '',
       'Candidate summary:',
       ...sampleLines,
-      more ? `- (+${more} more; inspect via \`evolve kb closeouts\` or \`.evolve/closeout.db\`)` : '',
+      more ? `- (+${more} more; inspect via \`evolve kb closeouts\` and \`evolve kb candidates show <receipt-id> --project <project-id>\`)` : '',
       '',
       'Steps:',
-      '1. Search existing Wiki & working memory first (`evolve search`) to avoid duplicating already-documented rules or facts.',
+      '1. Inspect candidate details via `evolve kb closeouts` / `evolve kb candidates show` and search existing Wiki & working memory (`evolve search`) to avoid duplicating already-documented rules or facts.',
       '2. Group and classify each candidate into:',
-      '   - Publish to Wiki (`evolve kb propose`, never write `wiki/entries/` directly);',
-      '   - Route to Skill / deterministic check (`skill-design` / `skill-addition` / `deterministic-check`);',
-      '   - Skip / duplicate noise already covered.',
+      '   - Publish / update Wiki: stage via `evolve kb propose` (never write `wiki/entries/` directly; `kb candidates publish` applies only to brand-new standalone `reference` entries with no related entries);',
+      '   - Route to Skill or deterministic check via `evolve kb candidates route` (`skill-design` / `skill-addition` -> hand off to `/workflow-evolve` / `ew-skill-design`; `deterministic-check` -> repo code/lint/test);',
+      '   - Low-value or already-covered items: defer (leave unpublished; never fabricate `duplicate` verdicts just to clear the backlog).',
       `3. ${workspaceScratchGuardrail()}`,
-      '4. Present a concise review table and wait for my confirmation before executing `kb propose` / `kb apply` / candidate routing.',
+      '4. Present a concise review table with fixed candidate IDs and wait for my explicit confirmation before executing `kb propose` / `kb apply` / `kb candidates publish` / `kb candidates route`.',
     ].filter(Boolean).join('\n');
   }
   return [
@@ -224,16 +232,16 @@ function buildHarvestCandidatesPrompt(candidates) {
     '',
     '候选摘要：',
     ...sampleLines,
-    more ? `- （另有 ${more} 条，可通过 \`evolve kb closeouts\` 或 \`.evolve/closeout.db\` 查看全集）` : '',
+    more ? `- （另有 ${more} 条，可通过 \`evolve kb closeouts\` 与 \`evolve kb candidates show <receipt-id> --project <project-id>\` 查看全集）` : '',
     '',
     '请按以下步骤执行：',
-    '1. 先检索现有 Wiki 与工作记忆（`evolve search`），排查哪些候选已被覆盖或重复；',
-    '2. 对候选做去重归类，输出一张精简分流表：',
-    '   - 值得发布到 Wiki：给出目标条目与合并后的 `evolve kb propose` 草案（严禁直接改写 `wiki/entries/`）；',
-    '   - 适合路由到 Skill 或确定性检查：标明 `skill-design` / `skill-addition` / `deterministic-check` 及目标 Skill ID；',
-    '   - 重复或低价值噪音：建议跳过/标记已处理；',
+    '1. 通过 `evolve kb closeouts` / `evolve kb candidates show` 核对候选详情，并先检索现有 Wiki 与工作记忆（`evolve search`）排查重复覆盖；',
+    '2. 对候选去重归类，输出一张带固定候选 ID 的精简分流表：',
+    '   - 发布或更新 Wiki：合并生成 `evolve kb propose` 草案（严禁直接改写 `wiki/entries/`；`kb candidates publish` 仅限无关联条目的全新 `reference`）；',
+    '   - 路由到 Skill 或确定性检查：通过 `evolve kb candidates route` 标记（`skill-design` / `skill-addition` 交由 `/workflow-evolve` / `ew-skill-design`，`deterministic-check` 落到代码/Lint/测试）；',
+    '   - 重复或低价值噪音：建议延期不发布（defer，不得为清空待办伪造 `duplicate` 裁决）；',
     `3. ${workspaceScratchGuardrail()}`,
-    '4. 等我确认方案后，再执行 `kb propose` / `kb apply` 或候选路由写入。',
+    '4. 等我对固定 ID 与动作明确确认后，再执行 `kb propose` / `kb apply` / `kb candidates publish` / `kb candidates route`。',
   ].filter(Boolean).join('\n');
 }
 
@@ -256,7 +264,7 @@ function buildPendingChangesPrompt(changes) {
       'Steps:',
       '1. Inspect each proposal diff and verify file paths, line anchors, and technical claims against the current repository state.',
       '2. Check for conflicts with existing Wiki constraints/references.',
-      '3. Present a concise Apply / Revise / Reject recommendation table and wait for my approval before running `evolve kb apply` or rejecting.',
+      '3. Present a concise Apply / Revise (new `evolve kb propose`) / Defer (leave unapplied) recommendation table and wait for my explicit approval before running `evolve kb apply` or staging revisions.',
     ].filter(Boolean).join('\n');
   }
   return [
@@ -268,7 +276,7 @@ function buildPendingChangesPrompt(changes) {
     '请按以下步骤执行：',
     '1. 逐条核对提案 Diff 与当前代码仓库现状（文件路径、符号、约束是否已漂移或过期）；',
     '2. 检查是否与现有 Wiki 约束/参考存在矛盾或重复；',
-    '3. 输出「建议应用 / 建议修订 / 建议驳回」清单，等我确认后再执行 `evolve kb apply` 或驳回。',
+    '3. 输出「建议应用 / 建议重新 `kb propose` 修订 / 建议暂缓不应用（defer）」清单，等我明确确认后再执行 `evolve kb apply` 或暂存修订提案。',
   ].filter(Boolean).join('\n');
 }
 
@@ -386,9 +394,10 @@ function extractTriageActionBuckets(triageData) {
   const changes = Array.isArray(d.pendingChanges) ? d.pendingChanges : [];
   const conflicts = Array.isArray(d.conflicts) ? d.conflicts : (Array.isArray(d.openConflicts) ? d.openConflicts : []);
   const reminders = Array.isArray(d.reminders) ? d.reminders : [];
-  const harvestCandidates = (Array.isArray(d.harvests) ? d.harvests : []).flatMap((h) =>
+  const allHarvestCandidates = (Array.isArray(d.harvests) ? d.harvests : []).flatMap((h) =>
     (h.candidates || []).map((c) => ({ closeoutId: h.closeoutId, sessionId: h.sessionId, ...c })),
   );
+  const harvestCandidates = allHarvestCandidates.filter(isHarvestCandidatePending);
   const evolveReminders = reminders.filter((r) => String(r.kind || '').toLowerCase() === 'evolve_signal');
   const closeoutReminders = reminders.filter((r) => String(r.kind || '').toLowerCase() !== 'evolve_signal');
   return {
@@ -396,9 +405,10 @@ function extractTriageActionBuckets(triageData) {
     conflicts,
     reminders,
     harvestCandidates,
+    allHarvestCandidates,
     evolveReminders,
     closeoutReminders,
-    candidateLookup: buildConflictCandidateLookup(harvestCandidates),
+    candidateLookup: buildConflictCandidateLookup(allHarvestCandidates),
   };
 }
 
@@ -507,14 +517,14 @@ function buildTriageCompositePrompt(selectedIds, buckets) {
         ? [
             `### ${stepNo++}. Harvest Candidates (${b.harvestCandidates.length} · ew-knowledge)`,
             ...lines,
-            more ? `  - (+${more} more; inspect via \`evolve kb closeouts\` or \`.evolve/closeout.db\`)` : '',
-            '  - Deduplicate against existing Wiki/memory (`evolve search`), then classify into Wiki (`evolve kb propose`), Skill/check route (`kb candidates route`), or skip duplicate noise.',
+            more ? `  - (+${more} more; inspect via \`evolve kb closeouts\` and \`evolve kb candidates show <receipt-id> --project <project-id>\`)` : '',
+            '  - Deduplicate against existing Wiki/memory (`evolve search`), then classify into Wiki (`evolve kb propose`, or `kb candidates publish` only for standalone new references), Skill/check route (`evolve kb candidates route`), or defer without fabricating `duplicate` verdicts.',
           ].filter(Boolean).join('\n')
         : [
             `### ${stepNo++}. 提炼候选分流（${b.harvestCandidates.length} 条 · ew-knowledge）`,
             ...lines,
-            more ? `  - （另有 ${more} 条，可查 \`evolve kb closeouts\` 或 \`.evolve/closeout.db\`）` : '',
-            '  - 先用 `evolve search` 去重，再分类为：合并进 `evolve kb propose` 草案 / 路由到 Skill 或确定性检查 / 跳过重复噪音。',
+            more ? `  - （另有 ${more} 条，可通过 \`evolve kb closeouts\` 与 \`evolve kb candidates show <receipt-id> --project <project-id>\` 查看）` : '',
+            '  - 先用 `evolve search` 去重，再分类为：合并进 `evolve kb propose` 草案（`kb candidates publish` 仅限无关联的全新 reference）/ `evolve kb candidates route` 路由到 Skill 或确定性检查 / 延期不发布（defer，不得伪造 `duplicate`）。',
           ].filter(Boolean).join('\n'),
     );
   }
@@ -537,12 +547,12 @@ function buildTriageCompositePrompt(selectedIds, buckets) {
         ? [
             `### ${stepNo++}. Knowledge Conflicts (${b.conflicts.length}: ${realN} conflict, ${ovN} overlap · ew-knowledge-curate)`,
             ...targetLines,
-            '  - Read target Wiki texts (`evolve kb get <id> --memory-backend local --resolved`) and closeout candidates (`.evolve/closeout.db`). Distinguish real contradictions, incremental points to fold into minimal `evolve kb propose` drafts, and pure overlaps to batch `dismissed`/`resolved_superseded`.',
+            '  - Read target Wiki texts (`evolve kb get <id> --resolved`) and closeout candidates (`evolve kb closeouts` + `evolve kb candidates show <receipt-id> --project <project-id>`). Distinguish real contradictions, incremental points to fold into minimal `evolve kb propose` drafts, and pure overlaps to batch `dismissed`/`resolved_superseded`.',
           ].join('\n')
         : [
             `### ${stepNo++}. 知识冲突裁决（${b.conflicts.length} 条：${realN} 冲突 · ${ovN} 重叠 · ew-knowledge-curate）`,
             ...targetLines,
-            '  - 读取目标 Wiki 正文（`evolve kb get <id> --memory-backend local --resolved`）与候选原文（`.evolve/closeout.db`）；区分真实矛盾、值得吸收的新增要点（合并入最少 `evolve kb propose` 提案）与纯重叠（建议批量 `dismissed`/`resolved_superseded`）。',
+            '  - 读取目标 Wiki 正文（`evolve kb get <id> --resolved`）与候选原文（`evolve kb closeouts` 与 `evolve kb candidates show <receipt-id> --project <project-id>`）；区分真实矛盾、值得吸收的新增要点（合并入最少 `evolve kb propose` 提案）与纯重叠（建议批量 `dismissed`/`resolved_superseded`）。',
           ].join('\n'),
     );
   }
@@ -559,12 +569,12 @@ function buildTriageCompositePrompt(selectedIds, buckets) {
         ? [
             `### ${stepNo++}. Pending Wiki Proposals (${b.changes.length} · ew-knowledge)`,
             ...lines,
-            '  - Verify proposal diffs against the current repo and reconcile them with any updates from candidates/conflicts above (Apply / Revise / Reject).',
+            '  - Verify proposal diffs against the current repo and reconcile them with any updates from candidates/conflicts above (Apply / Revise via new `kb propose` / Defer).',
           ].join('\n')
         : [
             `### ${stepNo++}. 待应用 Wiki 变更复核（${b.changes.length} 条 · ew-knowledge）`,
             ...lines,
-            '  - 对照当前代码库核验提案 Diff，并与前面候选/冲突的合并建议对齐，给出「应用 / 修订 / 驳回」结论。',
+            '  - 对照当前代码库核验提案 Diff，并与前面候选/冲突的合并建议对齐，给出「应用 / 重新 `kb propose` 修订 / 暂缓不应用（defer）」结论。',
           ].join('\n'),
     );
   }
@@ -602,7 +612,7 @@ function buildTriageCompositePrompt(selectedIds, buckets) {
         '- Process items in pipeline order so overlapping reminders, candidates, conflicts, and Wiki drafts are consolidated once instead of duplicating work.',
         '- Never edit `wiki/entries/` directly; stage Wiki updates via `evolve kb propose` only.',
         `- ${workspaceScratchGuardrail()}`,
-        '- Present one concise combined triage table and wait for my explicit confirmation before running `kb apply`, `kb conflicts resolve`, `reminders ack`, or any Skill file edits.',
+        '- Present one concise combined triage table and wait for my explicit confirmation before running `kb apply`, `kb candidates publish`, `kb candidates route`, `kb conflicts resolve`, `reminders ack`, or any Skill file edits.',
       ].join('\n')
     : [
         `请协同使用 ${skills.join(' + ')} 对当前工作区已勾选的待处理积压做一次统一治理（${scopeLabel}）。`,
@@ -613,7 +623,7 @@ function buildTriageCompositePrompt(selectedIds, buckets) {
         '- 按上下游顺序统一去重合并，避免同一条结论在提醒、候选、冲突和 Wiki 提案间重复处理；',
         '- 严禁直接改写 `wiki/entries/`，所有 Wiki 改动一律通过 `evolve kb propose` 暂存提案；',
         `- ${workspaceScratchGuardrail()}`,
-        '- 先呈现一张精简的综合治理方案汇总表，等我明确确认后，再批量执行 `kb apply`、`kb conflicts resolve`、`reminders ack` 或 Skill 文件修改。',
+        '- 先呈现一张精简的综合治理方案汇总表，等我明确确认后，再批量执行 `kb apply`、`kb candidates publish`/`route`、`kb conflicts resolve`、`reminders ack` 或 Skill 文件修改。',
       ].join('\n');
 
   return { prompt, scopeLabel };
@@ -718,69 +728,45 @@ function openTriageCompositeLaunchModal(triageData, preset) {
   });
 }
 
-function renderTriageTab(body, d, counts) {
-  const changes = (d && d.pendingChanges) || [];
-  const allWikiChanges = Array.isArray(state.wikiChanges) && state.wikiChanges.length ? state.wikiChanges : changes;
-  const appliedChanges = allWikiChanges.filter((ch) => ch.state === 'applied');
-  const conflicts = (d && (d.conflicts || d.openConflicts)) || [];
-  const reminders = (d && d.reminders) || [];
-  const unharvested = (d && d.unharvested) || [];
-  const closeoutJobs = (d && d.closeoutJobs) || [];
-  const isCloseoutDone = (j) => Boolean(j && (j.state === 'done' || j.state === 'completed'));
-  const pendingCloseoutJobs = closeoutJobs.filter((j) => !isCloseoutDone(j));
-  const doneCloseoutJobs = closeoutJobs.filter((j) => isCloseoutDone(j));
-  const hookJobs = (d && d.hookJobs) || [];
-  const harvestCandidates = ((d && d.harvests) || []).flatMap((h) =>
-    (h.candidates || []).map((c) => ({ closeoutId: h.closeoutId, sessionId: h.sessionId, ...c })),
-  );
-  const queuedSessionIds = new Set(pendingCloseoutJobs.map((j) => j.session_id));
-  const totalPending = changes.length + conflicts.length + reminders.length + unharvested.length + pendingCloseoutJobs.length + hookJobs.length + harvestCandidates.length;
-  const opsCount = reminders.length + unharvested.length + pendingCloseoutJobs.length + hookJobs.length;
-  const tf = state.triageFilter || 'all';
-  const showChanges = tf === 'all' || tf === 'changes';
-  const showHarvests = tf === 'all' || tf === 'harvests';
-  const showConflicts = tf === 'all' || tf === 'conflicts';
-  const showOps = tf === 'all' || tf === 'ops';
-  const showCloseoutsSection = showOps && (pendingCloseoutJobs.length > 0 || (tf === 'ops' && doneCloseoutJobs.length > 0));
-  const visibleCount = (showChanges ? changes.length + (tf === 'changes' ? appliedChanges.length : 0) : 0)
-    + (showHarvests ? harvestCandidates.length : 0)
-    + (showConflicts ? conflicts.length : 0)
-    + (showOps ? opsCount + (tf === 'ops' ? doneCloseoutJobs.length : 0) : 0);
-
-  const wsPath = (state.status && state.status.workspace && state.status.workspace.path) || '';
-  const pathBase = wsPath ? wsPath.replace(/[\\/]+$/, '').split(/[\\/]/).pop() : '';
-  const projectId = (state.overview && state.overview.projectId) || pathBase || (state.status && state.status.workspace && state.status.workspace.name) || '';
-  const formatRecommendedCmd = (cmd) => (projectId ? String(cmd || '').replace(/<project-id>/g, projectId) : String(cmd || ''));
-  const tipJumpWorkflow = tr('跳转到「会话 → 工作流」，查看该会话的步骤时间线、Run 证据与产物', 'Jump to Sessions → Workflow to inspect steps, runs, and artifacts');
-  const tipJumpHost = tr('跳转到「会话 → 宿主历史」，查看对话正文并可直接一键提炼知识候选', 'Jump to Sessions → Host to read this transcript and harvest candidates');
-  const modDefs = {};
-  const addTriageSection = (secId, titleHtml, controlsHtml, bodyHtml, badgeHtml = '') => {
-    modDefs[secId] = { id: secId, titleHtml, badgeHtml, controlsHtml, bodyHtml };
-  };
-
-  const renderWikiChangeRow = (ch) => {
-    const showDiff = state.triageOpen.diffId === ch.id;
-    const busyCh = state.runningKey === `apply:${ch.id}`;
-    const isApplied = ch.state === 'applied';
-    return `<div class="row-item">
-      <div class="row-main">
-        <div class="row-body">
-          <span class="row-title mono" style="overflow:hidden;text-overflow:ellipsis;">${escapeHtml(ch.entry)}</span>
-          <div class="muted mono">${tr('变更', 'change')}:${escapeHtml((ch.id || '').slice(0, 12))} · ${shortHash(ch.beforeSha256)} → ${shortHash(ch.afterSha256)} · ${tr('来源', 'sources')}:${(ch.sources || []).length}${ch.review && ch.review.relationship ? ` · ${escapeHtml(tRel(ch.review.relationship))}` : ''}</div>
-          ${ch.review && ch.review.rationale ? `<div class="muted">${escapeHtml(ch.review.rationale)}</div>` : ''}
-        </div>
-        <div class="row-aside">
-          <span class="pill ${isApplied ? 'ok' : 'warn'}">${escapeHtml(isApplied ? tOp('applied') : tOp(ch.operation))}</span>
-          <button class="btn sm ghost" type="button" data-toggle-diff="${escapeHtml(ch.id)}">${showDiff ? tr('收起 Diff', 'Hide Diff') : tr('查看 Diff', 'View Diff')}</button>
-          ${isApplied
-            ? `<button class="btn sm ghost" type="button" data-open-kb="${escapeHtml(ch.entry)}">${tr('查看条目', 'Open Entry')}</button>`
-            : `<button class="btn sm ok" type="button" data-apply-change="${escapeHtml(ch.id)}" ${busyCh ? 'disabled' : ''} data-tip="${tr('将此受治理 Wiki 草案正式写入项目 wiki/ 并刷新索引', 'Apply this governed Wiki proposal to wiki/ and update the index')}">${busyCh ? tr('应用中…', 'Applying…') : tr('应用变更', 'Apply')}</button>`}
-        </div>
+function renderTriageWikiChangeRow(ch) {
+  const showDiff = state.triageOpen.diffId === ch.id;
+  const busyCh = state.runningKey === `apply:${ch.id}`;
+  const isApplied = ch.state === 'applied';
+  return `<div class="row-item">
+    <div class="row-main">
+      <div class="row-body">
+        <span class="row-title mono" style="overflow:hidden;text-overflow:ellipsis;">${escapeHtml(ch.entry)}</span>
+        <div class="muted mono">${tr('变更', 'change')}:${escapeHtml((ch.id || '').slice(0, 12))} · ${shortHash(ch.beforeSha256)} → ${shortHash(ch.afterSha256)} · ${tr('来源', 'sources')}:${(ch.sources || []).length}${ch.review && ch.review.relationship ? ` · ${escapeHtml(tRel(ch.review.relationship))}` : ''}</div>
+        ${ch.review && ch.review.rationale ? `<div class="muted">${escapeHtml(ch.review.rationale)}</div>` : ''}
       </div>
-      ${showDiff ? renderInlineDiff(ch.before, ch.after) : ''}
-    </div>`;
-  };
+      <div class="row-aside">
+        <span class="pill ${isApplied ? 'ok' : 'warn'}">${escapeHtml(isApplied ? tOp('applied') : tOp(ch.operation))}</span>
+        <button class="btn sm ghost" type="button" data-toggle-diff="${escapeHtml(ch.id)}">${showDiff ? tr('收起 Diff', 'Hide Diff') : tr('查看 Diff', 'View Diff')}</button>
+        ${isApplied
+          ? `<button class="btn sm ghost" type="button" data-open-kb="${escapeHtml(ch.entry)}">${tr('查看条目', 'Open Entry')}</button>`
+          : `<button class="btn sm ok" type="button" data-apply-change="${escapeHtml(ch.id)}" ${busyCh ? 'disabled' : ''} data-tip="${tr('将此受治理 Wiki 草案正式写入项目 wiki/ 并刷新索引', 'Apply this governed Wiki proposal to wiki/ and update the index')}">${busyCh ? tr('应用中…', 'Applying…') : tr('应用变更', 'Apply')}</button>`}
+      </div>
+    </div>
+    ${showDiff ? renderInlineDiff(ch.before, ch.after) : ''}
+  </div>`;
+}
 
+function resolveTriageCandidateJump(sessionId, workflowCloseoutSessionIds, tipJumpWorkflow, tipJumpHost) {
+  const tier = sessionId && workflowCloseoutSessionIds.has(sessionId) ? 'workflow' : 'host';
+  return { tier, tip: tier === 'workflow' ? tipJumpWorkflow : tipJumpHost };
+}
+
+function buildTriageCloseoutSections(addTriageSection, ctx) {
+  const {
+    showOps,
+    showCloseoutsSection,
+    unharvested,
+    closeoutJobs,
+    pendingCloseoutJobs,
+    doneCloseoutJobs,
+    queuedSessionIds,
+    tipJumpWorkflow,
+  } = ctx;
   const activeTasks = (state.activity && Array.isArray(state.activity.tasks)) ? state.activity.tasks : [];
   const bgHarvestPendingRunning = activeTasks.some((t) => t.status === 'running' && t.action === 'harvest-pending');
   const isBgSessionHarvestRunning = (sid) =>
@@ -804,7 +790,7 @@ function renderTriageTab(body, d, counts) {
             <div class="row-aside">
               ${queued ? `<span class="pill">${tr('已入队', 'Queued')}</span>` : ''}
               <button class="btn sm ghost" type="button" data-jump-session="${escapeHtml(u.id)}" data-jump-tier="workflow" data-tip="${escapeHtml(tipJumpWorkflow)}">${tr('会话', 'Session')}</button>
-              <button class="btn sm" type="button" data-harvest-session="${escapeHtml(u.id)}" ${busyOne ? 'disabled' : ''} data-tip="${tr(`在后台执行 evolve kb harvest session ${u.id}（单步空闲超时默认 5 分钟，随模型 timeoutMs 自动放宽并在串行推进时重置；点击顶栏「任务」查看实时日志）。`, `Run evolve kb harvest session ${u.id} in background (5m default idle timeout per step, scales with model timeoutMs & resets on progress; see Tasks drawer for live logs).`)}">${busyOne ? tr('后台提炼中…', 'Harvesting…') : tr('提炼', 'Harvest')}</button>
+              <button class="btn sm" type="button" data-harvest-session="${escapeHtml(u.id)}" ${busyOne ? 'disabled' : ''} data-tip="${escapeHtml(tr(`在后台执行 evolve kb harvest session ${u.id}（单步空闲超时默认 5 分钟，随模型 timeoutMs 自动放宽并在串行推进时重置；点击顶栏「任务」查看实时日志）。`, `Run evolve kb harvest session ${u.id} in background (5m default idle timeout per step, scales with model timeoutMs & resets on progress; see Tasks drawer for live logs).`))}">${busyOne ? tr('后台提炼中…', 'Harvesting…') : tr('提炼', 'Harvest')}</button>
             </div>
           </div>
         </div>`;
@@ -841,7 +827,7 @@ function renderTriageTab(body, d, counts) {
           </div>
           <div class="row-aside">
             ${cl.session_id ? `<button class="btn sm ghost" type="button" data-jump-session="${escapeHtml(cl.session_id)}" data-jump-tier="workflow" data-tip="${escapeHtml(tipJumpWorkflow)}">${tr('会话', 'Session')}</button>` : ''}
-            <span class="pill ${cl.state === 'failed' ? 'err' : isCloseoutDone(cl) ? 'ok' : 'warn'}">${escapeHtml(tStatus(cl.state))}</span>
+            <span class="pill ${cl.state === 'failed' ? 'err' : isJobDone(cl) ? 'ok' : 'warn'}">${escapeHtml(tStatus(cl.state))}</span>
           </div>
         </div>
         ${cl.last_error ? `<div class="err-box">${escapeHtml(cl.last_error)}</div>` : ''}
@@ -864,17 +850,43 @@ function renderTriageTab(body, d, counts) {
       closeoutBadgeHtml,
     );
   }
-  if (showHarvests && harvestCandidates.length) {
-    const candidatesBtnHtml = renderSkillActionButton({
+}
+
+function buildTriageCandidatesSection(addTriageSection, ctx) {
+  const {
+    showCandidatesSection,
+    harvestCandidates,
+    handledHarvestCandidates,
+    allHarvestCandidates,
+    workflowCloseoutSessionIds,
+    tipJumpWorkflow,
+    tipJumpHost,
+  } = ctx;
+  if (!showCandidatesSection) return;
+  const candidateFilter = handledHarvestCandidates.length > 0 && (state.candidateFilter === 'done' || state.candidateFilter === 'all')
+    ? state.candidateFilter
+    : 'pending';
+    const filteredCandidates = candidateFilter === 'done'
+      ? handledHarvestCandidates
+      : candidateFilter === 'all'
+        ? [...harvestCandidates, ...handledHarvestCandidates]
+        : harvestCandidates;
+    const candidatesBtnHtml = harvestCandidates.length ? renderSkillActionButton({
       id: 'triage-candidates',
       label: tr('整理候选', 'Review'),
-      tip: tr('拉起 Agent 按 ew-knowledge 分流候选，也可在弹框内顺手勾选冲突、变更或提醒一次处理', 'Launch Agent to triage candidates via ew-knowledge (can combine other inbox scopes in modal)'),
-    });
-    addTriageSection(
-      'candidates',
-      `${tr('提炼候选', 'Harvest Candidates')} ${helpIcon(tr('从已完成会话中提炼出的经验、规则或 Wiki 建议草案，经审核决定发布到 Wiki 或路由至 Skill 改进。', 'Candidates extracted from completed sessions ready to publish or route.'))}`,
-      candidatesBtnHtml,
-      harvestCandidates.map((cand, idx) => {
+      tip: tr('拉起 Agent 按 ew-knowledge 分流待处理候选，也可在弹框内顺手勾选冲突、变更或提醒一次处理', 'Launch Agent to triage pending candidates via ew-knowledge (can combine other inbox scopes in modal)'),
+    }) : '';
+    const candidateFilterBarHtml = handledHarvestCandidates.length ? `<div class="conflict-filter-bar">
+      <div class="chip-bar" style="gap:5px;" role="group" aria-label="${tr('提炼候选状态过滤', 'Harvest candidate status filter')}">
+        ${[
+          { id: 'pending', label: `${tr('未处理', 'Pending')} (${harvestCandidates.length})` },
+          { id: 'done', label: `${tr('已路由', 'Handled')} (${handledHarvestCandidates.length})` },
+          { id: 'all', label: `${tr('全部', 'All')} (${allHarvestCandidates.length})` },
+        ].map((f) => `<button type="button" class="chip ${candidateFilter === f.id ? 'active' : ''}" data-candidate-filter="${f.id}">${escapeHtml(f.label)}</button>`).join('')}
+      </div>
+    </div>` : '';
+    const candidateRowsHtml = filteredCandidates.length
+      ? filteredCandidates.map((cand, idx) => {
         const cid = String(cand.id || cand.candidate_id || idx);
         const cKey = `${cand.closeoutId}:${cid}`;
         const defaultTitle = String(cand.title || cand.content || cid).slice(0, 80);
@@ -883,6 +895,7 @@ function renderTriageTab(body, d, counts) {
         const busyCand = state.runningKey === `cand:${cKey}`;
         const rs = cand.route_state;
         const routeBadge = rs && rs.route ? `${tRoute(rs.route)} · ${tStatus(rs.status || 'routed')}` : tKind(String(cand.candidate_kind || 'candidate'));
+        const { tier: candJumpTier, tip: candJumpTip } = resolveTriageCandidateJump(cand.sessionId, workflowCloseoutSessionIds, tipJumpWorkflow, tipJumpHost);
         return `<div class="row-item">
           <div class="row-main">
             <div class="row-body">
@@ -891,8 +904,8 @@ function renderTriageTab(body, d, counts) {
               ${cand.content && cand.title ? `<div class="muted">${escapeHtml(String(cand.content).slice(0, 180))}</div>` : ''}
             </div>
             <div class="row-aside">
-              <span class="pill ${rs && rs.status === 'applied' ? 'ok' : ''}">${escapeHtml(routeBadge)}</span>
-              ${cand.sessionId ? `<button class="btn sm ghost" type="button" data-jump-session="${escapeHtml(cand.sessionId)}" data-jump-tier="host" data-tip="${escapeHtml(tipJumpHost)}">${tr('会话', 'Session')}</button>` : ''}
+              <span class="pill ${rs && (rs.status === 'applied' || rs.status === 'routed') ? 'ok' : ''}">${escapeHtml(routeBadge)}</span>
+              ${cand.sessionId ? `<button class="btn sm ghost" type="button" data-jump-session="${escapeHtml(cand.sessionId)}" data-jump-tier="${candJumpTier}" data-tip="${escapeHtml(candJumpTip)}">${tr('会话', 'Session')}</button>` : ''}
               <button class="btn sm ok" type="button" data-toggle-publish="${escapeHtml(cKey)}" ${busyCand ? 'disabled' : ''} data-tip="${tr('展开表单将该候选发布为正式 Wiki 条目', 'Open form to publish this candidate to Wiki')}">${openPub ? tr('收起', 'Close') : tr('发布', 'Publish')}</button>
               <button class="btn sm" type="button" data-toggle-route="${escapeHtml(cKey)}" ${busyCand ? 'disabled' : ''} data-tip="${tr('将该候选分流至 Wiki、Skill 设计或确定性检查并记录状态', 'Route this candidate to Wiki, Skill design, or deterministic check')}">${openRoute ? tr('收起', 'Close') : tr('路由', 'Route')}</button>
             </div>
@@ -938,35 +951,36 @@ function renderTriageTab(body, d, counts) {
             </div>
           </form>` : ''}
         </div>`;
-      }).join(''),
-      `<span class="pill">${harvestCandidates.length}</span>`,
-    );
-  }
-  if (showChanges && changes.length) {
-    const changesBtnHtml = renderSkillActionButton({
-      id: 'triage-changes',
-      label: tr('复核变更', 'Review'),
-      tip: tr('拉起 Agent 对照代码库核验 Diff 准确性，也可在弹框中合并其他待处理项', 'Launch Agent to verify proposal diffs against repo (combinable in modal)'),
-    });
+      }).join('')
+      : `<div class="empty">${candidateFilter === 'pending'
+        ? (handledHarvestCandidates.length
+          ? tr(`当前暂无未处理候选，可切换到「已路由」查看 ${handledHarvestCandidates.length} 条记录`, `No pending candidates — switch to Handled to view ${handledHarvestCandidates.length} routed item(s)`)
+          : tr('当前暂无提炼候选', 'No harvest candidates'))
+        : tr('当前筛选下暂无候选记录', 'No candidates in this filter')}</div>`;
+    const candBadgeHtml = harvestCandidates.length > 0
+      ? `<span class="pill">${harvestCandidates.length}</span>${handledHarvestCandidates.length ? `<span class="pill ok">${handledHarvestCandidates.length} ${tr('已路由', 'handled')}</span>` : ''}`
+      : `<span class="pill ok">${handledHarvestCandidates.length} ${tr('已路由', 'handled')}</span>`;
     addTriageSection(
-      'changes',
-      `${tr('待应用 Wiki 变更', 'Pending Wiki Changes')} ${helpIcon(tr('由 kb propose 生成的 Wiki 文件变更提案，带 SHA-256 基线校验，核对红绿 Diff 后点击「应用变更」正式写入。', 'Governed Wiki proposals with SHA-256 baseline check. Review diff before applying.'))}`,
-      changesBtnHtml,
-      changes.map(renderWikiChangeRow).join(''),
-      `<span class="pill warn">${changes.length}</span>`,
+      'candidates',
+      `${tr('提炼候选', 'Harvest Candidates')} ${helpIcon(tr('从已完成会话中提炼出的经验、规则或 Wiki 建议草案，经审核决定发布到 Wiki 或路由至 Skill 改进。默认仅统计未处理候选，已路由项可切换查看。', 'Candidates extracted from completed sessions ready to publish or route. Pending count excludes already-routed/applied candidates.'))}`,
+      candidatesBtnHtml,
+      `${candidateFilterBarHtml}${candidateRowsHtml}`,
+      candBadgeHtml,
     );
-  }
-  if (tf === 'changes' && appliedChanges.length) {
-    addTriageSection(
-      'appliedChanges',
-      tr('已应用 Wiki 变更历史', 'Applied Wiki Changes'),
-      '',
-      appliedChanges.slice(0, 20).map(renderWikiChangeRow).join(''),
-      `<span class="pill ok">${appliedChanges.length}</span>`,
-    );
-  }
-  if (showConflicts && conflicts.length) {
-    const candidateLookup = buildConflictCandidateLookup(harvestCandidates);
+}
+
+function buildTriageConflictsSection(addTriageSection, ctx) {
+  const {
+    showConflicts,
+    conflicts,
+    allWikiChanges,
+    allCandidateLookup,
+    workflowCloseoutSessionIds,
+    tipJumpWorkflow,
+    tipJumpHost,
+  } = ctx;
+  if (!showConflicts || !conflicts.length) return;
+  const candidateLookup = allCandidateLookup;
     ensureConflictKbItemsLoaded(
       conflicts.flatMap((c) => [c.right_id, c.left_id]),
       false,
@@ -1004,18 +1018,19 @@ function renderTriageTab(body, d, counts) {
         const candKind = (cand && cand.candidate_kind) || '';
         const candTitle = cand && cand.title ? String(cand.title).trim() : '';
         const candContent = cand && cand.content ? String(cand.content).trim() : '';
+        const { tier: candJumpTier, tip: candJumpTip } = resolveTriageCandidateJump(cand && cand.sessionId, workflowCloseoutSessionIds, tipJumpWorkflow, tipJumpHost);
         return `<div class="conflict-side">
           <div class="conflict-side-head">
             <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
               <span class="pill warn">${escapeHtml(roleLabel)}</span>
               ${candKind ? `<span class="pill">${escapeHtml(tKind(candKind))}</span>` : ''}
             </div>
-            ${cand && cand.sessionId ? `<button class="btn sm ghost" type="button" data-jump-session="${escapeHtml(cand.sessionId)}" data-jump-tier="host" data-tip="${escapeHtml(tipJumpHost)}">${tr('查看源会话', 'Source Session')}</button>` : ''}
+            ${cand && cand.sessionId ? `<button class="btn sm ghost" type="button" data-jump-session="${escapeHtml(cand.sessionId)}" data-jump-tier="${candJumpTier}" data-tip="${escapeHtml(candJumpTip)}">${tr('查看源会话', 'Source Session')}</button>` : ''}
           </div>
           ${candTitle ? `<div class="conflict-side-title">${escapeHtml(candTitle)}</div>` : ''}
           ${candContent
             ? `<div class="conflict-side-body">${escapeHtml(candContent)}</div>`
-            : `<div class="muted" style="font-size:11.5px;">${tr('未在近期收尾缓存中找到该候选原文（可在「收尾候选」或通过「新 Agent 解决」读取 .evolve/closeout.db）。', 'Candidate text not in recent closeout cache (use "New Agent" to read directly from .evolve/closeout.db).')}</div>`}
+            : `<div class="muted" style="font-size:11.5px;">${tr('未在近期收尾缓存中找到该候选原文（可通过「Agent解决」或运行 evolve kb closeouts / evolve kb candidates show 读取）。', 'Candidate text not in recent closeout cache (use "Resolve w/ Agent" or run evolve kb closeouts / evolve kb candidates show).')}</div>`}
           <div class="muted mono" style="font-size:10.5px;">${parsedRef && parsedRef.closeoutId ? `closeout:${escapeHtml(parsedRef.closeoutId.slice(0, 10))} · id:${escapeHtml(parsedRef.candidateId.slice(0, 12))}` : escapeHtml(shortLabel(id, 38))}</div>
         </div>`;
       }
@@ -1256,9 +1271,23 @@ function renderTriageTab(body, d, counts) {
       `${tr('知识冲突', 'Knowledge Conflicts')} ${helpIcon(tr('检测到内容矛盾或主题重叠的知识记录。可对比双方正文手动裁决、批量忽略纯重叠，或一键交给新 Agent 按 ew-knowledge-curate 整理。', 'Conflicting or overlapping knowledge records. Compare both sides, batch dismiss overlaps, or delegate to a new Agent via ew-knowledge-curate.'))}`,
       resolveDropdownHtml,
       conflictBodyHtml,
-      `${realConflictCount > 0 ? `<span class="pill err">${realConflictCount} ${tr('冲突', 'conflict')}</span>` : ''}<span class="pill ${realConflictCount > 0 ? 'warn' : 'err'}">${conflicts.length}</span>`,
+      `${realConflictCount > 0 ? `<span class="pill err">${realConflictCount} ${tr('冲突', 'conflict')}</span>` : ''}<span class="pill warn">${conflicts.length}</span>`,
     );
-  }
+}
+
+function buildTriageOpsSections(addTriageSection, ctx) {
+  const {
+    showOps,
+    showHookJobsSection,
+    reminders,
+    hookJobs,
+    pendingHookJobs,
+    doneHookJobs,
+    failedHookJobs,
+    formatRecommendedCmd,
+    tipJumpWorkflow,
+    tipJumpHost,
+  } = ctx;
   if (showOps && reminders.length) {
     const remindersBtnHtml = renderSkillActionButton({
       id: 'triage-reminders',
@@ -1278,7 +1307,11 @@ function renderTriageTab(body, d, counts) {
           </div>
           <div class="row-aside">
             <span class="pill warn">${escapeHtml(tKind(r.kind || 'reminder'))}</span>
-            ${r.session_id ? `<button class="btn sm ghost" type="button" data-jump-session="${escapeHtml(r.session_id)}" data-jump-tier="${r.host ? 'host' : 'workflow'}" data-jump-host="${escapeHtml(r.host || '')}" data-tip="${escapeHtml(r.host ? tipJumpHost : tipJumpWorkflow)}">${tr('会话', 'Session')}</button>` : ''}
+            ${(() => {
+              if (!r.session_id) return '';
+              const isHostRem = Boolean(r.host && String(r.host).toLowerCase() !== 'workflow');
+              return `<button class="btn sm ghost" type="button" data-jump-session="${escapeHtml(r.session_id)}" data-jump-tier="${isHostRem ? 'host' : 'workflow'}" data-jump-host="${escapeHtml(isHostRem ? r.host : '')}" data-tip="${escapeHtml(isHostRem ? tipJumpHost : tipJumpWorkflow)}">${tr('会话', 'Session')}</button>`;
+            })()}
             <button class="btn sm" type="button" data-ack-id="${escapeHtml(r.id)}" data-tip="${tr('标记这条提醒已处理并从列表移除（不会删除会话记录）', 'Acknowledge and dismiss this reminder')}">${tr('确认', 'Ack')}</button>
           </div>
         </div>
@@ -1286,12 +1319,24 @@ function renderTriageTab(body, d, counts) {
       `<span class="pill warn">${reminders.length}</span>`,
     );
   }
-  if (showOps && hookJobs.length) {
-    addTriageSection(
-      'hookJobs',
-      `${tr('Hook 后台作业', 'Hook Jobs')} ${helpIcon(tr('各 AI 宿主会话结束 Hook 排队的异步提取任务；失败时可单项或一键重试。', 'Async extraction jobs queued by host Stop hooks.'))}`,
-      `<button class="btn sm" type="button" id="btn-retry-hooks" data-tip="${tr('将所有失败的 Hook 后台提取任务重新入队执行', 'Re-queue all failed Hook background jobs')}">${tr('重试全部失败', 'Retry Failed')}</button>`,
-      hookJobs.map((j) => `<div class="row-item">
+  if (showHookJobsSection) {
+    const hookJobFilter = state.hookJobFilter === 'done' || state.hookJobFilter === 'all' ? state.hookJobFilter : 'pending';
+    const filteredHookJobs = hookJobFilter === 'done'
+      ? doneHookJobs
+      : hookJobFilter === 'all'
+        ? [...pendingHookJobs, ...doneHookJobs]
+        : pendingHookJobs;
+    const hookFilterBarHtml = `<div class="conflict-filter-bar">
+      <div class="chip-bar" style="gap:5px;" role="group" aria-label="${tr('Hook 作业状态过滤', 'Hook job status filter')}">
+        ${[
+          { id: 'pending', label: `${tr('待处理/失败', 'Pending/Failed')} (${pendingHookJobs.length})` },
+          { id: 'done', label: `${tr('已完成', 'Completed')} (${doneHookJobs.length})` },
+          { id: 'all', label: `${tr('全部', 'All')} (${hookJobs.length})` },
+        ].map((f) => `<button type="button" class="chip ${hookJobFilter === f.id ? 'active' : ''}" data-hook-job-filter="${f.id}">${escapeHtml(f.label)}</button>`).join('')}
+      </div>
+    </div>`;
+    const hookRowsHtml = filteredHookJobs.length
+      ? filteredHookJobs.map((j) => `<div class="row-item">
         <div class="row-main">
           <div class="row-body">
             <span class="row-title mono">${escapeHtml(j.host)} · ${escapeHtml(j.session)}</span>
@@ -1301,21 +1346,123 @@ function renderTriageTab(body, d, counts) {
           <div class="row-aside">
             ${j.session ? `<button class="btn sm ghost" type="button" data-jump-session="${escapeHtml(j.session)}" data-jump-tier="host" data-jump-host="${escapeHtml(j.host || '')}" data-tip="${escapeHtml(tipJumpHost)}">${tr('会话', 'Session')}</button>` : ''}
             ${j.state === 'failed' ? `<button class="btn sm" type="button" data-retry-hook-id="${escapeHtml(j.id)}" data-tip="${tr('重新入队执行这条失败的 Hook 提取作业', 'Retry this failed hook job')}">${tr('重试', 'Retry')}</button>` : ''}
-            <span class="pill ${j.state === 'failed' ? 'err' : j.state === 'done' ? 'ok' : ''}">${escapeHtml(tStatus(j.state))}</span>
+            <span class="pill ${j.state === 'failed' ? 'err' : isJobDone(j) ? 'ok' : 'warn'}">${escapeHtml(tStatus(j.state))}</span>
           </div>
         </div>
         ${j.last_error ? `<div class="err-box">${escapeHtml(j.last_error)}</div>` : ''}
-      </div>`).join(''),
-      `<span class="pill">${hookJobs.length}</span>`,
+      </div>`).join('')
+      : `<div class="empty">${hookJobFilter === 'pending'
+        ? (doneHookJobs.length
+          ? tr(`当前暂无失败或排队中的 Hook 作业，可切换到「已完成」查看 ${doneHookJobs.length} 条历史记录`, `No failed or pending hook jobs — switch to Completed to view ${doneHookJobs.length} finished item(s)`)
+          : tr('当前暂无待处理的 Hook 作业', 'No pending hook jobs'))
+        : hookJobFilter === 'done'
+          ? tr('当前暂无已完成的 Hook 作业', 'No completed hook jobs')
+          : tr('当前暂无 Hook 作业', 'No hook jobs')}</div>`;
+    const hookBadgeHtml = pendingHookJobs.length > 0
+      ? `<span class="pill ${failedHookJobs.length ? 'err' : 'warn'}">${pendingHookJobs.length}</span>${doneHookJobs.length ? `<span class="pill ok">${doneHookJobs.length} ${tr('已完成', 'done')}</span>` : ''}`
+      : `<span class="pill ok">${doneHookJobs.length} ${tr('已完成', 'done')}</span>`;
+    addTriageSection(
+      'hookJobs',
+      `${tr('Hook 后台作业', 'Hook Jobs')} ${helpIcon(tr('各 AI 宿主会话结束 Hook 排队的异步提取任务。默认仅统计失败或执行中的作业，可切换查看已完成历史。', 'Async extraction jobs queued by host Stop hooks. Pending count excludes completed jobs; toggle Completed to inspect history.'))}`,
+      `<button class="btn sm" type="button" id="btn-retry-hooks" ${failedHookJobs.length === 0 ? 'disabled' : ''} data-tip="${failedHookJobs.length === 0 ? tr('当前没有失败的 Hook 作业需要重试', 'No failed hook jobs to retry') : tr('将所有失败的 Hook 后台提取任务重新入队执行', 'Re-queue all failed Hook background jobs')}">${tr('重试全部失败', 'Retry Failed')}</button>`,
+      `${hookFilterBarHtml}${hookRowsHtml}`,
+      hookBadgeHtml,
     );
   }
+}
+
+function renderTriageTab(body, d, counts) {
+  const changes = (d && d.pendingChanges) || [];
+  const allWikiChanges = Array.isArray(state.wikiChanges) && state.wikiChanges.length ? state.wikiChanges : changes;
+  const appliedChanges = allWikiChanges.filter((ch) => ch.state === 'applied');
+  const conflicts = (d && (d.conflicts || d.openConflicts)) || [];
+  const reminders = (d && d.reminders) || [];
+  const unharvested = (d && d.unharvested) || [];
+  const closeoutJobs = (d && d.closeoutJobs) || [];
+  const pendingCloseoutJobs = closeoutJobs.filter((j) => !isJobDone(j));
+  const doneCloseoutJobs = closeoutJobs.filter(isJobDone);
+  const hookJobs = (d && d.hookJobs) || [];
+  const pendingHookJobs = hookJobs.filter((j) => !isJobDone(j));
+  const doneHookJobs = hookJobs.filter(isJobDone);
+  const failedHookJobs = pendingHookJobs.filter((j) => j.state === 'failed');
+  const allHarvestCandidates = ((d && d.harvests) || []).flatMap((h) =>
+    (h.candidates || []).map((c) => ({ closeoutId: h.closeoutId, sessionId: h.sessionId, ...c })),
+  );
+  const harvestCandidates = allHarvestCandidates.filter(isHarvestCandidatePending);
+  const handledHarvestCandidates = allHarvestCandidates.filter((c) => !isHarvestCandidatePending(c));
+  const workflowCloseoutSessionIds = new Set(closeoutJobs.map((j) => j.session_id).filter(Boolean));
+  const queuedSessionIds = new Set(pendingCloseoutJobs.map((j) => j.session_id));
+  const totalPending = changes.length + conflicts.length + reminders.length + unharvested.length + pendingCloseoutJobs.length + pendingHookJobs.length + harvestCandidates.length;
+  const opsCount = reminders.length + unharvested.length + pendingCloseoutJobs.length + pendingHookJobs.length;
+  const doneOpsCount = doneCloseoutJobs.length + doneHookJobs.length;
+  const tf = state.triageFilter || 'all';
+  const showChanges = tf === 'all' || tf === 'changes';
+  const showHarvests = tf === 'all' || tf === 'harvests';
+  const showConflicts = tf === 'all' || tf === 'conflicts';
+  const showOps = tf === 'all' || tf === 'ops';
+  const showCloseoutsSection = showOps && (pendingCloseoutJobs.length > 0 || (tf === 'ops' && doneCloseoutJobs.length > 0));
+  const showCandidatesSection = showHarvests && (harvestCandidates.length > 0 || (tf === 'harvests' && handledHarvestCandidates.length > 0));
+  const showHookJobsSection = showOps && (pendingHookJobs.length > 0 || (tf === 'ops' && doneHookJobs.length > 0));
+  const visibleCount = (showChanges ? changes.length + (tf === 'changes' ? appliedChanges.length : 0) : 0)
+    + (showHarvests ? harvestCandidates.length + (tf === 'harvests' ? handledHarvestCandidates.length : 0) : 0)
+    + (showConflicts ? conflicts.length : 0)
+    + (showOps ? opsCount + (tf === 'ops' ? doneOpsCount : 0) : 0);
+
+  const wsPath = (state.status && state.status.workspace && state.status.workspace.path) || '';
+  const pathBase = wsPath ? wsPath.replace(/[\\/]+$/, '').split(/[\\/]/).pop() : '';
+  const projectId = (state.overview && state.overview.projectId) || pathBase || (state.status && state.status.workspace && state.status.workspace.name) || '';
+  const formatRecommendedCmd = (cmd) => (projectId ? String(cmd || '').replace(/<project-id>/g, projectId) : String(cmd || ''));
+  const tipJumpWorkflow = tr('跳转到「会话 → 工作流」，查看该会话的步骤时间线、Run 证据与产物', 'Jump to Sessions → Workflow to inspect steps, runs, and artifacts');
+  const tipJumpHost = tr('跳转到「会话 → 宿主历史」，查看对话正文并可直接一键提炼知识候选', 'Jump to Sessions → Host to read this transcript and harvest candidates');
+  const allCandidateLookup = buildConflictCandidateLookup(allHarvestCandidates);
+
+  const modDefs = {};
+  const addTriageSection = (secId, titleHtml, controlsHtml, bodyHtml, badgeHtml = '') => {
+    modDefs[secId] = { id: secId, titleHtml, badgeHtml, controlsHtml, bodyHtml };
+  };
+
+  buildTriageCloseoutSections(addTriageSection, {
+    showOps, showCloseoutsSection, unharvested, closeoutJobs, pendingCloseoutJobs, doneCloseoutJobs, queuedSessionIds, tipJumpWorkflow,
+  });
+  buildTriageCandidatesSection(addTriageSection, {
+    showCandidatesSection, harvestCandidates, handledHarvestCandidates, allHarvestCandidates, workflowCloseoutSessionIds, tipJumpWorkflow, tipJumpHost,
+  });
+  if (showChanges && changes.length) {
+    const changesBtnHtml = renderSkillActionButton({
+      id: 'triage-changes',
+      label: tr('复核变更', 'Review'),
+      tip: tr('拉起 Agent 对照代码库核验 Diff 准确性，也可在弹框中合并其他待处理项', 'Launch Agent to verify proposal diffs against repo (combinable in modal)'),
+    });
+    addTriageSection(
+      'changes',
+      `${tr('待应用 Wiki 变更', 'Pending Wiki Changes')} ${helpIcon(tr('由 kb propose 生成的 Wiki 文件变更提案，带 SHA-256 基线校验，核对红绿 Diff 后点击「应用变更」正式写入。', 'Governed Wiki proposals with SHA-256 baseline check. Review diff before applying.'))}`,
+      changesBtnHtml,
+      changes.map(renderTriageWikiChangeRow).join(''),
+      `<span class="pill warn">${changes.length}</span>`,
+    );
+  }
+  if (tf === 'changes' && appliedChanges.length) {
+    addTriageSection(
+      'appliedChanges',
+      tr('已应用 Wiki 变更历史', 'Applied Wiki Changes'),
+      '',
+      appliedChanges.slice(0, 20).map(renderTriageWikiChangeRow).join(''),
+      `<span class="pill ok">${appliedChanges.length}</span>`,
+    );
+  }
+  buildTriageConflictsSection(addTriageSection, {
+    showConflicts, conflicts, allWikiChanges, allCandidateLookup, workflowCloseoutSessionIds, tipJumpWorkflow, tipJumpHost,
+  });
+  buildTriageOpsSections(addTriageSection, {
+    showOps, showHookJobsSection, reminders, hookJobs, pendingHookJobs, doneHookJobs, failedHookJobs, formatRecommendedCmd, tipJumpWorkflow, tipJumpHost,
+  });
+
   const { visibleIds: visibleSectionIds, html: sectionsHtml } = renderReorderableModules(modDefs, state.triageLayout, {
     modAttr: 'triage-sec',
     toggleAttr: 'triage-toggle-sec',
     moveAttr: 'triage-move',
     dirAttr: 'triage-dir',
   });
-
   const allVisibleCollapsed = visibleSectionIds.length > 0
     && visibleSectionIds.every((id) => Boolean(state.triageLayout.collapsed && state.triageLayout.collapsed[id]));
   const triageActionParts = [];
@@ -1342,7 +1489,7 @@ function renderTriageTab(body, d, counts) {
     ${renderNoticeBanner()}
     ${counts ? `<div class="metrics">
       <div class="metric"><div class="metric-label">${tr('Wiki 草案', 'Wiki Proposals')} ${helpIcon(tr('通过 kb propose 生成、等待人工核对 Diff 后再 apply 写入 wiki/ 的受治理变更。', 'Governed Wiki proposals created via kb propose awaiting Diff review before apply.'))}</div><div class="metric-val">${counts.pendingChanges}</div></div>
-      <div class="metric"><div class="metric-label">${tr('待提炼 / 收尾', 'Harvest / Closeout')} ${helpIcon(tr('已完成但尚未提炼出知识候选的会话，以及等待后台执行的收尾任务总数。', 'Completed sessions awaiting harvest plus pending closeout jobs.'))}</div><div class="metric-val">${counts.unharvestedSessions + counts.pendingCloseouts}</div></div>
+      <div class="metric"><div class="metric-label">${tr('待提炼 / 收尾', 'Harvest / Closeout')} ${helpIcon(tr('已完成但尚未提炼出知识候选的会话，以及等待后台执行的收尾任务总数。', 'Completed sessions awaiting harvest plus pending closeout jobs.'))}</div><div class="metric-val">${(Number(counts.unharvestedSessions) || 0) + (Number(counts.pendingCloseouts) || 0)}</div></div>
       <div class="metric"><div class="metric-label">${tr('开放冲突', 'Open Conflicts')} ${helpIcon(tr('检测到的相互矛盾的知识条目，需人工裁决取代、合并或忽略。', 'Detected conflicting knowledge items requiring resolution.'))}</div><div class="metric-val">${counts.openConflicts}</div></div>
       <div class="metric"><div class="metric-label">${tr('待处理提醒', 'Reminders')} ${helpIcon(tr('记忆与知识治理过程中产生的待处理提醒，确认后即归档。', 'Pending reminders from hooks or closeout; acknowledge to archive.'))}</div><div class="metric-val">${counts.openReminders}</div></div>
     </div>` : ''}
@@ -1352,9 +1499,9 @@ function renderTriageTab(body, d, counts) {
         ${[
           { id: 'all', label: `${tr('全部', 'All')} (${totalPending})` },
           { id: 'changes', label: `${tr('Wiki 草案', 'Wiki Proposals')} (${changes.length}${appliedChanges.length ? `/${allWikiChanges.length}` : ''})` },
-          { id: 'harvests', label: `${tr('收尾候选', 'Candidates')} (${harvestCandidates.length})` },
+          { id: 'harvests', label: `${tr('收尾候选', 'Candidates')} (${harvestCandidates.length}${handledHarvestCandidates.length ? `/${allHarvestCandidates.length}` : ''})` },
           { id: 'conflicts', label: `${tr('冲突', 'Conflicts')} (${conflicts.length})` },
-          { id: 'ops', label: `${tr('提醒/作业', 'Ops & Jobs')} (${opsCount}${doneCloseoutJobs.length ? `/${opsCount + doneCloseoutJobs.length}` : ''})` },
+          { id: 'ops', label: `${tr('提醒/作业', 'Ops & Jobs')} (${opsCount}${doneOpsCount ? `/${opsCount + doneOpsCount}` : ''})` },
         ].map((f) => `<button type="button" class="chip ${tf === f.id ? 'active' : ''}" data-triage-filter="${f.id}">${escapeHtml(f.label)}</button>`).join('')}
       </div>
       ${visibleSectionIds.length >= 2 ? `<button class="btn sm ghost" type="button" id="btn-triage-toggle-all" data-tip="${allVisibleCollapsed ? tr('展开当前显示的所有卡片模块', 'Expand all visible cards') : tr('收起当前显示的所有卡片模块，方便浏览下方内容', 'Collapse all visible cards')}">${allVisibleCollapsed ? tr('全部展开', 'Expand All') : tr('全部收起', 'Collapse All')}</button>` : ''}
@@ -1362,6 +1509,11 @@ function renderTriageTab(body, d, counts) {
     ${sectionsHtml}
     ${visibleCount === 0 ? `<div class="empty">${tf === 'all' ? tr('当前工作区一切整洁，暂无待处理条目', 'Workspace is all clear — no pending items') : tr('当前分类下暂无条目', 'No items in this category')}</div>` : ''}`;
 
+  bindTriageTabEvents(body, { d, visibleSectionIds, changes, conflicts, failedHookJobs, allCandidateLookup });
+}
+
+function bindTriageTabEvents(body, ctx) {
+  const { d, visibleSectionIds, changes, conflicts, failedHookJobs, allCandidateLookup } = ctx;
   bindNoticeClose();
   bindReorderableModules(body, visibleSectionIds, state.triageLayout, {
     modAttr: 'triage-sec',
@@ -1381,6 +1533,20 @@ function renderTriageTab(body, d, counts) {
     btn.addEventListener('click', () => {
       const next = btn.dataset.closeoutFilter;
       state.closeoutFilter = next === 'done' || next === 'all' ? next : 'pending';
+      renderBody();
+    });
+  });
+  body.querySelectorAll('[data-candidate-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.candidateFilter;
+      state.candidateFilter = next === 'done' || next === 'all' ? next : 'pending';
+      renderBody();
+    });
+  });
+  body.querySelectorAll('[data-hook-job-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.hookJobFilter;
+      state.hookJobFilter = next === 'done' || next === 'all' ? next : 'pending';
       renderBody();
     });
   });
@@ -1551,7 +1717,7 @@ function renderTriageTab(body, d, counts) {
     });
   });
 
-  const candLookupForActions = buildConflictCandidateLookup(harvestCandidates);
+  const candLookupForActions = allCandidateLookup;
   const launchConflictAgent = (list, scopeLabel) => {
     const prompt = buildConflictCuratePrompt(list, scopeLabel, candLookupForActions);
     openLaunchAgentModal({
@@ -1560,21 +1726,13 @@ function renderTriageTab(body, d, counts) {
       prompt,
     });
   };
-  const copyConflictPrompt = async (list, scopeLabel) => {
+  const copyConflictPrompt = (list, scopeLabel) => {
     const prompt = buildConflictCuratePrompt(list, scopeLabel, candLookupForActions);
-    const ok = await copyTextWithFallback(prompt);
-    state.notice = ok
-      ? {
-          tone: 'ok',
-          title: tr('已复制 AI 批量整理指令', 'Copied AI curation prompt'),
-          detail: tr('直接粘贴到任意 Agent 对话框即可按 ew-knowledge-curate 开始归类整理。', 'Paste into any Agent chat to curate via ew-knowledge-curate.'),
-        }
-      : {
-          tone: 'err',
-          title: tr('剪贴板写入受限', 'Clipboard blocked'),
-          detail: tr('请点击「Agent解决」并在弹框中展开指令手动复制。', 'Click "Resolve w/ Agent" and expand the prompt preview to copy manually.'),
-        };
-    renderBody();
+    return copySkillPromptWithNotice(prompt, {
+      okTitle: tr('已复制 AI 批量整理指令', 'Copied AI curation prompt'),
+      okDetail: tr('直接粘贴到任意 Agent 对话框即可按 ew-knowledge-curate 开始归类整理。', 'Paste into any Agent chat to curate via ew-knowledge-curate.'),
+      fallbackDetail: tr('请点击「Agent解决」并在弹框中展开指令手动复制。', 'Click "Resolve w/ Agent" and expand the prompt preview to copy manually.'),
+    });
   };
 
   const toggleBatchDismissBox = (key) => {
@@ -1659,6 +1817,7 @@ function renderTriageTab(body, d, counts) {
       if (!targetList.length || state.conflictView.batchBusy) return;
       const rationaleInput = $('batch-dismiss-rationale');
       const rationale = rationaleInput ? String(rationaleInput.value || '').trim() : '';
+      const reqWs = typeof getCurrentWsPath === 'function' ? getCurrentWsPath() : '';
       state.conflictView.batchBusy = true;
       state.conflictView.batchProgress = tr(`处理中 0/${targetList.length}…`, `Working 0/${targetList.length}…`);
       state.notice = null;
@@ -1666,31 +1825,48 @@ function renderTriageTab(body, d, counts) {
       let okCount = 0;
       let failCount = 0;
       let lastErr = '';
-      for (let i = 0; i < targetList.length; i += 1) {
-        const item = targetList[i];
-        const cid = item.conflict_id || item.id;
-        if (!cid) continue;
-        try {
-          await api('POST', '/api/v1/conflicts/resolve', {
-            body: {
-              conflictId: cid,
-              status: 'dismissed',
-              ...(rationale ? { rationale } : {}),
-            },
-          });
-          okCount += 1;
-        } catch (err) {
-          failCount += 1;
-          lastErr = err instanceof Error ? err.message : String(err);
+      let wsChanged = false;
+      try {
+        for (let i = 0; i < targetList.length; i += 1) {
+          if (typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs) {
+            wsChanged = true;
+            break;
+          }
+          const item = targetList[i];
+          const cid = item.conflict_id || item.id;
+          if (!cid) continue;
+          try {
+            await api('POST', '/api/v1/conflicts/resolve', {
+              body: {
+                conflictId: cid,
+                status: 'dismissed',
+                ...(rationale ? { rationale } : {}),
+              },
+            });
+            okCount += 1;
+          } catch (err) {
+            failCount += 1;
+            lastErr = err instanceof Error ? err.message : String(err);
+          }
+          if (typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs) {
+            wsChanged = true;
+            break;
+          }
+          state.conflictView.batchProgress = tr(`处理中 ${i + 1}/${targetList.length}…`, `Working ${i + 1}/${targetList.length}…`);
+          const activeBtn = Array.from(body.querySelectorAll('[data-exec-batch-dismiss]')).find(
+            (el) => el.dataset && el.dataset.execBatchDismiss === key,
+          );
+          if (activeBtn) activeBtn.textContent = state.conflictView.batchProgress;
         }
-        state.conflictView.batchProgress = tr(`处理中 ${i + 1}/${targetList.length}…`, `Working ${i + 1}/${targetList.length}…`);
-        const activeBtn = body.querySelector(`[data-exec-batch-dismiss="${key.replace(/"/g, '\\"')}"]`);
-        if (activeBtn) activeBtn.textContent = state.conflictView.batchProgress;
+      } finally {
+        if (!wsChanged) {
+          state.conflictView.batchBusy = false;
+          state.conflictView.batchProgress = '';
+          state.conflictView.confirmBatchKey = null;
+          state.triageOpen.conflictId = null;
+        }
       }
-      state.conflictView.batchBusy = false;
-      state.conflictView.batchProgress = '';
-      state.conflictView.confirmBatchKey = null;
-      state.triageOpen.conflictId = null;
+      if (wsChanged) return;
       state.notice = failCount === 0
         ? {
             tone: 'ok',
@@ -1813,6 +1989,7 @@ function renderTriageTab(body, d, counts) {
         state.notice = { tone: 'ok', title: tr(`已重新入队 ${(res && res.retried) ?? 1} 个 Hook 作业`, `Re-queued ${(res && res.retried) ?? 1} hook job(s)`), detail: btn.dataset.retryHookId };
         await refreshAll();
       } catch (err) {
+        btn.disabled = false;
         state.notice = { tone: 'err', title: tr('重试 Hook 作业失败', 'Failed to retry hook job'), detail: err instanceof Error ? err.message : String(err) };
         renderBody();
       }
@@ -1823,13 +2000,18 @@ function renderTriageTab(body, d, counts) {
     retryBtn.addEventListener('click', async () => {
       retryBtn.disabled = true;
       try {
-        await api('POST', '/api/v1/hook-jobs/retry', { body: {} });
+        const res = await api('POST', '/api/v1/hook-jobs/retry', { body: {} });
+        state.notice = {
+          tone: 'ok',
+          title: tr(`已重新入队 ${(res && res.retried) ?? failedHookJobs.length} 个失败的 Hook 作业`, `Re-queued ${(res && res.retried) ?? failedHookJobs.length} failed hook job(s)`),
+          detail: '',
+        };
         await refreshAll();
       } catch (err) {
+        retryBtn.disabled = false;
         state.notice = { tone: 'err', title: tr('重试 Hook 作业失败', 'Failed to retry hook jobs'), detail: err instanceof Error ? err.message : String(err) };
         renderBody();
       }
     });
   }
-  return;
 }

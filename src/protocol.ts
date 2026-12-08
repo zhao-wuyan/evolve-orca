@@ -238,6 +238,45 @@ export interface LaunchOrcaAgentResponse {
   error?: string
 }
 
+export interface WorkspaceTerminalSession {
+  terminalHandle: string
+  paneKey?: string
+  title: string
+  agent?: string
+  state?: string
+  orcaSessionId?: string
+  updatedAt?: number
+  preview?: string
+  connected?: boolean
+}
+
+export interface WorkspaceTerminalsResponse {
+  available: boolean
+  terminals: WorkspaceTerminalSession[]
+  reason?: string
+}
+
+export interface FocusTerminalResponse {
+  focused: boolean
+  terminalHandle: string
+  error?: string
+}
+
+export interface TranslateTextInput {
+  text: string
+  targetLang: string
+  title?: string
+}
+
+export interface TranslateTextResponse {
+  translated: boolean
+  text?: string
+  targetLang: string
+  model?: string
+  cached?: boolean
+  error?: string
+}
+
 declare module 'orca' {
   interface PluginRequests {
     'panel.status': { output: BackendStatus }
@@ -253,6 +292,9 @@ declare module 'orca' {
     'panel.listOrcaAgents': { input?: { force?: boolean }; output: OrcaAgentsListResponse }
     'panel.listOrcaAgentModels': { input: { agent: string; force?: boolean }; output: OrcaAgentModelsResponse }
     'panel.launchOrcaAgent': { input: LaunchOrcaAgentInput; output: LaunchOrcaAgentResponse }
+    'panel.listWorkspaceTerminals': { input?: { force?: boolean }; output: WorkspaceTerminalsResponse }
+    'panel.focusTerminal': { input: { terminalHandle: string }; output: FocusTerminalResponse }
+    'panel.translateText': { input: TranslateTextInput; output: TranslateTextResponse }
     'panel.getAgentLaunchPref': { output: OrcaAgentLaunchPref | null }
     'panel.saveAgentLaunchPref': { input: OrcaAgentLaunchPref; output: { saved: boolean; pref: OrcaAgentLaunchPref } }
   }

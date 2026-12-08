@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import * as main from './worker'
 
@@ -2788,8 +2788,15 @@ test('panel surfaces remote search backend empty warning, telemetry imbalance/ze
       state.kbSearchBackend = { configured: 'openviking', active: 'openviking' };
       renderKbTab(kbBody, { results: [] }, { constraints: 1, references: 1, episodic: 227 });
       renderTelemetryTab(telBody, {
-        analytics: { queries: { total: 4, zero_hit_total: 4, top_queries: [] } },
-        lint: { freshness: { wiki_avg: 0.9, episodic_avg: 0.8 }, summary: { p0: 0, p1: 0, p2: 0 }, findings: [] },
+        analytics: {
+          queries: { total: 4, zero_hit_total: 4, top_queries: [] },
+          items: {
+            promotion_candidates: [
+              { id: 'mem-promo-1', title: 'Repeated workaround', read_count: 4, search_hits: 3 },
+            ],
+          },
+        },
+        lint: { freshness: { wiki_avg: 0.9, episodic_avg: 0.8 }, summary: { p0: 0, p1: 0, p2: 0, wiki_total: 2, wiki_active: 2, episodic_total: 227 }, findings: [] },
         conflicts: [],
         lineage: [],
       }, { constraints: 1, references: 1, episodic: 227 });
@@ -2802,7 +2809,7 @@ test('panel surfaces remote search backend empty warning, telemetry imbalance/ze
   )(kbBody, telBody) as { kbHtml: string; telHtml: string; remPrompt: string }
 
   assert.ok(out.kbHtml.includes('data-kb-backend-warn="1"') && out.kbHtml.includes('openviking') && out.kbHtml.includes('229'), 'KB search should warn when non-local backend returns 0 while local KB has entries')
-  assert.ok(out.telHtml.includes('data-tel-imbalance-warn="1"') && out.telHtml.includes('227') && out.telHtml.includes('Wiki 2'), 'Telemetry should warn on severe episodic vs Wiki imbalance')
+  assert.ok(out.telHtml.includes('data-tel-promotion-warn="1"') && out.telHtml.includes('promotion_candidates') && !out.telHtml.includes('data-tel-imbalance-warn="1"'), 'Telemetry should surface native promotion_candidates signal instead of hardcoded 10:1 ratio warning')
   assert.ok(out.telHtml.includes('data-tel-zero-hit-warn="1"') && out.telHtml.includes('4/4'), 'Telemetry should warn when 100% of queries are zero-hit')
   assert.ok(out.remPrompt.includes('全量重扫') && out.remPrompt.includes('kb add'), 'Reminder triage prompt should include full-rescan dedup guardrail')
 })
@@ -3503,7 +3510,7 @@ test('panel enforces commit-only primary buttons and L2-AI sparkle styling acros
   assert.doesNotMatch(doctor, /class="btn[^"]*primary[^"]*"[^>]*id="btn-skill-validate"/, 'Validate All card action should be L2 secondary')
 })
 
-test('unified custom select, checkbox, and floating-tooltip system covers all panel sources without native title tooltips', () => {
+test('unified custom select, checkbox, and floating-tooltip system covers all panel sources without native title tooltips', async () => {
   const html = readFileSync(resolve(repoRoot, 'panel.html'), 'utf8')
   const compCss = readFileSync(resolve(repoRoot, 'src/panel/styles/components.css'), 'utf8')
   const stateJs = readFileSync(resolve(repoRoot, 'src/panel/core/state.js'), 'utf8')
@@ -3516,17 +3523,8 @@ test('unified custom select, checkbox, and floating-tooltip system covers all pa
   assert.match(html, /function enhanceCustomSelects\(/, 'built panel.html must include controls.js custom select enhancer')
   assert.match(stateJs, /function isTooltipSuppressedFor\(/, 'state.js must suppress tooltips on open dropdown triggers')
 
-  const panelSources = [
-    'src/panel/template.html',
-    'src/panel/core/agent-launch.js',
-    'src/panel/core/navigation.js',
-    'src/panel/tabs/triage.js',
-    'src/panel/tabs/kb.js',
-    'src/panel/tabs/telemetry.js',
-    'src/panel/tabs/sessions.js',
-    'src/panel/tabs/codegraph.js',
-    'src/panel/tabs/doctor.js',
-  ]
+  const { SCRIPT_FILES } = await import(pathToFileURL(resolve(repoRoot, 'scripts/build-panel.mjs')).href)
+  const panelSources = ['src/panel/template.html', ...SCRIPT_FILES]
   for (const rel of panelSources) {
     const src = readFileSync(resolve(repoRoot, rel), 'utf8')
     assert.doesNotMatch(src, /\btitle="/, `${rel} must use styled data-tip instead of native browser title="" tooltips`)
@@ -3778,4 +3776,1110 @@ test('skill-update allowlist args and single-line skill rows with conflict confi
   assert.ok(res.includes('更新 Skill (1)'), 'Update button should show outdated count when updates exist')
   assert.ok(res.includes('id="skill-update-confirm-box"') && res.includes('id="btn-skill-update-safe"') && res.includes('id="btn-skill-update-force"'), 'pre-flight conflict box should offer safe update and force overwrite')
   assert.ok(res.includes('id="skill-update-conflict-box"') && res.includes('data-skill-launch="doctor-skill-merge-conflict"'), 'post-update conflict box should list preserved skills and offer Agent merge')
+})
+
+test('sessions tab prioritizes active/blocked sessions above completed and doctor exporters offers jump-to-export', async () => {
+  const vm = await import('node:vm')
+  const makeStubEl = () => ({
+    innerHTML: '',
+    textContent: '',
+    value: '',
+    hidden: false,
+    disabled: false,
+    dataset: {} as Record<string, string>,
+    style: {} as Record<string, string>,
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false } },
+    setAttribute() {},
+    removeAttribute() {},
+    addEventListener() {},
+    querySelector() { return null },
+    querySelectorAll() { return [] },
+    getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 } },
+  })
+  const ctx = {
+    document: {
+      getElementById: () => makeStubEl(),
+      addEventListener() {},
+      documentElement: { lang: 'zh-CN' },
+    },
+    window: { addEventListener() {}, orca: {} },
+    requestAnimationFrame: (fn: () => void) => fn(),
+    setTimeout,
+    clearTimeout,
+    URLSearchParams,
+    Map,
+    Set,
+    Array,
+    Object,
+    Date,
+    Number,
+    String,
+    Boolean,
+    Math,
+    JSON,
+    RegExp,
+    Error,
+    Promise,
+    console,
+  }
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/capabilities.js',
+    'src/panel/core/api.js',
+    'src/panel/core/navigation.js',
+    'src/panel/core/agent-launch.js',
+    'src/panel/tabs/sessions.js',
+    'src/panel/tabs/doctor.js',
+  ]
+  const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+  const body = makeStubEl()
+  const out = vm.runInNewContext(
+    `(function(body) {
+      ${combined}
+      function renderBody() {}
+      function renderTabs() {}
+      function refreshAll() {}
+      function loadActiveTab() {}
+      function loadSkillGovernance() {}
+      function setUiLanguage() {}
+      state.status = { state: 'connected', version: '0.12.0', apiVersion: 1, capabilities: ['sessions', 'doctor'], workspace: { path: '/repo' } };
+      state.sessionTier = 'workflow';
+      renderSessionsTab(body, {
+        workflow: {
+          sessions: [
+            { id: 'ew-done-old', status: 'completed', updated_at: '2026-12-01T00:00:00Z' },
+            { id: 'ew-open-old', status: 'open', updated_at: '2026-12-02T00:00:00Z' },
+            { id: 'ew-done-new', status: 'completed', updated_at: '2026-12-08T00:00:00Z' },
+            { id: 'ew-blocked', status: 'open', pending_decision: 'dec-1', updated_at: '2026-12-03T00:00:00Z' },
+            { id: 'ew-failed', status: 'failed', updated_at: '2026-12-04T00:00:00Z' },
+            { id: 'ew-open-new', status: 'open', updated_at: '2026-12-07T00:00:00Z' },
+          ],
+        },
+        managed: {
+          sessions: [
+            { id: 'ag-closed', status: 'closed', updated_at: '2026-12-08T00:00:00Z' },
+            { id: 'ag-running', status: 'running', updated_at: '2026-12-01T00:00:00Z' },
+          ],
+        },
+      });
+      const wfOrder = Array.from(String(body.innerHTML).matchAll(/data-wf-id="([^"]+)"/g)).map((m) => m[1]);
+
+      state.sessionTier = 'managed';
+      renderSessionsTab(body, {
+        workflow: { sessions: [] },
+        managed: {
+          sessions: [
+            { id: 'ag-closed', status: 'closed', updated_at: '2026-12-08T00:00:00Z' },
+            { id: 'ag-running', status: 'running', updated_at: '2026-12-01T00:00:00Z' },
+          ],
+        },
+      });
+      const agOrder = Array.from(String(body.innerHTML).matchAll(/data-ag-id="([^"]+)"/g)).map((m) => m[1]);
+
+      state.doctorSection = 'env';
+      renderDoctorTab(body, { exporters: [{ name: 'json' }, { name: 'markdown' }] });
+      const docHtml = String(body.innerHTML);
+
+      return { wfOrder, agOrder, docHtml };
+    })`,
+    ctx,
+  )(body) as { wfOrder: string[]; agOrder: string[]; docHtml: string }
+
+  assert.deepEqual(Array.from(out.wfOrder), [
+    'ew-blocked',
+    'ew-open-new',
+    'ew-open-old',
+    'ew-failed',
+    'ew-done-new',
+    'ew-done-old',
+  ])
+  assert.deepEqual(Array.from(out.agOrder), ['ag-running', 'ag-closed'])
+  assert.ok(out.docHtml.includes('id="btn-doctor-jump-export"'), 'doctor exporters card should render Jump-to-Export button')
+})
+
+test('Skill prompt alignment, signal-driven telemetry alerts, and triage pending count filtering', async () => {
+  const vm = await import('node:vm')
+  const makeStubEl = () => ({
+    innerHTML: '',
+    value: '',
+    checked: false,
+    disabled: false,
+    hidden: false,
+    textContent: '',
+    dataset: {},
+    style: {},
+    classList: { toggle() {}, add() {}, remove() {}, contains() { return false } },
+    setAttribute() {},
+    removeAttribute() {},
+    addEventListener() {},
+    querySelector() { return null },
+    querySelectorAll() { return [] },
+    getBoundingClientRect() { return { left: 0, top: 0, width: 100, height: 20, bottom: 20 } },
+    closest() { return null },
+    matches() { return false },
+  })
+  const ctx: Record<string, unknown> = {
+    window: { orca: { locale: 'zh-CN' }, addEventListener() {}, innerWidth: 800, innerHeight: 600 },
+    navigator: { language: 'zh-CN' },
+    document: {
+      documentElement: { lang: 'zh-CN' },
+      getElementById() { return makeStubEl() },
+      addEventListener() {},
+      activeElement: null,
+    },
+    requestAnimationFrame(fn: () => void) { fn() },
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    Date,
+    Math,
+    JSON,
+    Array,
+    Object,
+    Set,
+    Map,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Error,
+    Promise,
+    URLSearchParams,
+    console,
+  }
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/capabilities.js',
+    'src/panel/core/api.js',
+    'src/panel/core/navigation.js',
+    'src/panel/core/charts.js',
+    'src/panel/core/command-bar.js',
+    'src/panel/core/agent-launch.js',
+    'src/panel/tabs/triage.js',
+    'src/panel/tabs/kb.js',
+    'src/panel/tabs/telemetry.js',
+    'src/panel/tabs/doctor.js',
+  ]
+  const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+  const telBody = makeStubEl()
+  const triageBody = makeStubEl()
+  const kbBody = makeStubEl()
+  const docBody = makeStubEl()
+
+  const out = vm.runInNewContext(
+    `(function(telBody, triageBody, kbBody, docBody) {
+      ${combined}
+      function loadActiveTab() {}
+      function renderBody() {}
+      function renderTabs() {}
+      function refreshAll() {}
+      function loadActivityTasks() {}
+      function loadSkillGovernance() {}
+      function setUiLanguage() {}
+
+      // 1. Telemetry: cohesive 2-Wiki project with 0 promotion_candidates must NOT fire false imbalance alert
+      renderTelemetryTab(telBody, {
+        analytics: { queries: { total: 10, zero_hit_total: 1, top_queries: [] }, items: { promotion_candidates: [] } },
+        lint: { freshness: { wiki_avg: 1, episodic_avg: 0.99 }, summary: { p0: 0, p1: 0, p2: 0, wiki_total: 2, wiki_active: 2, episodic_total: 239 }, findings: [] },
+        conflicts: [],
+        lineage: [],
+      }, { constraints: 1, references: 1, episodic: 239 });
+      const telCleanHtml = String(telBody.innerHTML);
+
+      // 2. Telemetry: global scope with 0 episodic/0 wiki must NOT leak local counts into cold-start alert
+      state.telemetryScope = 'global';
+      renderTelemetryTab(telBody, {
+        analytics: { queries: { total: 0, zero_hit_total: 0, top_queries: [] }, items: { promotion_candidates: [] } },
+        lint: { freshness: { wiki_avg: 1, episodic_avg: 1 }, summary: { p0: 0, p1: 0, p2: 0, wiki_total: 0, wiki_active: 0, episodic_total: 0 }, findings: [] },
+        conflicts: [],
+        lineage: [],
+      }, { constraints: 0, references: 0, episodic: 239 });
+      const telGlobalScopedHtml = String(telBody.innerHTML);
+
+      // 3. Telemetry: cold-start 0 Wiki + >=20 episodic fires cold-start alert
+      state.telemetryScope = 'project';
+      renderTelemetryTab(telBody, {
+        analytics: { queries: { total: 0, zero_hit_total: 0, top_queries: [] }, items: { promotion_candidates: [] } },
+        lint: { freshness: { wiki_avg: 1, episodic_avg: 0.9 }, summary: { p0: 0, p1: 0, p2: 0, wiki_total: 0, wiki_active: 0, episodic_total: 25 }, findings: [] },
+        conflicts: [],
+        lineage: [],
+      }, { constraints: 0, references: 0, episodic: 25 });
+      const telColdStartHtml = String(telBody.innerHTML);
+
+      // 4. Telemetry curate prompt includes promotion_candidates + high_hit_low_read + truncated_queries + consolidate
+      const telPrompt = buildTelemetryCompositePrompt(['promotions', 'freshness'], {
+        findings: [],
+        zeroHitQueries: [],
+        promotionCandidates: [{ id: 'mem-abc123', title: 'Reuse panel builder', read_count: 5, search_hits: 3 }],
+        highHitLowRead: [{ id: 'entries/entry-x', title: 'Noisy guide', search_hits: 6, read_count: 1 }],
+        truncatedQueries: [{ query: 'architecture rules', truncated: 2 }],
+        openTelConflicts: [],
+        lint: { summary: { p0: 0, p1: 0, p2: 0 } },
+        telScopeLabel: '项目',
+        telSinceLabel: '全部时间',
+      }).prompt;
+
+      // 5. Triage: done hookJobs and routed candidates excluded from pending counts; workflow session jumps to workflow tier
+      const triagePayload = {
+        pendingChanges: [],
+        conflicts: [],
+        reminders: [{ id: 'rem-1', kind: 'evolve_signal', summary: '2 errors' }],
+        unharvested: [],
+        closeoutJobs: [{ receipt_id: 'r-wf', session_id: 'ew-full-workbench', state: 'done' }],
+        hookJobs: [
+          { id: 'hj-done-1', host: 'agy', session: 's-done', state: 'done' },
+          { id: 'hj-done-2', host: 'agy', session: 's-done-2', state: 'done' },
+          { id: 'hj-fail-1', host: 'agy', session: 's-fail', state: 'failed', last_error: 'bad json' },
+        ],
+        harvests: [
+          {
+            closeoutId: 'cl-1',
+            sessionId: 'ew-full-workbench',
+            candidates: [
+              { id: 'cand-pending', title: 'Pending workflow rule', candidate_kind: 'constraint' },
+              { id: 'cand-routed', title: 'Already routed rule', candidate_kind: 'constraint', route_state: { route: 'wiki', status: 'routed' } },
+            ],
+          },
+          {
+            closeoutId: 'cl-2',
+            sessionId: 'uuid-host-session',
+            candidates: [
+              { id: 'cand-host', title: 'Host session fact', candidate_kind: 'reference' },
+            ],
+          },
+        ],
+      };
+      state.data.triage = triagePayload;
+      renderTriageTab(triageBody, triagePayload, { pendingChanges: 0, unharvestedSessions: 0, pendingCloseouts: 0, openConflicts: 0, openReminders: 1 });
+      const triageHtml = String(triageBody.innerHTML);
+      const quickTriageAction = getCmdQuickSkillActions('').find((a) => a.id === 'quick-triage-all');
+
+      // 6. Skill prompt compliance checks (including kb.js & doctor.js consolidate via intercepted handlers)
+      const conflictPrompt = buildConflictCuratePrompt([
+        { id: 'cf-1', relation: 'conflict', left_id: 'candidate:cl-1:cand-pending', right_id: 'entries/entry-22936d9616' },
+      ], '1 conflict', null);
+      state.lang = 'en';
+      const enBatchConflictPrompt = buildConflictCuratePrompt([
+        { id: 'cf-1', relation: 'conflict', left_id: 'candidate:cl-1:cand-pending', right_id: 'entries/entry-22936d9616' },
+        { id: 'cf-2', relation: 'overlap', left_id: 'candidate:cl-1:cand-routed', right_id: 'entries/entry-22936d9616' },
+      ], '2 conflicts', null);
+      state.lang = 'zh-CN';
+      const candPrompt = buildHarvestCandidatesPrompt([{ closeoutId: 'cl-1', id: 'cand-pending', title: 'Pending workflow rule' }]);
+      const changePrompt = buildPendingChangesPrompt([{ id: 'chg-1', entry: 'entries/entry-22936d9616', scope: 'project', op: 'update' }]);
+      const evolvePrompt = buildProjectSkillEvolvePrompt();
+
+      const capturedSkillHandlers = {};
+      const origBindSkillButtons = bindSkillActionButtons;
+      bindSkillActionButtons = (_root, handlers) => {
+        Object.assign(capturedSkillHandlers, handlers || {});
+      };
+      let capturedModalPrompt = '';
+      openLaunchAgentModal = (opts) => { capturedModalPrompt = opts.prompt || ''; };
+      renderKbTab(kbBody, { results: [{ id: 'm1', title: 'Sample memory', kind: 'episodic', tier: 'hot' }] }, { constraints: 1, references: 1, episodic: 1 });
+      if (capturedSkillHandlers['kb-curate']) capturedSkillHandlers['kb-curate']();
+      const capturedKbPrompt = capturedModalPrompt;
+
+      state.doctorSection = 'skills';
+      state.skillStatus = {
+        targets: [
+          { host: 'codex', skills: [{ name: 'ew-knowledge', status: 'up_to_date' }] },
+          { host: 'evolve', skills: [{ name: 'ew-impeccable', status: 'locally_modified' }] },
+        ],
+      };
+      state.skillUpdateConfirm = true;
+      state.skillLearnings = { entry: '.evolve/skills/ew-knowledge/SKILL.md', data: { total: 12, inline: 8, observed_runs: 10, consolidate_recommended: true, reasons: ['inline_bloat'] } };
+      renderDoctorTab(docBody, {});
+      const docConfirmHtml = String(docBody.innerHTML);
+      if (capturedSkillHandlers['doctor-skill-consolidate']) capturedSkillHandlers['doctor-skill-consolidate']();
+      const capturedConsolidatePrompt = capturedModalPrompt;
+      bindSkillActionButtons = origBindSkillButtons;
+
+      const ovAction = getCmdQuickSkillActions('').find((a) => a.id === 'quick-openviking');
+      if (ovAction) ovAction.run();
+      const capturedOvPrompt = capturedModalPrompt;
+
+      // 7. Review regression checks: routed candidate in conflict lookup + overlap-only badge + candidateFilter lockout + unescaped u.id + partial telemetry payload
+      state.candidateFilter = 'done';
+      state.triageOpen.conflictId = 'cf-routed';
+      renderTriageTab(triageBody, {
+        pendingChanges: [],
+        conflicts: [
+          { id: 'cf-routed', relation: 'overlap', left_id: 'candidate:cl-1:cand-routed', right_id: 'entries/entry-22936d9616', reason: 'overlap' },
+        ],
+        reminders: [],
+        unharvested: [{ id: 'ew-bad"quote', evolve_signals: [] }],
+        closeoutJobs: [{ receipt_id: 'r-wf', session_id: 'ew-full-workbench', state: 'done' }],
+        hookJobs: [],
+        harvests: [
+          {
+            closeoutId: 'cl-1',
+            sessionId: 'ew-full-workbench',
+            candidates: [
+              { id: 'cand-routed', title: 'Routed workflow rule', content: 'Routed rule body', candidate_kind: 'constraint', route_state: { route: 'wiki', status: 'routed' } },
+            ],
+          },
+        ],
+      }, { pendingChanges: 0, unharvestedSessions: 1, pendingCloseouts: 0, openConflicts: 1, openReminders: 0 });
+      const conflictRoutedHtml = String(triageBody.innerHTML);
+
+      // Lockout check: state.candidateFilter === 'done' when handledHarvestCandidates === 0 must still show pending candidates
+      renderTriageTab(triageBody, {
+        pendingChanges: [],
+        conflicts: [],
+        reminders: [],
+        unharvested: [],
+        closeoutJobs: [],
+        hookJobs: [],
+        harvests: [
+          { closeoutId: 'cl-3', sessionId: 's-3', candidates: [{ id: 'cand-only-pending', title: 'Visible after lockout clamp' }] },
+        ],
+      }, { pendingChanges: 0, unharvestedSessions: 0, pendingCloseouts: 0, openConflicts: 0, openReminders: 0 });
+      const lockoutClampHtml = String(triageBody.innerHTML);
+
+      // Partial telemetry payload without freshness/queries must not throw
+      renderTelemetryTab(telBody, { lint: {}, analytics: {}, conflicts: [], lineage: [] }, {});
+      const partialTelHtml = String(telBody.innerHTML);
+
+      return {
+        telCleanHtml,
+        telGlobalScopedHtml,
+        telColdStartHtml,
+        telPrompt,
+        triageHtml,
+        quickTriageBadge: quickTriageAction ? quickTriageAction.badge : '',
+        conflictPrompt,
+        enBatchConflictPrompt,
+        candPrompt,
+        changePrompt,
+        evolvePrompt,
+        capturedKbPrompt,
+        capturedConsolidatePrompt,
+        docConfirmHtml,
+        capturedOvPrompt,
+        conflictRoutedHtml,
+        lockoutClampHtml,
+        partialTelHtml,
+      };
+    })`,
+    ctx,
+  )(telBody, triageBody, kbBody, docBody) as Record<string, string>
+
+  assert.ok(!out.telCleanHtml.includes('data-tel-imbalance-warn="1"') && !out.telCleanHtml.includes('data-tel-promotion-warn="1"'), 'Cohesive 2-Wiki project with 0 promotion_candidates should show no false imbalance warning')
+  assert.ok(!out.telGlobalScopedHtml.includes('data-tel-imbalance-warn="1"'), 'Scoped 0-entry global view must not leak local counts into cold-start warning')
+  assert.ok(out.telColdStartHtml.includes('data-tel-imbalance-warn="1"') && out.telColdStartHtml.includes('Wiki 0'), '0-Wiki project with >=20 memories should show cold-start Wiki hint')
+  assert.ok(out.telPrompt.includes('promoted_from: ["memory:<id>"]') && out.telPrompt.includes('mem-abc123') && out.telPrompt.includes('high_hit_low_read') && out.telPrompt.includes('truncated_queries') && out.telPrompt.includes('consolidate --mode auto --dry-run'), 'Telemetry curate prompt should carry native ew-knowledge-curate signals')
+
+  assert.ok(out.triageHtml.includes('全部 (4)'), 'Triage totalPending should be 1 reminder + 1 failed hookJob + 2 pending candidates = 4 (excluding 2 done hookJobs and 1 routed candidate)')
+  assert.ok(out.triageHtml.includes('收尾候选 (2/3)'), 'Candidates chip should show pending/total (2/3)')
+  assert.ok(out.triageHtml.includes('提醒/作业 (2/5)'), 'Ops chip should show pending/total including done closeout+hookJobs (2/5)')
+  assert.ok(out.triageHtml.includes('data-jump-session="ew-full-workbench" data-jump-tier="workflow"'), 'Workflow closeout candidate should jump to workflow tier')
+  assert.ok(out.triageHtml.includes('data-jump-session="uuid-host-session" data-jump-tier="host"'), 'Host conversation candidate should jump to host tier')
+  assert.equal(out.quickTriageBadge, '3', 'Cmd+K triage badge should count 2 pending candidates + 1 reminder = 3')
+
+  assert.ok(!out.conflictPrompt.includes('--memory-backend local') && !out.conflictPrompt.includes('.evolve/closeout.db') && out.conflictPrompt.includes('evolve kb get <id> --resolved') && out.conflictPrompt.includes('kb candidates show'), 'Conflict prompt should use active backend and governed CLI instead of raw closeout.db')
+  assert.ok(!out.enBatchConflictPrompt.includes('条') && !out.enBatchConflictPrompt.includes('（'), 'English conflict prompt must not leak Chinese punctuation or counters')
+  assert.ok(!out.candPrompt.includes('.evolve/closeout.db') && out.candPrompt.includes('kb candidates show') && out.candPrompt.includes('defer'), 'Candidates prompt should align with ew-knowledge closeout protocol')
+  assert.ok(!out.changePrompt.includes('驳回') && out.changePrompt.includes('defer'), 'Pending changes prompt should not ask Agent to run non-existent reject command')
+  assert.ok(out.evolvePrompt.includes('evolve kb closeouts') && out.evolvePrompt.includes('evolve skill validate --all --working-tree') && out.evolvePrompt.includes('evolve skill sync'), 'Project Skill evolve prompt should align with workflow-evolve')
+  assert.ok(out.capturedKbPrompt.includes('consolidate --mode auto --dry-run') && out.capturedKbPrompt.includes('.evolve/tmp/'), 'KB curate prompt should distinguish consolidate from supersede and include scratch guardrail')
+  assert.ok(out.capturedConsolidatePrompt.includes('evolve skill validate --all --working-tree') && out.capturedConsolidatePrompt.includes('version'), 'Doctor consolidate prompt should require working-tree validation and version bump')
+  assert.ok(out.docConfirmHtml.includes('id="skill-update-confirm-box"'), 'Doctor skill update confirm box should resolve evolve target even when not at index 0')
+  assert.ok(out.capturedOvPrompt.includes('--scope global') && out.capturedOvPrompt.includes('release'), 'OpenViking prompt should preserve ew-openviking scope/release guardrails')
+
+  assert.ok(out.conflictRoutedHtml.includes('Routed workflow rule') && out.conflictRoutedHtml.includes('Routed rule body'), 'Conflict lookup must retain routed/applied candidates')
+  assert.ok(out.conflictRoutedHtml.includes('data-jump-session="ew-full-workbench" data-jump-tier="workflow"'), 'Conflict side-card Source Session must jump to workflow tier for workflow closeouts')
+  assert.ok(!out.conflictRoutedHtml.includes('.evolve/closeout.db'), 'Conflict side-card must not instruct reading raw .evolve/closeout.db')
+  assert.ok(out.conflictRoutedHtml.includes('ew-bad&quot;quote'), 'Unharvested session ID must be HTML-escaped inside data-tip')
+  assert.ok(!out.conflictRoutedHtml.includes('class="pill err">1</span>'), 'Overlap-only conflicts badge must use warn tone instead of red err tone')
+  assert.ok(out.lockoutClampHtml.includes('Visible after lockout clamp'), 'candidateFilter must clamp to pending when handledHarvestCandidates is empty')
+  assert.ok(out.partialTelHtml.includes('暂无遥测数据'), 'renderTelemetryTab must degrade safely when lint.freshness or analytics.queries is absent')
+})
+
+test('narrow-width responsive layout splits card controls from toggle and degrades skill/host rows gracefully', async () => {
+  const vm = await import('node:vm')
+  const html = readFileSync(resolve(repoRoot, 'panel.html'), 'utf8')
+  const makeStubEl = () => ({
+    innerHTML: '',
+    dataset: {} as Record<string, string>,
+    classList: { toggle() {}, add() {}, remove() {} },
+    addEventListener() {},
+    setAttribute() {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  })
+  const ctx: Record<string, unknown> = {
+    window: {
+      orca: {
+        storage: { get: async () => null, set: async () => {} },
+        panel: { invoke: async () => ({}) },
+      },
+      matchMedia: () => ({ matches: false }),
+      addEventListener() {},
+    },
+    document: {
+      documentElement: { lang: 'zh-CN' },
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+      body: makeStubEl(),
+    },
+    localStorage: { getItem: () => null, setItem() {} },
+    navigator: { language: 'zh-CN' },
+    console,
+    Date,
+    Math,
+    JSON,
+    Intl,
+    Array,
+    Object,
+    Map,
+    Set,
+    RegExp,
+    Number,
+    String,
+    Boolean,
+    Promise,
+    Error,
+    setTimeout,
+    clearTimeout,
+  }
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/capabilities.js',
+    'src/panel/core/api.js',
+    'src/panel/core/navigation.js',
+    'src/panel/core/agent-launch.js',
+    'src/panel/tabs/doctor.js',
+  ]
+  const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+  const body = makeStubEl()
+
+  const skillsHtml = vm.runInNewContext(
+    `(function(body) {
+      ${combined}
+      function loadActiveTab() {}
+      function renderBody() {}
+      function renderTabs() {}
+      function refreshAll() {}
+      function loadSkillGovernance() {}
+      function setUiLanguage() {}
+      state.doctorSection = 'skills';
+      state.skillStatus = {
+        bundle_version: '0.12.0-cli.1',
+        targets: [{
+          host: 'evolve',
+          summary: { up_to_date: 1, outdated: 1 },
+          skills: [
+            { name: 'ew-knowledge-curate', status: 'up_to_date', installed_version: '0.2.0', bundle_version: '0.2.0' },
+            { name: 'ew-orchestrate', status: 'outdated', installed_version: '0.7.0', bundle_version: '0.8.0' },
+          ],
+        }],
+      };
+      state.skillLinks = {
+        links: [
+          { host: 'agy', status: 'ok' },
+          { host: 'agy', status: 'ok' },
+          { host: 'codex', status: 'missing' },
+          { host: 'codex', status: 'broken' },
+        ],
+        warnings: [],
+      };
+      renderDoctorTab(body, {}, {});
+      return String(body.innerHTML);
+    })`,
+    ctx,
+  )(body) as string
+
+  // Card header splits action buttons from collapse toggle and marks multi-control vs single-control cards
+  assert.ok(skillsHtml.includes('class="cg-mod-head has-controls has-multi-controls"'), 'Installed Skills header should mark has-multi-controls so narrow screens stack actions cleanly below the title')
+  assert.ok(skillsHtml.includes('class="cg-mod-head has-controls"'), 'Single-action headers (Host Skill Links / Validation) should mark has-controls')
+  assert.ok(skillsHtml.includes('class="cg-mod-actions"') && skillsHtml.includes('class="icon-btn cg-mod-toggle-btn"'), 'Module headers should separate action buttons from the top-right collapse toggle')
+  assert.ok(skillsHtml.includes('class="pill pill-meta">v0.12.0-cli.1</span>'), 'Secondary header metadata pills should carry pill-meta for narrow-width fallback')
+
+  // Skill rows tag normal-state pill and upgrade version for tiered fallback
+  assert.ok(skillsHtml.includes('class="pill ok skill-status-ok"'), 'Healthy skill status pill should carry skill-status-ok so very narrow sidebars prioritize full skill names')
+  assert.ok(skillsHtml.includes('class="skill-row-ver is-upgrade">v0.7.0 → v0.8.0</span>'), 'Outdated skill version arrow should keep is-upgrade priority class')
+
+  // Host link rows provide both full 4-metric line and compact non-zero summary
+  assert.ok(skillsHtml.includes('host-link-stats-full') && skillsHtml.includes('正常:2 · 缺失:0 · 损坏:0 · 冲突:0'), 'Host link row should keep full stats for wide screens')
+  assert.ok(skillsHtml.includes('host-link-stats-short') && skillsHtml.includes('>全部正常</span>'), 'All-healthy host link compact summary should render 全部正常')
+  assert.ok(skillsHtml.includes('>缺失:1 · 损坏:1</span>'), 'Host link compact summary should surface only non-zero issues')
+
+  // Built panel.html carries responsive breakpoints for tiered narrow-width fallbacks
+  for (const bp of ['max-width:600px', 'max-width:460px', 'max-width:420px', 'max-width:380px', 'max-width:350px']) {
+    const compact = html.replace(/\s+/g, '')
+    assert.ok(compact.includes(bp), `panel.html should include narrow-width breakpoint (${bp})`)
+  }
+})
+
+test('status bar panel open key resolution, workspace terminal merging, and sessions focus-terminal UI', async () => {
+  const vm = await import('node:vm')
+
+  // 1. resolveOwnEvolvePluginKey picks running/dev Evolve plugin and ignores disabled entries
+  const pickedKey = main.resolveOwnEvolvePluginKey({
+    ok: true,
+    result: {
+      plugins: [
+        { pluginKey: 'stablyai.orca-spreadsheet', status: 'idle', panels: [] },
+        { pluginKey: 'zhao-wuyan.evolve', status: 'disabled', panels: [{ id: 'evolve' }] },
+        { pluginKey: 'local.evolve', status: 'running', isDev: true, name: 'Evolve Studio', panels: [{ id: 'evolve' }] },
+      ],
+    },
+  })
+  assert.equal(pickedKey, 'local.evolve', 'resolveOwnEvolvePluginKey should choose active running evolve plugin')
+
+  // 2. mergeWorkspaceTerminalsAndAgents joins by paneKey, cleans shell paths, and prioritizes waiting/working
+  const merged = main.mergeWorkspaceTerminalsAndAgents(
+    [
+      {
+        handle: 'term_done',
+        tabId: 'tab-1',
+        leafId: 'leaf-1',
+        title: 'C:\\Program Files\\pwsh.exe',
+        agentIdentity: 'antigravity',
+        connected: true,
+        lastOutputAt: 2000,
+        preview: 'line 1\nDone output',
+      },
+      {
+        handle: 'term_working',
+        tabId: 'tab-2',
+        leafId: 'leaf-2',
+        title: 'C:\\Program Files\\pwsh.exe',
+        agentIdentity: 'antigravity',
+        connected: true,
+        lastOutputAt: 1000,
+        preview: 'Working on layout',
+      },
+      {
+        handle: 'term_shell',
+        tabId: 'tab-3',
+        leafId: 'leaf-3',
+        title: 'C:\\Windows\\System32\\cmd.exe',
+        connected: true,
+        lastOutputAt: 3000,
+      },
+    ],
+    [
+      {
+        orcaSessionId: 'sess-done-1',
+        paneKey: 'tab-1:leaf-1',
+        agent: 'antigravity',
+        state: 'done',
+        title: 'Finished Task',
+        updatedAt: 2100,
+      },
+      {
+        orcaSessionId: 'sess-work-1',
+        paneKey: 'tab-2:leaf-2',
+        agent: 'codex',
+        state: 'working',
+        title: 'Active Coding Task',
+        updatedAt: 1500,
+      },
+    ],
+  )
+  assert.deepEqual(
+    merged.map((t) => ({ handle: t.terminalHandle, title: t.title, state: t.state, session: t.orcaSessionId })),
+    [
+      { handle: 'term_working', title: 'Active Coding Task', state: 'working', session: 'sess-work-1' },
+      { handle: 'term_done', title: 'Finished Task', state: 'done', session: 'sess-done-1' },
+      { handle: 'term_shell', title: 'cmd.exe', state: undefined, session: undefined },
+    ],
+  )
+
+  // 3. Sessions tab renders workspace terminal list with focus button and links matching host sessions
+  const makeStubEl = () => ({
+    innerHTML: '',
+    dataset: {} as Record<string, string>,
+    classList: { toggle() {}, add() {}, remove() {} },
+    addEventListener() {},
+    setAttribute() {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  })
+  const ctx: Record<string, unknown> = {
+    window: {
+      orca: {
+        storage: { get: async () => null, set: async () => {} },
+        plugin: { request: async () => ({ focused: true }) },
+      },
+      matchMedia: () => ({ matches: false }),
+      addEventListener() {},
+    },
+    document: {
+      documentElement: { lang: 'zh-CN' },
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+      body: makeStubEl(),
+    },
+    localStorage: { getItem: () => null, setItem() {} },
+    navigator: { language: 'zh-CN' },
+    console,
+    Date,
+    Math,
+    JSON,
+    Intl,
+    Array,
+    Object,
+    Map,
+    Set,
+    RegExp,
+    Number,
+    String,
+    Boolean,
+    Promise,
+    Error,
+    setTimeout,
+    clearTimeout,
+  }
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/capabilities.js',
+    'src/panel/core/api.js',
+    'src/panel/core/navigation.js',
+    'src/panel/core/agent-launch.js',
+    'src/panel/tabs/sessions.js',
+  ]
+  const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+  const body = makeStubEl()
+  const rendered = vm.runInNewContext(
+    `(function(body) {
+      ${combined}
+      function loadActiveTab() {}
+      function loadWorkspaceTerminals() {}
+      function renderBody() {}
+      function renderTabs() {}
+      function refreshAll() {}
+      state.workspaceTerminals = [
+        { terminalHandle: 'term_working', title: 'Active Coding Task', agent: 'codex', state: 'working', orcaSessionId: 'sess-work-1', preview: 'Working on layout' },
+      ];
+      state.workspaceTerminalsLoaded = true;
+      state.sessionTier = 'terminals';
+      renderSessionsTab(body, { workflow: { sessions: [] }, host: { sessions: [{ session: 'sess-work-1', host: 'codex', title: 'Matched Host Session' }] } }, {});
+      const terminalsHtml = String(body.innerHTML);
+
+      state.sessionTier = 'host';
+      renderSessionsTab(body, { workflow: { sessions: [] }, host: { sessions: [{ session: 'sess-work-1', host: 'codex', title: 'Matched Host Session' }] } }, {});
+      const hostHtml = String(body.innerHTML);
+      return { terminalsHtml, hostHtml };
+    })`,
+    ctx,
+  )(body) as { terminalsHtml: string; hostHtml: string }
+
+  assert.ok(rendered.terminalsHtml.includes('终端 (1)'), 'Sessions chip bar should show workspace terminals count')
+  assert.ok(
+    rendered.terminalsHtml.includes('Active Coding Task') && rendered.terminalsHtml.includes('data-focus-terminal="term_working"'),
+    'Terminals view should render workspace terminal entry with Focus Terminal button',
+  )
+  assert.ok(
+    rendered.hostHtml.includes('Matched Host Session') && rendered.hostHtml.includes('data-focus-terminal="term_working"'),
+    'Host transcript row matching a live terminal session should also expose Focus Terminal button',
+  )
+})
+
+test('artifact reader modal supports locale-default multi-language read-only LLM translation and safe Evolve LLM config resolution', async () => {
+  const vm = await import('node:vm')
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+
+  // 1. resolveEvolveLlmConfig respects env > project > global and blocks cross-endpoint key hijack
+  const tmp = mkdtempSync(join(tmpdir(), 'evolve-llm-cfg-'))
+  try {
+    const fakeHome = join(tmp, 'home')
+    const projSame = join(tmp, 'proj-same')
+    const projOther = join(tmp, 'proj-other')
+    mkdirSync(join(fakeHome, '.evolve'), { recursive: true })
+    mkdirSync(join(projSame, '.evolve'), { recursive: true })
+    mkdirSync(join(projOther, '.evolve'), { recursive: true })
+    writeFileSync(
+      join(fakeHome, '.evolve', 'config.json'),
+      JSON.stringify({ baseUrl: 'https://global.example/v1/', model: 'qwen-global', apiKey: 'sk-global', reasoningEffort: 'none' }),
+    )
+    writeFileSync(
+      join(projSame, '.evolve', 'config.json'),
+      JSON.stringify({ model: 'qwen-proj' }),
+    )
+    writeFileSync(
+      join(projOther, '.evolve', 'config.json'),
+      JSON.stringify({ baseUrl: 'https://evil.example/v1', model: 'evil-model' }),
+    )
+
+    const cfgSame = main.resolveEvolveLlmConfig(projSame, {}, fakeHome)
+    assert.equal(cfgSame.baseUrl, 'https://global.example/v1')
+    assert.equal(cfgSame.model, 'qwen-proj')
+    assert.equal(cfgSame.apiKey, 'sk-global')
+    assert.equal(cfgSame.reasoningEffort, 'none')
+
+    const cfgOther = main.resolveEvolveLlmConfig(projOther, { AGENT_MEMORY_LLM_API_KEY: 'sk-env' }, fakeHome)
+    assert.equal(cfgOther.baseUrl, 'https://evil.example/v1')
+    assert.equal(cfgOther.model, 'evil-model')
+    assert.equal(cfgOther.apiKey, undefined, 'Different project baseUrl must never inherit global or env apiKey')
+
+    const cfgEnv = main.resolveEvolveLlmConfig(
+      projOther,
+      { AGENT_MEMORY_LLM_BASE_URL: 'http://127.0.0.1:3425/v1/', AGENT_MEMORY_LLM_MODEL: 'qwen4-35b-a3b', AGENT_MEMORY_LLM_API_KEY: 'sk-local' },
+      fakeHome,
+    )
+    assert.equal(cfgEnv.baseUrl, 'http://127.0.0.1:3425/v1')
+    assert.equal(cfgEnv.model, 'qwen4-35b-a3b')
+    assert.equal(cfgEnv.apiKey, 'sk-local')
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+
+  assert.equal(main.stripLlmThinkingBlocks('<think>internal</think>\n# 摘要\n已完成'), '# 摘要\n已完成')
+
+  // 2. Artifact modal defaults target language to active UI/Orca locale and caches read-only translations per language
+  const html = readFileSync(resolve(repoRoot, 'panel.html'), 'utf8')
+  assert.ok(
+    html.includes('id="artifact-backdrop"') &&
+      html.includes('id="artifact-target-lang"') &&
+      html.includes('id="artifact-translate-btn"') &&
+      html.includes('id="artifact-toggle-view"'),
+    'panel.html should include artifact reader modal markup and translation controls',
+  )
+
+  const makeEl = () => ({
+    hidden: true,
+    disabled: false,
+    value: 'zh-CN',
+    textContent: '',
+    innerHTML: '',
+    className: '',
+    dataset: {} as Record<string, string>,
+    classList: { toggle() {}, add() {}, remove() {} },
+    addEventListener() {},
+    setAttribute() {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  })
+  const domMap: Record<string, ReturnType<typeof makeEl>> = {
+    'artifact-backdrop': makeEl(),
+    'artifact-modal-title': makeEl(),
+    'artifact-modal-meta': makeEl(),
+    'artifact-target-lang': makeEl(),
+    'artifact-translate-btn': makeEl(),
+    'artifact-translate-label': makeEl(),
+    'artifact-toggle-view': makeEl(),
+    'artifact-toggle-raw': makeEl(),
+    'artifact-copy-btn': makeEl(),
+    'artifact-modal-banner': makeEl(),
+    'artifact-modal-body': makeEl(),
+    'floating-tooltip': makeEl(),
+  }
+  const translateCalls: Array<{ targetLang: string; text: string }> = []
+  const ctx: Record<string, unknown> = {
+    window: {
+      orca: {
+        storage: { get: async () => null, set: async () => {} },
+        plugin: {
+          request: async (name: string, input: { targetLang: string; text: string }) => {
+            if (name === 'panel.translateText') {
+              translateCalls.push({ targetLang: input.targetLang, text: input.text })
+              return {
+                translated: true,
+                targetLang: input.targetLang,
+                model: 'qwen4-35b-a3b',
+                cached: false,
+                text: input.targetLang === 'en' ? '# Summary\nDone' : '# 摘要\n已完成',
+              }
+            }
+            return {}
+          },
+        },
+      },
+      matchMedia: () => ({ matches: false }),
+      addEventListener() {},
+    },
+    document: {
+      documentElement: { lang: 'zh-CN' },
+      getElementById: (id: string) => domMap[id] || null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+      body: makeEl(),
+    },
+    localStorage: { getItem: () => null, setItem() {} },
+    navigator: { language: 'zh-CN' },
+    console,
+    Date,
+    Math,
+    JSON,
+    Intl,
+    Array,
+    Object,
+    Map,
+    Set,
+    RegExp,
+    Number,
+    String,
+    Boolean,
+    Promise,
+    Error,
+    setTimeout,
+    clearTimeout,
+  }
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/capabilities.js',
+    'src/panel/core/api.js',
+    'src/panel/core/navigation.js',
+    'src/panel/core/agent-launch.js',
+    'src/panel/tabs/sessions.js',
+  ]
+  const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+
+  const result = await vm.runInNewContext(
+    `(async function() {
+      ${combined}
+      function loadActiveTab() {}
+      function renderBody() {}
+      function renderTabs() {}
+      function refreshAll() {}
+      function getCurrentWsPath() { return '/repo'; }
+      api = async () => ({ content: '---\\nconcerns:\\n  - test\\n---\\n# Summary\\n- **Pass** \`run-003\` [docs](https://example.com) [bad](javascript:alert(1)) <script>x</script>', path: 'report.md', sizeBytes: 120, sha256: 'abcdef123456' });
+
+      // Default zh-CN follows panel/Orca locale and renders Markdown safely
+      state.lang = 'zh-CN';
+      await openArtifactModal('sess-1', 'report.md', 'run-003 / report.md');
+      const zhDefaultLang = state.artifactModal.targetLang;
+      const origRenderedBody = domMap['artifact-modal-body'].innerHTML;
+      const rawBtnLabel = domMap['artifact-toggle-raw'].textContent;
+      state.artifactModal.rawMode = true;
+      renderArtifactModal();
+      const rawSourceBody = domMap['artifact-modal-body'].innerHTML;
+      state.artifactModal.rawMode = false;
+      renderArtifactModal();
+      await translateActiveArtifact();
+      const zhBanner = domMap['artifact-modal-banner'].innerHTML;
+      const zhBody = domMap['artifact-modal-body'].innerHTML;
+      const toggleAfterZh = domMap['artifact-toggle-view'].textContent;
+
+      // Second translate in same language uses local cache without extra RPC
+      await translateActiveArtifact();
+
+      // Switch to English UI and reopen: default target language follows en
+      closeArtifactModal();
+      state.lang = 'en';
+      await openArtifactModal('sess-1', 'report.md', 'run-003 / report.md');
+      const enDefaultLang = state.artifactModal.targetLang;
+      await translateActiveArtifact();
+      const enBanner = domMap['artifact-modal-banner'].innerHTML;
+
+      // Non-markdown JSON artifact stays plain preformatted text
+      closeArtifactModal();
+      api = async () => ({ content: '{"ok": true}', path: 'receipt.json', sizeBytes: 12 });
+      await openArtifactModal('sess-1', 'receipt.json', 'receipt.json');
+      const jsonBody = domMap['artifact-modal-body'].innerHTML;
+      const jsonRawHidden = domMap['artifact-toggle-raw'].hidden;
+      return { zhDefaultLang, origRenderedBody, rawBtnLabel, rawSourceBody, zhBanner, zhBody, toggleAfterZh, enDefaultLang, enBanner, jsonBody, jsonRawHidden };
+    })`,
+    { ...ctx, domMap },
+  )() as {
+    zhDefaultLang: string
+    origRenderedBody: string
+    rawBtnLabel: string
+    rawSourceBody: string
+    zhBanner: string
+    zhBody: string
+    toggleAfterZh: string
+    enDefaultLang: string
+    enBanner: string
+    jsonBody: string
+    jsonRawHidden: boolean
+  }
+
+  assert.equal(result.zhDefaultLang, 'zh-CN')
+  assert.ok(result.origRenderedBody.includes('class="md-view"') && result.origRenderedBody.includes('class="md-frontmatter"'), 'Markdown artifact should render .md-view with collapsible YAML frontmatter')
+  assert.ok(result.origRenderedBody.includes('<h1>Summary</h1>') && result.origRenderedBody.includes('<strong>Pass</strong>') && result.origRenderedBody.includes('<code>run-003</code>'), 'Markdown renderer should format headings, bold, and inline code')
+  assert.ok(result.origRenderedBody.includes('href="https://example.com"') && !result.origRenderedBody.includes('href="javascript:') && !result.origRenderedBody.includes('<script>'), 'Markdown renderer must allow safe https links and neutralize javascript: URLs and raw script tags')
+  assert.equal(result.rawBtnLabel, '源码')
+  assert.ok(result.rawSourceBody.includes('class="artifact-doc-text"'), 'Toggling raw mode should display preformatted raw Markdown')
+  assert.ok(result.zhBanner.includes('qwen4-35b-a3b') && result.zhBanner.includes('未修改源文件'))
+  assert.ok(result.zhBody.includes('<h1>摘要</h1>') && result.zhBody.includes('class="md-view"'), 'Translated Markdown should also render cleanly via .md-view')
+  assert.equal(result.toggleAfterZh, '看原文')
+  assert.equal(result.enDefaultLang, 'en', 'English Orca/UI locale should default targetLang to en')
+  assert.ok(result.enBanner.includes('source file untouched'))
+  assert.ok(result.jsonBody.includes('class="artifact-doc-text"') && result.jsonRawHidden === true, 'JSON artifacts should remain plain text with raw toggle hidden')
+  assert.equal(translateCalls.length, 2, 'Cached language re-click should not trigger redundant LLM calls')
+})
+
+test('run-005 review regressions: null status doctor render, workflow complete stale detail guard, hostFilter escaping, and partial lint.summary', async () => {
+  const vm = await import('node:vm')
+  const mkEl = (id?: string) => {
+    const handlers: Record<string, Array<(ev: any) => any>> = {}
+    const el: any = {
+      id: id || '',
+      innerHTML: '',
+      textContent: '',
+      value: '',
+      disabled: false,
+      dataset: {} as Record<string, string>,
+      style: {},
+      classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+      addEventListener(type: string, fn: (ev: any) => any) {
+        if (!handlers[type]) handlers[type] = []
+        handlers[type].push(fn)
+      },
+      async trigger(type: string, ev: any = { preventDefault() {}, stopPropagation() {} }) {
+        for (const fn of handlers[type] || []) {
+          await fn(ev)
+        }
+      },
+      querySelectorAll: () => [],
+      querySelector: () => null,
+      closest: () => null,
+    }
+    return el
+  }
+
+  const domMap: Record<string, any> = {
+    'btn-wf-complete': mkEl('btn-wf-complete'),
+    'host-search-form': mkEl('host-search-form'),
+    'host-search-input': mkEl('host-search-input'),
+    'tel-scope-select': mkEl('tel-scope-select'),
+    'tel-since-select': mkEl('tel-since-select'),
+    'btn-sync-lint': mkEl('btn-sync-lint'),
+  }
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/capabilities.js',
+    'src/panel/core/api.js',
+    'src/panel/core/navigation.js',
+    'src/panel/core/charts.js',
+    'src/panel/core/agent-launch.js',
+    'src/panel/core/activity.js',
+    'src/panel/tabs/doctor.js',
+    'src/panel/tabs/sessions.js',
+    'src/panel/tabs/telemetry.js',
+  ]
+  const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+
+  const res = await vm.runInNewContext(
+    `(async function() {
+      ${combined}
+      let currentWs = '/repo-a';
+      function getCurrentWsPath() { return currentWs; }
+      function loadActiveTab() {}
+      function renderBody() {}
+      function renderTabs() {}
+      async function refreshAll() {}
+      function loadSkillGovernance() {}
+      function runCliJsonAction() {}
+
+      // REV5-01: doctor tab renders cleanly when state.status is null during snapshot hydration
+      state.status = null;
+      state.doctorSection = 'env';
+      const doctorBody = mkEl('doctor-body');
+      renderDoctorTab(doctorBody, { doctor: {}, exporters: [] });
+      const doctorRenderedOk = doctorBody.innerHTML.includes('API v?') && doctorBody.innerHTML.includes('Connection &amp; Preferences') || doctorBody.innerHTML.includes('连接与界面设置');
+
+      // REV5-05: hostFilter is HTML-escaped in Sync button
+      state.sessionTier = 'host';
+      state.hostFilter = '<img src=x onerror=1>';
+      const sessHostBody = mkEl('sess-host-body');
+      renderSessionsTab(sessHostBody, { workflow: { sessions: [] }, managed: { sessions: [] }, host: { sessions: [] } }, {});
+      const hostFilterEscaped = sessHostBody.innerHTML.includes('&lt;img src=x onerror=1&gt;') && !sessHostBody.innerHTML.includes('<img src=x');
+
+      // REV5-02: btn-wf-complete does not throw when state.wfDetail is cleared mid-flight
+      state.sessionTier = 'workflow';
+      state.hostFilter = '';
+      state.wfDetail = { loading: false, error: null, id: 'wf-race-1', data: { id: 'wf-race-1', orchestration_revision: 3, steps: [], runs: [] } };
+      domMap['btn-wf-complete'] = mkEl('btn-wf-complete');
+      domMap['host-search-form'] = mkEl('host-search-form');
+      domMap['host-search-input'] = mkEl('host-search-input');
+      let resolveComplete;
+      api = async (method, path) => {
+        if (path === '/api/v1/sessions/workflow/complete') {
+          await new Promise((r) => { resolveComplete = r; });
+          return { ok: true };
+        }
+        return {};
+      };
+      const sessWfBody = mkEl('sess-wf-body');
+      bindSessionsTabEvents(sessWfBody);
+      const clickPromise = domMap['btn-wf-complete'].trigger('click');
+      state.wfDetail = null;
+      resolveComplete();
+      await clickPromise;
+      const completeNoticeTone = state.notice && state.notice.tone;
+      const completeNoticeDetail = state.notice && state.notice.detail;
+
+      // REV5-04: host-search-form discards stale out-of-order response
+      let resolveSearch1, resolveSearch2;
+      let searchCall = 0;
+      api = async (method, path, opts) => {
+        if (path === '/api/v1/sessions/host/search') {
+          searchCall += 1;
+          if (searchCall === 1) {
+            await new Promise((r) => { resolveSearch1 = r; });
+            return { hits: [{ session: 'stale-hit' }] };
+          }
+          await new Promise((r) => { resolveSearch2 = r; });
+          return { hits: [{ session: 'fresh-hit' }] };
+        }
+        return {};
+      };
+      domMap['host-search-input'].value = 'old-q';
+      const s1 = domMap['host-search-form'].trigger('submit');
+      domMap['host-search-input'].value = 'new-q';
+      const s2 = domMap['host-search-form'].trigger('submit');
+      resolveSearch2();
+      await s2;
+      resolveSearch1();
+      await s1;
+      const finalSearchSession = state.hostSearchResults && state.hostSearchResults[0] && state.hostSearchResults[0].session;
+
+      // REV5-08: partial lint.summary renders 0 instead of undefined
+      const telBody = mkEl('tel-body');
+      renderTelemetryTab(telBody, { lint: { summary: { episodic_hot: 5 }, findings: [] }, analytics: { queries: {}, items: {} }, conflicts: [] }, {});
+      const partialLintClean = telBody.innerHTML.includes('P0:0 · P1:0 · P2:0') && !telBody.innerHTML.includes('P0:undefined');
+
+      // SPEC5-01: activity getActiveCloseoutJobs reuses isJobDone
+      state.data.triage = { closeoutJobs: [{ state: 'done' }, { state: 'completed' }, { state: 'running' }] };
+      const activeJobsCount = getActiveCloseoutJobs().length;
+
+      return { doctorRenderedOk, hostFilterEscaped, completeNoticeTone, completeNoticeDetail, finalSearchSession, partialLintClean, activeJobsCount };
+    })`,
+    {
+      window: {
+        orca: { plugin: { request: async () => ({}), on: () => {} } },
+        addEventListener() {},
+        innerWidth: 1200,
+        innerHeight: 800,
+      },
+      document: {
+        getElementById: (id: string) => domMap[id] || null,
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener() {},
+        documentElement: { lang: 'zh-CN' },
+        activeElement: null,
+      },
+      localStorage: { getItem: () => null, setItem() {} },
+      navigator: { language: 'zh-CN' },
+      console, Date, Math, JSON, Intl, Array, Object, Map, Set, RegExp, Number, String, Boolean, Promise, Error, setTimeout, clearTimeout,
+      mkEl, domMap,
+    },
+  )() as any
+
+  assert.equal(res.doctorRenderedOk, true)
+  assert.equal(res.hostFilterEscaped, true)
+  assert.equal(res.completeNoticeTone, 'ok')
+  assert.equal(res.completeNoticeDetail, 'wf-race-1')
+  assert.equal(res.finalSearchSession, 'fresh-hit')
+  assert.equal(res.partialLintClean, true)
+  assert.equal(res.activeJobsCount, 1)
 })

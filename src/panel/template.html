@@ -17,7 +17,7 @@
         <span id="ws-worktree" class="ws-sub" hidden></span>
         <span id="ws-branch" class="pill ws-branch" hidden></span>
       </div>
-      <div style="display:flex;gap:6px;align-items:center;flex-shrink:0;">
+      <div class="topbar-actions">
         <button id="btn-activity" class="btn sm activity-btn" type="button" data-tip="查看后台任务执行进度、命令上下文与实时输出日志">任务</button>
         <button id="btn-cmdk" class="btn sm" type="button" data-tip="跨源统一检索知识库、代码图谱与快捷 Skill（Cmd/Ctrl+K）"><span class="kb-shortcut-label">⌘K</span><span class="touch-search-label">搜索</span></button>
         <button id="btn-refresh" class="btn sm" type="button" data-tip="跳过缓存强制刷新当前工作区的全部面板数据">刷新</button>
@@ -59,6 +59,31 @@
           <button id="agent-launch-close" class="btn sm" type="button">Esc</button>
         </div>
         <div id="agent-launch-body" class="agent-launch-body"></div>
+      </div>
+    </div>
+    <div id="artifact-backdrop" class="modal-backdrop" hidden>
+      <div class="artifact-modal" role="dialog" aria-modal="true" aria-label="产物预览">
+        <div class="cmd-head artifact-modal-head">
+          <div class="artifact-modal-title-wrap">
+            <span id="artifact-modal-title" class="card-title mono">report.md</span>
+            <span id="artifact-modal-meta" class="muted mono"></span>
+          </div>
+          <div class="artifact-modal-actions">
+            <select id="artifact-target-lang" class="select sm" style="width:94px;" aria-label="翻译目标语言">
+              <option value="zh-CN">简体中文</option>
+              <option value="en">English</option>
+              <option value="ja">日本語</option>
+              <option value="ko">한국어</option>
+            </select>
+            <button id="artifact-translate-btn" class="btn sm ai" type="button" data-tip="使用已配置的外部 LLM 做纯只读翻译展示，不修改任何源文件"><span class="ai-spark" aria-hidden="true">✦</span> <span id="artifact-translate-label">译成中文</span></button>
+            <button id="artifact-toggle-view" class="btn sm ghost" type="button" hidden>看原文</button>
+            <button id="artifact-toggle-raw" class="btn sm ghost" type="button" hidden>源码</button>
+            <button id="artifact-copy-btn" class="btn sm ghost" type="button" data-tip="复制当前显示的原文或译文内容">复制</button>
+            <button id="artifact-close" class="btn sm" type="button">Esc</button>
+          </div>
+        </div>
+        <div id="artifact-modal-banner" class="artifact-modal-banner" hidden></div>
+        <div id="artifact-modal-body" class="artifact-modal-body"></div>
       </div>
     </div>
     <div id="floating-tooltip" class="floating-tooltip" role="tooltip" hidden></div>

@@ -50,7 +50,7 @@ function isLlmTask(action) {
 function getActiveCloseoutJobs() {
   const triage = state.data && state.data.triage;
   const jobs = (triage && Array.isArray(triage.closeoutJobs)) ? triage.closeoutJobs : [];
-  return jobs.filter((j) => j && j.state !== 'done' && j.state !== 'completed');
+  return jobs.filter((j) => j && !isJobDone(j));
 }
 
 function getActiveTaskSummary() {
@@ -322,7 +322,9 @@ function renderActivityDrawer() {
       btn.disabled = true;
       try {
         await window.orca.plugin.request('panel.cancelTask', { taskId });
-      } catch {}
+      } catch {
+        btn.disabled = false;
+      }
     });
   });
   list.querySelectorAll('.task-log').forEach((pre) => {

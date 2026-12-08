@@ -1,10 +1,30 @@
 function tabBadge(id) {
+  if (id === 'triage' && state.data && state.data.triage) {
+    const d = state.data.triage;
+    const changes = Array.isArray(d.pendingChanges) ? d.pendingChanges.length : 0;
+    const conflicts = Array.isArray(d.conflicts) ? d.conflicts.length : (Array.isArray(d.openConflicts) ? d.openConflicts.length : 0);
+    const reminders = Array.isArray(d.reminders) ? d.reminders.length : 0;
+    const unharvested = Array.isArray(d.unharvested) ? d.unharvested.length : 0;
+    const pendingCloseouts = (Array.isArray(d.closeoutJobs) ? d.closeoutJobs : []).filter((j) => !isJobDone(j)).length;
+    const pendingHooks = (Array.isArray(d.hookJobs) ? d.hookJobs : []).filter((j) => !isJobDone(j)).length;
+    const pendingCands = (Array.isArray(d.harvests) ? d.harvests : []).reduce(
+      (acc, h) => acc + ((h && Array.isArray(h.candidates) ? h.candidates : []).filter(isHarvestCandidatePending).length),
+      0,
+    );
+    return changes + conflicts + reminders + unharvested + pendingCloseouts + pendingHooks + pendingCands;
+  }
   const c = state.overview && state.overview.counts;
   if (!c) return 0;
-  if (id === 'triage') return c.pendingChanges + c.openConflicts + c.openReminders + c.pendingCloseouts + c.unharvestedSessions;
-  if (id === 'kb') return c.constraints + c.references + c.episodic;
-  if (id === 'telemetry') return c.lintP0 + c.lintP1 + c.lintP2;
-  if (id === 'sessions') return c.workflowSessionsOpen + c.managedAgentsActive + c.hostSessions;
+  if (id === 'triage') {
+    return (Number(c.pendingChanges) || 0)
+      + (Number(c.openConflicts) || 0)
+      + (Number(c.openReminders) || 0)
+      + (Number(c.pendingCloseouts) || 0)
+      + (Number(c.unharvestedSessions) || 0);
+  }
+  if (id === 'kb') return (Number(c.constraints) || 0) + (Number(c.references) || 0) + (Number(c.episodic) || 0);
+  if (id === 'telemetry') return (Number(c.lintP0) || 0) + (Number(c.lintP1) || 0) + (Number(c.lintP2) || 0);
+  if (id === 'sessions') return (Number(c.workflowSessionsOpen) || 0) + (Number(c.managedAgentsActive) || 0) + (Number(c.hostSessions) || 0);
   if (id === 'codegraph') return 0;
   return 0;
 }
@@ -291,7 +311,17 @@ function applyBootstrapSnapshot(boot, force) {
   if (Array.isArray(snap.wikiChanges)) {
     state.wikiChanges = snap.wikiChanges;
   }
-  if (snap.kb && !state.kbQuery && (state.kbPage || 1) === 1 && state.kbScope === 'local' && state.kbKind === 'all' && state.kbStatus === 'active') {
+  if (
+    snap.kb
+    && !state.kbQuery
+    && (state.kbPage || 1) === 1
+    && state.kbScope === 'local'
+    && state.kbKind === 'all'
+    && state.kbStatus === 'active'
+    && (state.kbTier || 'top') === 'top'
+    && !state.kbTopic
+    && !state.kbWithinFuzzyId
+  ) {
     state.data.kb = snap.kb;
     state.kbPagination = (snap.kb && snap.kb.pagination) || null;
     if (!force && fresh.kb) state.tabDirty.kb = false;
@@ -372,7 +402,7 @@ async function prefetchOneTab(tabId, wsPath, gen) {
   try {
     if (tabId === 'kb') {
       if (state.data.kb && !state.tabDirty.kb) return;
-      if (state.kbQuery || (state.kbPage || 1) !== 1) return;
+      if (state.kbQuery || (state.kbPage || 1) !== 1 || (state.kbTier || 'top') !== 'top' || state.kbTopic || state.kbWithinFuzzyId) return;
       const listed = await api('GET', '/api/v1/kb/list', {
         query: {
           scope: state.kbScope || 'local',
@@ -540,6 +570,35 @@ async function loadKbTopics(scope, force = false) {
   }
 }
 
+let workspaceTerminalsSeq = 0;
+async function loadWorkspaceTerminals(force = false) {
+  if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') return;
+  const reqWs = getCurrentWsPath();
+  const seq = ++workspaceTerminalsSeq;
+  if (!state.workspaceTerminalsLoaded) {
+    state.workspaceTerminalsLoading = true;
+    if (state.tab === 'sessions' && state.sessionTier === 'terminals') renderBody();
+  }
+  try {
+    const res = await window.orca.plugin.request('panel.listWorkspaceTerminals', { force: Boolean(force) }, { timeoutMs: 12000 });
+    if (seq !== workspaceTerminalsSeq || getCurrentWsPath() !== reqWs) return;
+    state.workspaceTerminalsLoaded = true;
+    state.workspaceTerminalsAvailable = Boolean(res && res.available !== false);
+    state.workspaceTerminals = Array.isArray(res && res.terminals) ? res.terminals : [];
+    state.workspaceTerminalsError = (res && res.available === false && res.reason) ? String(res.reason) : null;
+  } catch (err) {
+    if (seq !== workspaceTerminalsSeq || getCurrentWsPath() !== reqWs) return;
+    state.workspaceTerminalsLoaded = true;
+    state.workspaceTerminalsAvailable = false;
+    state.workspaceTerminalsError = err instanceof Error ? err.message : String(err);
+  } finally {
+    if (seq === workspaceTerminalsSeq && getCurrentWsPath() === reqWs) {
+      state.workspaceTerminalsLoading = false;
+      if (state.tab === 'sessions') renderBody();
+    }
+  }
+}
+
 async function loadActiveTab(opts = {}) {
   if (!state.status || state.status.state !== 'connected') {
     renderBody();
@@ -562,12 +621,13 @@ async function loadActiveTab(opts = {}) {
         api('GET', '/api/v1/triage', reqExtra),
         api('GET', '/api/v1/wiki/changes', { ...reqExtra, query: { scope: 'project' } }),
       ]);
-      if (getCurrentWsPath() !== reqWs) return;
+      if (seq !== tabLoadSeq || getCurrentWsPath() !== reqWs) return;
       if (triageRes.status === 'rejected') throw triageRes.reason;
       state.data.triage = triageRes.value;
       state.wikiChanges = changesRes.status === 'fulfilled' && Array.isArray(changesRes.value)
         ? changesRes.value
         : [];
+      renderTabs();
     } else if (reqTab === 'kb') {
       const canFilterTiers = isFeatureSupported('kbTierFilter');
       if (!canFilterTiers) sanitizeUnsupportedFeatureState();
@@ -596,7 +656,7 @@ async function loadActiveTab(opts = {}) {
             ...(canFilterTiers && state.kbExpandFuzzy && !state.kbWithinFuzzyId ? { expandFuzzy: true } : {}),
           },
         });
-        if (getCurrentWsPath() !== reqWs) return;
+        if (seq !== tabLoadSeq || getCurrentWsPath() !== reqWs) return;
         state.kbPagination = null;
         state.kbSearchBackend = (res && res.knowledge_backend && typeof res.knowledge_backend === 'object')
           ? res.knowledge_backend
@@ -626,16 +686,12 @@ async function loadActiveTab(opts = {}) {
           ...reqExtra,
           query: { ...kbParams, status: state.kbStatus || 'active' },
         });
-        if (getCurrentWsPath() !== reqWs) return;
+        if (seq !== tabLoadSeq || getCurrentWsPath() !== reqWs) return;
         state.data.kb = listed;
         state.kbPagination = (listed && listed.pagination) || null;
       }
     } else if (reqTab === 'telemetry') {
-      const sinceIso = state.telemetrySince === '7d'
-        ? new Date(Date.now() - 7 * 86400_000).toISOString()
-        : state.telemetrySince === '30d'
-        ? new Date(Date.now() - 30 * 86400_000).toISOString()
-        : undefined;
+      const sinceIso = resolveTelemetrySinceIso(state.telemetrySince);
       const needExporters = !state.exportersLoaded || force;
       const [telRes, expRes] = await Promise.allSettled([
         api('GET', '/api/v1/telemetry', {
@@ -647,7 +703,7 @@ async function loadActiveTab(opts = {}) {
         }),
         needExporters ? api('GET', '/api/v1/exporters', reqExtra) : Promise.resolve(null),
       ]);
-      if (getCurrentWsPath() !== reqWs) return;
+      if (seq !== tabLoadSeq || getCurrentWsPath() !== reqWs) return;
       if (telRes.status === 'rejected') throw telRes.reason;
       state.data.telemetry = telRes.value;
       if (needExporters && expRes.status === 'fulfilled' && expRes.value) {
@@ -681,7 +737,7 @@ async function loadActiveTab(opts = {}) {
           : Promise.resolve(null),
       ];
       const [sessRes, managedRes, hostFilterRes] = await Promise.allSettled(tasks);
-      if (getCurrentWsPath() !== reqWs) return;
+      if (seq !== tabLoadSeq || getCurrentWsPath() !== reqWs) return;
       if (sessRes.status === 'rejected') throw sessRes.reason;
       const mergedSessions = sessRes.value || {};
       if (managedRes.status === 'fulfilled' && managedRes.value) {
@@ -691,6 +747,7 @@ async function loadActiveTab(opts = {}) {
       state.data.hostSessionsOverride = (hostFilterRes.status === 'fulfilled' && Array.isArray(hostFilterRes.value))
         ? hostFilterRes.value
         : null;
+      void loadWorkspaceTerminals(force);
     } else if (reqTab === 'codegraph') {
       const canOverview = isFeatureSupported('codeOverview');
       const needOverview = canOverview && (!state.codeOverview || state.tabDirty.codegraph || force);
@@ -710,14 +767,15 @@ async function loadActiveTab(opts = {}) {
           : Promise.resolve([]),
       ];
       const [ovRes, hitsRes] = await Promise.allSettled(tasks);
-      if (getCurrentWsPath() !== reqWs) return;
+      if (seq !== tabLoadSeq || getCurrentWsPath() !== reqWs) return;
       state.codeOverview = ovRes.status === 'fulfilled' ? ovRes.value : state.codeOverview;
       state.data.codegraph = hitsRes.status === 'fulfilled' && Array.isArray(hitsRes.value) ? hitsRes.value : [];
     } else if (reqTab === 'doctor') {
       const doc = await api('GET', '/api/v1/doctor', reqExtra);
-      if (getCurrentWsPath() !== reqWs) return;
+      if (seq !== tabLoadSeq || getCurrentWsPath() !== reqWs) return;
       state.data.doctor = doc;
     }
+    if (seq !== tabLoadSeq || getCurrentWsPath() !== reqWs) return;
     state.tabDirty[reqTab] = false;
     schedulePersistSnapshot();
   } catch (err) {
@@ -923,11 +981,82 @@ if (agentLaunchBackdrop) {
     if (e.target === e.currentTarget && !state.agentLaunch.launching) closeLaunchAgentModal();
   });
 }
+const artifactCloseBtn = $('artifact-close');
+if (artifactCloseBtn) {
+  artifactCloseBtn.addEventListener('click', () => {
+    if (typeof closeArtifactModal === 'function') closeArtifactModal();
+  });
+}
+const artifactBackdrop = $('artifact-backdrop');
+if (artifactBackdrop) {
+  artifactBackdrop.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget && typeof closeArtifactModal === 'function') closeArtifactModal();
+  });
+}
+const artifactTargetLangSel = $('artifact-target-lang');
+if (artifactTargetLangSel) {
+  artifactTargetLangSel.addEventListener('change', () => {
+    if (!state.artifactModal) return;
+    const fallbackLang = typeof getDefaultArtifactTargetLang === 'function' ? getDefaultArtifactTargetLang() : 'zh-CN';
+    const nextLang = artifactTargetLangSel.value || fallbackLang;
+    state.artifactModal.targetLang = nextLang;
+    state.artifactModal.translateError = null;
+    state.artifactModal.view = (state.artifactModal.translations && state.artifactModal.translations[nextLang]) ? 'translated' : 'original';
+    if (typeof renderArtifactModal === 'function') renderArtifactModal();
+  });
+}
+const artifactTranslateBtn = $('artifact-translate-btn');
+if (artifactTranslateBtn) {
+  artifactTranslateBtn.addEventListener('click', () => {
+    if (typeof translateActiveArtifact === 'function') void translateActiveArtifact();
+  });
+}
+const artifactToggleViewBtn = $('artifact-toggle-view');
+if (artifactToggleViewBtn) {
+  artifactToggleViewBtn.addEventListener('click', () => {
+    const m = state.artifactModal;
+    if (!m || !m.open) return;
+    const fallbackLang = typeof getDefaultArtifactTargetLang === 'function' ? getDefaultArtifactTargetLang() : 'zh-CN';
+    const lang = m.targetLang || fallbackLang;
+    if (!m.translations || !m.translations[lang]) return;
+    m.view = m.view === 'translated' ? 'original' : 'translated';
+    if (typeof renderArtifactModal === 'function') renderArtifactModal();
+  });
+}
+const artifactToggleRawBtn = $('artifact-toggle-raw');
+if (artifactToggleRawBtn) {
+  artifactToggleRawBtn.addEventListener('click', () => {
+    const m = state.artifactModal;
+    if (!m || !m.open) return;
+    m.rawMode = !m.rawMode;
+    if (typeof renderArtifactModal === 'function') renderArtifactModal();
+  });
+}
+const artifactModalBody = $('artifact-modal-body');
+if (artifactModalBody) {
+  artifactModalBody.addEventListener('click', (e) => {
+    const link = e.target && typeof e.target.closest === 'function' ? e.target.closest('a[data-ext-url]') : null;
+    if (!link) return;
+    const url = link.dataset && link.dataset.extUrl;
+    if (url && window.orca && window.orca.shell && typeof window.orca.shell.openExternal === 'function') {
+      e.preventDefault();
+      void window.orca.shell.openExternal(url).catch(() => {});
+    }
+  });
+}
+const artifactCopyBtn = $('artifact-copy-btn');
+if (artifactCopyBtn) {
+  artifactCopyBtn.addEventListener('click', () => {
+    if (typeof copyActiveArtifactText === 'function') void copyActiveArtifactText();
+  });
+}
 document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
     if (state.cmdBar.open) closeCommandBar();
     else openCommandBar();
+  } else if (e.key === 'Escape' && state.artifactModal && state.artifactModal.open) {
+    if (typeof closeArtifactModal === 'function') closeArtifactModal();
   } else if (e.key === 'Escape' && state.agentLaunch && state.agentLaunch.open) {
     if (state.agentLaunch.modelDropdownOpen) {
       closeModelDropdown(true);
@@ -991,6 +1120,15 @@ window.orca.plugin.on('workspace.switched', (nextWs) => {
   state.kbContextSummary = null;
   state.kbSearchBackend = null;
   state.kbPage = 1;
+  state.kbTier = 'top';
+  state.kbTopic = '';
+  state.kbTopicDropdownOpen = false;
+  state.kbTopicFilter = '';
+  state.kbWithinFuzzyId = '';
+  state.kbWithinFuzzyLabel = '';
+  state.kbExpandFuzzy = false;
+  state.kbTopics = null;
+  state.kbTopicsScope = '';
   state.codeOverview = null;
   state.codePathFilter = '';
   state.codeSelected = null;
@@ -1015,9 +1153,16 @@ window.orca.plugin.on('workspace.switched', (nextWs) => {
   markAllTabsDirty();
   state.hostDetail = null;
   state.hostSearchResults = null;
+  state.workspaceTerminals = [];
+  state.workspaceTerminalsLoaded = false;
+  state.workspaceTerminalsAvailable = true;
+  state.workspaceTerminalsLoading = false;
+  state.workspaceTerminalsError = null;
   state.exportResult = null;
   state.telemetryShowResolvedConflicts = false;
   state.closeoutFilter = 'pending';
+  state.candidateFilter = 'pending';
+  state.hookJobFilter = 'pending';
   state.triageOpen = { diffId: null, publishKey: null, routeKey: null, conflictId: null };
   state.conflictItemCache = {};
   state.conflictView.collapsedGroups = {};
@@ -1026,6 +1171,7 @@ window.orca.plugin.on('workspace.switched', (nextWs) => {
   state.conflictView.batchProgress = '';
   state.agentLaunch.modelsCache = {};
   if (state.agentLaunch.open) closeLaunchAgentModal();
+  if (state.artifactModal && state.artifactModal.open) closeArtifactModal();
   if (nextPath) {
     if (state.status && nextWs) {
       state.status = { ...state.status, workspace: nextWs };

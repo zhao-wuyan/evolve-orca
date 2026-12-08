@@ -31,11 +31,13 @@ async function loadSkillGovernance(force = false) {
 
 async function openSessionTarget(sessionId, tier = 'workflow', hostName = undefined) {
   if (!sessionId) return;
+  const reqWs = typeof getCurrentWsPath === 'function' ? getCurrentWsPath() : '';
   state.tab = 'sessions';
   state.sessionTier = tier;
   renderTabs();
   if (!state.data.sessions) {
     await loadActiveTab();
+    if (typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs) return;
   }
   if (tier === 'workflow') {
     state.wfArtifact = null;
@@ -43,8 +45,10 @@ async function openSessionTarget(sessionId, tier = 'workflow', hostName = undefi
     renderBody();
     try {
       const data = await api('GET', '/api/v1/sessions/workflow', { query: { id: sessionId } });
+      if ((typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs) || !state.wfDetail || state.wfDetail.id !== sessionId) return;
       state.wfDetail = { loading: false, error: null, id: sessionId, data };
     } catch (err) {
+      if ((typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs) || !state.wfDetail || state.wfDetail.id !== sessionId) return;
       state.wfDetail = { loading: false, error: err instanceof Error ? err.message : String(err), id: sessionId, data: null };
     }
     renderBody();
@@ -52,7 +56,8 @@ async function openSessionTarget(sessionId, tier = 'workflow', hostName = undefi
     state.managedDetailId = sessionId;
     renderBody();
   } else if (tier === 'host') {
-    state.hostDetail = { loading: true, error: null, session: sessionId, host: hostName, page: 1, includeTools: state.hostIncludeTools, data: null };
+    const reqTools = Boolean(state.hostIncludeTools);
+    state.hostDetail = { loading: true, error: null, session: sessionId, host: hostName, page: 1, includeTools: reqTools, data: null };
     renderBody();
     try {
       const data = await api('GET', '/api/v1/sessions/host/show', {
@@ -60,14 +65,16 @@ async function openSessionTarget(sessionId, tier = 'workflow', hostName = undefi
           session: sessionId,
           ...(hostName ? { host: hostName } : {}),
           ...(state.sessionAllProjects ? { allProjects: true } : {}),
-          ...(state.hostIncludeTools ? { includeTools: true } : {}),
+          ...(reqTools ? { includeTools: true } : {}),
           limit: 30,
           page: 1,
         },
       });
-      state.hostDetail = { loading: false, error: null, session: sessionId, host: hostName || (data && data.host), page: 1, includeTools: state.hostIncludeTools, data };
+      if ((typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs) || !state.hostDetail || state.hostDetail.session !== sessionId || state.hostDetail.page !== 1) return;
+      state.hostDetail = { loading: false, error: null, session: sessionId, host: hostName || (data && data.host), page: 1, includeTools: reqTools, data };
     } catch (err) {
-      state.hostDetail = { loading: false, error: err instanceof Error ? err.message : String(err), session: sessionId, host: hostName, page: 1, includeTools: state.hostIncludeTools, data: null };
+      if ((typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs) || !state.hostDetail || state.hostDetail.session !== sessionId || state.hostDetail.page !== 1) return;
+      state.hostDetail = { loading: false, error: err instanceof Error ? err.message : String(err), session: sessionId, host: hostName, page: 1, includeTools: reqTools, data: null };
     }
     renderBody();
   }
@@ -305,17 +312,24 @@ function renderReorderableModules(modDefs, layout, opts) {
     const tip = collapsed ? tr('展开此模块', 'Expand section') : tr('收起此模块', 'Collapse section');
     const tag = mod.tag || 'div';
     const extraAttrs = mod.extraAttrs ? ` ${mod.extraAttrs}` : '';
+    const rawControls = String(mod.controlsHtml || '').trim();
+    const controlCount = rawControls
+      ? ((rawControls.match(/<(?:button|select|a)\b/gi) || []).length || 1)
+      : 0;
+    const headClasses = [
+      'cg-mod-head',
+      controlCount > 0 ? 'has-controls' : '',
+      controlCount > 1 ? 'has-multi-controls' : '',
+    ].filter(Boolean).join(' ');
     return `<${tag}${extraAttrs} class="card cg-mod ${collapsed ? 'collapsed' : ''}" data-${modAttr}="${id}" draggable="true">
-      <div class="cg-mod-head">
+      <div class="${headClasses}">
         <div class="cg-mod-trigger" data-${toggleAttr}="${id}" aria-expanded="${collapsed ? 'false' : 'true'}">
           <span class="cg-grip" data-tip="${tr('拖拽可调整模块顺序', 'Drag to reorder')}" aria-hidden="true">⋮⋮</span>
           <span class="card-title">${mod.titleHtml}</span>
           ${mod.badgeHtml ? `<span class="cg-mod-badges">${mod.badgeHtml}</span>` : ''}
         </div>
-        <div class="cg-mod-controls">
-          ${mod.controlsHtml || ''}
-          <button class="icon-btn" type="button" data-${toggleAttr}="${id}" data-tip="${tip}" aria-label="${tip}">${MOD_CHEVRON_SVG}</button>
-        </div>
+        ${rawControls ? `<div class="cg-mod-actions">${rawControls}</div>` : ''}
+        <button class="icon-btn cg-mod-toggle-btn" type="button" data-${toggleAttr}="${id}" data-tip="${tip}" aria-label="${tip}">${MOD_CHEVRON_SVG}</button>
       </div>
       <div class="cg-mod-body"${collapsed ? ' hidden' : ''}>${mod.bodyHtml}</div>
     </${tag}>`;
@@ -541,7 +555,7 @@ async function openCodeSymbol(symbolId, fallbackFilePath, fromBreadcrumbIndex) {
       api('GET', '/api/v1/code/neighbors', { query: { id: symbolId, direction: 'callers', depth } }),
       api('GET', '/api/v1/code/neighbors', { query: { id: symbolId, direction: 'callees', depth } }),
     ]);
-    if (!state.codeSelected || state.codeSelected.id !== symbolId) return;
+    if (!state.codeSelected || state.codeSelected.id !== symbolId || state.codeSelected.depth !== depth) return;
     if (symRes.status !== 'fulfilled' || !symRes.value) {
       const reason = symRes.status === 'rejected' && symRes.reason instanceof Error
         ? symRes.reason.message

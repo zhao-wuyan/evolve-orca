@@ -54,7 +54,10 @@ function getCmdQuickSkillActions(query) {
   const triageData = state.data && state.data.triage;
   let triageBadge = 0;
   if (triageData) {
-    const cands = (Array.isArray(triageData.harvests) ? triageData.harvests : []).reduce((acc, h) => acc + ((h.candidates || []).length), 0);
+    const cands = (Array.isArray(triageData.harvests) ? triageData.harvests : []).reduce(
+      (acc, h) => acc + ((h.candidates || []).filter(isHarvestCandidatePending).length),
+      0,
+    );
     const chgs = (Array.isArray(triageData.pendingChanges) ? triageData.pendingChanges : []).length;
     const confs = (Array.isArray(triageData.conflicts) ? triageData.conflicts : (Array.isArray(triageData.openConflicts) ? triageData.openConflicts : [])).length;
     const rems = (Array.isArray(triageData.reminders) ? triageData.reminders : []).length;
@@ -89,7 +92,7 @@ function getCmdQuickSkillActions(query) {
     {
       id: 'quick-telemetry-curate',
       title: tr('知识库健康巡检与整理', 'Knowledge Health Curation & Lint'),
-      desc: tr('组合排查 Lint 告警、零命中查询热点与条目新鲜度', 'Combine Lint findings, zero-hit hotspots, and entry freshness curation'),
+      desc: tr('组合排查 Lint 告警、零命中热点、待晋升记忆与遥测信号', 'Combine Lint findings, zero-hit hotspots, promotion candidates, and analytics signals'),
       skill: 'ew-knowledge-curate',
       badge: lintBadge > 0 ? String(lintBadge) : '',
       badgeTone: lintBadge > 0 ? 'warn' : '',
@@ -200,11 +203,13 @@ function getCmdQuickSkillActions(query) {
             ? [
                 'Use the ew-openviking skill (coordinating with ew-knowledge for local Wiki governance) to inspect current OpenViking backend status, scope boundaries, and cross-project memory/resource sync needs.',
                 '',
+                'Keep boundaries explicit: do not conflate local `--scope global` with remote OpenViking storage, and never edit official OpenViking Skills or remote releases directly.',
                 'Summarize current state and propose next actions before writing or syncing any entries.',
               ].join('\n')
             : [
                 '请按 ew-openviking 技能（配合 ew-knowledge 的项目 Wiki 治理边界）检查当前 OpenViking 知识后端状态、项目与全局作用域分工以及待同步的跨项目经验/资料。',
                 '',
+                '注意边界：不要把本机 `--scope global` 等同于 OpenViking 远端库，不要直接改写官方 OpenViking Skill 或远端 release。',
                 '先汇报现状与同步方案，等我确认后再执行写入或同步。',
               ].join('\n'),
         });

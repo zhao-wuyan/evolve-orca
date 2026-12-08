@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, resolve } from 'node:path'
@@ -7,6 +7,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import type {
   BackendStatus,
   ExternalLockSnapshot,
+  FocusTerminalResponse,
   LaunchOrcaAgentInput,
   LaunchOrcaAgentResponse,
   ModelContextSummary,
@@ -25,7 +26,11 @@ import type {
   PanelTasksSnapshot,
   TaskResultSummary,
   TaskSnapshot,
+  TranslateTextInput,
+  TranslateTextResponse,
   WorkspaceSnapshot,
+  WorkspaceTerminalSession,
+  WorkspaceTerminalsResponse,
 } from './protocol'
 
 const PANEL_TOKEN_ENV = 'EVOLVE_PANEL_TOKEN'
@@ -43,14 +48,27 @@ const SAFE_SKILL_ENTRY_RE = /^[A-Za-z0-9._/-]{1,200}SKILL\.md$/
 const SAFE_ORCA_AGENT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i
 const SAFE_ORCA_MODEL_ID_RE = /^[A-Za-z0-9._:/@()\[\]-]{1,160}$/
 const SAFE_ORCA_EFFORT_RE = /^[a-z0-9_-]{1,32}$/i
+const SAFE_TERMINAL_HANDLE_RE = /^[A-Za-z0-9._:@/-]{1,160}$/
 const OMP_ROLE_NAME_RE = /^[A-Za-z0-9._-]{1,64}$/
 const OMP_THINKING_SUFFIX_RE = /^(.+):(off|minimal|low|medium|high|xhigh|max|auto)$/i
 const OMP_ROLES_TIMEOUT_MS = 6_000
 const ORCA_AGENTS_CACHE_TTL_MS = 60_000
 const ORCA_MODELS_CACHE_TTL_MS = 300_000
+const ORCA_TERMINALS_CACHE_TTL_MS = 3_000
 const ORCA_LIST_AGENTS_TIMEOUT_MS = 12_000
 const ORCA_LIST_MODELS_TIMEOUT_MS = 25_000
 const ORCA_LAUNCH_AGENT_TIMEOUT_MS = 30_000
+const ORCA_TERMINAL_OP_TIMEOUT_MS = 10_000
+const ORCA_PLUGIN_OPEN_TIMEOUT_MS = 6_000
+const TRANSLATE_MAX_CHARS = 32_000
+const TRANSLATE_CACHE_MAX_ENTRIES = 40
+const TRANSLATE_DEFAULT_TIMEOUT_MS = 90_000
+const TRANSLATE_LANG_NAMES: Record<string, string> = {
+  'zh-CN': 'Simplified Chinese (简体中文)',
+  en: 'English',
+  ja: 'Japanese (日本語)',
+  ko: 'Korean (한국어)',
+}
 const ORCA_MAX_PROMPT_CHARS = 16_000
 const VALID_REASONING_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh'])
 const MUTATING_CLI_ACTIONS = new Set(['harvest-pending', 'harvest-session', 'kb-config', 'kb-consolidate', 'skill-link-apply', 'skill-update'])
@@ -102,6 +120,9 @@ const inFlightHttpGets = new Map<string, Promise<{ status: number; data: unknown
 const resolvedCommandCache = new Map<string, CachedShimSpec>()
 let orcaAgentsCache: { cachedAt: number; response: OrcaAgentsListResponse } | null = null
 const orcaAgentModelsCache = new Map<string, { cachedAt: number; response: OrcaAgentModelsResponse }>()
+const orcaTerminalsCache = new Map<string, { cachedAt: number; response: WorkspaceTerminalsResponse }>()
+const translationCache = new Map<string, { text: string; model: string }>()
+let cachedOwnPluginKey: string | null = null
 let lastOverviewSyncedAt = 0
 let workspaceResolvedAt = 0
 let statusBarDebounceTimer: ReturnType<typeof setTimeout> | null = null
@@ -1513,8 +1534,13 @@ async function proxyHttpRequest(
       signal,
       input.query,
     )
-    if (result.status >= 200 && result.status < 300 && path === '/api/v1/overview' && result.data && typeof result.data === 'object') {
-      void syncStatusBar(orca, result.data as { counts?: TriageCountsSnapshot })
+    if (result.status >= 200 && result.status < 300) {
+      if (input.query && (input.query.syncLint === true || input.query.syncLint === 'true')) {
+        invalidateHttpGetCache(backend.root)
+      }
+      if (path === '/api/v1/overview' && result.data && typeof result.data === 'object') {
+        void syncStatusBar(orca, result.data as { counts?: TriageCountsSnapshot })
+      }
     }
     return result
   }
@@ -2573,6 +2599,18 @@ export default function activate(orca: OrcaWorkerApi): void {
     return launchOrcaAgent(orca, input, signal)
   })
 
+  orca.panels.handle('panel.listWorkspaceTerminals', async (input, { signal }) => {
+    return listWorkspaceTerminals(orca, Boolean(input?.force), signal)
+  })
+
+  orca.panels.handle('panel.focusTerminal', async (input, { signal }) => {
+    return focusWorkspaceTerminal(orca, input?.terminalHandle, signal)
+  })
+
+  orca.panels.handle('panel.translateText', async (input, { signal }) => {
+    return translateTextWithEvolveLlm(orca, input, signal)
+  })
+
   orca.panels.handle('panel.getAgentLaunchPref', async () => {
     return readAgentLaunchPrefFromDisk()
   })
@@ -2615,6 +2653,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.commands.register('evolve.refreshStatus', async () => {
+    void openOwnPluginPanel(orca).catch(() => {})
     activeWorkspace = await resolveFocusedWorkspace(orca)
     if (activeWorkspace.path && !activeWorkspace.remoteReason) {
       try {
@@ -2686,6 +2725,9 @@ export async function deactivate(): Promise<void> {
   inFlightHttpGets.clear()
   orcaAgentsCache = null
   orcaAgentModelsCache.clear()
+  orcaTerminalsCache.clear()
+  translationCache.clear()
+  cachedOwnPluginKey = null
 }
 
 export function resolveOrcaCliSpec(
@@ -3304,5 +3346,543 @@ async function launchOrcaAgent(
       agent: input.agent.trim(),
       error: err instanceof Error ? err.message : String(err),
     }
+  }
+}
+
+export function resolveOwnEvolvePluginKey(parsed: Record<string, unknown> | null): string | null {
+  const result = parsed && parsed.ok === true && parsed.result && typeof parsed.result === 'object'
+    ? (parsed.result as Record<string, unknown>)
+    : null
+  const plugins = result && Array.isArray(result.plugins) ? result.plugins : []
+  const candidates = plugins
+    .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
+    .filter((p) => {
+      const key = typeof p.pluginKey === 'string' ? p.pluginKey.trim() : ''
+      if (!key) return false
+      if (String(p.status ?? '').toLowerCase() === 'disabled') return false
+      const panels = Array.isArray(p.panels) ? p.panels : []
+      const hasEvolvePanel = panels.some((pn) => pn && typeof pn === 'object' && (pn as Record<string, unknown>).id === 'evolve')
+      if (hasEvolvePanel) return true
+      return key === 'evolve' || key.endsWith('.evolve')
+    })
+  if (!candidates.length) return null
+  candidates.sort((a, b) => {
+    const score = (p: Record<string, unknown>) => {
+      let s = 0
+      if (String(p.status ?? '').toLowerCase() === 'running') s += 4
+      if (p.isDev === true) s += 2
+      if (String(p.name ?? '') === 'Evolve Studio') s += 1
+      return s
+    }
+    return score(b) - score(a)
+  })
+  return String(candidates[0]!.pluginKey ?? '').trim() || null
+}
+
+async function openOwnPluginPanel(orca: OrcaWorkerApi): Promise<boolean> {
+  const cwd = activeWorkspace.path && existsSync(activeWorkspace.path) ? activeWorkspace.path : process.cwd()
+  const spec = resolveOrcaCliSpec()
+  let pluginKey = cachedOwnPluginKey
+  if (!pluginKey) {
+    try {
+      const listRun = await spawnEvolveSubprocess({
+        command: spec.command,
+        prefixArgs: spec.prefixArgs,
+        extraEnv: spec.extraEnv,
+        cliArgs: ['plugin', 'list', '--json'],
+        cwd,
+        timeoutMs: ORCA_PLUGIN_OPEN_TIMEOUT_MS,
+      })
+      if (listRun.exitCode === 0) {
+        pluginKey = resolveOwnEvolvePluginKey(parseOrcaCliJson(listRun.stdout))
+        if (pluginKey) cachedOwnPluginKey = pluginKey
+      }
+    } catch {
+      return false
+    }
+  }
+  if (!pluginKey) return false
+  try {
+    const openRun = await spawnEvolveSubprocess({
+      command: spec.command,
+      prefixArgs: spec.prefixArgs,
+      extraEnv: spec.extraEnv,
+      cliArgs: ['plugin', 'open', pluginKey, '--panel', 'evolve', '--json'],
+      cwd,
+      timeoutMs: ORCA_PLUGIN_OPEN_TIMEOUT_MS,
+    })
+    if (openRun.exitCode === 0) {
+      return true
+    }
+    cachedOwnPluginKey = null
+    orca.log(`plugin open failed (exit ${openRun.exitCode}): ${openRun.stderr.trim() || openRun.stdout.trim()}`)
+    return false
+  } catch {
+    cachedOwnPluginKey = null
+    return false
+  }
+}
+
+function cleanTerminalTitle(rawTitle: unknown, fallback: string): string {
+  const s = typeof rawTitle === 'string' ? rawTitle.trim() : ''
+  if (!s) return fallback
+  if (/^[a-zA-Z]:[\\/]/.test(s) || s.startsWith('/')) {
+    const base = extractPathBasename(s)
+    if (base) return base
+  }
+  return s
+}
+
+function summarizeTerminalPreview(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const lines = raw
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+  if (!lines.length) return undefined
+  const tail = lines[lines.length - 1]!
+  return tail.length > 140 ? `${tail.slice(0, 139)}…` : tail
+}
+
+function terminalStatePriority(state?: string): number {
+  const s = String(state ?? '').toLowerCase()
+  if (s === 'blocked' || s === 'waiting') return 0
+  if (s === 'working' || s === 'running') return 1
+  if (s === 'done') return 2
+  return 3
+}
+
+export function mergeWorkspaceTerminalsAndAgents(
+  rawTerminals: unknown[],
+  rawAgents: unknown[],
+): WorkspaceTerminalSession[] {
+  const agentByPane = new Map<string, Record<string, unknown>>()
+  for (const item of rawAgents) {
+    if (!item || typeof item !== 'object') continue
+    const ag = item as Record<string, unknown>
+    const paneKey = typeof ag.paneKey === 'string' ? ag.paneKey.trim() : ''
+    if (paneKey) agentByPane.set(paneKey, ag)
+  }
+
+  const out: WorkspaceTerminalSession[] = []
+  for (const item of rawTerminals) {
+    if (!item || typeof item !== 'object') continue
+    const term = item as Record<string, unknown>
+    const handle = typeof term.handle === 'string' ? term.handle.trim() : ''
+    if (!handle || !SAFE_TERMINAL_HANDLE_RE.test(handle)) continue
+    const tabId = typeof term.tabId === 'string' ? term.tabId.trim() : ''
+    const leafId = typeof term.leafId === 'string' ? term.leafId.trim() : ''
+    const paneKey = tabId && leafId ? `${tabId}:${leafId}` : ''
+    const matchedAgent = paneKey ? agentByPane.get(paneKey) : undefined
+    const agentName =
+      (typeof matchedAgent?.agent === 'string' && matchedAgent.agent.trim()) ||
+      (typeof term.agentIdentity === 'string' && term.agentIdentity.trim()) ||
+      undefined
+    const agentTitle = typeof matchedAgent?.title === 'string' ? matchedAgent.title.trim() : ''
+    const title = agentTitle || cleanTerminalTitle(term.title, agentName || handle)
+    const state = typeof matchedAgent?.state === 'string' && matchedAgent.state.trim()
+      ? matchedAgent.state.trim()
+      : undefined
+    const orcaSessionId = typeof matchedAgent?.orcaSessionId === 'string' && matchedAgent.orcaSessionId.trim()
+      ? matchedAgent.orcaSessionId.trim()
+      : undefined
+    const updatedAt =
+      (typeof matchedAgent?.updatedAt === 'number' && Number.isFinite(matchedAgent.updatedAt) ? matchedAgent.updatedAt : undefined) ??
+      (typeof term.lastOutputAt === 'number' && Number.isFinite(term.lastOutputAt) ? term.lastOutputAt : undefined)
+    const preview = summarizeTerminalPreview(term.preview)
+    out.push({
+      terminalHandle: handle,
+      ...(paneKey ? { paneKey } : {}),
+      title,
+      ...(agentName ? { agent: agentName } : {}),
+      ...(state ? { state } : {}),
+      ...(orcaSessionId ? { orcaSessionId } : {}),
+      ...(updatedAt !== undefined ? { updatedAt } : {}),
+      ...(preview ? { preview } : {}),
+      ...(typeof term.connected === 'boolean' ? { connected: term.connected } : {}),
+    })
+  }
+
+  out.sort((a, b) => {
+    const rankDiff = terminalStatePriority(a.state) - terminalStatePriority(b.state)
+    if (rankDiff !== 0) return rankDiff
+    return (b.updatedAt ?? 0) - (a.updatedAt ?? 0)
+  })
+  return out
+}
+
+async function listWorkspaceTerminals(
+  orca: OrcaWorkerApi,
+  force: boolean,
+  signal: AbortSignal,
+): Promise<WorkspaceTerminalsResponse> {
+  const ws = await getFocusedWorkspace(orca, false)
+  const root = ws.path
+  if (!root || ws.remoteReason) {
+    return {
+      available: false,
+      terminals: [],
+      reason: ws.remoteReason ?? 'No active local Orca workspace detected.',
+    }
+  }
+  if (!force) {
+    const cached = orcaTerminalsCache.get(root)
+    if (cached && Date.now() - cached.cachedAt < ORCA_TERMINALS_CACHE_TTL_MS) {
+      return cached.response
+    }
+  }
+  const spec = resolveOrcaCliSpec()
+  try {
+    const [termRun, agentRun] = await Promise.all([
+      spawnEvolveSubprocess({
+        command: spec.command,
+        prefixArgs: spec.prefixArgs,
+        extraEnv: spec.extraEnv,
+        cliArgs: ['terminal', 'list', '--worktree', `path:${root}`, '--json'],
+        cwd: root,
+        signal,
+        timeoutMs: ORCA_TERMINAL_OP_TIMEOUT_MS,
+      }),
+      spawnEvolveSubprocess({
+        command: spec.command,
+        prefixArgs: spec.prefixArgs,
+        extraEnv: spec.extraEnv,
+        cliArgs: ['agent', 'list', '--worktree', `path:${root}`, '--json'],
+        cwd: root,
+        signal,
+        timeoutMs: ORCA_TERMINAL_OP_TIMEOUT_MS,
+      }).catch(() => ({ exitCode: 1, stdout: '', stderr: '' })),
+    ])
+    const termParsed = parseOrcaCliJson(termRun.stdout)
+    const termResult = termParsed && termParsed.ok === true && termParsed.result && typeof termParsed.result === 'object'
+      ? (termParsed.result as Record<string, unknown>)
+      : null
+    const rawTerminals = termResult && Array.isArray(termResult.terminals) ? termResult.terminals : null
+    if (termRun.exitCode !== 0 || !rawTerminals) {
+      return {
+        available: false,
+        terminals: [],
+        reason: extractOrcaCliError(termParsed, termRun.stderr, termRun.stdout),
+      }
+    }
+    const agentParsed = agentRun.exitCode === 0 ? parseOrcaCliJson(agentRun.stdout) : null
+    const agentResult = agentParsed && agentParsed.ok === true && agentParsed.result && typeof agentParsed.result === 'object'
+      ? (agentParsed.result as Record<string, unknown>)
+      : null
+    const rawAgents = agentResult && Array.isArray(agentResult.agents) ? agentResult.agents : []
+    const terminals = mergeWorkspaceTerminalsAndAgents(rawTerminals, rawAgents)
+    const response: WorkspaceTerminalsResponse = { available: true, terminals }
+    orcaTerminalsCache.set(root, { cachedAt: Date.now(), response })
+    return response
+  } catch (err) {
+    return {
+      available: false,
+      terminals: [],
+      reason: err instanceof Error ? err.message : String(err),
+    }
+  }
+}
+
+async function focusWorkspaceTerminal(
+  orca: OrcaWorkerApi,
+  rawHandle: unknown,
+  signal: AbortSignal,
+): Promise<FocusTerminalResponse> {
+  const terminalHandle = typeof rawHandle === 'string' ? rawHandle.trim() : ''
+  if (!terminalHandle || terminalHandle.startsWith('-') || !SAFE_TERMINAL_HANDLE_RE.test(terminalHandle)) {
+    return { focused: false, terminalHandle, error: `Invalid terminal handle: ${terminalHandle || '(empty)'}` }
+  }
+  const cwd = activeWorkspace.path && existsSync(activeWorkspace.path) ? activeWorkspace.path : process.cwd()
+  const spec = resolveOrcaCliSpec()
+  try {
+    const run = await spawnEvolveSubprocess({
+      command: spec.command,
+      prefixArgs: spec.prefixArgs,
+      extraEnv: spec.extraEnv,
+      cliArgs: ['terminal', 'switch', '--terminal', terminalHandle, '--json'],
+      cwd,
+      signal,
+      timeoutMs: ORCA_TERMINAL_OP_TIMEOUT_MS,
+    })
+    const parsed = parseOrcaCliJson(run.stdout)
+    if (run.exitCode === 0 && (!parsed || parsed.ok !== false)) {
+      return { focused: true, terminalHandle }
+    }
+    if (orca.host.has('terminal.focus')) {
+      try {
+        const res = await orca.host.call('terminal.focus', { terminalId: terminalHandle })
+        if (res.focused) return { focused: true, terminalHandle }
+      } catch {
+        // Fall through to CLI error
+      }
+    }
+    return { focused: false, terminalHandle, error: extractOrcaCliError(parsed, run.stderr, run.stdout) }
+  } catch (err) {
+    return {
+      focused: false,
+      terminalHandle,
+      error: err instanceof Error ? err.message : String(err),
+    }
+  }
+}
+
+export interface ResolvedEvolveLlmConfig {
+  baseUrl?: string
+  model?: string
+  apiKey?: string
+  reasoningEffort?: string
+  timeoutMs?: number
+  extraBody?: Record<string, unknown>
+}
+
+function normalizeLlmBaseUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  if (!trimmed || !/^https?:\/\/\S+$/i.test(trimmed)) return undefined
+  return trimmed.replace(/\/+$/, '')
+}
+
+function readJsonObjectSafe(filePath: string): Record<string, unknown> {
+  try {
+    if (!existsSync(filePath)) return {}
+    const raw = readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '')
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+function readFileLlmSettings(content: Record<string, unknown>): ResolvedEvolveLlmConfig {
+  const str = (key: string) => {
+    const v = content[key]
+    return typeof v === 'string' && v.trim() ? v.trim() : undefined
+  }
+  const num = (key: string) => {
+    const v = content[key]
+    return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined
+  }
+  const extraBody =
+    content.extraBody && typeof content.extraBody === 'object' && !Array.isArray(content.extraBody)
+      ? (content.extraBody as Record<string, unknown>)
+      : undefined
+  return {
+    baseUrl: normalizeLlmBaseUrl(content.baseUrl),
+    model: str('model'),
+    apiKey: str('apiKey'),
+    reasoningEffort: str('reasoningEffort'),
+    timeoutMs: num('timeoutMs'),
+    ...(extraBody ? { extraBody } : {}),
+  }
+}
+
+export function resolveEvolveLlmConfig(
+  root?: string | null,
+  env: NodeJS.ProcessEnv = process.env,
+  home: string = homedir(),
+): ResolvedEvolveLlmConfig {
+  const envBaseUrl = normalizeLlmBaseUrl(env.AGENT_MEMORY_LLM_BASE_URL)
+  const envModel = typeof env.AGENT_MEMORY_LLM_MODEL === 'string' && env.AGENT_MEMORY_LLM_MODEL.trim()
+    ? env.AGENT_MEMORY_LLM_MODEL.trim()
+    : undefined
+  const envApiKey = typeof env.AGENT_MEMORY_LLM_API_KEY === 'string' && env.AGENT_MEMORY_LLM_API_KEY.trim()
+    ? env.AGENT_MEMORY_LLM_API_KEY.trim()
+    : undefined
+  const envReasoning = typeof env.AGENT_MEMORY_LLM_REASONING_EFFORT === 'string' && env.AGENT_MEMORY_LLM_REASONING_EFFORT.trim()
+    ? env.AGENT_MEMORY_LLM_REASONING_EFFORT.trim()
+    : undefined
+  const envTimeoutRaw = typeof env.AGENT_MEMORY_LLM_TIMEOUT_MS === 'string' ? Number(env.AGENT_MEMORY_LLM_TIMEOUT_MS.trim()) : NaN
+  const envTimeout = Number.isFinite(envTimeoutRaw) && envTimeoutRaw > 0 ? envTimeoutRaw : undefined
+
+  const globalConfigPath = resolve(home, '.evolve', 'config.json')
+  const glob = readFileLlmSettings(readJsonObjectSafe(globalConfigPath))
+
+  let proj: ResolvedEvolveLlmConfig = {}
+  if (root && root.trim()) {
+    const absRoot = resolve(root)
+    if (absRoot === resolve(home)) {
+      proj = glob
+    } else {
+      const evolveCfg = resolve(absRoot, '.evolve', 'config.json')
+      const legacyCfg = resolve(absRoot, '.agent-memory', 'config.json')
+      const projPath = existsSync(evolveCfg) ? evolveCfg : (existsSync(legacyCfg) ? legacyCfg : evolveCfg)
+      proj = readFileLlmSettings(readJsonObjectSafe(projPath))
+    }
+  }
+
+  const sameUrl = (a?: string, b?: string) => Boolean(a && b && a === b)
+  const effectiveBaseUrl = envBaseUrl || proj.baseUrl || glob.baseUrl
+  const useProject = !envBaseUrl || !proj.baseUrl || sameUrl(envBaseUrl, proj.baseUrl)
+  const useGlobal =
+    (!envBaseUrl || !glob.baseUrl || sameUrl(envBaseUrl, glob.baseUrl)) &&
+    (!proj.baseUrl || !glob.baseUrl || sameUrl(proj.baseUrl, glob.baseUrl))
+  const useEnvApiKey = Boolean(envApiKey) && (Boolean(envBaseUrl) || !proj.baseUrl)
+  const useGlobalApiKey = useGlobal && (!proj.baseUrl || sameUrl(proj.baseUrl, glob.baseUrl))
+
+  const apiKey =
+    (useEnvApiKey ? envApiKey : undefined) ||
+    (useProject ? proj.apiKey : undefined) ||
+    (useGlobalApiKey ? glob.apiKey : undefined)
+  const model = envModel || (useProject ? proj.model : undefined) || (useGlobal ? glob.model : undefined)
+  const reasoningEffort = envReasoning || (useProject ? proj.reasoningEffort : undefined) || (useGlobal ? glob.reasoningEffort : undefined)
+  const timeoutMs = envTimeout || (useProject ? proj.timeoutMs : undefined) || (useGlobal ? glob.timeoutMs : undefined)
+  const extraBody =
+    (useGlobal && glob.extraBody) || (useProject && proj.extraBody)
+      ? { ...(useGlobal ? glob.extraBody : undefined), ...(useProject ? proj.extraBody : undefined) }
+      : undefined
+
+  return {
+    ...(effectiveBaseUrl ? { baseUrl: effectiveBaseUrl } : {}),
+    ...(model ? { model } : {}),
+    ...(apiKey ? { apiKey } : {}),
+    ...(reasoningEffort ? { reasoningEffort } : {}),
+    ...(timeoutMs ? { timeoutMs } : {}),
+    ...(extraBody ? { extraBody } : {}),
+  }
+}
+
+export function stripLlmThinkingBlocks(text: string): string {
+  return String(text ?? '')
+    .replace(/<think>[\s\S]*?<\/think>\s*/gi, '')
+    .trim()
+}
+
+function setTranslationCacheEntry(key: string, value: { text: string; model: string }): void {
+  if (translationCache.has(key)) {
+    translationCache.delete(key)
+  } else if (translationCache.size >= TRANSLATE_CACHE_MAX_ENTRIES) {
+    const oldest = translationCache.keys().next().value
+    if (oldest !== undefined) translationCache.delete(oldest)
+  }
+  translationCache.set(key, value)
+}
+
+async function translateTextWithEvolveLlm(
+  orca: OrcaWorkerApi,
+  input: TranslateTextInput,
+  signal: AbortSignal,
+): Promise<TranslateTextResponse> {
+  const rawLang = typeof input?.targetLang === 'string' ? input.targetLang.trim() : ''
+  const targetLang = Object.prototype.hasOwnProperty.call(TRANSLATE_LANG_NAMES, rawLang) ? rawLang : 'zh-CN'
+  const text = typeof input?.text === 'string' ? input.text : ''
+  if (!text.trim()) {
+    return { translated: false, targetLang, error: 'Nothing to translate.' }
+  }
+  if (text.length > TRANSLATE_MAX_CHARS) {
+    return {
+      translated: false,
+      targetLang,
+      error: `Content too large to translate in one pass (${text.length} > ${TRANSLATE_MAX_CHARS} chars).`,
+    }
+  }
+
+  const cacheKey = createHash('sha256').update(`${targetLang}\0${text}`).digest('hex')
+  const cached = translationCache.get(cacheKey)
+  if (cached) {
+    return {
+      translated: true,
+      text: cached.text,
+      targetLang,
+      model: cached.model,
+      cached: true,
+    }
+  }
+
+  const ws = await getFocusedWorkspace(orca, false)
+  const cfg = resolveEvolveLlmConfig(ws.path)
+  if (!cfg.baseUrl || !cfg.model) {
+    return {
+      translated: false,
+      targetLang,
+      error: 'External LLM model is not configured. Configure it in Settings → Extraction Model.',
+    }
+  }
+
+  const langDesc = TRANSLATE_LANG_NAMES[targetLang]!
+  const endpoint = `${cfg.baseUrl}/chat/completions`
+  const timeoutMs = Math.min(Math.max(cfg.timeoutMs ?? TRANSLATE_DEFAULT_TIMEOUT_MS, 15_000), 120_000)
+  const controller = new AbortController()
+  const onAbort = () => controller.abort()
+  signal.addEventListener('abort', onAbort, { once: true })
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+
+  try {
+    const payload: Record<string, unknown> = {
+      ...(cfg.extraBody ?? {}),
+      model: cfg.model,
+      temperature: 0.2,
+      messages: [
+        {
+          role: 'system',
+          content: [
+            `You are a precise technical documentation translator. Translate the user's Markdown/YAML report into natural, accurate ${langDesc}.`,
+            'Rules:',
+            '- Preserve all Markdown formatting (headings, bullet lists, tables, bold, blockquotes, links) and YAML frontmatter structure/keys.',
+            '- Keep code blocks, inline code, file paths, CLI commands, branch names, identifiers, and IDs (e.g. run-003, REV-01) untranslated.',
+            '- Output ONLY the translated document with no preamble, explanation, or extra outer code fences.',
+          ].join('\n'),
+        },
+        {
+          role: 'user',
+          content: input?.title ? `Document: ${input.title}\n\n${text}` : text,
+        },
+      ],
+    }
+    if (cfg.reasoningEffort && VALID_REASONING_EFFORTS.has(cfg.reasoningEffort.toLowerCase())) {
+      payload.reasoning_effort = cfg.reasoningEffort.toLowerCase()
+    }
+
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+    if (cfg.apiKey) headers.Authorization = `Bearer ${cfg.apiKey}`
+
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    })
+    const rawBody = await res.text()
+    if (!res.ok) {
+      let errMsg = `HTTP ${res.status}`
+      try {
+        const parsedErr = JSON.parse(rawBody) as { error?: { message?: string } | string }
+        if (typeof parsedErr?.error === 'string' && parsedErr.error.trim()) errMsg = parsedErr.error.trim()
+        else if (parsedErr?.error && typeof parsedErr.error === 'object' && typeof parsedErr.error.message === 'string') {
+          errMsg = parsedErr.error.message.trim()
+        }
+      } catch {
+        if (rawBody.trim()) errMsg = `${errMsg}: ${rawBody.trim().slice(0, 220)}`
+      }
+      return { translated: false, targetLang, model: cfg.model, error: errMsg }
+    }
+    const parsed = JSON.parse(rawBody) as {
+      choices?: Array<{ message?: { content?: string | Array<{ type?: string; text?: string }> } }>
+    }
+    const rawContent = parsed?.choices?.[0]?.message?.content
+    const joined = Array.isArray(rawContent)
+      ? rawContent.map((part) => (typeof part?.text === 'string' ? part.text : '')).join('')
+      : (typeof rawContent === 'string' ? rawContent : '')
+    const cleaned = stripLlmThinkingBlocks(joined)
+    if (!cleaned) {
+      return { translated: false, targetLang, model: cfg.model, error: 'Model returned empty translation.' }
+    }
+    setTranslationCacheEntry(cacheKey, { text: cleaned, model: cfg.model })
+    return {
+      translated: true,
+      text: cleaned,
+      targetLang,
+      model: cfg.model,
+      cached: false,
+    }
+  } catch (err) {
+    const msg = controller.signal.aborted
+      ? (signal.aborted ? 'Translation cancelled.' : `Translation timed out after ${Math.round(timeoutMs / 1000)}s.`)
+      : (err instanceof Error ? err.message : String(err))
+    return { translated: false, targetLang, model: cfg.model, error: msg }
+  } finally {
+    clearTimeout(timer)
+    signal.removeEventListener('abort', onAbort)
   }
 }

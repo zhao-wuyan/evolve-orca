@@ -1,24 +1,499 @@
-function renderSessionsTab(body, d, counts) {
-  const wf = (d && d.workflow && d.workflow.sessions) || [];
-  const managedSessions = (d && d.managed && Array.isArray(d.managed.sessions)) ? d.managed.sessions : [];
-  const host = Array.isArray(state.data.hostSessionsOverride)
-    ? state.data.hostSessionsOverride
-    : ((d && d.host && d.host.sessions) || []);
-  const hostSignals = (d && d.host && Array.isArray(d.host.signals)) ? d.host.signals : [];
-  const hostCursors = (d && d.host && d.host.cursors && typeof d.host.cursors === 'object') ? d.host.cursors : {};
-  const tier = state.sessionTier || 'workflow';
-  const wfDet = state.wfDetail;
-  const wfArt = state.wfArtifact;
-  const hostDet = state.hostDetail;
-  const hostSearch = state.hostSearchResults;
+function sessionStatusRank(item) {
+  if (!item || typeof item !== 'object') return 4;
+  const st = String(item.status || '').toLowerCase();
+  if (item.pending_decision || st === 'blocked' || st === 'waiting' || st === 'needs_decision') return 0;
+  if (st === 'running' || st === 'open' || st === 'active' || st === 'in_progress') return 1;
+  if (st === 'failed' || st === 'error') return 2;
+  if (st === 'completed' || st === 'done' || st === 'closed' || st === 'cancelled' || st === 'aborted') return 4;
+  return 3;
+}
 
-  const CHEVRON_SVG = '<svg class="row-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"/></svg>';
-  const renderWfDetailInner = () => {
-    if (!wfDet) return '';
-    if (wfDet.loading) return `<div class="muted">${tr('正在加载会话详情…', 'Loading session details…')}</div>`;
-    if (wfDet.error) return `<div class="muted" style="color:var(--danger);">${escapeHtml(wfDet.error)}</div>`;
-    if (!wfDet.data) return '';
-    const s = wfDet.data;
+function sessionTimestampMs(item) {
+  if (!item || typeof item !== 'object') return 0;
+  const raw = item.updated_at || item.updatedAt || item.last_activity_at || item.lastActivityAt || item.completed_at || item.completedAt || item.created_at || item.createdAt;
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (typeof raw === 'string' && raw.trim()) {
+    const parsed = Date.parse(raw);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return 0;
+}
+
+function sortSessionsByPriority(list) {
+  if (!Array.isArray(list) || list.length <= 1) return Array.isArray(list) ? list : [];
+  return list
+    .map((item, idx) => ({ item, idx, rank: sessionStatusRank(item), ts: sessionTimestampMs(item) }))
+    .sort((a, b) => (a.rank - b.rank) || (b.ts - a.ts) || (a.idx - b.idx))
+    .map((x) => x.item);
+}
+
+let artifactModalSeq = 0;
+let artifactCopyTimer = null;
+
+function getDefaultArtifactTargetLang() {
+  return state.lang === 'en' ? 'en' : 'zh-CN';
+}
+
+function artifactLangShortLabel(code) {
+  if (code === 'zh-CN') return state.lang === 'en' ? 'Chinese' : '中文';
+  if (code === 'en') return state.lang === 'en' ? 'English' : '英文';
+  if (code === 'ja') return state.lang === 'en' ? 'Japanese' : '日文';
+  if (code === 'ko') return state.lang === 'en' ? 'Korean' : '韩文';
+  return code;
+}
+
+function isMarkdownArtifact(title, meta, text) {
+  const hint = `${title || ''} ${meta || ''}`.toLowerCase();
+  if (/\.(?:md|markdown|mdx)\b/.test(hint)) return true;
+  if (/\.(?:json|jsonl|yaml|yml|toml|log|txt|xml|csv|ts|js|css|html)\b/.test(hint)) return false;
+  const src = String(text || '').trim();
+  if (!src) return false;
+  if (/^\s*[\[{]/.test(src)) {
+    try { JSON.parse(src); return false; } catch {}
+  }
+  if (/^---\r?\n[\s\S]+?\r?\n---\r?\n[\s\S]*^#{1,6}\s+/m.test(src)) return true;
+  let signals = 0;
+  if (/^#{1,6}\s+\S/m.test(src)) signals += 2;
+  if (/^```/m.test(src)) signals += 1;
+  if (/^\s*[-*+]\s+\S/m.test(src)) signals += 1;
+  if (/\*\*[^*\n]+\*\*/.test(src)) signals += 1;
+  return signals >= 2;
+}
+
+function renderMarkdownInline(raw) {
+  const codeSlots = [];
+  const withPlaceholders = String(raw || '').replace(/`([^`\n]+)`/g, (_, code) => {
+    const idx = codeSlots.length;
+    codeSlots.push(`<code>${escapeHtml(code)}</code>`);
+    return `\u0000CODE${idx}\u0000`;
+  });
+  let html = escapeHtml(withPlaceholders);
+  html = html.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (full, label, rawUrl) => {
+    const url = rawUrl.replace(/&amp;/g, '&');
+    if (!/^(?:https?:|mailto:)/i.test(url)) return full;
+    return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" data-ext-url="${escapeHtml(url)}">${label}</a>`;
+  });
+  html = html.replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>');
+  html = html.replace(/~~([^~\n]+?)~~/g, '<del>$1</del>');
+  html = html.replace(/(^|[^*\w])\*([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>');
+  return html.replace(/\u0000CODE(\d+)\u0000/g, (_, idx) => codeSlots[Number(idx)] || '');
+}
+
+function splitMarkdownTableRow(line) {
+  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return trimmed.split('|').map((cell) => cell.trim());
+}
+
+function renderArtifactMarkdown(rawText) {
+  let src = String(rawText || '').replace(/\r\n?/g, '\n');
+  const blocks = [];
+  const fmMatch = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(src);
+  if (fmMatch && /:/.test(fmMatch[1])) {
+    const fmBody = fmMatch[1].trim();
+    const fmLines = fmBody ? fmBody.split('\n').length : 0;
+    blocks.push(
+      `<details class="md-frontmatter"><summary>YAML Frontmatter (${fmLines} ${tr('行', 'lines')})</summary><pre>${escapeHtml(fmBody)}</pre></details>`,
+    );
+    src = src.slice(fmMatch[0].length);
+  }
+
+  const lines = src.split('\n');
+  let i = 0;
+  const isSpecialStart = (ln, nextLn) => {
+    const t = ln.trim();
+    if (!t) return true;
+    if (/^```/.test(t)) return true;
+    if (/^#{1,6}\s+/.test(t)) return true;
+    if (/^(?:---+|\*\*\*+|___+)\s*$/.test(t)) return true;
+    if (/^>\s?/.test(t)) return true;
+    if (/^\s*[-*+]\s+/.test(ln) || /^\s*\d+\.\s+/.test(ln)) return true;
+    if (ln.includes('|') && typeof nextLn === 'string' && /^\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(nextLn.trim())) return true;
+    return false;
+  };
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+    const fenceMatch = /^```([^\s`]*)/.exec(trimmed);
+    if (fenceMatch) {
+      const lang = fenceMatch[1] || '';
+      const codeLines = [];
+      i += 1;
+      while (i < lines.length && !/^```\s*$/.test(lines[i].trim())) {
+        codeLines.push(lines[i]);
+        i += 1;
+      }
+      if (i < lines.length) i += 1;
+      blocks.push(
+        `<div class="md-code-block">${lang ? `<div class="md-code-lang">${escapeHtml(lang)}</div>` : ''}<pre><code>${escapeHtml(codeLines.join('\n'))}</code></pre></div>`,
+      );
+      continue;
+    }
+    const headMatch = /^(#{1,6})\s+(.+?)\s*#*$/.exec(trimmed);
+    if (headMatch) {
+      const level = headMatch[1].length;
+      blocks.push(`<h${level}>${renderMarkdownInline(headMatch[2])}</h${level}>`);
+      i += 1;
+      continue;
+    }
+    if (/^(?:---+|\*\*\*+|___+)\s*$/.test(trimmed)) {
+      blocks.push('<hr/>');
+      i += 1;
+      continue;
+    }
+    if (/^>\s?/.test(trimmed)) {
+      const qLines = [];
+      while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+        qLines.push(renderMarkdownInline(lines[i].trim().replace(/^>\s?/, '')));
+        i += 1;
+      }
+      blocks.push(`<blockquote>${qLines.join('<br/>')}</blockquote>`);
+      continue;
+    }
+    if (
+      line.includes('|') &&
+      i + 1 < lines.length &&
+      /^\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(lines[i + 1].trim())
+    ) {
+      const headers = splitMarkdownTableRow(line);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+        rows.push(splitMarkdownTableRow(lines[i]));
+        i += 1;
+      }
+      const thead = `<thead><tr>${headers.map((h) => `<th>${renderMarkdownInline(h)}</th>`).join('')}</tr></thead>`;
+      const tbody = rows.length
+        ? `<tbody>${rows.map((r) => `<tr>${headers.map((_, ci) => `<td>${renderMarkdownInline(r[ci] || '')}</td>`).join('')}</tr>`).join('')}</tbody>`
+        : '';
+      blocks.push(`<div class="md-table-wrap"><table class="md-table">${thead}${tbody}</table></div>`);
+      continue;
+    }
+    const ulMatch = /^(\s*)[-*+]\s+(.+)$/.exec(line);
+    if (ulMatch) {
+      const items = [];
+      while (i < lines.length) {
+        const m = /^(\s*)[-*+]\s+(.+)$/.exec(lines[i]);
+        if (!m) break;
+        const pad = Math.min(Math.floor(m[1].length / 2), 3) * 14;
+        items.push(`<li${pad ? ` style="margin-left:${pad}px;"` : ''}>${renderMarkdownInline(m[2])}</li>`);
+        i += 1;
+      }
+      blocks.push(`<ul>${items.join('')}</ul>`);
+      continue;
+    }
+    const olMatch = /^(\s*)\d+\.\s+(.+)$/.exec(line);
+    if (olMatch) {
+      const items = [];
+      while (i < lines.length) {
+        const m = /^(\s*)\d+\.\s+(.+)$/.exec(lines[i]);
+        if (!m) break;
+        const pad = Math.min(Math.floor(m[1].length / 2), 3) * 14;
+        items.push(`<li${pad ? ` style="margin-left:${pad}px;"` : ''}>${renderMarkdownInline(m[2])}</li>`);
+        i += 1;
+      }
+      blocks.push(`<ol>${items.join('')}</ol>`);
+      continue;
+    }
+    const paraLines = [];
+    while (i < lines.length && !isSpecialStart(lines[i], lines[i + 1])) {
+      paraLines.push(renderMarkdownInline(lines[i]));
+      i += 1;
+    }
+    if (paraLines.length) {
+      blocks.push(`<p>${paraLines.join('<br/>')}</p>`);
+    } else {
+      i += 1;
+    }
+  }
+  return `<div class="md-view">${blocks.join('')}</div>`;
+}
+
+function renderArtifactModal() {
+  const backdrop = $('artifact-backdrop');
+  if (!backdrop) return;
+  const m = state.artifactModal;
+  if (!m || !m.open) {
+    backdrop.hidden = true;
+    return;
+  }
+  backdrop.hidden = false;
+  const targetLang = m.targetLang || getDefaultArtifactTargetLang();
+  m.targetLang = targetLang;
+  const cachedTrans = (m.translations && m.translations[targetLang]) || null;
+  const showingTranslated = m.view === 'translated' && Boolean(cachedTrans && cachedTrans.text);
+
+  const titleEl = $('artifact-modal-title');
+  const metaEl = $('artifact-modal-meta');
+  const langSel = $('artifact-target-lang');
+  const transBtn = $('artifact-translate-btn');
+  const transLabel = $('artifact-translate-label');
+  const toggleBtn = $('artifact-toggle-view');
+  const rawBtn = $('artifact-toggle-raw');
+  const copyBtn = $('artifact-copy-btn');
+  const bannerEl = $('artifact-modal-banner');
+  const bodyEl = $('artifact-modal-body');
+  const displayText = showingTranslated && cachedTrans ? cachedTrans.text : (m.text || '');
+  const isMd = Boolean(!m.loading && !m.error && displayText && isMarkdownArtifact(m.title || m.id, m.meta, displayText));
+  const useMdRender = isMd && !m.rawMode;
+
+  if (titleEl) titleEl.textContent = m.title || m.id || 'report.md';
+  if (metaEl) metaEl.textContent = m.meta || '';
+  if (langSel) {
+    if (langSel.value !== targetLang) langSel.value = targetLang;
+    langSel.disabled = Boolean(m.loading || m.translating);
+    if (typeof syncCustomSelect === 'function') syncCustomSelect(langSel);
+  }
+  if (transBtn && transLabel) {
+    const langShort = artifactLangShortLabel(targetLang);
+    transBtn.disabled = Boolean(m.loading || m.translating || !m.text);
+    transBtn.dataset.tip = tr(
+      `使用已配置的外部模型将内容只读翻译为${langShort}展示，绝不修改源文件`,
+      `Read-only LLM translation into ${langShort} for display only; source file is never modified`,
+    );
+    if (m.translating) {
+      transLabel.textContent = tr('翻译中…', 'Translating…');
+    } else if (cachedTrans) {
+      transLabel.textContent = tr(`已译(${langShort})`, `Translated (${langShort})`);
+    } else {
+      transLabel.textContent = tr(`译成${langShort}`, `To ${langShort}`);
+    }
+  }
+  if (toggleBtn) {
+    if (cachedTrans && !m.loading) {
+      toggleBtn.hidden = false;
+      toggleBtn.textContent = showingTranslated ? tr('看原文', 'Original') : tr('看译文', 'Translated');
+    } else {
+      toggleBtn.hidden = true;
+    }
+  }
+  if (rawBtn) {
+    if (isMd && !m.loading) {
+      rawBtn.hidden = false;
+      rawBtn.textContent = m.rawMode ? tr('渲染', 'Rendered') : tr('源码', 'Raw');
+      rawBtn.dataset.tip = m.rawMode
+        ? tr('切换回 Markdown 排版视图', 'Switch back to rendered Markdown view')
+        : tr('查看原始 Markdown 纯文本', 'Inspect raw Markdown source text');
+    } else {
+      rawBtn.hidden = true;
+    }
+  }
+  if (copyBtn) {
+    copyBtn.disabled = Boolean(m.loading || !m.text);
+    copyBtn.textContent = m.copied ? tr('已复制', 'Copied') : tr('复制', 'Copy');
+    copyBtn.dataset.tip = tr('复制当前显示的原文或译文内容', 'Copy the currently displayed text');
+  }
+  if (bannerEl) {
+    if (m.translateError) {
+      bannerEl.hidden = false;
+      bannerEl.className = 'artifact-modal-banner err';
+      bannerEl.innerHTML = `<span>${escapeHtml(tr('翻译失败：', 'Translation failed: ') + m.translateError)}</span>`;
+    } else if (showingTranslated && cachedTrans) {
+      bannerEl.hidden = false;
+      bannerEl.className = 'artifact-modal-banner';
+      const modelTag = cachedTrans.model ? ` (${cachedTrans.model})` : '';
+      const cacheTag = cachedTrans.cached ? tr(' · 命中缓存', ' · cached') : '';
+      bannerEl.innerHTML = `<span>${escapeHtml(tr(
+        `只读译文${modelTag}${cacheTag} · 仅用于展示，未修改源文件`,
+        `Read-only translation${modelTag}${cacheTag} · Display only, source file untouched`,
+      ))}</span>`;
+    } else {
+      bannerEl.hidden = true;
+      bannerEl.innerHTML = '';
+    }
+  }
+  if (bodyEl) {
+    if (m.loading) {
+      bodyEl.innerHTML = `<div class="muted">${tr('正在读取产物内容…', 'Loading artifact…')}</div>`;
+    } else if (m.error) {
+      bodyEl.innerHTML = `<div class="err-box">${escapeHtml(m.error)}</div>`;
+    } else if (useMdRender) {
+      const truncHtml = (!showingTranslated && m.truncated)
+        ? `<div class="muted" style="margin-top:8px;font-size:11px;">${escapeHtml(tr('…（后端返回内容已截断）', '…(truncated by backend)'))}</div>`
+        : '';
+      bodyEl.innerHTML = `${renderArtifactMarkdown(displayText)}${truncHtml}`;
+    } else {
+      const truncNote = (!showingTranslated && m.truncated)
+        ? `\n${tr('…（后端返回内容已截断）', '…(truncated by backend)')}`
+        : '';
+      bodyEl.innerHTML = `<pre class="artifact-doc-text${showingTranslated ? ' is-translated' : ''}">${escapeHtml(displayText + truncNote)}</pre>`;
+    }
+  }
+  if (typeof enhanceCustomSelects === 'function') {
+    enhanceCustomSelects(backdrop);
+  }
+}
+
+function closeArtifactModal() {
+  artifactModalSeq += 1;
+  if (artifactCopyTimer) {
+    clearTimeout(artifactCopyTimer);
+    artifactCopyTimer = null;
+  }
+  state.artifactModal = {
+    open: false,
+    loading: false,
+    error: null,
+    sessionId: '',
+    id: '',
+    title: '',
+    meta: '',
+    text: '',
+    truncated: false,
+    targetLang: '',
+    view: 'original',
+    rawMode: false,
+    translating: false,
+    translateError: null,
+    translations: {},
+    copied: false,
+  };
+  if (typeof hideTooltip === 'function') hideTooltip();
+  renderArtifactModal();
+}
+
+async function openArtifactModal(sessionId, artifactId, displayTitle) {
+  if (!sessionId || !artifactId) return;
+  const reqWs = typeof getCurrentWsPath === 'function' ? getCurrentWsPath() : '';
+  const seq = ++artifactModalSeq;
+  const defaultLang = (state.artifactModal && state.artifactModal.targetLang) || getDefaultArtifactTargetLang();
+  state.artifactModal = {
+    open: true,
+    loading: true,
+    error: null,
+    sessionId,
+    id: artifactId,
+    title: displayTitle || artifactId,
+    meta: '',
+    text: '',
+    truncated: false,
+    targetLang: defaultLang,
+    view: 'original',
+    rawMode: false,
+    translating: false,
+    translateError: null,
+    translations: {},
+    copied: false,
+  };
+  renderArtifactModal();
+  try {
+    const res = await api('GET', '/api/v1/sessions/artifact', {
+      query: { sessionId, artifactId },
+    });
+    if (seq !== artifactModalSeq || (typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs)) return;
+    const text = (res && typeof res.content === 'string') ? res.content : JSON.stringify(res, null, 2);
+    const metaParts = [];
+    if (res && res.path) metaParts.push(res.path);
+    if (res && typeof res.sizeBytes === 'number') metaParts.push(`${res.sizeBytes} B`);
+    if (res && res.sha256) metaParts.push(shortHash(res.sha256));
+    state.artifactModal = {
+      ...state.artifactModal,
+      loading: false,
+      error: null,
+      text,
+      meta: metaParts.join(' · '),
+      truncated: Boolean(res && res.truncated),
+    };
+  } catch (err) {
+    if (seq !== artifactModalSeq || (typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs)) return;
+    state.artifactModal = {
+      ...state.artifactModal,
+      loading: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+  renderArtifactModal();
+}
+
+async function translateActiveArtifact() {
+  const m = state.artifactModal;
+  if (!m || !m.open || m.loading || m.translating || !m.text) return;
+  const targetLang = m.targetLang || getDefaultArtifactTargetLang();
+  if (m.translations && m.translations[targetLang]) {
+    m.view = 'translated';
+    m.translateError = null;
+    renderArtifactModal();
+    return;
+  }
+  if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') return;
+  const seq = artifactModalSeq;
+  m.translating = true;
+  m.translateError = null;
+  renderArtifactModal();
+  try {
+    const res = await window.orca.plugin.request(
+      'panel.translateText',
+      { text: m.text, targetLang, title: m.title || m.id },
+      { timeoutMs: 125000 },
+    );
+    if (seq !== artifactModalSeq || !state.artifactModal || !state.artifactModal.open) return;
+    if (res && res.translated && typeof res.text === 'string') {
+      state.artifactModal.translations = {
+        ...(state.artifactModal.translations || {}),
+        [targetLang]: { text: res.text, model: res.model || '', cached: Boolean(res.cached) },
+      };
+      state.artifactModal.view = 'translated';
+      state.artifactModal.translateError = null;
+    } else {
+      state.artifactModal.translateError = (res && res.error) || tr('模型未返回译文', 'No translation returned by model');
+    }
+  } catch (err) {
+    if (seq !== artifactModalSeq || !state.artifactModal || !state.artifactModal.open) return;
+    state.artifactModal.translateError = err instanceof Error ? err.message : String(err);
+  } finally {
+    if (seq === artifactModalSeq && state.artifactModal && state.artifactModal.open) {
+      state.artifactModal.translating = false;
+      renderArtifactModal();
+    }
+  }
+}
+
+async function copyActiveArtifactText() {
+  const m = state.artifactModal;
+  if (!m || !m.open || !m.text) return;
+  const targetLang = m.targetLang || getDefaultArtifactTargetLang();
+  const cachedTrans = (m.translations && m.translations[targetLang]) || null;
+  const content = (m.view === 'translated' && cachedTrans && cachedTrans.text) ? cachedTrans.text : m.text;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(content);
+    } else if (typeof document.createElement === 'function') {
+      const ta = document.createElement('textarea');
+      ta.value = content;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    m.copied = true;
+    renderArtifactModal();
+    if (artifactCopyTimer) clearTimeout(artifactCopyTimer);
+    artifactCopyTimer = setTimeout(() => {
+      artifactCopyTimer = null;
+      if (state.artifactModal) {
+        state.artifactModal.copied = false;
+        renderArtifactModal();
+      }
+    }, 1500);
+  } catch {
+    // Ignore clipboard rejection in restricted frames
+  }
+}
+
+const SESSIONS_CHEVRON_SVG = '<svg class="row-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"/></svg>';
+
+function renderSessionWfDetailInner(wfDet, wfArt) {
+  if (!wfDet) return '';
+  if (wfDet.loading) return `<div class="muted">${tr('正在加载会话详情…', 'Loading session details…')}</div>`;
+  if (wfDet.error) return `<div class="muted" style="color:var(--danger);">${escapeHtml(wfDet.error)}</div>`;
+  if (!wfDet.data) return '';
+  const s = wfDet.data;
     const steps = Array.isArray(s.steps) ? s.steps : [];
     const runs = Array.isArray(s.runs) ? s.runs : [];
     const aliases = (s.aliases && typeof s.aliases === 'object') ? s.aliases : {};
@@ -83,7 +558,7 @@ function renderSessionsTab(body, d, counts) {
                     <span class="pill ${statusPillClass(run.status)}">${escapeHtml(tStatus(run.status || ''))}</span>
                     ${run.verdict ? `<span class="pill ${run.verdict === 'done' ? 'ok' : 'warn'}">${escapeHtml(tStatus(run.verdict))}</span>` : ''}
                   </div>
-                  <button type="button" class="link-chip" data-wf-artifact="report.md">report.md</button>
+                  <button type="button" class="link-chip" data-wf-artifact="report.md" data-wf-artifact-label="${escapeHtml(`${run.id} / report.md`)}" data-tip="${tr('在阅读弹框中查看 report.md，支持只读多语言翻译', 'Open report.md in reader modal with read-only translation')}">report.md</button>
                 </div>
                 ${(run.started_at || run.finished_at) ? `<div class="muted mono" style="font-size:10.5px;">${escapeHtml(run.started_at || '')}${run.finished_at ? ` → ${escapeHtml(run.finished_at)}` : ''}</div>` : ''}
                 ${run.summary ? `<div class="muted" style="font-size:11.5px;">${escapeHtml(run.summary)}</div>` : ''}
@@ -132,15 +607,8 @@ function renderSessionsTab(body, d, counts) {
       ${artifacts.length ? `<div class="lineage-grid">
         <div class="muted">${tr('封存产物', 'Sealed Artifacts')} (${artifacts.length}):</div>
         <div class="chip-bar">
-          ${artifacts.slice(0, 20).map((a) => `<button type="button" class="link-chip" data-wf-artifact="${escapeHtml(a.id)}">${escapeHtml(a.label)}</button>`).join('')}
+          ${artifacts.slice(0, 20).map((a) => `<button type="button" class="link-chip" data-wf-artifact="${escapeHtml(a.id)}" data-wf-artifact-label="${escapeHtml(a.label)}" data-tip="${tr('在阅读弹框中打开产物，支持只读 LLM 翻译', 'Open artifact in reader modal with read-only LLM translation')}">${escapeHtml(a.label)}</button>`).join('')}
         </div>
-      </div>` : ''}
-      ${wfArt ? `<div class="lineage-grid">
-        <div class="card-head">
-          <span class="muted mono">${tr('产物', 'Artifact')}: ${escapeHtml(wfArt.id)}${wfArt.meta ? ` · ${escapeHtml(wfArt.meta)}` : ''}</span>
-          <button class="btn sm ghost" type="button" id="btn-wf-art-close">${tr('收起', 'Close')}</button>
-        </div>
-        <pre class="code-preview" style="max-height:220px;">${escapeHtml(wfArt.text.slice(0, 8000))}${wfArt.truncated ? tr('\n…（产物过长已截断）', '\n…(truncated)') : ''}</pre>
       </div>` : ''}
       ${pendingDecId ? `<form id="wf-decide-form" class="inline-form" data-decision-id="${escapeHtml(pendingDecId)}">
         <div class="field-label">${tr('待决门禁', 'Pending Decision')} (${escapeHtml(pendingDecId)})</div>
@@ -171,69 +639,134 @@ function renderSessionsTab(body, d, counts) {
           <button class="btn sm" type="submit">${tr('流转', 'Apply')}</button>
         </div>
       </form>` : ''}`;
-  };
+}
 
-  const renderManagedDetailInner = (ag) => {
-    if (!ag) return '';
-    const busyAg = state.runningKey === `ag-op:${ag.id}`;
-    const turns = Array.isArray(ag.turns) ? ag.turns : [];
-    return `
-      <div class="meta-line">
-        <span>${tr('提供商', 'Provider')}: ${escapeHtml(ag.provider)}</span>
-        <span>${tr('模式', 'Mode')}: ${escapeHtml(ag.mode || 'analysis')}</span>
-        ${ag.worktree && ag.worktree.branch ? `<span>${tr('分支', 'Branch')}: ${escapeHtml(ag.worktree.branch)}</span>` : ''}
-      </div>
-      <div class="muted mono" style="font-size:10.5px;word-break:break-all;">CWD: ${escapeHtml(ag.effectiveCwd || ag.cwd || '')}</div>
-      ${ag.status !== 'closed' ? `<div class="field-row" style="justify-content:flex-end;">
-        <button class="btn sm" type="button" data-ag-interrupt="${escapeHtml(ag.id)}" ${busyAg ? 'disabled' : ''} data-tip="${tr('向托管 Agent 发送中断信号，停止当前运行中的回合', 'Send an interrupt signal to stop the active managed agent turn')}">${tr('中断', 'Interrupt')}</button>
-        <button class="btn sm danger" type="button" data-ag-close="${escapeHtml(ag.id)}" data-ag-has-wt="${ag.worktree ? '1' : '0'}" ${busyAg ? 'disabled' : ''} data-tip="${tr('终止该托管 Agent 会话（若绑定临时 Worktree 将一并清理）', 'Close this managed agent session and clean up its temporary worktree if present')}">${ag.worktree ? tr('关闭并清理 Worktree', 'Close & Clean Worktree') : tr('关闭', 'Close')}</button>
-      </div>` : ''}
-      ${turns.length ? `<div class="lineage-grid">
-        <div class="muted">${tr('历史回合', 'Turns')} (${turns.length}):</div>
-        <pre class="code-preview" style="max-height:200px;">${escapeHtml(turns.map((t) => `[${t.turnId || '?'}] (${tStatus(t.status || '')})\nPrompt: ${t.promptPreview || ''}\nOutput: ${t.outputPreview || ''}`).join('\n---\n'))}</pre>
-      </div>` : `<div class="muted">${tr('尚无执行回合', 'No turns recorded yet')}</div>`}`;
-  };
+function renderSessionManagedDetailInner(ag) {
+  if (!ag) return '';
+  const busyAg = state.runningKey === `ag-op:${ag.id}`;
+  const turns = Array.isArray(ag.turns) ? ag.turns : [];
+  return `
+    <div class="meta-line">
+      <span>${tr('提供商', 'Provider')}: ${escapeHtml(ag.provider)}</span>
+      <span>${tr('模式', 'Mode')}: ${escapeHtml(ag.mode || 'analysis')}</span>
+      ${ag.worktree && ag.worktree.branch ? `<span>${tr('分支', 'Branch')}: ${escapeHtml(ag.worktree.branch)}</span>` : ''}
+    </div>
+    <div class="muted mono" style="font-size:10.5px;word-break:break-all;">CWD: ${escapeHtml(ag.effectiveCwd || ag.cwd || '')}</div>
+    ${ag.status !== 'closed' ? `<div class="field-row" style="justify-content:flex-end;">
+      <button class="btn sm" type="button" data-ag-interrupt="${escapeHtml(ag.id)}" ${busyAg ? 'disabled' : ''} data-tip="${tr('向托管 Agent 发送中断信号，停止当前运行中的回合', 'Send an interrupt signal to stop the active managed agent turn')}">${tr('中断', 'Interrupt')}</button>
+      <button class="btn sm danger" type="button" data-ag-close="${escapeHtml(ag.id)}" data-ag-has-wt="${ag.worktree ? '1' : '0'}" ${busyAg ? 'disabled' : ''} data-tip="${tr('终止该托管 Agent 会话（若绑定临时 Worktree 将一并清理）', 'Close this managed agent session and clean up its temporary worktree if present')}">${ag.worktree ? tr('关闭并清理 Worktree', 'Close & Clean Worktree') : tr('关闭', 'Close')}</button>
+    </div>` : ''}
+    ${turns.length ? `<div class="lineage-grid">
+      <div class="muted">${tr('历史回合', 'Turns')} (${turns.length}):</div>
+      <pre class="code-preview" style="max-height:200px;">${escapeHtml(turns.map((t) => `[${t.turnId || '?'}] (${tStatus(t.status || '')})\nPrompt: ${t.promptPreview || ''}\nOutput: ${t.outputPreview || ''}`).join('\n---\n'))}</pre>
+    </div>` : `<div class="muted">${tr('尚无执行回合', 'No turns recorded yet')}</div>`}`;
+}
 
-  const renderHostDetailInner = () => {
-    if (!hostDet) return '';
-    if (hostDet.loading) return `<div class="muted">${tr('正在读取会话记录…', 'Loading transcript…')}</div>`;
-    if (hostDet.error) return `<div class="muted" style="color:var(--danger);">${escapeHtml(hostDet.error)}</div>`;
-    if (!hostDet.data) return '';
-    const entries = Array.isArray(hostDet.data.entries) ? hostDet.data.entries : [];
-    const total = hostDet.data.total ?? entries.length;
-    const curPage = hostDet.page || 1;
-    const totalPages = Math.max(1, Math.ceil(total / 30));
-    const hKey = `host-harvest:${hostDet.session}`;
-    const hostEvolveBtnHtml = renderSkillActionButton({
-      id: 'host-evolve',
-      label: tr('演进分析', 'Evolve'),
-      tip: tr('拉起 Agent 按 /workflow-evolve 复盘此宿主会话是否存在可复用的 Skill 缺陷', 'Launch Agent to run /workflow-evolve on this host session'),
-    });
-    return `
-      <div class="card-head">
-        <span class="muted mono">${tr(`共 ${total} 条 · 第 ${curPage}/${totalPages} 页`, `${total} entries · Page ${curPage}/${totalPages}`)}</span>
-        <div style="display:flex;gap:4px;align-items:center;">
-          <button class="btn sm ghost" type="button" data-host-page="${curPage - 1}" ${curPage <= 1 ? 'disabled' : ''}>${tr('上一页', 'Prev')}</button>
-          <button class="btn sm ghost" type="button" data-host-page="${curPage + 1}" ${curPage >= totalPages ? 'disabled' : ''}>${tr('下一页', 'Next')}</button>
-          ${hostEvolveBtnHtml}
-          <button class="btn sm" type="button" data-host-harvest="${escapeHtml(hostDet.session)}" data-host-name="${escapeHtml(hostDet.host || '')}" ${state.runningKey === hKey ? 'disabled' : ''} data-tip="${tr('从该宿主历史对话中提取经验候选，进入「待处理」审核', 'Extract knowledge candidates from this host transcript into Inbox')}">${state.runningKey === hKey ? tr('提炼中…', 'Harvesting…') : tr('提炼候选', 'Harvest')}</button>
-        </div>
+function renderSessionHostDetailInner(hostDet) {
+  if (!hostDet) return '';
+  if (hostDet.loading) return `<div class="muted">${tr('正在读取会话记录…', 'Loading transcript…')}</div>`;
+  if (hostDet.error) return `<div class="muted" style="color:var(--danger);">${escapeHtml(hostDet.error)}</div>`;
+  if (!hostDet.data) return '';
+  const entries = Array.isArray(hostDet.data.entries) ? hostDet.data.entries : [];
+  const total = hostDet.data.total ?? entries.length;
+  const curPage = hostDet.page || 1;
+  const totalPages = Math.max(1, Math.ceil(total / 30));
+  const hKey = `host-harvest:${hostDet.session}`;
+  const hostEvolveBtnHtml = renderSkillActionButton({
+    id: 'host-evolve',
+    label: tr('演进分析', 'Evolve'),
+    tip: tr('拉起 Agent 按 /workflow-evolve 复盘此宿主会话是否存在可复用的 Skill 缺陷', 'Launch Agent to run /workflow-evolve on this host session'),
+  });
+  return `
+    <div class="card-head">
+      <span class="muted mono">${tr(`共 ${total} 条 · 第 ${curPage}/${totalPages} 页`, `${total} entries · Page ${curPage}/${totalPages}`)}</span>
+      <div style="display:flex;gap:4px;align-items:center;">
+        <button class="btn sm ghost" type="button" data-host-page="${curPage - 1}" ${curPage <= 1 ? 'disabled' : ''}>${tr('上一页', 'Prev')}</button>
+        <button class="btn sm ghost" type="button" data-host-page="${curPage + 1}" ${curPage >= totalPages ? 'disabled' : ''}>${tr('下一页', 'Next')}</button>
+        ${hostEvolveBtnHtml}
+        <button class="btn sm" type="button" data-host-harvest="${escapeHtml(hostDet.session)}" data-host-name="${escapeHtml(hostDet.host || '')}" ${state.runningKey === hKey ? 'disabled' : ''} data-tip="${tr('从该宿主历史对话中提取经验候选，进入「待处理」审核', 'Extract knowledge candidates from this host transcript into Inbox')}">${state.runningKey === hKey ? tr('提炼中…', 'Harvesting…') : tr('提炼候选', 'Harvest')}</button>
       </div>
-      ${hostDet.data.path ? `<div class="muted mono" style="font-size:10.5px;word-break:break-all;">${escapeHtml(hostDet.data.path)}</div>` : ''}
-      <div class="detail-body" style="max-height:260px;">
-        ${entries.length ? entries.map((ent) => `<div style="margin-bottom:6px;padding-bottom:6px;border-bottom:1px solid var(--border);">
-          <div class="mono muted">${escapeHtml(ent.role || ent.type || 'msg')}${ent.kind ? ` (${escapeHtml(ent.kind)})` : ''} ${ent.timestamp ? `· ${escapeHtml(ent.timestamp)}` : ''}</div>
-          <div>${escapeHtml(String(ent.content || ent.text || '').slice(0, 480))}</div>
-        </div>`).join('') : `<div class="muted">${tr('无对话正文', 'No transcript messages')}</div>`}
+    </div>
+    ${hostDet.data.path ? `<div class="muted mono" style="font-size:10.5px;word-break:break-all;">${escapeHtml(hostDet.data.path)}</div>` : ''}
+    <div class="detail-body" style="max-height:260px;">
+      ${entries.length ? entries.map((ent) => `<div style="margin-bottom:6px;padding-bottom:6px;border-bottom:1px solid var(--border);">
+        <div class="mono muted">${escapeHtml(ent.role || ent.type || 'msg')}${ent.kind ? ` (${escapeHtml(ent.kind)})` : ''} ${ent.timestamp ? `· ${escapeHtml(ent.timestamp)}` : ''}</div>
+        <div>${escapeHtml(String(ent.content || ent.text || '').slice(0, 480))}</div>
+      </div>`).join('') : `<div class="muted">${tr('无对话正文', 'No transcript messages')}</div>`}
+    </div>
+    ${totalPages > 1 ? `<div class="card-foot">
+      <span class="muted mono" style="font-size:11px;">${tr(`第 ${curPage}/${totalPages} 页`, `Page ${curPage}/${totalPages}`)}</span>
+      <div style="display:flex;gap:4px;align-items:center;">
+        <button class="btn sm ghost" type="button" data-host-page="${curPage - 1}" ${curPage <= 1 ? 'disabled' : ''}>${tr('上一页', 'Prev')}</button>
+        <button class="btn sm ghost" type="button" data-host-page="${curPage + 1}" ${curPage >= totalPages ? 'disabled' : ''}>${tr('下一页', 'Next')}</button>
       </div>
-      ${totalPages > 1 ? `<div class="card-foot">
-        <span class="muted mono" style="font-size:11px;">${tr(`第 ${curPage}/${totalPages} 页`, `Page ${curPage}/${totalPages}`)}</span>
-        <div style="display:flex;gap:4px;align-items:center;">
-          <button class="btn sm ghost" type="button" data-host-page="${curPage - 1}" ${curPage <= 1 ? 'disabled' : ''}>${tr('上一页', 'Prev')}</button>
-          <button class="btn sm ghost" type="button" data-host-page="${curPage + 1}" ${curPage >= totalPages ? 'disabled' : ''}>${tr('下一页', 'Next')}</button>
-        </div>
-      </div>` : ''}`;
-  };
+    </div>` : ''}`;
+}
+
+function buildWfResumePrompt(s) {
+  const sid = s && s.id ? String(s.id) : (state.wfDetail ? String(state.wfDetail.id) : '');
+  const obj = s && s.objective ? String(s.objective) : '';
+  const step = s && s.current_step ? String(s.current_step) : '';
+  if (state.lang === 'en') {
+    return [
+      `Use /ew-orchestrate --resume ${sid} to inspect and continue this workflow session.`,
+      obj ? `Objective: ${obj}` : '',
+      step ? `Current step: ${step}` : '',
+      '',
+      'First check the current session/run state, pending decision gates, and recent artifacts, then summarize next steps before making any destructive changes.',
+    ].filter(Boolean).join('\n');
+  }
+  return [
+    `请使用 /ew-orchestrate --resume ${sid} 接续处理这个未完结的工作流会话。`,
+    obj ? `会话目标：${obj}` : '',
+    step ? `当前步骤：${step}` : '',
+    '',
+    '请先检查当前会话与 Run 状态、待决门禁及最新封存产物，汇报现状与下一步计划后继续推进。',
+  ].filter(Boolean).join('\n');
+}
+
+function buildHostEvolvePrompt(hd) {
+  const sid = hd && hd.session ? String(hd.session) : '';
+  const hostName = hd && hd.host ? String(hd.host) : '';
+  const hostFlag = hostName ? ` --host ${hostName}` : '';
+  if (state.lang === 'en') {
+    return [
+      `Run /workflow-evolve --session ${sid}${hostFlag} to analyze this host conversation for Skill/process evolution opportunities.`,
+      '',
+      'Inspect the conversation signals and evidence, distinguish confirmed Skill/process defects from one-off coding fixes, and present any proposed Skill changes for my explicit approval before editing.',
+    ].join('\n');
+  }
+  return [
+    `请运行 /workflow-evolve --session ${sid}${hostFlag} 复盘分析这段宿主会话。`,
+    '',
+    '请读取该会话的交互信号与证据，区分「可复用的 Skill/流程缺陷」与「一次性代码修改」，先输出分析结论与改进建议，等我明确批准后再修改任何 Skill 文件。',
+  ].join('\n');
+}
+
+function renderSessionsTab(body, d, counts) {
+  const wf = sortSessionsByPriority((d && d.workflow && d.workflow.sessions) || []);
+  const managedSessions = sortSessionsByPriority((d && d.managed && Array.isArray(d.managed.sessions)) ? d.managed.sessions : []);
+  const workspaceTerminals = Array.isArray(state.workspaceTerminals) ? state.workspaceTerminals : [];
+  const termBySessionId = new Map();
+  for (const term of workspaceTerminals) {
+    if (term && term.orcaSessionId && term.terminalHandle) {
+      termBySessionId.set(String(term.orcaSessionId), term);
+    }
+  }
+  const host = Array.isArray(state.data.hostSessionsOverride)
+    ? state.data.hostSessionsOverride
+    : ((d && d.host && d.host.sessions) || []);
+  const hostSignals = (d && d.host && Array.isArray(d.host.signals)) ? d.host.signals : [];
+  const hostCursors = (d && d.host && d.host.cursors && typeof d.host.cursors === 'object') ? d.host.cursors : {};
+  const tier = state.sessionTier || 'workflow';
+  const wfDet = state.wfDetail;
+  const wfArt = state.wfArtifact;
+  const hostDet = state.hostDetail;
+  const hostSearch = state.hostSearchResults;
+  const CHEVRON_SVG = SESSIONS_CHEVRON_SVG;
+  const renderWfDetailInner = () => renderSessionWfDetailInner(wfDet, wfArt);
+  const renderManagedDetailInner = renderSessionManagedDetailInner;
+  const renderHostDetailInner = () => renderSessionHostDetailInner(hostDet);
 
   const visibleWf = wf.slice(0, 20);
   const visibleHost = host.slice(0, 25);
@@ -256,6 +789,7 @@ function renderSessionsTab(body, d, counts) {
     ${renderNoticeBanner()}
     <div class="chip-bar" role="group" aria-label="${tr('会话层级切换', 'Session tier')}">
       <button type="button" class="chip ${tier === 'workflow' ? 'active' : ''}" data-session-tier="workflow">${tr('工作流', 'Workflow')} (${wf.length})</button>
+      <button type="button" class="chip ${tier === 'terminals' ? 'active' : ''}" data-session-tier="terminals">${tr('终端', 'Terminals')} (${workspaceTerminals.length})</button>
       <button type="button" class="chip ${tier === 'managed' ? 'active' : ''}" data-session-tier="managed">${tr('后台代理', 'Agents')} (${managedSessions.length})</button>
       <button type="button" class="chip ${tier === 'host' ? 'active' : ''}" data-session-tier="host">${tr('宿主历史', 'Host')} (${host.length})</button>
     </div>
@@ -279,6 +813,51 @@ function renderSessionsTab(body, d, counts) {
             ${isOpen ? `<div class="row-expand">${renderWfDetailInner()}</div>` : ''}
           </div>`;
         }).join('') : `<div class="muted">${tr('暂无工作流会话', 'No workflow sessions yet')}</div>`}
+      </div>
+    ` : ''}
+    ${tier === 'terminals' ? `
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">${tr('当前工作区终端会话', 'Workspace Terminal Sessions')} ${helpIcon(tr('列出当前 Orca 工作区中活跃的终端与 Agent 会话，点击「跳终端」可直接聚焦切换到对应终端标签页。', 'Lists active terminals and agent sessions in the current Orca workspace. Click Focus to jump straight to that terminal tab.'))}</span>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button class="btn sm" type="button" id="btn-term-refresh" ${state.workspaceTerminalsLoading ? 'disabled' : ''} data-tip="${tr('重新扫描当前工作区正在运行的 Orca 终端与 Agent 会话', 'Rescan active Orca terminals and agent sessions in this workspace')}">${state.workspaceTerminalsLoading ? tr('刷新中…', 'Refreshing…') : tr('刷新终端', 'Refresh')}</button>
+            <span class="pill">${workspaceTerminals.length}</span>
+          </div>
+        </div>
+        ${state.workspaceTerminalsError ? `<div class="err-box">${escapeHtml(state.workspaceTerminalsError)}</div>` : ''}
+        ${state.workspaceTerminalsLoading && !workspaceTerminals.length
+          ? `<div class="muted">${tr('正在读取当前工作区终端…', 'Loading workspace terminals…')}</div>`
+          : (workspaceTerminals.length ? workspaceTerminals.map((term) => {
+            const stKey = String(term.state || '').toLowerCase();
+            const stText = stKey === 'working'
+              ? tr('运行中', 'Working')
+              : (stKey === 'blocked' || stKey === 'waiting')
+                ? tr('待处理', 'Waiting')
+                : stKey === 'done'
+                  ? tr('已完成', 'Done')
+                  : (term.connected === false ? tr('已断开', 'Offline') : tr('终端', 'Terminal'));
+            const stCls = stKey === 'working'
+              ? 'warn'
+              : (stKey === 'blocked' || stKey === 'waiting')
+                ? 'err'
+                : stKey === 'done'
+                  ? 'ok'
+                  : '';
+            const busyFocus = state.runningKey === `focus-term:${term.terminalHandle}`;
+            return `<div class="row-item">
+              <div class="row-main">
+                <div class="row-body">
+                  <span class="row-title clamp-2">${escapeHtml(term.title || term.terminalHandle)}</span>
+                  <div class="mono muted">${escapeHtml([term.agent || 'shell', term.orcaSessionId ? shortLabel(term.orcaSessionId, 16) : shortLabel(term.terminalHandle, 18)].filter(Boolean).join(' · '))}</div>
+                  ${term.preview ? `<div class="muted clamp-2" style="font-size:11px;">${escapeHtml(term.preview)}</div>` : ''}
+                </div>
+                <div class="row-aside">
+                  <span class="pill ${stCls}">${escapeHtml(stText)}</span>
+                  <button class="btn sm" type="button" data-focus-terminal="${escapeHtml(term.terminalHandle)}" ${busyFocus ? 'disabled' : ''} data-tip="${tr('一键切换到此 Orca 终端标签页', 'Jump directly to this Orca terminal tab')}">${busyFocus ? tr('切换中…', 'Focusing…') : tr('跳终端', 'Focus')}</button>
+                </div>
+              </div>
+            </div>`;
+          }).join('') : `<div class="muted">${tr('当前工作区暂未检测到活跃的 Orca 终端', 'No active Orca terminals detected in this workspace')}</div>`)}
       </div>
     ` : ''}
     ${tier === 'managed' ? `
@@ -321,7 +900,7 @@ function renderSessionsTab(body, d, counts) {
         <div class="card-head">
           <span class="card-title">${tr('宿主历史会话', 'Host Transcripts')}</span>
           <div style="display:flex;gap:6px;align-items:center;">
-            <button class="btn sm" type="button" id="btn-host-sync" ${state.runningKey === 'host-sync' ? 'disabled' : ''} data-tip="${tr('扫描本机 AI 宿主会话记录，增量同步最新对话历史', 'Scan local AI host transcripts and incrementally sync new sessions')}">${state.runningKey === 'host-sync' ? tr('同步中…', 'Syncing…') : (state.hostFilter ? `${tr('同步', 'Sync')} ${state.hostFilter}` : tr('同步全部', 'Sync All'))}</button>
+            <button class="btn sm" type="button" id="btn-host-sync" ${state.runningKey === 'host-sync' ? 'disabled' : ''} data-tip="${tr('扫描本机 AI 宿主会话记录，增量同步最新对话历史', 'Scan local AI host transcripts and incrementally sync new sessions')}">${state.runningKey === 'host-sync' ? tr('同步中…', 'Syncing…') : (state.hostFilter ? `${tr('同步', 'Sync')} ${escapeHtml(state.hostFilter)}` : tr('同步全部', 'Sync All'))}</button>
             <span class="pill">${host.length}</span>
           </div>
         </div>
@@ -368,6 +947,8 @@ function renderSessionsTab(body, d, counts) {
         ` : (visibleHost.length ? visibleHost.map((s) => {
           const sid = s.session || s.sessionId || s.id;
           const isOpen = Boolean(hostDet && hostDet.session === sid);
+          const matchedTerm = sid ? termBySessionId.get(String(sid)) : null;
+          const busyFocus = Boolean(matchedTerm && state.runningKey === `focus-term:${matchedTerm.terminalHandle}`);
           return `<div class="row-item accordion ${isOpen ? 'expanded' : ''}">
             <div class="row-main row-toggle" data-host-session="${escapeHtml(sid)}" data-host-name="${escapeHtml(s.host || '')}" aria-expanded="${isOpen ? 'true' : 'false'}">
               <div class="row-body">
@@ -375,6 +956,7 @@ function renderSessionsTab(body, d, counts) {
                 <div class="mono muted">${escapeHtml(sid)} · ${tr('消息', 'msgs')}:${s.message_count ?? '?'}${s.error_count ? ` · ${tr('错误', 'err')}:${s.error_count}` : ''}</div>
               </div>
               <div class="row-aside">
+                ${matchedTerm ? `<button class="btn sm" type="button" data-focus-terminal="${escapeHtml(matchedTerm.terminalHandle)}" ${busyFocus ? 'disabled' : ''} data-tip="${tr('一键切换到关联的在线 Orca 终端', 'Jump to the live Orca terminal running this session')}">${busyFocus ? tr('切换中…', 'Focusing…') : tr('跳终端', 'Focus')}</button>` : ''}
                 <span class="pill ${s.error_count > 0 ? 'err' : ''}">${escapeHtml(s.host || 'host')}</span>
                 ${CHEVRON_SVG}
               </div>
@@ -402,6 +984,12 @@ function renderSessionsTab(body, d, counts) {
       </details>` : ''}
     ` : ''}`;
 
+  bindSessionsTabEvents(body);
+}
+
+let hostSearchSeq = 0;
+
+function bindSessionsTabEvents(body) {
   bindNoticeClose();
   body.querySelectorAll('[data-session-tier]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -411,6 +999,13 @@ function renderSessionsTab(body, d, counts) {
       const hasBase = Boolean(state.data.sessions && !state.tabDirty.sessions);
       if (hasBase && nextTier === 'workflow') {
         renderBody();
+        return;
+      }
+      if (nextTier === 'terminals') {
+        renderBody();
+        if (typeof loadWorkspaceTerminals === 'function') {
+          void loadWorkspaceTerminals(!state.workspaceTerminalsLoaded);
+        }
         return;
       }
       if (hasBase && nextTier === 'host' && !state.hostFilter && !state.hostSignalsOnly) {
@@ -423,8 +1018,10 @@ function renderSessionsTab(body, d, counts) {
           return;
         }
         renderBody();
+        const reqWs = typeof getCurrentWsPath === 'function' ? getCurrentWsPath() : '';
         void api('GET', '/api/v1/sessions/managed')
           .then((managed) => {
+            if (typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs) return;
             if (managed && state.data.sessions) {
               state.data.sessions.managed = managed;
               if (state.tab === 'sessions' && state.sessionTier === 'managed') renderBody();
@@ -458,18 +1055,21 @@ function renderSessionsTab(body, d, counts) {
         renderBody();
         return;
       }
+      const reqWs = typeof getCurrentWsPath === 'function' ? getCurrentWsPath() : '';
       state.wfArtifact = null;
       state.wfSelectedStepId = null;
       state.wfDetail = { loading: true, error: null, id, data: null };
       renderBody();
       try {
         const data = await api('GET', '/api/v1/sessions/workflow', { query: { id } });
+        if ((typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs) || !state.wfDetail || state.wfDetail.id !== id) return;
         state.wfDetail = { loading: false, error: null, id, data };
         if (data && Array.isArray(data.steps) && data.steps.length) {
           const focusStep = data.steps.find((st) => st.status === 'running') || data.steps[data.steps.length - 1];
           state.wfSelectedStepId = focusStep ? focusStep.id : null;
         }
       } catch (err) {
+        if ((typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs) || !state.wfDetail || state.wfDetail.id !== id) return;
         state.wfDetail = { loading: false, error: err instanceof Error ? err.message : String(err), id, data: null };
       }
       renderBody();
@@ -491,64 +1091,15 @@ function renderSessionsTab(body, d, counts) {
     });
   }
   body.querySelectorAll('[data-wf-artifact]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
       if (!state.wfDetail) return;
+      const reqSessionId = state.wfDetail.id;
       const artifactId = btn.dataset.wfArtifact;
-      try {
-        const res = await api('GET', '/api/v1/sessions/artifact', {
-          query: { sessionId: state.wfDetail.id, artifactId },
-        });
-        const text = (res && typeof res.content === 'string') ? res.content : JSON.stringify(res, null, 2);
-        const metaParts = [];
-        if (res && res.path) metaParts.push(res.path);
-        if (res && typeof res.sizeBytes === 'number') metaParts.push(`${res.sizeBytes} B`);
-        if (res && res.sha256) metaParts.push(shortHash(res.sha256));
-        state.wfArtifact = { id: artifactId, text, meta: metaParts.join(' · '), truncated: Boolean(res && res.truncated) };
-        renderBody();
-      } catch (err) {
-        state.notice = { tone: 'err', title: tr('读取产物失败', 'Failed to load artifact'), detail: err instanceof Error ? err.message : String(err) };
-        renderBody();
-      }
+      const label = btn.dataset.wfArtifactLabel || artifactId;
+      void openArtifactModal(reqSessionId, artifactId, label);
     });
   });
-  const buildWfResumePrompt = (s) => {
-    const sid = s && s.id ? String(s.id) : (state.wfDetail ? String(state.wfDetail.id) : '');
-    const obj = s && s.objective ? String(s.objective) : '';
-    const step = s && s.current_step ? String(s.current_step) : '';
-    if (state.lang === 'en') {
-      return [
-        `Use /ew-orchestrate --resume ${sid} to inspect and continue this workflow session.`,
-        obj ? `Objective: ${obj}` : '',
-        step ? `Current step: ${step}` : '',
-        '',
-        'First check the current session/run state, pending decision gates, and recent artifacts, then summarize next steps before making any destructive changes.',
-      ].filter(Boolean).join('\n');
-    }
-    return [
-      `请使用 /ew-orchestrate --resume ${sid} 接续处理这个未完结的工作流会话。`,
-      obj ? `会话目标：${obj}` : '',
-      step ? `当前步骤：${step}` : '',
-      '',
-      '请先检查当前会话与 Run 状态、待决门禁及最新封存产物，汇报现状与下一步计划后继续推进。',
-    ].filter(Boolean).join('\n');
-  };
-  const buildHostEvolvePrompt = (hd) => {
-    const sid = hd && hd.session ? String(hd.session) : '';
-    const hostName = hd && hd.host ? String(hd.host) : '';
-    const hostFlag = hostName ? ` --host ${hostName}` : '';
-    if (state.lang === 'en') {
-      return [
-        `Run /workflow-evolve --session ${sid}${hostFlag} to analyze this host conversation for Skill/process evolution opportunities.`,
-        '',
-        'Inspect the conversation signals and evidence, distinguish confirmed Skill/process defects from one-off coding fixes, and present any proposed Skill changes for my explicit approval before editing.',
-      ].join('\n');
-    }
-    return [
-      `请运行 /workflow-evolve --session ${sid}${hostFlag} 复盘分析这段宿主会话。`,
-      '',
-      '请读取该会话的交互信号与证据，区分「可复用的 Skill/流程缺陷」与「一次性代码修改」，先输出分析结论与改进建议，等我明确批准后再修改任何 Skill 文件。',
-    ].join('\n');
-  };
   bindSkillActionButtons(body, {
     'wf-resume': () => {
       if (!state.wfDetail || !state.wfDetail.data) return;
@@ -575,6 +1126,9 @@ function renderSessionsTab(body, d, counts) {
   const wfCompleteBtn = $('btn-wf-complete');
   if (wfCompleteBtn && state.wfDetail) {
     wfCompleteBtn.addEventListener('click', async () => {
+      if (!state.wfDetail) return;
+      const wfId = state.wfDetail.id;
+      const reqWs = typeof getCurrentWsPath === 'function' ? getCurrentWsPath() : '';
       wfCompleteBtn.disabled = true;
       try {
         const rev = state.wfDetail.data && typeof state.wfDetail.data.orchestration_revision === 'number'
@@ -582,14 +1136,16 @@ function renderSessionsTab(body, d, counts) {
           : undefined;
         await api('POST', '/api/v1/sessions/workflow/complete', {
           body: {
-            sessionId: state.wfDetail.id,
+            sessionId: wfId,
             ...(rev !== undefined ? { revision: rev } : {}),
           },
         });
-        state.notice = { tone: 'ok', title: tr('工作流会话已完结并触发收尾入队', 'Workflow session completed & closeout queued'), detail: state.wfDetail.id };
-        state.wfDetail = null;
+        if (typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs) return;
+        state.notice = { tone: 'ok', title: tr('工作流会话已完结并触发收尾入队', 'Workflow session completed & closeout queued'), detail: wfId };
+        if (state.wfDetail && state.wfDetail.id === wfId) state.wfDetail = null;
         await refreshAll();
       } catch (err) {
+        if (typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs) return;
         state.notice = { tone: 'err', title: tr('完结会话失败', 'Failed to complete session'), detail: err instanceof Error ? err.message : String(err) };
         renderBody();
       }
@@ -599,6 +1155,7 @@ function renderSessionsTab(body, d, counts) {
   if (wfDecideForm && state.wfDetail && state.wfDetail.data) {
     wfDecideForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (!state.wfDetail || !state.wfDetail.data) return;
       const fd = new FormData(wfDecideForm);
       const decisionId = wfDecideForm.dataset.decisionId;
       if (!decisionId) return;
@@ -606,8 +1163,9 @@ function renderSessionsTab(body, d, counts) {
       const confRaw = String(fd.get('confidence') || '').trim();
       const confidence = confRaw !== '' && Number.isFinite(Number(confRaw)) ? Number(confRaw) : undefined;
       const rev = typeof state.wfDetail.data.orchestration_revision === 'number' ? state.wfDetail.data.orchestration_revision : undefined;
+      const wfId = state.wfDetail.id;
+      const reqWs = typeof getCurrentWsPath === 'function' ? getCurrentWsPath() : '';
       try {
-        const wfId = state.wfDetail.id;
         await api('POST', '/api/v1/sessions/workflow/decide', {
           body: {
             sessionId: wfId,
@@ -619,15 +1177,21 @@ function renderSessionsTab(body, d, counts) {
             ...(confidence !== undefined ? { confidence } : {}),
           },
         });
+        if (typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs) return;
         state.notice = { tone: 'ok', title: tr('决策已提交', 'Decision submitted'), detail: decisionId };
         try {
           const fresh = await api('GET', '/api/v1/sessions/workflow', { query: { id: wfId } });
-          state.wfDetail = { loading: false, error: null, id: wfId, data: fresh };
+          if (typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs) return;
+          if (state.wfDetail && state.wfDetail.id === wfId) {
+            state.wfDetail = { loading: false, error: null, id: wfId, data: fresh };
+          }
         } catch {
-          state.wfDetail = null;
+          if (typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs) return;
+          if (state.wfDetail && state.wfDetail.id === wfId) state.wfDetail = null;
         }
         await refreshAll();
       } catch (err) {
+        if (typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs) return;
         state.notice = { tone: 'err', title: tr('提交决策失败', 'Failed to submit decision'), detail: err instanceof Error ? err.message : String(err) };
         renderBody();
       }
@@ -637,14 +1201,16 @@ function renderSessionsTab(body, d, counts) {
   if (wfTransForm && state.wfDetail && state.wfDetail.data) {
     wfTransForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (!state.wfDetail || !state.wfDetail.data) return;
       const fd = new FormData(wfTransForm);
       const runs = Array.isArray(state.wfDetail.data.runs) ? state.wfDetail.data.runs : [];
       const activeRun = runs.find((r) => r.status === 'running' || r.status === 'blocked') || (state.wfDetail.data.active_run ? { id: state.wfDetail.data.active_run } : null);
       if (!activeRun) return;
       const rev = typeof state.wfDetail.data.orchestration_revision === 'number' ? state.wfDetail.data.orchestration_revision : undefined;
       const runRev = typeof activeRun.revision === 'number' ? activeRun.revision : undefined;
+      const wfId = state.wfDetail.id;
+      const reqWs = typeof getCurrentWsPath === 'function' ? getCurrentWsPath() : '';
       try {
-        const wfId = state.wfDetail.id;
         await api('POST', '/api/v1/sessions/workflow/transition', {
           body: {
             sessionId: wfId,
@@ -655,15 +1221,21 @@ function renderSessionsTab(body, d, counts) {
             ...(runRev !== undefined ? { runRevision: runRev } : {}),
           },
         });
+        if (typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs) return;
         state.notice = { tone: 'ok', title: tr('Run 状态已流转', 'Run transitioned'), detail: activeRun.id };
         try {
           const fresh = await api('GET', '/api/v1/sessions/workflow', { query: { id: wfId } });
-          state.wfDetail = { loading: false, error: null, id: wfId, data: fresh };
+          if (typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs) return;
+          if (state.wfDetail && state.wfDetail.id === wfId) {
+            state.wfDetail = { loading: false, error: null, id: wfId, data: fresh };
+          }
         } catch {
-          state.wfDetail = null;
+          if (typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs) return;
+          if (state.wfDetail && state.wfDetail.id === wfId) state.wfDetail = null;
         }
         await refreshAll();
       } catch (err) {
+        if (typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs) return;
         state.notice = { tone: 'err', title: tr('流转 Run 失败', 'Failed to transition run'), detail: err instanceof Error ? err.message : String(err) };
         renderBody();
       }
@@ -683,9 +1255,11 @@ function renderSessionsTab(body, d, counts) {
       renderBody();
       try {
         await api('POST', '/api/v1/sessions/managed/interrupt', { body: { sessionId, reason: 'Interrupted from Evolve Studio' } });
+        state.runningKey = null;
         state.notice = { tone: 'ok', title: tr('已发送中断信号', 'Interrupt signal sent'), detail: sessionId };
         await refreshAll();
       } catch (err) {
+        state.runningKey = null;
         state.notice = { tone: 'err', title: tr('中断代理失败', 'Failed to interrupt agent'), detail: err instanceof Error ? err.message : String(err) };
         renderBody();
       } finally {
@@ -702,9 +1276,11 @@ function renderSessionsTab(body, d, counts) {
       try {
         await api('POST', '/api/v1/sessions/managed/close', { body: { sessionId, removeWorktree } });
         if (state.managedDetailId === sessionId) state.managedDetailId = null;
+        state.runningKey = null;
         state.notice = { tone: 'ok', title: tr('已关闭代理会话', 'Agent session closed'), detail: sessionId };
         await refreshAll();
       } catch (err) {
+        state.runningKey = null;
         state.notice = { tone: 'err', title: tr('关闭代理会话失败', 'Failed to close agent session'), detail: err instanceof Error ? err.message : String(err) };
         renderBody();
       } finally {
@@ -778,8 +1354,10 @@ function renderSessionsTab(body, d, counts) {
     });
   }
   const loadHostDetailPage = async (session, hostName, pageNum) => {
+    const reqWs = typeof getCurrentWsPath === 'function' ? getCurrentWsPath() : '';
     const p = Math.max(1, Number(pageNum) || 1);
-    state.hostDetail = { loading: true, error: null, session, host: hostName, page: p, includeTools: state.hostIncludeTools, data: null };
+    const reqTools = Boolean(state.hostIncludeTools);
+    state.hostDetail = { loading: true, error: null, session, host: hostName, page: p, includeTools: reqTools, data: null };
     renderBody();
     try {
       const data = await api('GET', '/api/v1/sessions/host/show', {
@@ -787,14 +1365,27 @@ function renderSessionsTab(body, d, counts) {
           session,
           ...(hostName ? { host: hostName } : {}),
           ...(state.sessionAllProjects ? { allProjects: true } : {}),
-          ...(state.hostIncludeTools ? { includeTools: true } : {}),
+          ...(reqTools ? { includeTools: true } : {}),
           page: p,
           limit: 30,
         },
       });
-      state.hostDetail = { loading: false, error: null, session, host: hostName || (data && data.host), page: p, includeTools: state.hostIncludeTools, data };
+      if (
+        (typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs)
+        || !state.hostDetail
+        || state.hostDetail.session !== session
+        || state.hostDetail.page !== p
+        || Boolean(state.hostDetail.includeTools) !== reqTools
+      ) return;
+      state.hostDetail = { loading: false, error: null, session, host: hostName || (data && data.host), page: p, includeTools: reqTools, data };
     } catch (err) {
-      state.hostDetail = { loading: false, error: err instanceof Error ? err.message : String(err), session, host: hostName, page: p, includeTools: state.hostIncludeTools, data: null };
+      if (
+        (typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs)
+        || !state.hostDetail
+        || state.hostDetail.session !== session
+        || state.hostDetail.page !== p
+      ) return;
+      state.hostDetail = { loading: false, error: err instanceof Error ? err.message : String(err), session, host: hostName, page: p, includeTools: reqTools, data: null };
     }
     renderBody();
   };
@@ -804,11 +1395,13 @@ function renderSessionsTab(body, d, counts) {
       e.preventDefault();
       const q = $('host-search-input').value.trim();
       state.hostQuery = q;
+      const seq = ++hostSearchSeq;
       if (!q) {
         state.hostSearchResults = null;
         renderBody();
         return;
       }
+      const reqWs = typeof getCurrentWsPath === 'function' ? getCurrentWsPath() : '';
       try {
         const res = await api('GET', '/api/v1/sessions/host/search', {
           query: {
@@ -821,8 +1414,10 @@ function renderSessionsTab(body, d, counts) {
             limit: 20,
           },
         });
+        if (seq !== hostSearchSeq || (typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs)) return;
         state.hostSearchResults = Array.isArray(res) ? res : (res && (res.hits || res.results || res.matches)) || [];
       } catch (err) {
+        if (seq !== hostSearchSeq || (typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs)) return;
         state.notice = { tone: 'err', title: tr('搜索宿主历史失败', 'Failed to search host history'), detail: err instanceof Error ? err.message : String(err) };
       }
       renderBody();
@@ -832,6 +1427,7 @@ function renderSessionsTab(body, d, counts) {
   if (hostSearchInput) {
     hostSearchInput.addEventListener('search', () => {
       if (!hostSearchInput.value.trim() && (state.hostQuery || state.hostSearchResults)) {
+        hostSearchSeq += 1;
         state.hostQuery = '';
         state.hostSearchResults = null;
         renderBody();
@@ -841,6 +1437,7 @@ function renderSessionsTab(body, d, counts) {
   const hostSearchClear = $('btn-host-search-clear');
   if (hostSearchClear) {
     hostSearchClear.addEventListener('click', () => {
+      hostSearchSeq += 1;
       state.hostQuery = '';
       state.hostSearchResults = null;
       renderBody();
@@ -872,6 +1469,46 @@ function renderSessionsTab(body, d, counts) {
       renderBody();
     });
   }
+  const termRefreshBtn = $('btn-term-refresh');
+  if (termRefreshBtn) {
+    termRefreshBtn.addEventListener('click', () => {
+      if (typeof loadWorkspaceTerminals === 'function') {
+        void loadWorkspaceTerminals(true);
+      }
+    });
+  }
+  body.querySelectorAll('[data-focus-terminal]').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const handle = btn.dataset.focusTerminal;
+      if (!handle || !window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') return;
+      const runKey = `focus-term:${handle}`;
+      state.runningKey = runKey;
+      state.notice = null;
+      renderBody();
+      try {
+        const res = await window.orca.plugin.request('panel.focusTerminal', { terminalHandle: handle }, { timeoutMs: 12000 });
+        state.runningKey = null;
+        if (!res || !res.focused) {
+          state.notice = {
+            tone: 'err',
+            title: tr('切换终端失败', 'Failed to focus terminal'),
+            detail: (res && res.error) || tr('目标终端可能已关闭，请刷新终端列表', 'Target terminal may have closed; refresh the terminal list'),
+          };
+        }
+      } catch (err) {
+        state.runningKey = null;
+        state.notice = {
+          tone: 'err',
+          title: tr('切换终端失败', 'Failed to focus terminal'),
+          detail: err instanceof Error ? err.message : String(err),
+        };
+      } finally {
+        if (state.runningKey === runKey) state.runningKey = null;
+        renderBody();
+      }
+    });
+  });
   body.querySelectorAll('[data-host-harvest]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const sessionId = btn.dataset.hostHarvest;

@@ -329,7 +329,7 @@ function renderKindDistributionSvg(kindCounts) {
     </span>`
   ).join('');
   return `<div style="display:flex;flex-direction:column;gap:6px;">
-    <svg class="chart-svg" viewBox="0 0 ${barW} 8" preserveAspectRatio="none" role="img" aria-label="符号类型分布" style="width:100%;height:8px;border-radius:4px;overflow:hidden;">
+    <svg class="chart-svg" viewBox="0 0 ${barW} 8" preserveAspectRatio="none" role="img" aria-label="${tr('符号类型分布', 'Symbol kind distribution')}" style="width:100%;height:8px;border-radius:4px;overflow:hidden;">
       <rect x="0" y="0" width="${barW}" height="8" fill="var(--muted)"></rect>
       ${rects}
     </svg>
@@ -398,7 +398,7 @@ function renderFileDepGraphSvg(files, fileEdges) {
     </g>`;
   }).join('');
   return `<div class="cg-graph-wrap">
-    <svg class="cg-graph-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="文件依赖拓扑图">
+    <svg class="cg-graph-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${tr('文件依赖拓扑图', 'File dependency graph')}">
       <defs>
         <marker id="cg-dep-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
           <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--muted-fg)" fill-opacity="0.75" />
@@ -472,7 +472,7 @@ function renderCallGraphSvg(symbol, callers, callees) {
   const centerFull = symbolLabel(symbol, symbol.id);
   const centerLabel = shortLabel(centerFull, 20);
   return `<div class="cg-graph-wrap">
-    <svg class="cg-graph-svg" viewBox="0 0 ${W} ${height}" role="img" aria-label="调用关系图">
+    <svg class="cg-graph-svg" viewBox="0 0 ${W} ${height}" role="img" aria-label="${tr('调用关系图', 'Call graph')}">
       <defs>
         <marker id="cg-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
           <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--muted-fg)" fill-opacity="0.75" />

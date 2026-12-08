@@ -12,6 +12,8 @@ const state = {
   data: {},
   triageFilter: 'all',
   closeoutFilter: 'pending',
+  candidateFilter: 'pending',
+  hookJobFilter: 'pending',
   wikiChanges: [],
   codeQuery: '',
   codeOverview: null,
@@ -57,6 +59,11 @@ const state = {
   hostPage: 1,
   hostSearchResults: null,
   hostDetail: null,
+  workspaceTerminals: [],
+  workspaceTerminalsLoaded: false,
+  workspaceTerminalsAvailable: true,
+  workspaceTerminalsLoading: false,
+  workspaceTerminalsError: null,
   kbQuery: '',
   kbSearchMode: 'merged',
   kbScope: 'local',
@@ -81,6 +88,24 @@ const state = {
   kbStagedChange: null,
   cmdBar: { open: false, query: '', loading: false, activeIndex: 0, kbHits: [], kbBackend: null, codeHits: [], error: null },
   activity: { open: false, tasks: [], externalLocks: [], modelContext: null, expandedId: null, watched: {} },
+  artifactModal: {
+    open: false,
+    loading: false,
+    error: null,
+    sessionId: '',
+    id: '',
+    title: '',
+    meta: '',
+    text: '',
+    truncated: false,
+    targetLang: '',
+    view: 'original',
+    rawMode: false,
+    translating: false,
+    translateError: null,
+    translations: {},
+    copied: false,
+  },
   conflictView: {
     groupByTarget: true,
     relationFilter: 'all',
@@ -147,6 +172,36 @@ function escapeHtml(str) {
 
 function helpIcon(tipText) {
   return `<button type="button" class="help-tip" aria-label="${escapeHtml(tipText)}" data-tip="${escapeHtml(tipText)}">?</button>`;
+}
+
+const EPISODIC_MEMORY_TYPES = ['work_fact', 'verified_fix', 'work_method', 'decision', 'error', 'correction', 'preference'];
+
+function isJobDone(job) {
+  return Boolean(job && (job.state === 'done' || job.state === 'completed'));
+}
+
+function isHarvestCandidatePending(cand) {
+  const rs = cand && cand.route_state;
+  if (!rs || !rs.route) return true;
+  const st = String(rs.status || '').toLowerCase();
+  return st === 'rolled_back' || st === 'pending' || st === 'open';
+}
+
+function resolveTelemetrySinceIso(since) {
+  if (since === '7d') return new Date(Date.now() - 7 * 86400_000).toISOString();
+  if (since === '30d') return new Date(Date.now() - 30 * 86400_000).toISOString();
+  return undefined;
+}
+
+function formatTelemetrySinceLabel(since) {
+  if (since === '7d') return tr('近 7 天', 'Last 7d');
+  if (since === '30d') return tr('近 30 天', 'Last 30d');
+  return tr('全部时间', 'All time');
+}
+
+function getPrimarySkillTarget(skillStatus) {
+  const targets = Array.isArray(skillStatus && skillStatus.targets) ? skillStatus.targets : [];
+  return targets.find((t) => t && t.host === 'evolve') || targets[0] || null;
 }
 
 const tooltipEl = $('floating-tooltip');
