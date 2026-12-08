@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-08
+
+### Added
+- Built-in **Orca Agent Launcher** (`src/panel/core/agent-launch.js` and worker RPCs `panel.listOrcaAgents`, `panel.listOrcaAgentModels`, `panel.launchOrcaAgent`, `panel.getAgentLaunchPref`, `panel.saveAgentLaunchPref`) supporting local agent discovery, lazy-loaded model and reasoning effort selection, persistent per-agent preferences, and direct workspace task launch.
+- Unified Agent-backed knowledge governance shortcuts across workbench views and the command bar, covering conflict arbitration, candidate curation, lint remediation, knowledge export, Skill evolution (`/workflow-evolve`), inline learning consolidation, and Skill contract validation repair (`ew-skill-design`).
+- Expanded unit and VM-based panel test coverage in `src/worker.test.ts` for Agent launch RPCs, preference persistence, governance prompt constraints, and resolved-conflict filtering.
+
+### Changed
+- Distinguish active (`open` / `contested`) from resolved (`resolved_*` / `dismissed`) conflicts across **Telemetry & Health** and **Triage**, hiding resolved history behind an opt-in toggle and removing arbitration buttons from resolved records.
+- Improved manual refresh state feedback, search zero-hit and structural imbalance warnings, and Windows CLI command resolution.
+
+### Fixed
+- Constrain Agent governance and health-check task prompts to write temporary artifacts only to the OS temp directory or `.evolve/tmp/` instead of the repository root, and remove the `.tmp-*` `.gitignore` workaround.
+
 ## [0.2.1] - 2026-12-07
 
 ### Added
