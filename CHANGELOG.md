@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-08
+
+### Added
+- **Wave & Task Execution Progress (`panel.getWorkflowExecutionProgress`)** in **Sessions** workflow details: parses `waves.json` / `plan.json` / `tasks/TASK-*.json` (including `wave_id`, `workstream`, `target_worktree`, and `pi-markdown` plans), reconciles `evidence/summaries/*.md`, `outputs/task-summaries/*.md`, `task-results.json`, and `execution.json`, and renders a collapsible compact single-line-per-wave progress view with step-header summary pills (`completed/total · W#`).
+- **Cross-Worktree Activity Tracking**: discovers sibling Git worktrees of the same repository (`-c core.quotepath=false` for UTF-8/Chinese paths) and Orca workspace siblings during active `ew-execute` runs, matching dirty edits and post-start commits against planned task files with `target_worktree` isolation, `depends_on` guards, and completed-task file deduplication.
+- **Unsealed Run File Reader (`panel.readRunFile`)**: allows clicking task chips and unsealed mid-run files (such as `evidence/summaries/TASK-*.md` and `outputs/tasks/TASK-*.json`) to open directly in Evolve Reader / modal with strict path-traversal protection and sibling worktree fallback.
+- **Dynamic Prefix/Suffix Label Ellipsis (`compactDynamicLabels`)**: shortens long artifact chips by omitting majority-shared or cluster-shared prefixes and suffixes while preserving distinguishing parts, with full untruncated names shown via floating `data-tip` tooltips.
+
+### Changed
+- **Sealed Artifacts Default Collapse**: workflow sealed artifacts now collapse by default when more than 6 items are present, show all artifacts without the previous 20-item cutoff inside a bounded scrollable fold, and persist per-session expand/collapse state.
+- Compacted task and worktree hover tooltips (`formatTipFileNames`) to display per-line short filenames with automatic parent-directory disambiguation for duplicate basenames, and slightly widened `.floating-tooltip` to `340px`.
+
+### Fixed
+- **Workspace Switch State Preservation & Race Guard**: `saveWorkspaceToMemory` / `hydrateWorkspaceSnapshot` now preserve expanded workflow session details, selected step, wave progress, artifact/progress fold states, and detail caches across workspace switches, with `isSameWorkspaceRef` preventing dropped fetches when workspace paths populate asynchronously.
+- **Eliminated Re-render Flicker**: removed unconditional fade-in animation on `.row-expand` and deduplicated silent background refreshes so expanded session details no longer flash during data updates.
+
 ## [0.5.0] - 2026-12-08
 
 ### Added
