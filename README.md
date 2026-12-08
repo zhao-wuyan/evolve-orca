@@ -1,7 +1,7 @@
 # Evolve Studio for Orca
 
 <p align="center">
-  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
+  <strong>简体中文</strong> · <a href="README.en.md">English</a>
 </p>
 
 <p align="center">
@@ -11,97 +11,97 @@
   <img alt="License" src="https://img.shields.io/badge/license-MIT-94a3b8?style=flat-square" />
 </p>
 
-An Orca-native sidebar workbench for [`self-evolving-workflow`](https://github.com/catlog22/self-evolving-workflow), built as a zero-dependency thin shell over your local `evolve` CLI (`evolve kb ui --port 0 --format json`).
+面向 [`self-evolving-workflow`](https://github.com/catlog22/self-evolving-workflow) 的 Orca 原生侧边栏工作台，基于本机 `evolve` CLI（`evolve kb ui --port 0 --format json`）构建的零外部依赖轻量插件外壳。
 
-Manage your project's **Triage inbox**, **Tiered & Fuzzy Knowledge Base**, **Telemetry & Health**, **Sessions & Artifacts**, **CodeGraph**, and **Doctor & Skill Governance** directly inside Orca — with built-in **Orca Agent Launcher**, **read-only LLM artifact translation**, **cross-source `Cmd/Ctrl+K` search**, and **native bilingual (`en` / `zh-CN`) UI**.
+直接在 Orca 中完成项目的 **待处理治理（Triage）**、**分层与模糊记忆知识库（Knowledge Base）**、**健康度遥测与聚簇整理（Telemetry & Health）**、**多层级会话与产物翻译（Sessions）**、**交互式代码图谱（CodeGraph）** 以及 **环境诊断与 Skill 安全更新（Doctor & Skills）**——并内置 **Orca Agent 启动器**、**跨源 `Cmd/Ctrl+K` 命令栏** 与 **原生中英双语界面**。
 
-> *All screenshots below are rendered directly from the real plugin UI (`panel.html`) using simulated project data (`acme-cloud`).*
+> *以下所有功能截图均由真实插件界面（`panel.html`）结合模拟项目数据（`acme-cloud`）直接渲染截取。*
 
-![Evolve Studio Overview](docs/images/en/00-overview.png)
-
----
-
-## Key Features
-
-### 1. Triage Governance & Built-in Orca Agent Launcher
-
-- **Unified Inbox & Live Badge**: Aggregates pending Wiki proposals, unharvested sessions, closeout queues, open/contested conflicts, reminders, and hook jobs into one triage workbench and Orca status bar badge.
-- **Inline Diff & Candidate Routing**: Review pending Wiki changes with an inline red/green diff viewer before applying, or publish/route harvested candidates via `kb candidates publish` and `kb candidates route`.
-- **Conflict Arbitration & Agent Launcher**: Compare conflicting entries side by side and launch local Orca agents (**Claude Code**, **Codex CLI**, etc.) directly into a Chat or Terminal tab — complete with lazy-loaded model & reasoning effort selection, persistent per-agent preferences, and structured governance prompts.
-
-![Triage Governance and Orca Agent Launcher](docs/images/en/01-triage-agent.png)
-
-### 2. Tiered & Fuzzy Memory Knowledge Base
-
-- **Wiki + Episodic Unified View**: Browse, create, edit, and stage-propose `constraint`, `reference`, and `episodic` records with full **Merged** and **Knowledge Gate (`context`)** search modes.
-- **4-Tier & Dynamic Topic Filtering**: Filter memories across `hot`, `warm`, `fuzzy`, and `deep` tiers and dynamic topic pills, with automatic capability gating when connected to older `evolve` CLIs.
-- **Fuzzy Cluster Drill-Down & Lineage**: Inspect `[FUZZY · N]` consolidated clusters, browse folded/promoted member memories (`withinFuzzyId`), record adoption feedback, and trace lineage relations (`consolidates`, `promotes_to`, `supersedes`, `tier_promotions`).
-
-![Tiered and Fuzzy Memory Knowledge Base](docs/images/en/02-knowledge-base.png)
-
-### 3. Telemetry, Health Alerts & Fuzzy Consolidation
-
-- **Visual Health Telemetry**: Track Wiki & episodic freshness, query hit rate, top/zero-hit queries, and the **4-tier episodic distribution bar** at a glance.
-- **Signal-Driven Governance Alerts**: Surface actionable alerts from real backend signals such as `promotion_candidates`, structural imbalance, and remote retrieval zero-hit anomalies.
-- **Fuzzy Consolidation & Lint Remediation**: Run `Dry-Run` or live fuzzy memory consolidation (with mode selection and `force-fold` toggle), inspect P0/P1/P2 lint findings, filter active vs. resolved conflict history, and export bundles (`markdown`, `json`, `notion`).
-
-![Telemetry Health and Fuzzy Consolidation](docs/images/en/03-telemetry-health.png)
-
-### 4. Multi-Tier Sessions, Workspace Terminals & Artifact Preview
-
-- **Complete Session Traceability**: Inspect **Workflow Sessions** (step timeline, Run evidence, knowledge reads, artifacts), active **Orca Workspace Terminals** (with one-click **Focus Terminal**), **Managed Agents**, and **Host Sessions** (Claude, Codex, AGY).
-- **Artifact Preview Modal & Read-Only Translation**: Open session Markdown artifacts right inside the panel with clean formatting, raw source toggle, one-click copy, and **read-only LLM multi-language translation** (displays translated view without ever modifying source files).
-
-![Sessions, Workspace Terminals and Artifact Preview](docs/images/en/04-sessions-artifacts.png)
-
-### 5. Interactive CodeGraph & Cross-Source Quick Search (`Cmd/Ctrl+K`)
-
-- **Inline SVG Symbol Call Graph**: Explore indexed files, hub symbols, and an interactive **3-column SVG call graph** (`Callers | Selected Symbol | Callees`, 1–3 hops) with breadcrumb navigation and direct **Open in Editor** (`editor.open`) support.
-- **Unified Command Bar (`Cmd/Ctrl+K`)**: Search Knowledge Base entries, CodeGraph symbols (`file:line`), and quick Skill governance shortcuts in parallel from anywhere in the workbench.
-
-![CodeGraph Call Graph and Cross-Source Quick Search](docs/images/en/05-codegraph-cmdk.png)
-
-### 6. Doctor, CLI Feature Matrix & Skill Safe Update
-
-- **Collapsible Environment & Write-Only Model Config**: Inspect storage readiness, hooks, and LLM settings in persisted collapsible cards. API keys are written directly to config files with `0o600` permissions and are never echoed back or passed via CLI arguments.
-- **Dynamic CLI Feature Matrix**: Automatically probes `/api/v1/health` capabilities and CLI SemVer to display enabled vs. upgrade-required features (`6/6 enabled`) and cleanly hide unsupported controls.
-- **Skill Governance & Safe Update**: Audit installed skills (`up_to_date` / `outdated` / `locally_modified`), multi-host symlink health, contract validation (`skill-validate`), inline learnings, and conflict-aware **Safe Update / Force Overwrite / Agent Merge**.
-
-![Doctor, CLI Feature Matrix and Skill Safe Update](docs/images/en/06-doctor-skills.png)
-
-### Additional Workbench Highlights
-
-- **Background Task Drawer (`Tasks`)**: Long-running actions (`harvest-pending`, `harvest-session`, `kb-consolidate`, etc.) execute asynchronously with live log streaming, cancellation, external worker lock merging, and idle-timeout reset on progress.
-- **Workspace Auto-Follow**: Automatically follows the focused Orca workspace, displaying deduplicated `project` / `worktree` / `branch` metadata and detecting remote SSH/WSL hosts gracefully.
-- **Orca Theme & Multi-Surface Native**: Styled exclusively with Orca's `--orca-*` CSS variables and inline SVGs; compatible with Orca Desktop, `orca serve` web clients, and narrow viewports.
+![Evolve Studio 全景总览](docs/images/zh-CN/00-overview.png)
 
 ---
 
-## Architecture
+## 核心功能一览
 
-- **Zero Upstream Vendoring & Zero Dependencies**: Bundles only the thin Orca plugin shell (`orca-plugin.json`, `src/protocol.ts`, `src/worker.ts`, `src/panel/**`, `panel.html`). No `self-evolving-workflow` source code, no native binaries (`@colbymchenry/codegraph`, `@node-rs/jieba`), and no `npm install` step required.
-- **Trusted Worker Proxy (`src/worker.ts`)**:
-  - Launches your installed `evolve` CLI with a random 48-char hex `EVOLVE_PANEL_TOKEN` passed via environment variable (never written to disk or CLI args).
-  - Proxies allowlisted `/api/v1/*` requests and SSE events (`agent`, `mutation`) over Orca's `plugin.request` / `panels.post` bridge with stat-fingerprint GET caching, in-flight deduplication, and domain-scoped cache invalidation.
-  - Exposes allowlisted sync/async CLI actions (`panel.runAction`, `panel.startAction`), Orca Agent & Terminal RPCs, and read-only LLM translation.
-- **Isolated-Frame Self-Contained UI (`src/panel/` → `panel.html`)**: Authored as modular CSS/JS files and compiled via zero-dependency `node scripts/build-panel.mjs` into a single inline `panel.html` compatible with Orca's network-isolated `ui: "html"` sandbox (no external `<script>`/`<link>`, no direct `fetch()` or `EventSource`).
+### 1. 待处理治理工作台与内置 Orca Agent 启动器
+
+- **统一待审队列与状态栏角标**：聚合待应用 Wiki 草案、未提炼会话、收尾任务队列、开放/争议冲突、提醒与 Hook 作业，并在 Orca 状态栏实时展示待审徽标。
+- **内联 Diff 审查与候选分流**：应用 Wiki 变更前直接查看红绿内联 Diff；提炼候选支持一键发布至 Wiki 或按 `kb candidates route` / `publish` 统一分流。
+- **冲突对照与一键拉起 Agent 裁决**：支持冲突条目并排比对，内置 **Orca Agent 启动器**，自动发现本机已安装的 **Claude Code**、**Codex CLI** 等 Agent，懒加载模型与思考强度并记住偏好，直接以结构化治理指令在 Orca Chat 或终端中启动处理。
+
+![待处理治理与内置 Orca Agent 启动器](docs/images/zh-CN/01-triage-agent.png)
+
+### 2. 分层记忆与模糊聚簇知识库
+
+- **Wiki 与工作记忆一体化管理**：统一浏览、新建、编辑与提议 `constraint`（约束）、`reference`（参考）与 `episodic`（记忆）条目，支持 **合并排序** 与 **上下文门禁（Context Gate）** 双检索模式。
+- **四层记忆与动态主题筛选**：支持 `hot`（热记忆）/ `warm`（温记忆）/ `fuzzy`（模糊摘要）/ `deep`（深层折叠）层级芯片与动态主题筛选，连接旧版 CLI 时自动按能力矩阵优雅降级。
+- **模糊记忆聚簇下钻与血缘追踪**：支持查看 `[模糊记忆 · N]` 聚簇详情、展开折叠/升温的成员记忆（`簇内下钻`）、提交采纳/冲突反馈，并可视化追踪 `consolidates`、`promotes_to`、`supersedes`、`tier_promotions` 等知识血缘。
+
+![分层记忆与模糊聚簇知识库](docs/images/zh-CN/02-knowledge-base.png)
+
+### 3. 知识健康度遥测、体检与模糊聚簇整理
+
+- **健康度可视化仪表盘**：一目了然展示 Wiki 与记忆新鲜度、检索命中率、高频/零命中查询热点以及 **记忆四层分布条**。
+- **真实信号驱动告警**：基于 `promotion_candidates` 等真实后端信号自动提示高频记忆晋升、知识结构失衡与检索后端全零命中排查。
+- **模糊聚簇整理与体检修复**：内置冷记忆聚簇整理面板（支持 `预演整理` / `执行聚簇整理`、模式选择与 `强制折叠`），配合 P0/P1/P2 体检发现、活跃/已裁决冲突过滤以及多格式知识导出（`markdown`、`json`、`notion`）。
+
+![知识健康度遥测与聚簇整理](docs/images/zh-CN/03-telemetry-health.png)
+
+### 4. 多层级会话追踪、终端聚焦与产物只读翻译
+
+- **全链路会话视图**：在同一界面追踪 **工作流会话**（步骤时间线、Run 证据、知识读取回执与封存产物）、当前工作区活跃 **Orca 终端**（支持一键聚焦终端）、**后台代理** 以及 **宿主历史会话**（Claude / Codex / AGY）。
+- **产物预览弹窗与只读 LLM 翻译**：点击会话产物即可在弹窗内渲染 Markdown，支持源码切换、一键复制与 **只读多语 LLM 翻译**（纯展示不改写任何源文件，支持中/英/日/韩互译并保留原文切换）。
+
+![多层级会话追踪与产物翻译预览](docs/images/zh-CN/04-sessions-artifacts.png)
+
+### 5. 交互式代码图谱与跨源统一检索（`Cmd/Ctrl+K`）
+
+- **三列内联 SVG 调用链图谱**：展示代码索引规模、热点 Hub 符号与文件依赖，点击任意符号展开 `调用方 | 当前符号 | 被调方` 三列交互式 SVG 调用图（支持 1–3 跳与面包屑回退），并一键 **在编辑器打开**（`editor.open`）。
+- **跨源统一命令栏（`Cmd/Ctrl+K`）**：任意视图下按 `Cmd/Ctrl+K` 即可并行检索知识库条目、代码图谱符号（含 `file:line`）以及快捷 Skill 治理动作。
+
+![交互式代码图谱与跨源统一检索](docs/images/zh-CN/05-codegraph-cmdk.png)
+
+### 6. 环境诊断、CLI 能力矩阵与 Skill 安全更新
+
+- **可折叠模块化配置与密钥保护**：存储状态、Hooks 与外部模型配置按可折叠模块持久化布局；API Key 以 `0o600` 权限直写配置文件，绝不回显、不入日志、不进 CLI 参数。
+- **动态 CLI 能力支持矩阵**：根据 `/api/v1/health` 能力声明与 CLI 版本号动态展示 `6/6 已启用` 功能矩阵，自动启用或隐藏高阶功能入口。
+- **Skill 资产治理与安全更新**：一站式检查已安装 Skill 状态（`最新` / `待更新` / `本地修改`）、多宿主链接健康、契约校验（`skill-validate`）与行内经验沉淀，并提供带冲突预检的 **安全更新 / 强制覆盖 / Agent 合并** 流程。
+
+![环境诊断、CLI 能力矩阵与 Skill 安全更新](docs/images/zh-CN/06-doctor-skills.png)
+
+### 更多工作台特性
+
+- **后台任务抽屉（`任务`）**：长耗时动作（`harvest-pending`、`harvest-session`、`kb-consolidate` 等）走独立异步子进程，支持实时日志流、一键中止、外部持锁进程合并展示及进度空闲超时重置。
+- **工作区自动跟随**：自动同步当前聚焦的 Orca 工作区，顶部去重展示 `项目 / Worktree / 分支` 信息，并自动识别远端 SSH / WSL 环境给出清晰提示。
+- **原生主题与多端适配**：完全基于 Orca `--orca-*` CSS 主题变量与纯内联 SVG 构建，兼容 Orca 桌面端、`orca serve` 网页端与窄屏侧边栏布局。
 
 ---
 
-## Installation
+## 架构设计
 
-### Prerequisites
+- **零源码 Vendor 与零外部依赖**：本仓仅保留轻量 Orca 插件外壳（`orca-plugin.json`、`src/protocol.ts`、`src/worker.ts`、`src/panel/**`、`panel.html`），不拷贝 `self-evolving-workflow` 源码，不打包原生二进制（`@colbymchenry/codegraph`、`@node-rs/jieba`），安装无需 `npm install`。
+- **可信 Worker 代理（`src/worker.ts`）**：
+  - 拉起本机已安装的 `evolve` CLI，并通过环境变量注入 48 位随机 hex `EVOLVE_PANEL_TOKEN`（不写盘、不进命令行参数）。
+  - 经由 Orca `plugin.request` / `panels.post` 桥接转发白名单 `/api/v1/*` 请求与 SSE 事件（`agent`、`mutation`），内置文件指纹 GET 缓存、并发去重与按域失效机制。
+  - 提供白名单同步/异步 CLI 动作通道（`panel.runAction` / `panel.startAction`）、Orca Agent 与终端控制 RPC 及只读文本翻译 RPC。
+- **隔离帧单文件面板（`src/panel/` → `panel.html`）**：源码按职责模块化组织，通过零依赖 `node scripts/build-panel.mjs` 编译为单文件全内联 `panel.html`，完全满足 Orca 断网隔离帧约束（零外链脚本/样式、零直接 `fetch()`/`EventSource`、纯内联 SVG）。
+
+---
+
+## 安装与更新
+
+### 环境前提
 
 - **Orca** `>= 1.4.276`
-- **[`self-evolving-workflow`](https://github.com/catlog22/self-evolving-workflow)** (`evolve` CLI available on `PATH`, or configured via the `evolveBin` setting)
+- **[`self-evolving-workflow`](https://github.com/catlog22/self-evolving-workflow)**（`evolve` CLI 已在 `PATH` 中，或在插件设置 `evolveBin` 中指定路径）
 
-### Install via Orca CLI
+### 通过 Orca CLI 安装
 
 ```sh
 orca plugin install zhao-wuyan/evolve-orca
 ```
 
-### Update to the Latest Release
+### 更新至最新版本
 
 ```sh
 orca plugin update zhao-wuyan.evolve
@@ -109,70 +109,70 @@ orca plugin update zhao-wuyan.evolve
 
 ---
 
-## Settings, Commands & MCP
+## 插件配置、命令与 MCP
 
-### Plugin Settings (`Settings -> Plugins -> Evolve Studio`)
+### 插件设置（`Settings -> Plugins -> Evolve Studio`）
 
-| Setting Key | Type | Default | Description |
+| 设置项 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `evolveBin` | `string` | `""` | Optional override for launching Evolve (defaults to `evolve` on `PATH`; e.g. `node /path/to/self-evolving-workflow/dist/workflow-cli.js`). |
-| `autoFollowWorkspace` | `boolean` | `true` | Automatically switch the active Evolve workspace when focus changes in Orca. |
-| `language` | `enum` | `"auto"` | Display language: `auto` (follow `window.orca.locale`), `zh-CN`, or `en`. |
+| `evolveBin` | `string` | `""` | 可选覆盖 Evolve CLI 启动命令（默认使用 `PATH` 中的 `evolve`；例如 `node /path/to/self-evolving-workflow/dist/workflow-cli.js`）。 |
+| `autoFollowWorkspace` | `boolean` | `true` | 切换 Orca 焦点工作区时自动跟随切换 Evolve 工作区。 |
+| `language` | `enum` | `"auto"` | 界面显示语言：`auto`（跟随 `window.orca.locale`）、`zh-CN` 或 `en`。 |
 
-### Contributed Capabilities
+### 注册扩展点
 
-- **Sidebar Panel**: `Evolve Studio`
-- **Status Bar Item**: `triage-badge` (shows live pending count & tone; click to refresh and focus Triage)
-- **Commands**:
+- **侧边栏面板**：`Evolve Studio`
+- **状态栏徽标**：`triage-badge`（实时显示待审计数与状态色，点击刷新并聚焦待处理页）
+- **快捷命令**：
   - `evolve.refreshStatus` — *Evolve: Refresh Status & Focus Triage*
   - `evolve.quickSearch` — *Evolve: Quick Search (Cmd/Ctrl+K)*
-- **MCP Server**: `evolve` (`evolve kb mcp`)
+- **MCP Server**：`evolve`（`evolve kb mcp`）
 
 ---
 
-## Development
+## 本地开发与联调
 
-### Repository Layout
+### 目录结构
 
 ```text
-├── orca-plugin.json                # Orca Manifest v2 declaration
-├── panel.html                      # Compiled self-contained panel (generated from src/panel/)
+├── orca-plugin.json                # Orca Manifest v2 清单
+├── panel.html                      # 编译产出的单文件内联面板（由 src/panel/ 构建）
 ├── src/
-│   ├── protocol.ts                 # Panel <-> Worker RPC & event contract
-│   ├── worker.ts                   # Trusted worker proxy, CLI runner & cache layer
-│   ├── worker.test.ts              # Worker & VM-based panel regression test suite (53 tests)
+│   ├── protocol.ts                 # Panel <-> Worker RPC 与事件契约
+│   ├── worker.ts                   # Worker 代理、CLI 执行器与缓存层
+│   ├── worker.test.ts              # Worker 与 VM 面板回归测试集（53 项测试）
 │   └── panel/
-│       ├── template.html           # Panel HTML shell & modal containers
-│       ├── main.js                 # Bootstrap & lifecycle entrypoint
-│       ├── core/                   # i18n, state, controls, capabilities, api, navigation, charts, command-bar, activity, agent-launch
-│       ├── tabs/                   # triage, kb, telemetry, sessions, codegraph, doctor
-│       └── styles/                 # base.css, components.css, widgets.css (--orca-* tokens)
+│       ├── template.html           # 面板 HTML 骨架与弹窗容器
+│       ├── main.js                 # 启动与生命周期入口
+│       ├── core/                   # i18n、状态、统一控件、能力矩阵、API、导航、图表、命令栏、任务、Agent 启动器
+│       ├── tabs/                   # triage、kb、telemetry、sessions、codegraph、doctor 六大视图
+│       └── styles/                 # base.css、components.css、widgets.css（--orca-* 主题变量）
 ├── scripts/
-│   ├── build-panel.mjs             # Zero-dependency bundler + vm.Script syntax checker
-│   ├── check-upstream-sync.mjs     # Upstream CLI/API contract drift detector
-│   ├── release.mjs                 # SemVer bumper, pre-flight checker & changelog extractor
-│   └── sync-dev-runtime.ps1        # Windows helper to sync & hot-reload into Orca dev runtime
-└── docs/images/                    # Bilingual showcase screenshots (en/ & zh-CN/)
+│   ├── build-panel.mjs             # 零依赖构建器 + vm.Script 语法校验
+│   ├── check-upstream-sync.mjs     # 上游 CLI/API 契约漂移检测脚本
+│   ├── release.mjs                 # SemVer 升版、发版预检与 Changelog 提取工具
+│   └── sync-dev-runtime.ps1        # Windows 本地 Orca 运行时同步与热重载脚本
+└── docs/images/                    # 双语功能展示截图（en/ 与 zh-CN/）
 ```
 
-### Local Workflow
+### 常用开发命令
 
 ```sh
-git config core.hooksPath .githooks     # auto-rebuild & stage panel.html on commit
-node scripts/build-panel.mjs            # assemble panel.html from src/panel/ sources
-node scripts/build-panel.mjs --check    # verify panel.html is in sync with sources
-node scripts/release.mjs --check        # verify manifest, panel, changelog & git symlinks
+git config core.hooksPath .githooks     # 提交前自动重建并暂存 panel.html
+node scripts/build-panel.mjs            # 从 src/panel/ 源码编译 panel.html
+node scripts/build-panel.mjs --check    # 校验 panel.html 与源码同步
+node scripts/release.mjs --check        # 校验清单、面板同步、Changelog 与 Git 符号链接
 orca plugin validate .
 orca plugin test .
 ```
 
-To sync and hot-reload into a local Orca dev runtime folder (Windows):
+Windows 下同步并热重载至本机 Orca 开发运行目录：
 
 ```powershell
 .\scripts\sync-dev-runtime.ps1 -Reload
 ```
 
-To point at a local checkout of `self-evolving-workflow`, open **Settings -> Plugins -> Evolve Studio -> Evolve CLI command** and set:
+如需指向本地源码版 `self-evolving-workflow`，可在 **Settings -> Plugins -> Evolve Studio -> Evolve CLI command** 中填入：
 
 ```text
 node /path/to/self-evolving-workflow/dist/workflow-cli.js
@@ -180,13 +180,13 @@ node /path/to/self-evolving-workflow/dist/workflow-cli.js
 
 ---
 
-## Versioning & Release
+## 版本管理与发布
 
-Orca plugins use SemVer in `orca-plugin.json` paired with **immutable** `vX.Y.Z` Git tags (never force-push or move a published tag):
+Orca 插件在 `orca-plugin.json` 中遵循 SemVer，并与 **不可变** 的 `vX.Y.Z` Git 标签绑定（切勿强推或覆盖已发布标签）：
 
 ```sh
-node scripts/release.mjs --bump minor               # or patch | major | X.Y.Z
-# Edit CHANGELOG.md under the newly added version section
+node scripts/release.mjs --bump minor               # 或 patch | major | X.Y.Z
+# 在 CHANGELOG.md 对应版本章节下补充变更说明
 node scripts/release.mjs --check --tag v0.4.0
 orca plugin validate .
 orca plugin release-entry .
@@ -196,8 +196,8 @@ git tag v0.4.0
 git push origin main v0.4.0
 ```
 
-Pushing a `v*.*.*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which validates the tag against `orca-plugin.json`, checks `panel.html` and `CHANGELOG.md`, and publishes a GitHub Release automatically.
+推送 `v*.*.*` 标签后会自动触发 [`.github/workflows/release.yml`](.github/workflows/release.yml)，校验标签与 `orca-plugin.json`、`panel.html`、`CHANGELOG.md` 一致性并发布 GitHub Release。
 
-## License
+## 开源协议
 
 [MIT](orca-plugin.json)
