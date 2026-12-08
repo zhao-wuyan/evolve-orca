@@ -1,0 +1,16 @@
+README.md
+  h_7f727d5a3fe0e5 3-78,82-89,93-98,104,110-132,135,137-156,158,161-166,180-203
+README.zh-CN.md
+  h_7f727d5a3fe0e5 1-203
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "fbedd330da1916d7364cba8ada9090a02a2cd203",
+  "prompts": {},
+  "humans": {
+    "h_7f727d5a3fe0e5": {
+      "author": "诏无言 <59789646+zhao-wuyan@users.noreply.github.com>"
+    }
+  }
+}
