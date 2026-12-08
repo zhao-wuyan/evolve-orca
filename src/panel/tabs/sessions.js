@@ -29,6 +29,186 @@ function sortSessionsByPriority(list) {
 
 let artifactModalSeq = 0;
 let artifactCopyTimer = null;
+let wfProgressSeq = 0;
+let wfDetailSeq = 0;
+
+function matchesSessionWorkspace(reqPath, reqId) {
+  if (typeof isSameWorkspaceRef === 'function') return isSameWorkspaceRef(reqPath, reqId);
+  const curPath = typeof getCurrentWsPath === 'function' ? getCurrentWsPath() : '';
+  return curPath === reqPath;
+}
+
+function workflowProgressFingerprint(prog) {
+  if (!prog || typeof prog !== 'object') return '';
+  try {
+    const { scannedAt, ...rest } = prog;
+    return JSON.stringify(rest);
+  } catch {
+    return '';
+  }
+}
+
+async function loadWorkflowDetail(id, opts = {}) {
+  if (!id) return;
+  const silent = Boolean(opts && opts.silent);
+  const reqWs = typeof getCurrentWsPath === 'function' ? getCurrentWsPath() : '';
+  const reqWsId = typeof getCurrentWsId === 'function' ? getCurrentWsId() : '';
+  const seq = ++wfDetailSeq;
+  const cached = (state.wfDetailCache && state.wfDetailCache[id])
+    || (state.wfDetail && state.wfDetail.id === id && state.wfDetail.data ? state.wfDetail.data : null);
+  const prevSerialized = cached ? (() => { try { return JSON.stringify(cached); } catch { return ''; } })() : '';
+
+  if (cached) {
+    const wasAlreadyShowing = Boolean(state.wfDetail && state.wfDetail.id === id && !state.wfDetail.loading && state.wfDetail.data);
+    state.wfDetail = { loading: false, error: null, id, data: cached };
+    if (!state.wfSelectedStepId && Array.isArray(cached.steps) && cached.steps.length) {
+      const focusStep = cached.steps.find((st) => st.status === 'running') || cached.steps[cached.steps.length - 1];
+      state.wfSelectedStepId = focusStep ? focusStep.id : null;
+    }
+    if (!silent && !wasAlreadyShowing) {
+      renderBody();
+    }
+  } else if (!silent) {
+    state.wfArtifact = null;
+    state.wfSelectedStepId = null;
+    state.wfExecProgress = null;
+    state.wfDetail = { loading: true, error: null, id, data: null };
+    renderBody();
+  }
+
+  let changed = !cached;
+  try {
+    const data = await api('GET', '/api/v1/sessions/workflow', {
+      query: { id },
+      ...(opts && opts.forceProgress ? { bypassCache: true } : {}),
+    });
+    if (seq !== wfDetailSeq || !matchesSessionWorkspace(reqWs, reqWsId) || !state.wfDetail || state.wfDetail.id !== id) return;
+    const nextSerialized = (() => { try { return JSON.stringify(data); } catch { return ''; } })();
+    changed = !prevSerialized || !nextSerialized || prevSerialized !== nextSerialized;
+    if (!state.wfDetailCache || typeof state.wfDetailCache !== 'object') state.wfDetailCache = {};
+    state.wfDetailCache[id] = data;
+    const cacheKeys = Object.keys(state.wfDetailCache);
+    if (cacheKeys.length > 10) {
+      delete state.wfDetailCache[cacheKeys[0]];
+    }
+    state.wfDetail = { loading: false, error: null, id, data };
+    if (data && Array.isArray(data.steps) && data.steps.length) {
+      const keepExisting = state.wfSelectedStepId && data.steps.some((st) => st.id === state.wfSelectedStepId);
+      if (!keepExisting) {
+        const focusStep = data.steps.find((st) => st.status === 'running') || data.steps[data.steps.length - 1];
+        state.wfSelectedStepId = focusStep ? focusStep.id : null;
+        changed = true;
+      }
+    }
+    void loadWorkflowExecutionProgress(data, true, { silent: Boolean(cached) });
+  } catch (err) {
+    if (seq !== wfDetailSeq || !matchesSessionWorkspace(reqWs, reqWsId) || !state.wfDetail || state.wfDetail.id !== id) return;
+    if (!cached) {
+      state.wfDetail = { loading: false, error: err instanceof Error ? err.message : String(err), id, data: null };
+      changed = true;
+    }
+  }
+  if (changed) renderBody();
+}
+
+function resolveWorkflowProgressRuns(s) {
+  if (!s || typeof s !== 'object') return { planRunId: '', executeRun: null };
+  const steps = Array.isArray(s.steps) ? s.steps : [];
+  const runs = Array.isArray(s.runs) ? s.runs : [];
+  const planStepIds = new Set(
+    steps
+      .filter((st) => st && /plan/i.test(String(st.command || st.id || '')))
+      .map((st) => String(st.id || '')),
+  );
+  const execStepIds = new Set(
+    steps
+      .filter((st) => st && /execute/i.test(String(st.command || st.id || '')))
+      .map((st) => String(st.id || '')),
+  );
+  const planRuns = runs.filter((r) => r && planStepIds.has(String(r.step_id || '')));
+  const execRuns = runs.filter((r) => r && execStepIds.has(String(r.step_id || '')));
+  const latestPlanRun = planRuns.length ? planRuns[planRuns.length - 1] : null;
+  const activeExecRun = execRuns.find((r) => r.status === 'running' || r.status === 'blocked')
+    || (execRuns.length ? execRuns[execRuns.length - 1] : null);
+  return {
+    planRunId: latestPlanRun && latestPlanRun.id ? String(latestPlanRun.id) : '',
+    executeRun: activeExecRun || null,
+  };
+}
+
+async function loadWorkflowExecutionProgress(wfData, force = false, opts = {}) {
+  if (!wfData || !wfData.id) return;
+  if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') return;
+  const silent = Boolean(opts && opts.silent);
+  const sessionId = String(wfData.id);
+  const { planRunId, executeRun } = resolveWorkflowProgressRuns(wfData);
+  const executeRunId = executeRun && executeRun.id ? String(executeRun.id) : '';
+  if (!planRunId && !executeRunId) {
+    if (state.wfExecProgress && state.wfExecProgress.sessionId === sessionId) {
+      state.wfExecProgress = null;
+    }
+    return;
+  }
+  const existing = state.wfExecProgress;
+  if (!force && existing && existing.sessionId === sessionId && existing.runId === executeRunId && existing.loading) {
+    return;
+  }
+  const reqWs = typeof getCurrentWsPath === 'function' ? getCurrentWsPath() : '';
+  const reqWsId = typeof getCurrentWsId === 'function' ? getCurrentWsId() : '';
+  const seq = ++wfProgressSeq;
+  const keepExistingData = (existing && existing.sessionId === sessionId && existing.runId === executeRunId) ? existing.data : null;
+  const prevFp = keepExistingData ? workflowProgressFingerprint(keepExistingData) : '';
+  const showLoadingFlag = !silent || !keepExistingData;
+  state.wfExecProgress = {
+    sessionId,
+    runId: executeRunId,
+    loading: showLoadingFlag,
+    error: null,
+    data: keepExistingData,
+  };
+  if (showLoadingFlag) renderBody();
+  let changed = showLoadingFlag;
+  try {
+    const payload = { sessionId };
+    if (planRunId) payload.planRunId = planRunId;
+    if (executeRunId) payload.executeRunId = executeRunId;
+    if (executeRun && executeRun.status) payload.executeRunStatus = String(executeRun.status);
+    if (executeRun && executeRun.started_at) payload.executeStartedAt = String(executeRun.started_at);
+    const data = await window.orca.plugin.request('panel.getWorkflowExecutionProgress', payload, { timeoutMs: 12000 });
+    if (
+      seq !== wfProgressSeq
+      || !matchesSessionWorkspace(reqWs, reqWsId)
+      || !state.wfDetail
+      || state.wfDetail.id !== sessionId
+    ) return;
+    const nextData = data && typeof data === 'object' ? data : null;
+    const nextFp = nextData ? workflowProgressFingerprint(nextData) : '';
+    changed = showLoadingFlag || !prevFp || prevFp !== nextFp;
+    state.wfExecProgress = {
+      sessionId,
+      runId: executeRunId,
+      loading: false,
+      error: null,
+      data: nextData,
+    };
+  } catch (err) {
+    if (
+      seq !== wfProgressSeq
+      || !matchesSessionWorkspace(reqWs, reqWsId)
+      || !state.wfDetail
+      || state.wfDetail.id !== sessionId
+    ) return;
+    state.wfExecProgress = {
+      sessionId,
+      runId: executeRunId,
+      loading: false,
+      error: err instanceof Error ? err.message : String(err),
+      data: keepExistingData,
+    };
+    changed = showLoadingFlag;
+  }
+  if (changed) renderBody();
+}
 
 function getDefaultArtifactTargetLang() {
   return state.lang === 'en' ? 'en' : 'zh-CN';
@@ -426,9 +606,52 @@ async function openArtifactModal(sessionId, artifactId, displayTitle, explicitRu
     renderArtifactModal();
   }
   try {
-    const res = await api('GET', '/api/v1/sessions/artifact', {
-      query: { sessionId, artifactId },
-    });
+    const cleanTargetRel = String(artifactId || '').replace(/\\/g, '/').replace(/^\.\//, '');
+    const isRunRelPath = /^(?:evidence|outputs|work)\//i.test(cleanTargetRel);
+    const matchedSealedByPath = isRunRelPath
+      ? artifactMap.find((a) => a && String(a.path || '').replace(/\\/g, '/').replace(/^\.\//, '') === cleanTargetRel && (!explicitRunId || !a.runId || a.runId === explicitRunId))
+      : null;
+    const queryArtifactId = matchedSealedByPath ? matchedSealedByPath.id : artifactId;
+    const canReadRunLocal = Boolean(
+      explicitRunId
+      && (isRunRelPath || cleanTargetRel === 'report.md' || cleanTargetRel === 'knowledge-reads.json')
+      && window.orca
+      && window.orca.plugin
+      && typeof window.orca.plugin.request === 'function',
+    );
+    let res = null;
+    if (isRunRelPath && !matchedSealedByPath && canReadRunLocal) {
+      const localRes = await window.orca.plugin.request('panel.readRunFile', {
+        sessionId,
+        runId: String(explicitRunId),
+        relativePath: cleanTargetRel,
+      }, { timeoutMs: 12000 });
+      if (localRes && localRes.found && typeof localRes.content === 'string') {
+        res = localRes;
+      }
+    }
+    if (!res) {
+      try {
+        res = await api('GET', '/api/v1/sessions/artifact', {
+          query: { sessionId, artifactId: queryArtifactId },
+        });
+      } catch (apiErr) {
+        if (canReadRunLocal) {
+          const fallbackRes = await window.orca.plugin.request('panel.readRunFile', {
+            sessionId,
+            runId: String(explicitRunId),
+            relativePath: cleanTargetRel,
+          }, { timeoutMs: 12000 }).catch(() => null);
+          if (fallbackRes && fallbackRes.found && typeof fallbackRes.content === 'string') {
+            res = fallbackRes;
+          } else {
+            throw apiErr;
+          }
+        } else {
+          throw apiErr;
+        }
+      }
+    }
     if (seq !== artifactModalSeq || (typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs)) return;
     const text = (res && typeof res.content === 'string') ? res.content : JSON.stringify(res, null, 2);
     const metaParts = [];
@@ -437,7 +660,7 @@ async function openArtifactModal(sessionId, artifactId, displayTitle, explicitRu
     if (res && res.sha256) metaParts.push(shortHash(res.sha256));
     const meta = metaParts.join(' · ');
     const title = displayTitle || artifactId;
-    const matchedMeta = artifactMap.find((a) => a.id === artifactId || (res && res.artifactId && a.id === res.artifactId));
+    const matchedMeta = matchedSealedByPath || artifactMap.find((a) => a.id === queryArtifactId || (res && res.artifactId && a.id === res.artifactId));
     const runMatch = /\b(run-\d+[a-z0-9_-]*)\b/i.exec(`${title} ${artifactId}`);
     const runId = String(explicitRunId || (matchedMeta && matchedMeta.runId) || (runMatch ? runMatch[1] : ''));
     const logicalArtifactPath = String((res && res.path) || (matchedMeta && matchedMeta.path) || '');
@@ -592,6 +815,204 @@ async function copyActiveArtifactText() {
 }
 
 const SESSIONS_CHEVRON_SVG = '<svg class="row-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"/></svg>';
+const WF_SEALED_ARTIFACTS_FOLD_THRESHOLD = 6;
+const WF_ARTIFACT_LABEL_MAX_UNITS = 22;
+
+function buildArtifactChipTip(fullLabel, path, runId) {
+  const lines = [String(fullLabel || '')];
+  const p = String(path || '').trim();
+  const r = String(runId || '').trim();
+  if (p && p !== fullLabel) {
+    lines.push(r ? `${r} / ${p}` : p);
+  } else if (r && !String(fullLabel || '').includes(r)) {
+    lines.push(r);
+  }
+  lines.push(tr('点击在阅读器中打开产物（支持只读 LLM 翻译）', 'Click to open artifact in reader (read-only LLM translation)'));
+  return lines.filter(Boolean).join('\n');
+}
+
+function formatTipFileNames(files, maxShow = 4) {
+  const list = Array.isArray(files)
+    ? files.map((f) => String(f || '').replace(/\\/g, '/').replace(/^\.\//, '').trim()).filter(Boolean)
+    : [];
+  if (!list.length) return [];
+  const shown = list.slice(0, maxShow);
+  const partsList = shown.map((p) => p.split('/').filter(Boolean));
+  const baseCounts = new Map();
+  for (const parts of partsList) {
+    const base = parts[parts.length - 1] || '';
+    baseCounts.set(base, (baseCounts.get(base) || 0) + 1);
+  }
+  const labels = partsList.map((parts, idx) => {
+    const base = parts[parts.length - 1] || shown[idx];
+    if ((baseCounts.get(base) || 0) <= 1 || parts.length <= 1) return base;
+    for (let depth = 2; depth <= parts.length; depth += 1) {
+      const candidate = parts.slice(-depth).join('/');
+      const collides = partsList.some((other, oIdx) => oIdx !== idx && other.slice(-depth).join('/') === candidate);
+      if (!collides) return depth < parts.length ? `…/${candidate}` : candidate;
+    }
+    return shown[idx];
+  });
+  const lines = labels.map((name) => `  · ${name}`);
+  if (list.length > shown.length) {
+    lines.push(tr(`  + 其余 ${list.length - shown.length} 个文件`, `  + ${list.length - shown.length} more files`));
+  }
+  return lines;
+}
+
+function buildTaskProgressTip(task) {
+  const lines = [`${task.id}${task.title && task.title !== task.id ? ` · ${task.title}` : ''}`];
+  const sourceLabels = {
+    'task-results': tr('已完成（task-results.json）', 'Completed (task-results.json)'),
+    execution: tr('已记录（execution.json）', 'Recorded (execution.json)'),
+    progress: tr('实时进度（progress.json）', 'Live progress (progress.json)'),
+    'evidence-summary': tr(`已完成（${task.summaryPath || 'evidence/summaries'}）`, `Completed (${task.summaryPath || 'evidence/summaries'})`),
+    'worktree-diff': tr('检测到关联文件改动（进行中）', 'Active file changes detected'),
+    frontier: tr('当前前沿波次（前置依赖已满足）', 'Current frontier wave (prerequisites met)'),
+    plan: tr('待执行（来自规划）', 'Pending (from plan)'),
+  };
+  const statusLine = task.status === 'blocked'
+    ? tr('状态：已阻塞', 'Status: Blocked')
+    : task.status === 'failed'
+      ? tr('状态：失败', 'Status: Failed')
+      : (sourceLabels[task.source] || tStatus(task.status || 'pending'));
+  lines.push(statusLine);
+  if (task.worktreeName) {
+    lines.push(tr(
+      `工作树：${task.worktreeName}${task.worktreeBranch ? ` (${task.worktreeBranch})` : ''}`,
+      `Worktree: ${task.worktreeName}${task.worktreeBranch ? ` (${task.worktreeBranch})` : ''}`,
+    ));
+  }
+  if (Array.isArray(task.matchedFiles) && task.matchedFiles.length) {
+    const totalPlanned = Array.isArray(task.files) && task.files.length >= task.matchedFiles.length
+      ? `${task.matchedFiles.length}/${task.files.length}`
+      : `${task.matchedFiles.length}`;
+    lines.push(tr(`命中变更 (${totalPlanned}):`, `Matched changes (${totalPlanned}):`));
+    lines.push(...formatTipFileNames(task.matchedFiles, 4));
+  } else if (Array.isArray(task.files) && task.files.length) {
+    lines.push(tr(`计划文件 (${task.files.length}):`, `Planned files (${task.files.length}):`));
+    lines.push(...formatTipFileNames(task.files, 4));
+  }
+  if (Array.isArray(task.dependsOn) && task.dependsOn.length) {
+    lines.push(tr(`前置依赖：${task.dependsOn.join(', ')}`, `Depends on: ${task.dependsOn.join(', ')}`));
+  }
+  if (task.verification) {
+    lines.push(tr(`验证：${shortLabel(task.verification, 96)}`, `Verification: ${shortLabel(task.verification, 96)}`));
+  }
+  return lines.filter(Boolean).join('\n');
+}
+
+function renderWorkflowExecutionProgressBlock(progressState, run) {
+  if (!progressState || !run) return '';
+  if (progressState.loading && !progressState.data) {
+    return `<div class="wf-progress-box">
+      <div class="muted" style="font-size:11px;">${tr('正在扫描波次与任务进度…', 'Scanning wave & task progress…')}</div>
+    </div>`;
+  }
+  const prog = progressState.data;
+  if (!prog || !prog.available || !Array.isArray(prog.waves) || !prog.waves.length) return '';
+  if (prog.executeRunId && prog.executeRunId !== run.id) return '';
+  const total = prog.totalTasks || 0;
+  const done = prog.completedTasks || 0;
+  const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+  const activeWave = prog.waves.find((w) => w.id === prog.activeWaveId) || prog.waves.find((w) => w.status === 'running') || null;
+  const siblingWorktrees = Array.isArray(prog.worktrees) ? prog.worktrees.filter((w) => !w.isCurrent) : [];
+  const activeWorktrees = siblingWorktrees.length
+    ? siblingWorktrees
+    : (Array.isArray(prog.worktrees) ? prog.worktrees.filter((w) => w.matchedTasks && w.matchedTasks.length > 0) : []);
+
+  const wtHtml = activeWorktrees.length
+    ? `<div class="wf-wt-list">
+        ${activeWorktrees.map((wt) => {
+          const tipLines = [
+            `${wt.name}${wt.branch ? ` (${wt.branch})` : ''}`,
+            wt.path,
+            wt.dirtyCount ? tr(`未提交改动：${wt.dirtyCount} 个文件`, `Uncommitted changes: ${wt.dirtyCount} files`) : '',
+            wt.recentCommitCount ? tr(`本轮新增提交：${wt.recentCommitCount} 次`, `Commits since run start: ${wt.recentCommitCount}`) : '',
+            wt.matchedTasks && wt.matchedTasks.length ? tr(`关联任务：${wt.matchedTasks.join(', ')}`, `Matched tasks: ${wt.matchedTasks.join(', ')}`) : '',
+            ...(wt.matchedFiles && wt.matchedFiles.length
+              ? [tr(`命中文件 (${wt.matchedFiles.length}):`, `Matched files (${wt.matchedFiles.length}):`), ...formatTipFileNames(wt.matchedFiles, 5)]
+              : []),
+          ].filter(Boolean).join('\n');
+          const badges = [];
+          if (!wt.isCurrent) badges.push(`<span class="pill warn">${tr('其他 Worktree', 'Other Worktree')}</span>`);
+          if (wt.dirtyCount > 0) badges.push(`<span class="pill">${wt.dirtyCount} ${tr('改动', 'dirty')}</span>`);
+          if (wt.recentCommitCount > 0) badges.push(`<span class="pill ok">${wt.recentCommitCount} ${tr('提交', 'commits')}</span>`);
+          return `<div class="wf-wt-row" data-tip="${escapeHtml(tipLines)}">
+            <div class="wf-wt-head">
+              <span class="mono wf-wt-name">${escapeHtml(wt.name)}${wt.branch ? ` <span class="muted">(${escapeHtml(wt.branch)})</span>` : ''}</span>
+              <span class="chip-bar" style="gap:3px;">${badges.join('')}</span>
+            </div>
+            ${(wt.matchedTasks && wt.matchedTasks.length) ? `<div class="muted mono wf-wt-sub">${tr('命中', 'Matched')}: ${escapeHtml(wt.matchedTasks.join(', '))}</div>` : (wt.mentionedInPlan ? `<div class="muted wf-wt-sub">${tr('规划中指定的目标工作树', 'Target worktree referenced in plan')}</div>` : '')}
+          </div>`;
+        }).join('')}
+      </div>`
+    : '';
+
+  const progFoldKey = `${progressState.sessionId || ''}:${run.id || ''}`;
+  const progExpandedMap = (state.wfProgressExpanded && typeof state.wfProgressExpanded === 'object')
+    ? state.wfProgressExpanded
+    : {};
+  const isRunLive = run.status === 'running' || run.status === 'blocked';
+  const isProgOpen = Object.prototype.hasOwnProperty.call(progExpandedMap, progFoldKey)
+    ? Boolean(progExpandedMap[progFoldKey])
+    : (isRunLive || prog.waves.length <= 3);
+
+  return `<details class="kb-fold wf-progress-fold" data-wf-progress-fold="${escapeHtml(progFoldKey)}"${isProgOpen ? ' open' : ''}>
+    <summary class="kb-fold-summary">
+      <span class="kb-fold-left">
+        <span class="kb-fold-title">${tr('波次与任务进度', 'Wave & Task Progress')}</span>
+        <span class="pill ${done === total && total > 0 ? 'ok' : activeWave ? 'warn' : ''}">${done}/${total}</span>
+        ${activeWave ? `<span class="pill warn">W${escapeHtml(String(activeWave.order))}/${prog.waves.length}</span>` : `<span class="pill">${prog.waves.length} ${tr('波次', 'waves')}</span>`}
+      </span>
+      <span class="kb-fold-right">
+        <button type="button" class="btn sm ghost" data-wf-progress-refresh="1" ${progressState.loading ? 'disabled' : ''} data-tip="${tr('重新扫描磁盘证据与关联 Worktree 变更以刷新波次进度', 'Rescan run evidence and linked worktree activity to refresh wave progress')}">${progressState.loading ? tr('扫描中…', 'Scanning…') : tr('刷新进度', 'Refresh')}</button>
+      </span>
+    </summary>
+    <div class="kb-fold-body wf-progress-body">
+      <div class="wf-progress-track" aria-hidden="true"><div class="wf-progress-fill" style="width:${pct}%;"></div></div>
+      ${wtHtml}
+      <div class="wf-wave-list">
+        ${prog.waves.map((w) => {
+          const wDotCls = w.status === 'completed' ? 'ok' : w.status === 'running' ? 'warn' : w.status === 'blocked' ? 'err' : '';
+          const wPillCls = w.status === 'completed' ? 'ok' : w.status === 'running' ? 'warn' : w.status === 'blocked' ? 'err' : '';
+          const wStatusText = w.status === 'completed'
+            ? tr('已完成', 'Done')
+            : w.status === 'running'
+              ? tr('执行中', 'Active')
+              : w.status === 'blocked'
+                ? tr('已阻塞', 'Blocked')
+                : tr('待执行', 'Pending');
+          const waveName = w.name && w.name.toLowerCase() !== String(w.id || '').toLowerCase() ? w.name : '';
+          return `<div class="wf-wave-row${w.status === 'running' ? ' active' : ''}">
+            <div class="wf-wave-label" data-tip="${escapeHtml(`Wave ${w.order}${waveName ? `: ${waveName}` : ''} (${w.completedCount}/${w.totalCount})`)}">
+              <span class="wf-step-dot ${wDotCls}"></span>
+              <span class="mono" style="font-weight:600;">W${escapeHtml(String(w.order))}</span>
+              ${w.phase ? `<span class="pill">${escapeHtml(w.phase)}</span>` : ''}
+              ${waveName ? `<span class="muted wf-wave-name">${escapeHtml(shortLabel(waveName, 20))}</span>` : ''}
+            </div>
+            <div class="chip-bar wf-wave-tasks">
+              ${(w.tasks || []).map((t) => {
+                const tCls = t.status === 'completed' ? 'ok' : t.status === 'active' ? 'warn' : (t.status === 'blocked' || t.status === 'failed') ? 'err' : '';
+                const tMark = t.status === 'completed' ? '✓' : t.status === 'active' ? '●' : (t.status === 'blocked' || t.status === 'failed') ? '!' : '○';
+                const tag = t.source === 'worktree-diff' ? tr('改动中', 'editing') : '';
+                const canOpen = Boolean(t.summaryPath || prog.planRunId);
+                const openArt = t.summaryPath ? t.summaryPath : `outputs/tasks/${t.id}.json`;
+                const openRun = t.summaryPath ? run.id : (prog.planRunId || run.id);
+                const openLabel = `${openRun} / ${t.id}${t.title && t.title !== t.id ? ` · ${shortLabel(t.title, 32)}` : ''}`;
+                return `<button type="button" class="link-chip wf-task-chip ${tCls}"${canOpen ? ` data-wf-artifact="${escapeHtml(openArt)}" data-wf-run-id="${escapeHtml(openRun)}" data-wf-artifact-label="${escapeHtml(openLabel)}"` : ''} data-tip="${escapeHtml(buildTaskProgressTip(t))}"><span class="wf-task-mark">${tMark}</span><span>${escapeHtml(t.id)}</span>${tag ? `<span class="wf-task-tag">${escapeHtml(tag)}</span>` : ''}</button>`;
+              }).join('')}
+            </div>
+            <div class="chip-bar wf-wave-status">
+              <span class="muted mono" style="font-size:10px;">${w.completedCount}/${w.totalCount}</span>
+              <span class="pill ${wPillCls}">${escapeHtml(wStatusText)}</span>
+            </div>
+          </div>`;
+        }).join('')}
+      </div>
+    </div>
+  </details>`;
+}
 
 function renderSessionWfDetailInner(wfDet, wfArt) {
   if (!wfDet) return '';
@@ -607,21 +1028,49 @@ function renderSessionWfDetailInner(wfDet, wfArt) {
       if (targetArtId) aliasByArtId.set(String(targetArtId), aliasName);
     }
     const artifacts = Array.isArray(s.artifacts)
-      ? s.artifacts.map((a) => ({
-          id: a.id || a.artifact_id || a.alias,
-          runId: a.run_id || a.runId || '',
-          label: a.alias || a.kind || a.id || a.artifact_id,
-        })).filter((a) => Boolean(a.id))
+      ? s.artifacts.map((a) => {
+          const id = a.id || a.artifact_id || a.alias;
+          const alias = a.alias || '';
+          const fullLabel = alias && id && alias !== id
+            ? `${alias} (${id})`
+            : (alias || a.path || a.kind || id || a.artifact_id);
+          return {
+            id,
+            runId: a.run_id || a.runId || '',
+            path: a.path || '',
+            fullLabel: String(fullLabel || id || ''),
+          };
+        }).filter((a) => Boolean(a.id))
       : (s.artifacts && typeof s.artifacts === 'object')
         ? Object.keys(s.artifacts).map((artKey) => {
             const meta = s.artifacts[artKey] || {};
+            const alias = aliasByArtId.get(artKey) || meta.alias || '';
+            const fullLabel = alias && alias !== artKey ? `${alias} (${artKey})` : artKey;
             return {
               id: artKey,
               runId: meta.run_id || meta.runId || '',
-              label: aliasByArtId.has(artKey) ? `${aliasByArtId.get(artKey)} (${shortLabel(artKey, 16)})` : artKey,
+              path: meta.path || '',
+              fullLabel: String(fullLabel),
             };
           })
         : [];
+    const artifactDisplayLabels = typeof compactDynamicLabels === 'function'
+      ? compactDynamicLabels(artifacts.map((a) => a.fullLabel), WF_ARTIFACT_LABEL_MAX_UNITS)
+      : artifacts.map((a) => shortLabel(a.fullLabel, WF_ARTIFACT_LABEL_MAX_UNITS));
+    const sessionFoldKey = String(s.id || wfDet.id || '');
+    const expandedMap = (state.wfArtifactsExpanded && typeof state.wfArtifactsExpanded === 'object')
+      ? state.wfArtifactsExpanded
+      : {};
+    const isArtifactsOpen = Object.prototype.hasOwnProperty.call(expandedMap, sessionFoldKey)
+      ? Boolean(expandedMap[sessionFoldKey])
+      : artifacts.length <= WF_SEALED_ARTIFACTS_FOLD_THRESHOLD;
+    const wfProgState = (state.wfExecProgress && state.wfExecProgress.sessionId === sessionFoldKey)
+      ? state.wfExecProgress
+      : null;
+    const wfProgData = wfProgState && wfProgState.data && wfProgState.data.available ? wfProgState.data : null;
+    const wfActiveWaveObj = wfProgData && Array.isArray(wfProgData.waves)
+      ? (wfProgData.waves.find((w) => w.id === wfProgData.activeWaveId) || wfProgData.waves.find((w) => w.status === 'running') || null)
+      : null;
     const pendingStepDec = steps.find((st) => st.decision_ref && !st.decision && st.status !== 'skipped');
     const pendingDecId = (pendingStepDec && pendingStepDec.decision_ref)
       || (typeof s.pending_decision === 'string' ? s.pending_decision : (s.pending_decision && s.pending_decision.id))
@@ -659,8 +1108,15 @@ function renderSessionWfDetailInner(wfDet, wfArt) {
               const krFeedback = (kr && Array.isArray(kr.feedback)) ? kr.feedback : [];
               const priorsReuse = Array.isArray(run.priors_reuse) ? run.priors_reuse : [];
               const runArts = (s.artifacts && !Array.isArray(s.artifacts))
-                ? Object.values(s.artifacts).filter((a) => a && a.run_id === run.id)
+                ? Object.entries(s.artifacts)
+                    .map(([artKey, a]) => (a && (a.run_id === run.id || a.runId === run.id)
+                      ? { id: a.id || artKey, path: a.path || '', fullLabel: String(a.path || a.id || artKey) }
+                      : null))
+                    .filter(Boolean)
                 : [];
+              const runArtLabels = typeof compactDynamicLabels === 'function'
+                ? compactDynamicLabels(runArts.map((a) => a.fullLabel), WF_ARTIFACT_LABEL_MAX_UNITS)
+                : runArts.map((a) => shortLabel(a.fullLabel, WF_ARTIFACT_LABEL_MAX_UNITS));
               return `<div class="wf-run-card">
                 <div class="card-head">
                   <div class="chip-bar">
@@ -672,6 +1128,7 @@ function renderSessionWfDetailInner(wfDet, wfArt) {
                 </div>
                 ${(run.started_at || run.finished_at) ? `<div class="muted mono" style="font-size:10.5px;">${escapeHtml(run.started_at || '')}${run.finished_at ? ` → ${escapeHtml(run.finished_at)}` : ''}</div>` : ''}
                 ${run.summary ? `<div class="muted" style="font-size:11.5px;">${escapeHtml(run.summary)}</div>` : ''}
+                ${/execute/i.test(String(st.command || st.id || '')) ? renderWorkflowExecutionProgressBlock(wfProgState, run) : ''}
                 ${(krQueries.length || krReads.length || krFeedback.length || priorsReuse.length) ? `<div class="lineage-grid" style="padding-top:5px;">
                   <div class="muted" style="font-size:11px;">${tr('知识命中溯源', 'Knowledge Reads')}: ${krQueries.length} ${tr('检索', 'queries')} · ${krReads.length} ${tr('精读', 'reads')} · ${krFeedback.length} ${tr('反馈', 'feedback')}${priorsReuse.length ? ` · ${priorsReuse.length} ${tr('先验复用', 'priors')}` : ''}</div>
                   ${krReads.length ? `<div class="chip-bar">
@@ -681,9 +1138,9 @@ function renderSessionWfDetailInner(wfDet, wfArt) {
                     }).join('')}
                   </div>` : ''}
                 </div>` : ''}
-                ${runArts.length ? `<div class="chip-bar">
+                ${runArts.length ? `<div class="chip-bar wf-artifact-chips">
                   <span class="muted" style="font-size:11px;">${tr('Run 产物', 'Run Artifacts')}:</span>
-                  ${runArts.map((a) => `<button type="button" class="link-chip" data-wf-artifact="${escapeHtml(a.id)}" data-wf-run-id="${escapeHtml(run.id)}" data-wf-artifact-label="${escapeHtml(`${run.id} / ${a.path || a.id}`)}">${escapeHtml(a.path || a.id)}</button>`).join('')}
+                  ${runArts.map((a, aIdx) => `<button type="button" class="link-chip wf-artifact-chip" data-wf-artifact="${escapeHtml(a.id)}" data-wf-run-id="${escapeHtml(run.id)}" data-wf-artifact-label="${escapeHtml(`${run.id} / ${a.fullLabel}`)}" data-tip="${escapeHtml(buildArtifactChipTip(a.fullLabel, a.path, run.id))}"><span class="wf-artifact-chip-text">${escapeHtml(runArtLabels[aIdx] || a.fullLabel)}</span></button>`).join('')}
                 </div>` : ''}
               </div>`;
             };
@@ -695,6 +1152,7 @@ function renderSessionWfDetailInner(wfDet, wfArt) {
                   <span class="muted mono" style="font-size:10.5px;">${escapeHtml(st.id)}</span>
                 </div>
                 <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+                  ${(/execute/i.test(String(st.command || st.id || '')) && wfProgData && wfProgData.totalTasks > 0) ? `<span class="pill ${wfProgData.completedTasks === wfProgData.totalTasks ? 'ok' : 'warn'}" data-tip="${escapeHtml(tr(`已识别 ${wfProgData.completedTasks}/${wfProgData.totalTasks} 个任务${wfActiveWaveObj ? ` · 当前 Wave ${wfActiveWaveObj.order}/${wfProgData.waves.length}` : ''}`, `${wfProgData.completedTasks}/${wfProgData.totalTasks} tasks${wfActiveWaveObj ? ` · active Wave ${wfActiveWaveObj.order}/${wfProgData.waves.length}` : ''}`))}">${wfProgData.completedTasks}/${wfProgData.totalTasks}${wfActiveWaveObj ? ` · W${wfActiveWaveObj.order}` : ''}</span>` : ''}
                   ${st.decision ? `<span class="pill">${escapeHtml(tVerdict(st.decision))}${typeof st.confidence === 'number' ? ` ${st.confidence}%` : ''}</span>` : ''}
                   ${stepRuns.length ? `<span class="pill">${stepRuns.length} run</span>` : ''}
                   <span class="pill ${statusPillClass(st.status)}">${escapeHtml(tStatus(st.status || ''))}</span>
@@ -714,12 +1172,23 @@ function renderSessionWfDetailInner(wfDet, wfArt) {
         ${Array.isArray(s.goals) && s.goals.length ? s.goals.map((g) => `<div class="muted" style="font-size:11px;margin-top:4px;"><span class="pill">${escapeHtml(g.id || 'G')}</span> ${escapeHtml(g.goal || '')}${g.done_when ? ` — <span class="mono">${escapeHtml(g.done_when)}</span>` : ''}</div>`).join('') : ''}
         ${s.boundary_contract ? `<pre class="code-preview" style="margin-top:6px;max-height:130px;">${escapeHtml(JSON.stringify(s.boundary_contract, null, 2))}</pre>` : ''}
       </details>` : ''}
-      ${artifacts.length ? `<div class="lineage-grid">
-        <div class="muted">${tr('封存产物', 'Sealed Artifacts')} (${artifacts.length}):</div>
-        <div class="chip-bar">
-          ${artifacts.slice(0, 20).map((a) => `<button type="button" class="link-chip" data-wf-artifact="${escapeHtml(a.id)}"${a.runId ? ` data-wf-run-id="${escapeHtml(a.runId)}"` : ''} data-wf-artifact-label="${escapeHtml(a.label)}" data-tip="${tr('在阅读器中打开产物，支持只读 LLM 翻译', 'Open artifact in reader with read-only LLM translation')}">${escapeHtml(a.label)}</button>`).join('')}
+      ${artifacts.length ? `<details class="kb-fold wf-artifacts-fold" data-wf-artifacts-fold="${escapeHtml(sessionFoldKey)}"${isArtifactsOpen ? ' open' : ''}>
+        <summary class="kb-fold-summary">
+          <span class="kb-fold-left">
+            <span class="kb-fold-title">${tr('封存产物', 'Sealed Artifacts')}</span>
+            <span class="pill">${artifacts.length}</span>
+          </span>
+          <span class="kb-fold-right">
+            <span class="muted wf-artifacts-hint wf-fold-hint-closed">${tr('点击展开', 'Expand')}</span>
+            <span class="muted wf-artifacts-hint wf-fold-hint-open">${tr('点击收起', 'Collapse')}</span>
+          </span>
+        </summary>
+        <div class="kb-fold-body wf-artifacts-body">
+          <div class="chip-bar wf-artifact-chips">
+            ${artifacts.map((a, aIdx) => `<button type="button" class="link-chip wf-artifact-chip" data-wf-artifact="${escapeHtml(a.id)}"${a.runId ? ` data-wf-run-id="${escapeHtml(a.runId)}"` : ''} data-wf-artifact-label="${escapeHtml(a.fullLabel)}" data-tip="${escapeHtml(buildArtifactChipTip(a.fullLabel, a.path, a.runId))}"><span class="wf-artifact-chip-text">${escapeHtml(artifactDisplayLabels[aIdx] || a.fullLabel)}</span></button>`).join('')}
+          </div>
         </div>
-      </div>` : ''}
+      </details>` : ''}
       ${pendingDecId ? `<form id="wf-decide-form" class="inline-form" data-decision-id="${escapeHtml(pendingDecId)}">
         <div class="field-label">${tr('待决门禁', 'Pending Decision')} (${escapeHtml(pendingDecId)})</div>
         <div class="field-row">
@@ -1156,33 +1625,21 @@ function bindSessionsTabEvents(body) {
     });
   });
   body.querySelectorAll('[data-wf-id]').forEach((el) => {
-    el.addEventListener('click', async () => {
+    el.addEventListener('click', () => {
       const id = el.dataset.wfId;
       if (state.wfDetail && state.wfDetail.id === id) {
+        wfDetailSeq += 1;
         state.wfDetail = null;
         state.wfSelectedStepId = null;
+        state.wfExecProgress = null;
         state.wfArtifact = null;
         renderBody();
         return;
       }
-      const reqWs = typeof getCurrentWsPath === 'function' ? getCurrentWsPath() : '';
       state.wfArtifact = null;
       state.wfSelectedStepId = null;
-      state.wfDetail = { loading: true, error: null, id, data: null };
-      renderBody();
-      try {
-        const data = await api('GET', '/api/v1/sessions/workflow', { query: { id } });
-        if ((typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs) || !state.wfDetail || state.wfDetail.id !== id) return;
-        state.wfDetail = { loading: false, error: null, id, data };
-        if (data && Array.isArray(data.steps) && data.steps.length) {
-          const focusStep = data.steps.find((st) => st.status === 'running') || data.steps[data.steps.length - 1];
-          state.wfSelectedStepId = focusStep ? focusStep.id : null;
-        }
-      } catch (err) {
-        if ((typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs) || !state.wfDetail || state.wfDetail.id !== id) return;
-        state.wfDetail = { loading: false, error: err instanceof Error ? err.message : String(err), id, data: null };
-      }
-      renderBody();
+      state.wfExecProgress = null;
+      void loadWorkflowDetail(id);
     });
   });
   const wfCloseBtn = $('btn-wf-close');
@@ -1200,6 +1657,35 @@ function bindSessionsTabEvents(body) {
       renderBody();
     });
   }
+  body.querySelectorAll('[data-wf-progress-fold]').forEach((detailsEl) => {
+    detailsEl.addEventListener('toggle', () => {
+      const k = detailsEl.dataset.wfProgressFold || '';
+      if (!k) return;
+      if (!state.wfProgressExpanded || typeof state.wfProgressExpanded !== 'object') {
+        state.wfProgressExpanded = {};
+      }
+      state.wfProgressExpanded[k] = Boolean(detailsEl.open);
+    });
+  });
+  body.querySelectorAll('[data-wf-progress-refresh]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (state.wfDetail && state.wfDetail.data) {
+        void loadWorkflowExecutionProgress(state.wfDetail.data, true);
+      }
+    });
+  });
+  body.querySelectorAll('[data-wf-artifacts-fold]').forEach((detailsEl) => {
+    detailsEl.addEventListener('toggle', () => {
+      const sid = detailsEl.dataset.wfArtifactsFold || '';
+      if (!sid) return;
+      if (!state.wfArtifactsExpanded || typeof state.wfArtifactsExpanded !== 'object') {
+        state.wfArtifactsExpanded = {};
+      }
+      state.wfArtifactsExpanded[sid] = Boolean(detailsEl.open);
+    });
+  });
   body.querySelectorAll('[data-wf-artifact]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();

@@ -176,6 +176,241 @@ function truncateVisual(str, maxUnits) {
   return text;
 }
 
+const DYNAMIC_LABEL_DELIM_RE = /[-_./:\\\s()[\]]/;
+
+function dynamicCharWidth(ch) {
+  const code = ch.codePointAt(0) || 0;
+  return code > 0x2e7f ? 1.85 : 1;
+}
+
+function measureCharsVisual(chars) {
+  let w = 0;
+  for (let i = 0; i < chars.length; i += 1) w += dynamicCharWidth(chars[i]);
+  return w;
+}
+
+function sliceCharsVisual(chars, maxUnits) {
+  let w = 0;
+  const out = [];
+  for (let i = 0; i < chars.length; i += 1) {
+    const cw = dynamicCharWidth(chars[i]);
+    if (w + cw > maxUnits) break;
+    w += cw;
+    out.push(chars[i]);
+  }
+  return out.join('');
+}
+
+function commonPrefixChars(a, b) {
+  const limit = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < limit && a[i] === b[i]) i += 1;
+  return i;
+}
+
+function commonSuffixChars(a, b) {
+  const limit = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < limit && a[a.length - 1 - i] === b[b.length - 1 - i]) i += 1;
+  return i;
+}
+
+function snapDynamicPrefixCut(chars, rawLen) {
+  if (rawLen <= 0) return 0;
+  const len = chars.length;
+  const clamped = Math.min(rawLen, Math.max(0, len - 2));
+  if (clamped <= 0) return 0;
+  if (DYNAMIC_LABEL_DELIM_RE.test(chars[clamped - 1])) return clamped;
+  if (clamped < len && DYNAMIC_LABEL_DELIM_RE.test(chars[clamped])) return clamped;
+  for (let i = clamped - 2; i >= 2; i -= 1) {
+    if (DYNAMIC_LABEL_DELIM_RE.test(chars[i])) return i + 1;
+  }
+  return clamped >= 6 ? clamped : 0;
+}
+
+function snapDynamicSuffixCut(chars, rawLen) {
+  if (rawLen <= 0) return 0;
+  const len = chars.length;
+  const clamped = Math.min(rawLen, Math.max(0, len - 2));
+  if (clamped <= 0) return 0;
+  const start = len - clamped;
+  if (DYNAMIC_LABEL_DELIM_RE.test(chars[start])) return clamped;
+  if (start > 0 && DYNAMIC_LABEL_DELIM_RE.test(chars[start - 1])) return clamped;
+  for (let i = start + 1; i <= len - 3; i += 1) {
+    if (DYNAMIC_LABEL_DELIM_RE.test(chars[i])) return len - i;
+  }
+  return clamped >= 6 ? clamped : 0;
+}
+
+function expandPrefixOneToken(chars, pCut) {
+  if (pCut <= 0) return 0;
+  let pos = pCut - 1;
+  while (pos > 0 && DYNAMIC_LABEL_DELIM_RE.test(chars[pos])) pos -= 1;
+  while (pos > 0 && !DYNAMIC_LABEL_DELIM_RE.test(chars[pos - 1])) pos -= 1;
+  return pos;
+}
+
+function expandSuffixOneToken(chars, qCut) {
+  if (qCut <= 0) return 0;
+  const len = chars.length;
+  let pos = len - qCut;
+  while (pos < len && DYNAMIC_LABEL_DELIM_RE.test(chars[pos])) pos += 1;
+  while (pos < len && !DYNAMIC_LABEL_DELIM_RE.test(chars[pos])) pos += 1;
+  return len - pos;
+}
+
+function compactDynamicLabels(labels, maxUnits = 22) {
+  const list = Array.isArray(labels) ? labels.map((x) => String(x ?? '')) : [];
+  if (!list.length) return [];
+  const cap = Math.max(8, Number(maxUnits) || 22);
+  const charList = list.map((s) => Array.from(s));
+  const uniqueMap = new Map();
+  for (let i = 0; i < list.length; i += 1) {
+    if (!uniqueMap.has(list[i])) uniqueMap.set(list[i], charList[i]);
+  }
+  const uniqueEntries = Array.from(uniqueMap.entries());
+  const totalUnique = uniqueEntries.length;
+  const majK = Math.max(2, Math.ceil(totalUnique * 0.5));
+  const clusterK = totalUnique >= 4 ? Math.max(3, Math.ceil(totalUnique * 0.25)) : 2;
+  const collisionMin = Math.max(6, Math.floor(cap * 0.55));
+  const resultByText = new Map();
+
+  for (let u = 0; u < totalUnique; u += 1) {
+    const [text, chars] = uniqueEntries[u];
+    const totalW = measureCharsVisual(chars);
+    if (totalW <= cap) {
+      resultByText.set(text, text);
+      continue;
+    }
+    if (totalUnique < 2) {
+      resultByText.set(text, `${sliceCharsVisual(chars, cap - 1).trimEnd()}…`);
+      continue;
+    }
+
+    const lcpVals = [];
+    const lcsVals = [];
+    for (let v = 0; v < totalUnique; v += 1) {
+      if (v === u) continue;
+      const other = uniqueEntries[v][1];
+      lcpVals.push(commonPrefixChars(chars, other));
+      lcsVals.push(commonSuffixChars(chars, other));
+    }
+    lcpVals.sort((a, b) => b - a);
+    lcsVals.sort((a, b) => b - a);
+
+    const pMaj = lcpVals[majK - 2] || 0;
+    const qMaj = lcsVals[majK - 2] || 0;
+    const pCluster = lcpVals[clusterK - 2] || 0;
+    const qCluster = lcsVals[clusterK - 2] || 0;
+    const pTop = lcpVals[0] || 0;
+    const qTop = lcsVals[0] || 0;
+
+    const pRaw = Math.max(
+      pMaj >= 3 ? pMaj : 0,
+      pCluster >= 6 ? pCluster : 0,
+      pTop >= collisionMin ? pTop : 0,
+    );
+    const qRaw = Math.max(
+      qMaj >= 3 ? qMaj : 0,
+      qCluster >= 6 ? qCluster : 0,
+      qTop >= collisionMin ? qTop : 0,
+    );
+
+    let pCut = snapDynamicPrefixCut(chars, pRaw);
+    let qCut = snapDynamicSuffixCut(chars, qRaw);
+
+    if (pCut + qCut > chars.length - 2) {
+      const overflow = pCut + qCut - (chars.length - 2);
+      if (pCut >= qCut) {
+        qCut = Math.max(0, qCut - overflow);
+        if (pCut + qCut > chars.length - 2) pCut = Math.max(0, chars.length - 2 - qCut);
+      } else {
+        pCut = Math.max(0, pCut - overflow);
+        if (pCut + qCut > chars.length - 2) qCut = Math.max(0, chars.length - 2 - pCut);
+      }
+    }
+
+    const formatWithPrefixOnly = (cut) => {
+      let effCut = cut;
+      const coreChars = chars.slice(effCut);
+      const coreHead = coreChars.join('').replace(/\.[^./\\]+$/, '');
+      if (coreHead.length < 4 && effCut > 0) {
+        const nextCut = expandPrefixOneToken(chars, effCut);
+        if (nextCut > 0 && measureCharsVisual(chars.slice(nextCut)) + 1 <= cap) {
+          effCut = nextCut;
+        }
+      }
+      const rest = chars.slice(effCut);
+      if (measureCharsVisual(rest) + 1 <= cap) {
+        return `…${rest.join('')}`;
+      }
+      return null;
+    };
+
+    const formatWithSuffixOnly = (cut) => {
+      let effCut = cut;
+      const coreChars = chars.slice(0, chars.length - effCut);
+      if (coreChars.length < 4 && effCut > 0) {
+        const nextCut = expandSuffixOneToken(chars, effCut);
+        if (nextCut > 0 && measureCharsVisual(chars.slice(0, chars.length - nextCut)) + 1 <= cap) {
+          effCut = nextCut;
+        }
+      }
+      const head = chars.slice(0, chars.length - effCut);
+      if (measureCharsVisual(head) + 1 <= cap) {
+        return `${head.join('').trimEnd()}…`;
+      }
+      return null;
+    };
+
+    let out = null;
+    if (pCut === 0 && qCut === 0) {
+      out = `${sliceCharsVisual(chars, cap - 1).trimEnd()}…`;
+    } else if (pCut > 0 && qCut === 0) {
+      out = formatWithPrefixOnly(pCut);
+      if (!out) {
+        const rest = chars.slice(pCut);
+        out = `…${sliceCharsVisual(rest, cap - 2).trimEnd()}…`;
+      }
+    } else if (qCut > 0 && pCut === 0) {
+      out = formatWithSuffixOnly(qCut);
+      if (!out) {
+        out = `${sliceCharsVisual(chars, cap - 1).trimEnd()}…`;
+      }
+    } else {
+      if (pCut >= qCut) {
+        out = formatWithPrefixOnly(pCut) || formatWithSuffixOnly(qCut);
+      } else {
+        out = formatWithSuffixOnly(qCut) || formatWithPrefixOnly(pCut);
+      }
+      if (!out) {
+        let effP = pCut;
+        let effQ = qCut;
+        if (chars.length - effP - effQ < 4) {
+          const nextP = expandPrefixOneToken(chars, effP);
+          if (nextP > 0 && measureCharsVisual(chars.slice(nextP, chars.length - effQ)) + 2 <= cap) {
+            effP = nextP;
+          } else {
+            const nextQ = expandSuffixOneToken(chars, effQ);
+            if (nextQ > 0 && measureCharsVisual(chars.slice(effP, chars.length - nextQ)) + 2 <= cap) {
+              effQ = nextQ;
+            }
+          }
+        }
+        const core = chars.slice(effP, chars.length - effQ);
+        if (measureCharsVisual(core) + 2 <= cap) {
+          out = `…${core.join('').trim()}…`;
+        } else {
+          out = `…${sliceCharsVisual(core, cap - 2).trimEnd()}…`;
+        }
+      }
+    }
+    resultByText.set(text, out);
+  }
+
+  return list.map((s) => resultByText.get(s) ?? s);
+}
+
 function buildKnowledgeLabelIndex() {
   const map = new Map();
   const kbItems = state && state.data && state.data.kb && Array.isArray(state.data.kb.results)

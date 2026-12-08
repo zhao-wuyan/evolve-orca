@@ -334,7 +334,7 @@ outline: none;
 .floating-tooltip {
 position: fixed;
 z-index: 1050;
-max-width: min(280px, calc(100vw - 16px));
+max-width: min(340px, calc(100vw - 16px));
 padding: 6px 9px;
 border-radius: var(--r-ctrl);
 background: color-mix(in srgb, var(--popover) 96%, var(--fg) 4%);
@@ -595,6 +595,8 @@ border-top: 1px dashed var(--border);
 display: flex;
 flex-direction: column;
 gap: 8px;
+}
+.row-expand.row-expanding {
 animation: rowExpandIn 140ms ease-out;
 }
 @keyframes rowExpandIn {
@@ -602,7 +604,7 @@ from { opacity: 0; transform: translateY(-4px); }
 to { opacity: 1; transform: translateY(0); }
 }
 @media (prefers-reduced-motion: reduce) {
-.row-expand { animation: none; }
+.row-expand.row-expanding { animation: none; }
 .row-chevron { transition: none; }
 .cg-mod-body.cg-expanding { animation: none; }
 }
@@ -2428,6 +2430,184 @@ background: var(--card);
 display: flex;
 flex-direction: column;
 gap: 6px;
+}
+.wf-artifacts-fold {
+margin-top: 2px;
+}
+.wf-artifacts-hint {
+font-size: 10.5px;
+}
+.wf-artifacts-fold .wf-fold-hint-open {
+display: none;
+}
+.wf-artifacts-fold[open] .wf-fold-hint-open {
+display: inline;
+}
+.wf-artifacts-fold[open] .wf-fold-hint-closed {
+display: none;
+}
+.wf-artifacts-body {
+max-height: 220px;
+overflow-y: auto;
+}
+.wf-artifact-chips {
+gap: 5px;
+}
+.wf-artifact-chip {
+max-width: min(196px, 100%);
+min-width: 0;
+overflow: hidden;
+}
+.wf-artifact-chip-text {
+display: block;
+min-width: 0;
+overflow: hidden;
+text-overflow: ellipsis;
+white-space: nowrap;
+}
+.wf-progress-box {
+display: flex;
+flex-direction: column;
+gap: 6px;
+padding: 7px 8px;
+border-radius: var(--r-ctrl);
+border: 1px solid var(--border);
+background: var(--bg);
+}
+.wf-progress-fold {
+margin-top: 2px;
+}
+.wf-progress-body {
+gap: 6px;
+}
+.wf-progress-head {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 6px;
+flex-wrap: wrap;
+}
+.wf-progress-title {
+font-size: 11px;
+font-weight: 600;
+color: var(--fg);
+}
+.wf-progress-track {
+width: 100%;
+height: 4px;
+border-radius: 999px;
+background: var(--muted);
+overflow: hidden;
+}
+.wf-progress-fill {
+height: 100%;
+border-radius: 999px;
+background: var(--ok);
+transition: width 180ms ease;
+}
+.wf-wt-list {
+display: flex;
+flex-direction: column;
+gap: 4px;
+}
+.wf-wt-row {
+display: flex;
+flex-direction: column;
+gap: 2px;
+padding: 5px 7px;
+border-radius: var(--r-badge);
+border: 1px solid color-mix(in srgb, var(--warn) 38%, var(--border));
+background: color-mix(in srgb, var(--warn) 8%, var(--card));
+}
+.wf-wt-head {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 6px;
+flex-wrap: wrap;
+}
+.wf-wt-name {
+font-size: 10.5px;
+font-weight: 600;
+color: var(--fg);
+min-width: 0;
+overflow: hidden;
+text-overflow: ellipsis;
+white-space: nowrap;
+}
+.wf-wt-sub {
+font-size: 10px;
+}
+.wf-wave-list {
+display: flex;
+flex-direction: column;
+gap: 5px;
+}
+.wf-wave-row {
+display: flex;
+flex-direction: row;
+flex-wrap: wrap;
+align-items: center;
+gap: 5px 8px;
+padding: 5px 7px;
+border-radius: var(--r-badge);
+border: 1px solid var(--border);
+background: var(--card);
+}
+.wf-wave-row.active {
+border-color: color-mix(in srgb, var(--warn) 55%, var(--border));
+background: color-mix(in srgb, var(--warn) 6%, var(--card));
+}
+.wf-wave-label {
+display: inline-flex;
+align-items: center;
+gap: 5px;
+min-width: 0;
+flex-shrink: 0;
+}
+.wf-wave-name {
+font-size: 10.5px;
+max-width: 140px;
+min-width: 0;
+overflow: hidden;
+text-overflow: ellipsis;
+white-space: nowrap;
+}
+.wf-wave-tasks {
+gap: 4px;
+flex: 1 1 110px;
+min-width: 0;
+}
+.wf-wave-status {
+gap: 4px;
+margin-left: auto;
+flex-shrink: 0;
+}
+.wf-task-chip {
+gap: 4px;
+height: 21px;
+font-size: 10px;
+}
+.wf-task-chip.ok {
+border-color: color-mix(in srgb, var(--ok) 42%, var(--border));
+color: var(--ok);
+}
+.wf-task-chip.warn {
+border-color: color-mix(in srgb, var(--warn) 52%, var(--border));
+color: var(--warn);
+}
+.wf-task-chip.err {
+border-color: color-mix(in srgb, var(--danger) 48%, var(--border));
+color: var(--danger);
+}
+.wf-task-mark {
+font-size: 9.5px;
+line-height: 1;
+}
+.wf-task-tag {
+font-family: var(--font-sans, sans-serif);
+font-size: 9.5px;
+opacity: 0.85;
 }
 .activity-btn {
 display: inline-flex;

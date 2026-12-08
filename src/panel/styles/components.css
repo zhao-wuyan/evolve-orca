@@ -70,6 +70,8 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.row-expand.row-expanding {
   animation: rowExpandIn 140ms ease-out;
 }
 @keyframes rowExpandIn {
@@ -77,7 +79,7 @@
   to { opacity: 1; transform: translateY(0); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .row-expand { animation: none; }
+  .row-expand.row-expanding { animation: none; }
   .row-chevron { transition: none; }
   .cg-mod-body.cg-expanding { animation: none; }
 }

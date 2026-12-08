@@ -5748,3 +5748,664 @@ test('panel switches workspace immediately with cold skeleton and hot cached pro
   assert.equal(getEl('ws-progress').hidden, true)
   assert.match(getEl('status-dot').className, /\bok\b/)
 })
+
+test('sealed artifacts collapse by default when many, apply dynamic prefix/suffix ellipsis, and expose full name on hover', async () => {
+  const vm = await import('node:vm')
+  const makeStubEl = () => {
+    const el: Record<string, any> = {
+      innerHTML: '',
+      textContent: '',
+      value: '',
+      hidden: false,
+      disabled: false,
+      checked: false,
+      open: false,
+      className: '',
+      style: {},
+      dataset: {},
+      classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+      addEventListener() {},
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      setAttribute() {},
+      removeAttribute() {},
+      getAttribute: () => null,
+      focus() {},
+      closest: () => null,
+    }
+    return el
+  }
+  const elements: Record<string, Record<string, any>> = {
+    'floating-tooltip': makeStubEl(),
+  }
+  const ctx: Record<string, unknown> = {
+    window: {
+      orca: { locale: 'zh-CN', storage: { get: async () => null, set: async () => {} } },
+      addEventListener() {},
+      innerWidth: 420,
+      innerHeight: 800,
+    },
+    document: {
+      documentElement: { lang: 'zh-CN' },
+      getElementById: (id: string) => elements[id] || null,
+      addEventListener() {},
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    },
+    requestAnimationFrame: (fn: () => void) => fn(),
+    setTimeout,
+    clearTimeout,
+    Date,
+    Math,
+    JSON,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Error,
+    Promise,
+    console,
+  }
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/capabilities.js',
+    'src/panel/core/api.js',
+    'src/panel/core/navigation.js',
+    'src/panel/core/agent-launch.js',
+    'src/panel/tabs/sessions.js',
+  ]
+  const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+
+  const res = vm.runInNewContext(
+    `(function() {
+      ${combined}
+      function renderBody() {}
+      function renderTabs() {}
+      function refreshAll() {}
+      function loadActiveTab() {}
+
+      // 1. Dynamic ellipsis: majority shared prefix (like 17 art-<uuid> + 3 aliased)
+      const uuidBatch = [
+        'current-grill (art-60db39c5-9e3f-4b1a-8c2d-000000000001)',
+        'upstream-context (art-19fb40f6-f2a1-4c9b-9d1e-000000000002)',
+        'current-plan (art-a90a84bb-46c2-4d3e-8f4a-000000000003)',
+        'art-698a973e-74fb-45c9-9819-5a5cd1c876e1',
+        'art-d113f561-ca86-44ef-b053-3dc8b072e132',
+        'art-2b170aa9-8340-4575-8ce3-ed9f51f185c4',
+        'art-570b2bd9-606f-4e82-9987-8cd9030a9bf2',
+        'art-1a62565c-b4a3-4bfc-8797-987128772cc0',
+        'art-2926a820-d8f0-4ff3-91bb-2796da996ef6',
+        'art-c25e8cde-6ee3-4ddc-8f43-c3cf3c13c4c9',
+      ];
+      const uuidOut = compactDynamicLabels(uuidBatch, 22);
+
+      // 2. Shared prefix with short outlier
+      const prefixOut = compactDynamicLabels([
+        'outputs/phase-01/review-architecture.md',
+        'outputs/phase-01/review-security.md',
+        'outputs/phase-01/review-performance.md',
+        'outputs/phase-01/review-testing.md',
+        'summary.md',
+      ], 22);
+
+      // 3. Shared suffix with short outlier
+      const suffixOut = compactDynamicLabels([
+        'authentication-module-architecture-review-report.md',
+        'database-migration-architecture-review-report.md',
+        'payment-gateway-architecture-review-report.md',
+        'notification-worker-architecture-review-report.md',
+        'notes.md',
+      ], 22);
+
+      // 4. Both shared prefix and shared suffix
+      const bothOut = compactDynamicLabels([
+        'evolve-session-2026-12-08-auth-verification-report.md',
+        'evolve-session-2026-12-08-billing-verification-report.md',
+        'evolve-session-2026-12-08-search-verification-report.md',
+        'evolve-session-2026-12-08-cache-verification-report.md',
+      ], 22);
+
+      // 5. Mixed list: prefix cluster + suffix cluster in the same list
+      const mixedOut = compactDynamicLabels([
+        'outputs/phase-01/review-architecture.md',
+        'outputs/phase-01/review-security.md',
+        'outputs/phase-01/review-performance.md',
+        'outputs/phase-01/review-testing.md',
+        'authentication-service-spec-v2.json',
+        'authorization-service-spec-v2.json',
+        'billing-service-spec-v2.json',
+        'notification-service-spec-v2.json',
+      ], 22);
+
+      // 6. Near-identical version suffix keeps readable context
+      const versionOut = compactDynamicLabels([
+        'project-alpha-architecture-report-v1.md',
+        'project-alpha-architecture-report-v2.md',
+        'project-alpha-architecture-report-v3.md',
+      ], 22);
+
+      // 7. Duplicates and CJK visual width safety
+      const dupOut = compactDynamicLabels([
+        'very-long-duplicate-artifact-name-0001.md',
+        'very-long-duplicate-artifact-name-0001.md',
+      ], 22);
+      const cjkOut = compactDynamicLabels([
+        '架构评审报告-用户认证模块详细设计方案文档.md',
+        '架构评审报告-支付网关模块详细设计方案文档.md',
+        '架构评审报告-通知中心模块详细设计方案文档.md',
+      ], 22);
+
+      // 8. Render workflow session details with <= 6 vs > 6 (22) sealed artifacts
+      state.status = { state: 'connected', version: '0.12.0', apiVersion: 1, capabilities: ['sessions'], workspace: { path: '/repo' } };
+      state.sessionTier = 'workflow';
+
+      const fewArtifacts = {};
+      for (let i = 1; i <= 4; i += 1) {
+        fewArtifacts['art-00000000-0000-4000-8000-00000000000' + i] = { run_id: 'run-001', path: 'outputs/item-' + i + '.md' };
+      }
+      const fewHtml = renderSessionWfDetailInner({
+        loading: false,
+        error: null,
+        id: 'ew-few',
+        data: { id: 'ew-few', status: 'active', steps: [], runs: [], artifacts: fewArtifacts },
+      }, null);
+
+      const manyArtifacts = {};
+      const manyAliases = { 'current-plan': 'art-60db39c5-9e3f-4b1a-8c2d-000000000001' };
+      manyArtifacts['art-60db39c5-9e3f-4b1a-8c2d-000000000001'] = { run_id: 'run-001', path: 'outputs/plan.md' };
+      for (let i = 2; i <= 22; i += 1) {
+        const suffix = String(i).padStart(12, '0');
+        manyArtifacts['art-698a973e-74fb-45c9-9819-' + suffix] = { run_id: 'run-002', path: 'outputs/part-' + i + '.json' };
+      }
+      const manyCollapsedHtml = renderSessionWfDetailInner({
+        loading: false,
+        error: null,
+        id: 'ew-many',
+        data: { id: 'ew-many', status: 'active', steps: [], runs: [], aliases: manyAliases, artifacts: manyArtifacts },
+      }, null);
+
+      state.wfArtifactsExpanded['ew-many'] = true;
+      const manyExpandedHtml = renderSessionWfDetailInner({
+        loading: false,
+        error: null,
+        id: 'ew-many',
+        data: { id: 'ew-many', status: 'active', steps: [], runs: [], aliases: manyAliases, artifacts: manyArtifacts },
+      }, null);
+
+      return { uuidOut, prefixOut, suffixOut, bothOut, mixedOut, versionOut, dupOut, cjkOut, fewHtml, manyCollapsedHtml, manyExpandedHtml };
+    })()`,
+    ctx,
+  )
+
+  // Majority prefix: aliased names keep alias prefix; art-* UUIDs omit shared art- prefix and stay <= 22 chars
+  assert.ok(res.uuidOut[0].startsWith('current-grill'), `alias should remain readable, got ${res.uuidOut[0]}`)
+  assert.ok(res.uuidOut[0].length <= 22, `alias chip must fit max length, got ${res.uuidOut[0]}`)
+  assert.ok(res.uuidOut[3].startsWith('…698a973e'), `majority art- prefix should be dynamically omitted, got ${res.uuidOut[3]}`)
+  assert.ok(res.uuidOut[3].length <= 22, `UUID chip must fit max length, got ${res.uuidOut[3]}`)
+  assert.notEqual(res.uuidOut[3], res.uuidOut[4], 'distinct UUID chips must stay distinguishable')
+
+  // Shared prefix + short outlier
+  assert.deepEqual(Array.from(res.prefixOut), ['…architecture.md', '…security.md', '…performance.md', '…testing.md', 'summary.md'])
+
+  // Shared suffix + short outlier
+  assert.deepEqual(Array.from(res.suffixOut), ['authentication-module…', 'database-migration…', 'payment-gateway…', 'notification-worker…', 'notes.md'])
+
+  // Both shared prefix and shared suffix
+  assert.deepEqual(Array.from(res.bothOut), ['…auth…', '…billing…', '…search…', '…cache…'])
+
+  // Mixed prefix cluster + suffix cluster in one list
+  assert.deepEqual(Array.from(res.mixedOut), [
+    '…architecture.md',
+    '…security.md',
+    '…performance.md',
+    '…testing.md',
+    'authentication…',
+    'authorization…',
+    'billing…',
+    'notification…',
+  ])
+
+  // Near-identical versions keep a readable token of context
+  assert.deepEqual(Array.from(res.versionOut), ['…report-v1.md', '…report-v2.md', '…report-v3.md'])
+
+  // Duplicate safety and CJK width
+  assert.ok(res.dupOut[0].length <= 22 && res.dupOut[0].endsWith('…') && !res.dupOut[0].startsWith('…'))
+  assert.ok(res.cjkOut[0].startsWith('…') && res.cjkOut[0].includes('用户认证'), `CJK shared prefix/suffix omitted cleanly: ${res.cjkOut[0]}`)
+
+  // Render assertions: <= 6 expanded by default, > 6 collapsed by default, user expansion persisted
+  assert.match(res.fewHtml, /<details class="kb-fold wf-artifacts-fold" data-wf-artifacts-fold="ew-few" open>/, 'few sealed artifacts (<=6) should be expanded by default')
+  assert.match(res.manyCollapsedHtml, /<details class="kb-fold wf-artifacts-fold" data-wf-artifacts-fold="ew-many">/, 'many sealed artifacts (>6) should be collapsed by default')
+  assert.match(res.manyExpandedHtml, /<details class="kb-fold wf-artifacts-fold" data-wf-artifacts-fold="ew-many" open>/, 'manual expansion state should be respected on re-render')
+
+  // All 22 artifacts rendered (no silent 20-item cutoff), full name in data-tip, no native title attr
+  const chipCount = (res.manyCollapsedHtml.match(/class="link-chip wf-artifact-chip"/g) || []).length
+  assert.equal(chipCount, 22, 'all 22 sealed artifacts should be rendered inside the collapsible container')
+  assert.ok(
+    res.manyCollapsedHtml.includes('data-tip="current-plan (art-60db39c5-9e3f-4b1a-8c2d-000000000001)'),
+    'hover tooltip must display the full untruncated aliased artifact name',
+  )
+  assert.ok(
+    res.manyCollapsedHtml.includes('data-tip="art-698a973e-74fb-45c9-9819-000000000022'),
+    'hover tooltip must display the full untruncated UUID artifact name including item #22',
+  )
+  assert.doesNotMatch(res.manyCollapsedHtml, /\btitle=/, 'sealed artifact chips must use floating data-tip instead of native title')
+})
+
+test('workflow execution progress scans waves, evidence summaries, and sibling worktree changes end-to-end', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const vm = await import('node:vm')
+  const workerMod = await import('./worker.ts')
+
+  // 1. Git porcelain parsers handle UTF-8 Chinese worktree paths and renames cleanly
+  const parsedWts = workerMod.parseGitWorktreeListPorcelain([
+    'worktree C:/repo/zjjg-zbgs',
+    'HEAD 1111111111111111111111111111111111111111',
+    'branch refs/heads/feat/12月迭代',
+    '',
+    'worktree C:/repo/zjjg-zbgs/装备下料补重',
+    'HEAD 2222222222222222222222222222222222222222',
+    'branch refs/heads/zjl/装备下料补重',
+    '',
+  ].join('\n'))
+  assert.equal(parsedWts.length, 2)
+  assert.equal(parsedWts[1].branch, 'zjl/装备下料补重')
+  assert.deepEqual(
+    workerMod.parseGitStatusPorcelain(' M quality-common/A.java\n?? modules/B.java\nR  old/C.java -> new/C.java\n'),
+    ['quality-common/A.java', 'modules/B.java', 'new/C.java'],
+  )
+
+  // 2. Real temp workspace + sibling worktree fixture
+  const baseTmp = mkdtempSync(join(tmpdir(), 'evolve-wf-progress-'))
+  try {
+    const mainRoot = join(baseTmp, 'main-repo')
+    const siblingWt = join(baseTmp, '装备下料补重')
+    const planOut = join(mainRoot, '.evolve', 'runs', 'ew-supplement-grill', 'run-002', 'outputs')
+    const planTasks = join(planOut, 'tasks')
+    const execSum = join(mainRoot, '.evolve', 'runs', 'ew-supplement-grill', 'run-003', 'evidence', 'summaries')
+    mkdirSync(planTasks, { recursive: true })
+    mkdirSync(execSum, { recursive: true })
+    mkdirSync(siblingWt, { recursive: true })
+
+    writeFileSync(join(planOut, 'plan.json'), JSON.stringify({
+      session_id: 'ew-supplement-grill',
+      objective: 'Phase 1 in 装备下料补重',
+      task_ids: ['TASK-001', 'TASK-002', 'TASK-004', 'TASK-005', 'TASK-003'],
+    }), 'utf8')
+    writeFileSync(join(planOut, 'waves.json'), JSON.stringify({
+      waves: [
+        { id: 'wave-1', order: 1, name: 'DDL & Common Callback', phase: 'Phase 1', task_ids: ['TASK-001'], depends_on_waves: [] },
+        { id: 'wave-2', order: 2, name: 'Snapshot, H5 & Dedup', phase: 'Phase 1', task_ids: ['TASK-002', 'TASK-004', 'TASK-005'], depends_on_waves: ['wave-1'] },
+        { id: 'wave-3', order: 3, name: 'Integration & Verify', phase: 'Phase 1', task_ids: ['TASK-003'], depends_on_waves: ['wave-2'] },
+      ],
+    }), 'utf8')
+    const writeTask = (id: string, title: string, wave: string, deps: string[], files: string[]) => {
+      writeFileSync(join(planTasks, `${id}.json`), JSON.stringify({
+        id,
+        title,
+        depends_on: deps,
+        files: files.map((p) => ({ path: p, action: 'modify' })),
+        meta: { wave, phase: 'Phase 1' },
+      }), 'utf8')
+    }
+    writeTask('TASK-001', 'DDL & quality-common', 'wave-1', [], ['quality-common/Callback.java'])
+    writeTask('TASK-002', 'Snapshot calculator', 'wave-2', ['TASK-001'], ['service/SnapshotCalc.java'])
+    writeTask('TASK-004', 'H5 self-check hook', 'wave-2', ['TASK-001'], ['service/SelfCheckHook.java'])
+    writeTask('TASK-005', 'Supplement dedup', 'wave-2', ['TASK-001'], ['service/DedupGuard.java'])
+    writeTask('TASK-003', 'End-to-end verify', 'wave-3', ['TASK-002', 'TASK-004', 'TASK-005'], ['service/VerifyTest.java'])
+
+    // Wave 1 TASK-001 already wrote its summary in current workspace
+    writeFileSync(join(execSum, 'TASK-001.md'), '# TASK-001 Summary\nDone.\n', 'utf8')
+
+    // Mock git runner: mainRoot is clean, siblingWt has active dirty edits for TASK-002 and TASK-004
+    const norm = (p: string) => p.replace(/\\/g, '/').toLowerCase()
+    const gitRunner = async (cwd: string, args: string[]) => {
+      if (args.includes('worktree')) {
+        return {
+          ok: true,
+          stdout: [
+            `worktree ${mainRoot.replace(/\\/g, '/')}`,
+            'HEAD 1111111',
+            'branch refs/heads/feat/12月迭代',
+            '',
+            `worktree ${siblingWt.replace(/\\/g, '/')}`,
+            'HEAD 2222222',
+            'branch refs/heads/zjl/装备下料补重',
+            '',
+          ].join('\n'),
+        }
+      }
+      if (args.includes('status')) {
+        if (norm(cwd) === norm(siblingWt)) {
+          return { ok: true, stdout: ' M service/SnapshotCalc.java\n M service/SelfCheckHook.java\n' }
+        }
+        return { ok: true, stdout: '' }
+      }
+      if (args.includes('log')) {
+        return { ok: true, stdout: '' }
+      }
+      return { ok: false, stdout: '' }
+    }
+
+    const liveProg = await workerMod.inspectWorkflowExecutionProgress(
+      mainRoot,
+      {
+        sessionId: 'ew-supplement-grill',
+        planRunId: 'run-002',
+        executeRunId: 'run-003',
+        executeRunStatus: 'running',
+        executeStartedAt: '2026-12-08T09:21:04.329Z',
+      },
+      { gitRunner },
+    )
+
+    assert.equal(liveProg.available, true)
+    assert.equal(liveProg.totalTasks, 5)
+    assert.equal(liveProg.completedTasks, 1)
+    assert.equal(liveProg.activeWaveId, 'wave-2')
+    assert.equal(liveProg.waves[0].status, 'completed')
+    assert.equal(liveProg.waves[0].tasks[0].source, 'evidence-summary')
+    assert.equal(liveProg.waves[1].status, 'running')
+    assert.equal(liveProg.waves[1].tasks[0].status, 'active')
+    assert.equal(liveProg.waves[1].tasks[0].source, 'worktree-diff')
+    assert.equal(liveProg.waves[1].tasks[0].worktreeName, '装备下料补重')
+    assert.equal(liveProg.waves[1].tasks[1].source, 'worktree-diff')
+    assert.equal(liveProg.waves[2].status, 'pending')
+
+    const siblingAct = liveProg.worktrees.find((w) => !w.isCurrent)
+    assert.ok(siblingAct, 'sibling worktree with matching dirty edits must be detected')
+    assert.equal(siblingAct.name, '装备下料补重')
+    assert.equal(siblingAct.branch, 'zjl/装备下料补重')
+    assert.deepEqual(siblingAct.matchedTasks, ['TASK-002', 'TASK-004'])
+
+    // Regression: shared file modified by a completed earlier task / different target_worktree / unmet depends_on
+    // must NOT falsely promote a downstream wave (e.g. W6 TASK-008) to active/running.
+    writeFileSync(join(planOut, 'waves.json'), JSON.stringify({
+      waves: [
+        { wave_id: 'W1', workstream: 'R1', target_worktree: siblingWt, tasks: ['TASK-001'] },
+        { wave_id: 'W2', workstream: 'R1', target_worktree: siblingWt, tasks: ['TASK-002', 'TASK-004'] },
+        { wave_id: 'W5', workstream: 'R2', target_worktree: mainRoot, tasks: ['TASK-007'] },
+        { wave_id: 'W6', workstream: 'R2', target_worktree: mainRoot, tasks: ['TASK-008'] },
+      ],
+    }), 'utf8')
+    writeFileSync(join(planTasks, 'TASK-007.json'), JSON.stringify({
+      id: 'TASK-007',
+      title: 'R2 base',
+      depends_on: ['TASK-004'],
+      files: ['service/R2Base.java'],
+      meta: { workstream: 'R2', target_worktree: mainRoot },
+    }), 'utf8')
+    writeFileSync(join(planTasks, 'TASK-008.json'), JSON.stringify({
+      id: 'TASK-008',
+      title: 'R2 shares SelfCheckHook with completed TASK-004',
+      depends_on: ['TASK-007'],
+      files: ['service/SelfCheckHook.java'],
+      meta: { workstream: 'R2', target_worktree: mainRoot },
+    }), 'utf8')
+    writeFileSync(join(execSum, 'TASK-004.md'), '# TASK-004 Summary\nDone.\n', 'utf8')
+
+    const guardedProg = await workerMod.inspectWorkflowExecutionProgress(
+      mainRoot,
+      {
+        sessionId: 'ew-supplement-grill',
+        planRunId: 'run-002',
+        executeRunId: 'run-003',
+        executeRunStatus: 'running',
+      },
+      { gitRunner },
+    )
+    const w6 = guardedProg.waves.find((w) => w.id === 'W6')
+    assert.ok(w6, 'W6 parsed from wave_id field')
+    assert.equal(w6.phase, 'R2', 'workstream should map to wave phase badge')
+    assert.equal(w6.status, 'pending', 'W6 must stay pending when TASK-007 is incomplete and dirty file is in sibling worktree / owned by completed TASK-004')
+    assert.equal(w6.tasks[0].status, 'pending')
+    const guardedSibling = guardedProg.worktrees.find((w) => !w.isCurrent)
+    assert.ok(guardedSibling && !guardedSibling.matchedTasks.includes('TASK-008'), 'sibling worktree must not claim tasks bound to another target_worktree')
+
+    // Path traversal rejection
+    const badProg = await workerMod.inspectWorkflowExecutionProgress(mainRoot, { sessionId: '../escape' }, { gitRunner })
+    assert.equal(badProg.available, false)
+    assert.equal(badProg.reason, 'invalid_session_id')
+
+    // Local unsealed run file reading (evidence/summaries/TASK-001.md + traversal guard)
+    const readOk = workerMod.readLocalRunFile([mainRoot], {
+      sessionId: 'ew-supplement-grill',
+      runId: 'run-003',
+      relativePath: 'evidence/summaries/TASK-001.md',
+    })
+    assert.equal(readOk.found, true)
+    assert.match(readOk.content || '', /TASK-001 Summary/)
+    assert.equal(readOk.filePath, '.evolve/runs/ew-supplement-grill/run-003/evidence/summaries/TASK-001.md')
+    const readBlocked = workerMod.readLocalRunFile([mainRoot], {
+      sessionId: 'ew-supplement-grill',
+      runId: 'run-003',
+      relativePath: '../../secrets.txt',
+    })
+    assert.equal(readBlocked.found, false)
+
+    // 3. Frontend rendering of wave progress + sibling worktree activity
+    const makeStubEl = () => ({
+      innerHTML: '',
+      textContent: '',
+      hidden: false,
+      style: {},
+      dataset: {},
+      classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+      addEventListener() {},
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    })
+    const ctx: Record<string, unknown> = {
+      window: { orca: { locale: 'zh-CN' }, addEventListener() {} },
+      document: { documentElement: { lang: 'zh-CN' }, getElementById: () => makeStubEl(), addEventListener() {} },
+      requestAnimationFrame: (fn: () => void) => fn(),
+      setTimeout,
+      clearTimeout,
+      Date,
+      Math,
+      JSON,
+      Map,
+      Set,
+      Array,
+      Object,
+      String,
+      Number,
+      Boolean,
+      RegExp,
+      Error,
+      Promise,
+      console,
+    }
+    const files = [
+      'src/panel/core/i18n.js',
+      'src/panel/core/state.js',
+      'src/panel/core/capabilities.js',
+      'src/panel/core/api.js',
+      'src/panel/core/navigation.js',
+      'src/panel/core/agent-launch.js',
+      'src/panel/tabs/sessions.js',
+    ]
+    const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+    const renderedHtml = vm.runInNewContext(
+      `(function(progData) {
+        ${combined}
+        function renderBody() {}
+        state.wfSelectedStepId = 'ew-execute-r1';
+        state.wfExecProgress = { sessionId: 'ew-supplement-grill', runId: 'run-003', loading: false, error: null, data: progData };
+        return renderSessionWfDetailInner({
+          loading: false,
+          error: null,
+          id: 'ew-supplement-grill',
+          data: {
+            id: 'ew-supplement-grill',
+            status: 'active',
+            steps: [
+              { id: 'ew-plan-1', command: 'ew-plan', status: 'completed' },
+              { id: 'ew-execute-r1', command: 'ew-execute', status: 'running' },
+            ],
+            runs: [
+              { id: 'run-002', step_id: 'ew-plan-1', status: 'completed' },
+              { id: 'run-003', step_id: 'ew-execute-r1', status: 'running', started_at: '2026-12-08T09:21:04.329Z' },
+            ],
+            artifacts: {},
+          },
+        }, null);
+      })`,
+      ctx,
+    )(liveProg) as string
+
+    assert.ok(renderedHtml.includes('1/5 · W2'), 'ew-execute step header should display compact task/wave summary pill')
+    assert.ok(renderedHtml.includes('波次与任务进度'), 'ew-execute run card should render wave & task progress section')
+    assert.ok(renderedHtml.includes('装备下料补重') && renderedHtml.includes('其他 Worktree'), 'sibling worktree activity should be surfaced')
+    assert.ok(renderedHtml.includes('TASK-001') && renderedHtml.includes('TASK-002') && renderedHtml.includes('改动中'), 'completed and actively edited tasks should be rendered')
+    assert.doesNotMatch(renderedHtml, /\btitle=/, 'wave progress UI must use floating data-tip without native title')
+  } finally {
+    rmSync(baseTmp, { recursive: true, force: true })
+  }
+})
+
+test('workspace switch preserves expanded workflow session detail, step, wave progress, and avoids reqWs race', async () => {
+  const vm = await import('node:vm')
+  const makeStubEl = () => ({
+    innerHTML: '',
+    textContent: '',
+    hidden: false,
+    disabled: false,
+    className: '',
+    style: {},
+    dataset: {},
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    addEventListener() {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    setAttribute() {},
+    removeAttribute() {},
+    getAttribute: () => null,
+    focus() {},
+    closest: () => null,
+  })
+  const elements = new Map<string, ReturnType<typeof makeStubEl>>()
+  const getEl = (id: string) => {
+    let el = elements.get(id)
+    if (!el) {
+      el = makeStubEl()
+      if (id === 'ws-progress' || id === 'floating-tooltip') el.hidden = true
+      elements.set(id, el)
+    }
+    return el
+  }
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/capabilities.js',
+    'src/panel/core/api.js',
+    'src/panel/core/navigation.js',
+    'src/panel/core/agent-launch.js',
+    'src/panel/tabs/sessions.js',
+    'src/panel/main.js',
+  ]
+  const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+  const ctx: Record<string, unknown> = {
+    window: {
+      orca: {
+        locale: 'zh-CN',
+        on() {},
+        storage: { get: async () => null, set: async () => {} },
+        settings: { get: async () => null, set: async () => {} },
+        plugin: {
+          on() {},
+          request: async () => ({}),
+        },
+      },
+      addEventListener() {},
+      innerWidth: 480,
+      innerHeight: 800,
+    },
+    document: {
+      documentElement: { lang: 'zh-CN' },
+      getElementById: (id: string) => getEl(id),
+      addEventListener() {},
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    },
+    requestAnimationFrame: (fn: () => void) => fn(),
+    setTimeout: () => 1,
+    clearTimeout() {},
+    Date,
+    Math,
+    JSON,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Error,
+    Promise,
+    console,
+  }
+
+  const out = vm.runInNewContext(
+    `(function() {
+      ${combined}
+      // Prepare Workspace A with an expanded workflow session, selected step, wave progress, and artifacts fold state
+      activeWsId = 'ws-a';
+      activeWsPath = '/repo-a';
+      state.tab = 'sessions';
+      state.status = { state: 'connected', version: '0.12.0', apiVersion: 1, capabilities: ['sessions'], workspace: { workspaceId: 'ws-a', path: '/repo-a', name: 'zjjg-zbgs', branch: 'feat/12月迭代' } };
+      state.data.sessions = { workflow: { sessions: [{ id: 'ew-supplement-grill', status: 'active' }] }, host: { sessions: [] } };
+      state.wfDetail = { loading: false, error: null, id: 'ew-supplement-grill', data: { id: 'ew-supplement-grill', status: 'active', steps: [{ id: 'ew-execute-r1', command: 'ew-execute', status: 'running' }], runs: [{ id: 'run-003', step_id: 'ew-execute-r1', status: 'running' }] } };
+      state.wfDetailCache = { 'ew-supplement-grill': state.wfDetail.data };
+      state.wfSelectedStepId = 'ew-execute-r1';
+      state.wfArtifactsExpanded = { 'ew-supplement-grill': true };
+      state.wfExecProgress = { sessionId: 'ew-supplement-grill', runId: 'run-003', loading: false, error: null, data: { available: true, totalTasks: 12, completedTasks: 4, activeWaveId: 'W3', waves: [], worktrees: [] } };
+
+      // Switch A -> B: A's expanded state must be saved and B must start clean
+      beginWorkspaceSwitch({ workspaceId: 'ws-b', path: '/repo-b', name: 'other-repo', branch: 'main' }, { fromHostEvent: false });
+      const onB = {
+        wfDetail: state.wfDetail,
+        wfSelectedStepId: state.wfSelectedStepId,
+        wfExecProgress: state.wfExecProgress,
+      };
+
+      // Switch B -> A: A's expanded session, selected step, wave progress, and artifacts fold must restore immediately!
+      beginWorkspaceSwitch({ workspaceId: 'ws-a', path: '/repo-a', name: 'zjjg-zbgs', branch: 'feat/12月迭代' }, { fromHostEvent: false });
+      const backOnA = {
+        wfDetailId: state.wfDetail && state.wfDetail.id,
+        wfDetailLoading: state.wfDetail && state.wfDetail.loading,
+        wfSelectedStepId: state.wfSelectedStepId,
+        wfArtifactsOpen: Boolean(state.wfArtifactsExpanded && state.wfArtifactsExpanded['ew-supplement-grill']),
+        wfProgressActiveWave: state.wfExecProgress && state.wfExecProgress.data && state.wfExecProgress.data.activeWaveId,
+        switchingFromCache: state.switchingFromCache,
+      };
+
+      // Verify isSameWorkspaceRef tolerates empty initial path resolving to real path for the same workspaceId,
+      // while rejecting a switch to another workspaceId
+      const sameWsAfterPathFill = isSameWorkspaceRef('', 'ws-a');
+      const diffWsRejected = isSameWorkspaceRef('', 'ws-b');
+
+      return { onB, backOnA, sameWsAfterPathFill, diffWsRejected };
+    })()`,
+    ctx,
+  )
+
+  assert.equal(out.onB.wfDetail, null)
+  assert.equal(out.onB.wfSelectedStepId, null)
+  assert.equal(out.onB.wfExecProgress, null)
+  assert.equal(out.backOnA.wfDetailId, 'ew-supplement-grill')
+  assert.equal(out.backOnA.wfDetailLoading, false)
+  assert.equal(out.backOnA.wfSelectedStepId, 'ew-execute-r1')
+  assert.equal(out.backOnA.wfArtifactsOpen, true)
+  assert.equal(out.backOnA.wfProgressActiveWave, 'W3')
+  assert.equal(out.backOnA.switchingFromCache, true)
+  assert.equal(out.sameWsAfterPathFill, true)
+  assert.equal(out.diffWsRejected, false)
+})

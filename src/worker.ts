@@ -27,10 +27,17 @@ import type {
   PanelCliAction,
   PanelProxyRequest,
   PanelTasksSnapshot,
+  ReadRunFileInput,
+  ReadRunFileResponse,
   TaskResultSummary,
   TaskSnapshot,
   TranslateTextInput,
   TranslateTextResponse,
+  WorkflowExecutionProgressInput,
+  WorkflowExecutionProgressResponse,
+  WorkflowTaskProgressItem,
+  WorkflowWaveProgressItem,
+  WorkflowWorktreeActivity,
   WorkspaceSnapshot,
   WorkspaceTerminalSession,
   WorkspaceTerminalsResponse,
@@ -2780,6 +2787,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     return writeAgentLaunchPrefToDisk(input)
   })
 
+  orca.panels.handle('panel.getWorkflowExecutionProgress', async (input, { signal }) => {
+    return getWorkflowExecutionProgress(orca, input, signal)
+  })
+
+  orca.panels.handle('panel.readRunFile', async (input, { signal }) => {
+    return readRunFileHandler(orca, input, signal)
+  })
+
   let workspaceChangeSeq = 0
   orca.events.on('workspace.changed', async (payload) => {
     const seq = ++workspaceChangeSeq
@@ -4308,4 +4323,1093 @@ export function prunePreviewCacheDir(dirPath: string, maxFiles = 20): void {
   } catch {
     // Best-effort cleanup
   }
+}
+
+const SAFE_PATH_SEGMENT_RE = /^[A-Za-z0-9._-]{1,128}$/
+const GENERIC_BRANCH_NAMES = new Set(['main', 'master', 'dev', 'develop', 'head', 'origin', 'trunk'])
+
+export interface GitWorktreeEntry {
+  path: string
+  branch: string | null
+  bare?: boolean
+}
+
+export function parseGitWorktreeListPorcelain(stdout: string): GitWorktreeEntry[] {
+  const entries: GitWorktreeEntry[] = []
+  let current: GitWorktreeEntry | null = null
+  const lines = String(stdout || '').replace(/\r\n/g, '\n').split('\n')
+  for (const rawLine of lines) {
+    const line = rawLine.trim()
+    if (!line) {
+      if (current && current.path && !current.bare) entries.push(current)
+      current = null
+      continue
+    }
+    if (line.startsWith('worktree ')) {
+      if (current && current.path && !current.bare) entries.push(current)
+      current = { path: line.slice('worktree '.length).trim(), branch: null }
+    } else if (current && line.startsWith('branch ')) {
+      const ref = line.slice('branch '.length).trim()
+      current.branch = ref.replace(/^refs\/heads\//, '') || null
+    } else if (current && line === 'bare') {
+      current.bare = true
+    }
+  }
+  if (current && current.path && !current.bare) entries.push(current)
+  return entries
+}
+
+export function parseGitStatusPorcelain(stdout: string): string[] {
+  const files: string[] = []
+  const seen = new Set<string>()
+  const lines = String(stdout || '').replace(/\r\n/g, '\n').split('\n')
+  for (const rawLine of lines) {
+    if (rawLine.length < 4) continue
+    let body = rawLine.slice(3).trim()
+    if (!body) continue
+    const arrowIdx = body.lastIndexOf(' -> ')
+    if (arrowIdx !== -1) body = body.slice(arrowIdx + 4).trim()
+    if (body.startsWith('"') && body.endsWith('"') && body.length >= 2) {
+      body = body.slice(1, -1)
+    }
+    const normalized = body.replace(/\\/g, '/').replace(/^\.\//, '')
+    if (!normalized || seen.has(normalized)) continue
+    seen.add(normalized)
+    files.push(normalized)
+  }
+  return files
+}
+
+export function parseGitRecentCommits(stdout: string): { subjects: string[]; files: string[] } {
+  const subjects: string[] = []
+  const files: string[] = []
+  const seenFiles = new Set<string>()
+  const lines = String(stdout || '').replace(/\r\n/g, '\n').split('\n')
+  for (const rawLine of lines) {
+    const line = rawLine.trim()
+    if (!line) continue
+    if (line.startsWith('__COMMIT__:')) {
+      subjects.push(line.slice('__COMMIT__:'.length).trim())
+      continue
+    }
+    const normalized = line.replace(/\\/g, '/').replace(/^\.\//, '')
+    if (normalized && !seenFiles.has(normalized)) {
+      seenFiles.add(normalized)
+      files.push(normalized)
+    }
+  }
+  return { subjects, files }
+}
+
+function normalizeWorktreeKey(p: string): string {
+  const cleaned = String(p || '').trim().replace(/\\/g, '/').replace(/\/+$/, '')
+  return process.platform === 'win32' ? cleaned.toLowerCase() : cleaned
+}
+
+function normalizeRepoRelPath(p: string): string {
+  const cleaned = String(p || '').trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
+  return process.platform === 'win32' ? cleaned.toLowerCase() : cleaned
+}
+
+function repoPathsMatch(declaredPath: string, actualPath: string): boolean {
+  const a = normalizeRepoRelPath(declaredPath)
+  const b = normalizeRepoRelPath(actualPath)
+  if (!a || !b) return false
+  if (a === b) return true
+  if (b.endsWith(`/${a}`) || a.endsWith(`/${b}`)) return true
+  return false
+}
+
+function readJsonSafe(filePath: string): Record<string, unknown> | unknown[] | null {
+  try {
+    if (!existsSync(filePath)) return null
+    const raw = readFileSync(filePath, 'utf8')
+    if (!raw.trim()) return null
+    return JSON.parse(raw) as Record<string, unknown> | unknown[]
+  } catch {
+    return null
+  }
+}
+
+function runOrderNum(runId: string): number {
+  const m = /(\d+)/.exec(String(runId || ''))
+  return m ? Number(m[1]) : 0
+}
+
+function listRunDirsDesc(sessionRunsDir: string): string[] {
+  try {
+    if (!existsSync(sessionRunsDir)) return []
+    return readdirSync(sessionRunsDir)
+      .filter((name) => SAFE_PATH_SEGMENT_RE.test(name) && !name.startsWith('.'))
+      .filter((name) => {
+        try {
+          return statSync(resolve(sessionRunsDir, name)).isDirectory()
+        } catch {
+          return false
+        }
+      })
+      .sort((a, b) => runOrderNum(b) - runOrderNum(a) || b.localeCompare(a))
+  } catch {
+    return []
+  }
+}
+
+function normalizeTaskStatusToken(raw: unknown): WorkflowTaskProgressItem['status'] | null {
+  const s = String(raw || '').trim().toLowerCase()
+  if (!s) return null
+  if (s === 'completed' || s === 'done' || s === 'passed' || s === 'ok') return 'completed'
+  if (s === 'running' || s === 'in_progress' || s === 'active' || s === 'executing') return 'active'
+  if (s === 'blocked' || s === 'upstream_blocked') return 'blocked'
+  if (s === 'failed' || s === 'error') return 'failed'
+  if (s === 'pending' || s === 'queued' || s === 'todo') return 'pending'
+  return null
+}
+
+function extractTaskFiles(rawFiles: unknown): string[] {
+  if (!Array.isArray(rawFiles)) return []
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const item of rawFiles) {
+    const p = typeof item === 'string'
+      ? item.trim()
+      : (item && typeof item === 'object' && typeof (item as { path?: unknown }).path === 'string'
+          ? String((item as { path: string }).path).trim()
+          : '')
+    if (!p) continue
+    const norm = p.replace(/\\/g, '/').replace(/^\.\//, '')
+    if (norm && !seen.has(norm)) {
+      seen.add(norm)
+      out.push(norm)
+    }
+  }
+  return out
+}
+
+function parsePiMarkdownWaves(markdown: string): Array<{ id: string; order: number; name: string; taskIds: string[] }> {
+  const waves: Array<{ id: string; order: number; name: string; taskIds: string[] }> = []
+  let current: { id: string; order: number; name: string; taskIds: string[] } | null = null
+  const lines = String(markdown || '').replace(/\r\n/g, '\n').split('\n')
+  for (const line of lines) {
+    const waveMatch = /^#{1,4}\s*Wave\s*(\d+)(?:\s*[:：\-—]\s*(.*))?$/i.exec(line.trim())
+    if (waveMatch) {
+      const order = Number(waveMatch[1]) || waves.length + 1
+      current = {
+        id: `wave-${order}`,
+        order,
+        name: (waveMatch[2] || `Wave ${order}`).trim(),
+        taskIds: [],
+      }
+      waves.push(current)
+      continue
+    }
+    const taskMatches = line.match(/\bTASK-\d+[A-Za-z0-9_-]*\b/g)
+    if (taskMatches && taskMatches.length) {
+      if (!current) {
+        current = { id: 'wave-1', order: 1, name: 'Wave 1', taskIds: [] }
+        waves.push(current)
+      }
+      for (const tid of taskMatches) {
+        if (!current.taskIds.includes(tid)) current.taskIds.push(tid)
+      }
+    }
+  }
+  return waves.filter((w) => w.taskIds.length > 0)
+}
+
+async function runGitCommand(
+  cwd: string,
+  args: string[],
+  timeoutMs = 2500,
+  signal?: AbortSignal,
+): Promise<{ ok: boolean; stdout: string }> {
+  if (!cwd || !existsSync(cwd)) return { ok: false, stdout: '' }
+  return new Promise((resolvePromise) => {
+    let stdout = ''
+    let settled = false
+    const finish = (ok: boolean) => {
+      if (settled) return
+      settled = true
+      if (timer) clearTimeout(timer)
+      if (signal && onAbort) signal.removeEventListener('abort', onAbort)
+      resolvePromise({ ok, stdout })
+    }
+    let child: ChildProcess
+    try {
+      child = spawn('git', args, {
+        cwd,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        windowsHide: true,
+      })
+    } catch {
+      resolvePromise({ ok: false, stdout: '' })
+      return
+    }
+    const onAbort = () => {
+      try {
+        child.kill()
+      } catch {}
+      finish(false)
+    }
+    if (signal) {
+      if (signal.aborted) {
+        onAbort()
+        return
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+    }
+    const timer = setTimeout(() => {
+      try {
+        child.kill()
+      } catch {}
+      finish(false)
+    }, timeoutMs)
+    if (typeof timer.unref === 'function') timer.unref()
+
+    child.stdout?.setEncoding('utf8')
+    child.stdout?.on('data', (chunk: string) => {
+      if (stdout.length < 256 * 1024) stdout += chunk
+    })
+    child.on('error', () => finish(false))
+    child.on('close', (code) => finish(code === 0))
+  })
+}
+
+export interface InspectWorkflowProgressOptions {
+  signal?: AbortSignal
+  extraWorktrees?: GitWorktreeEntry[]
+  gitRunner?: (cwd: string, args: string[]) => Promise<{ ok: boolean; stdout: string }>
+}
+
+export async function inspectWorkflowExecutionProgress(
+  root: string,
+  input: WorkflowExecutionProgressInput,
+  options: InspectWorkflowProgressOptions = {},
+): Promise<WorkflowExecutionProgressResponse> {
+  const sessionId = String(input?.sessionId || '').trim()
+  const now = Date.now()
+  const empty = (reason: string): WorkflowExecutionProgressResponse => ({
+    available: false,
+    sessionId,
+    planRunId: null,
+    executeRunId: null,
+    totalTasks: 0,
+    completedTasks: 0,
+    activeWaveId: null,
+    waves: [],
+    worktrees: [],
+    scannedAt: now,
+    reason,
+  })
+
+  if (!root || !existsSync(root)) return empty('workspace_unavailable')
+  if (!sessionId || sessionId.startsWith('-') || !SAFE_PATH_SEGMENT_RE.test(sessionId)) {
+    return empty('invalid_session_id')
+  }
+  const reqPlanRunId = String(input?.planRunId || '').trim()
+  const reqExecuteRunId = String(input?.executeRunId || '').trim()
+  if (reqPlanRunId && (reqPlanRunId.startsWith('-') || !SAFE_PATH_SEGMENT_RE.test(reqPlanRunId))) {
+    return empty('invalid_plan_run_id')
+  }
+  if (reqExecuteRunId && (reqExecuteRunId.startsWith('-') || !SAFE_PATH_SEGMENT_RE.test(reqExecuteRunId))) {
+    return empty('invalid_execute_run_id')
+  }
+
+  const runsBase = resolve(root, '.evolve', 'runs')
+  const sessionRunsDir = resolve(runsBase, sessionId)
+  if (!sessionRunsDir.startsWith(runsBase)) return empty('invalid_session_path')
+
+  const allRuns = listRunDirsDesc(sessionRunsDir)
+
+  const hasPlanArtifacts = (runId: string): boolean => {
+    const outDir = resolve(sessionRunsDir, runId, 'outputs')
+    return (
+      existsSync(resolve(outDir, 'waves.json')) ||
+      existsSync(resolve(outDir, 'plan.json')) ||
+      existsSync(resolve(outDir, 'tasks'))
+    )
+  }
+
+  let planRunId: string | null = null
+  if (reqPlanRunId && hasPlanArtifacts(reqPlanRunId)) {
+    planRunId = reqPlanRunId
+  } else {
+    planRunId = allRuns.find(hasPlanArtifacts) ?? null
+  }
+  if (!planRunId) return empty('no_plan_waves')
+
+  const planOutputsDir = resolve(sessionRunsDir, planRunId, 'outputs')
+  const wavesDoc = readJsonSafe(resolve(planOutputsDir, 'waves.json'))
+  const planDoc = readJsonSafe(resolve(planOutputsDir, 'plan.json'))
+
+  let planTextForMention = ''
+  try {
+    const rawPlan = existsSync(resolve(planOutputsDir, 'plan.json'))
+      ? readFileSync(resolve(planOutputsDir, 'plan.json'), 'utf8')
+      : ''
+    const rawWaves = existsSync(resolve(planOutputsDir, 'waves.json'))
+      ? readFileSync(resolve(planOutputsDir, 'waves.json'), 'utf8')
+      : ''
+    planTextForMention = `${rawPlan}\n${rawWaves}`.toLowerCase()
+  } catch {}
+
+  interface TaskDef {
+    id: string
+    title: string
+    waveId: string
+    phase: string
+    targetWorktree: string
+    dependsOn: string[]
+    files: string[]
+    planStatus: WorkflowTaskProgressItem['status'] | null
+  }
+
+  const taskDefs = new Map<string, TaskDef>()
+  const tasksDir = resolve(planOutputsDir, 'tasks')
+  if (existsSync(tasksDir)) {
+    try {
+      const taskFiles = readdirSync(tasksDir)
+        .filter((f) => f.endsWith('.json'))
+        .sort()
+        .slice(0, 160)
+      for (const f of taskFiles) {
+        const doc = readJsonSafe(resolve(tasksDir, f))
+        if (!doc || Array.isArray(doc)) continue
+        const id = String(doc.id || f.replace(/\.json$/i, '')).trim()
+        if (!id) continue
+        const meta = (doc.meta && typeof doc.meta === 'object' ? doc.meta : {}) as Record<string, unknown>
+        const dependsOn = Array.isArray(doc.depends_on)
+          ? doc.depends_on.map((d) => String(d || '').trim()).filter(Boolean)
+          : []
+        const files = extractTaskFiles(doc.files ?? doc.write_files)
+        taskDefs.set(id, {
+          id,
+          title: String(doc.title || doc.name || id).trim(),
+          waveId: String(doc.wave || doc.wave_id || meta.wave || meta.wave_id || '').trim(),
+          phase: String(doc.phase || doc.workstream || meta.phase || meta.workstream || '').trim(),
+          targetWorktree: String(doc.target_worktree || meta.target_worktree || '').trim(),
+          dependsOn,
+          files,
+          planStatus: normalizeTaskStatusToken(doc.status),
+        })
+      }
+    } catch {}
+  }
+
+  interface RawWaveDef {
+    id: string
+    order: number
+    name: string
+    phase: string
+    targetWorktree: string
+    taskIds: string[]
+    dependsOnWaves: string[]
+    writeFiles: string[]
+  }
+
+  const rawWaves: RawWaveDef[] = []
+  const wavesArray = Array.isArray(wavesDoc)
+    ? wavesDoc
+    : (wavesDoc && typeof wavesDoc === 'object' && Array.isArray((wavesDoc as Record<string, unknown>).waves)
+        ? ((wavesDoc as Record<string, unknown>).waves as unknown[])
+        : [])
+
+  for (let i = 0; i < wavesArray.length; i += 1) {
+    const w = wavesArray[i]
+    if (!w || typeof w !== 'object') continue
+    const rec = w as Record<string, unknown>
+    const rawId = String(rec.id || rec.wave_id || '').trim()
+    const idOrderMatch = /(\d+)/.exec(rawId)
+    const order = typeof rec.order === 'number' && Number.isFinite(rec.order)
+      ? rec.order
+      : (idOrderMatch ? Number(idOrderMatch[1]) : i + 1)
+    const id = rawId || `wave-${order}`
+    const rawIds = Array.isArray(rec.task_ids)
+      ? rec.task_ids
+      : Array.isArray(rec.tasks)
+        ? rec.tasks
+        : []
+    const taskIds = rawIds
+      .map((item) => (typeof item === 'string' ? item.trim() : (item && typeof item === 'object' ? String((item as { id?: unknown }).id || '').trim() : '')))
+      .filter(Boolean)
+    const dependsOnWaves = Array.isArray(rec.depends_on_waves)
+      ? rec.depends_on_waves.map((d) => String(d || '').trim()).filter(Boolean)
+      : Array.isArray(rec.depends_on)
+        ? rec.depends_on.map((d) => String(d || '').trim()).filter(Boolean)
+        : []
+    const writeFiles = extractTaskFiles(rec.write_files ?? rec.files)
+    rawWaves.push({
+      id,
+      order,
+      name: String(rec.name || rec.title || id).trim(),
+      phase: String(rec.phase || rec.workstream || '').trim(),
+      targetWorktree: String(rec.target_worktree || '').trim(),
+      taskIds,
+      dependsOnWaves,
+      writeFiles,
+    })
+  }
+
+  if (!rawWaves.length && taskDefs.size > 0) {
+    const byWave = new Map<string, string[]>()
+    for (const t of taskDefs.values()) {
+      const wid = t.waveId || 'wave-1'
+      if (!byWave.has(wid)) byWave.set(wid, [])
+      byWave.get(wid)!.push(t.id)
+    }
+    let idx = 1
+    for (const [wid, tids] of byWave.entries()) {
+      const numMatch = /(\d+)/.exec(wid)
+      rawWaves.push({
+        id: wid,
+        order: numMatch ? Number(numMatch[1]) : idx,
+        name: wid,
+        phase: '',
+        targetWorktree: '',
+        taskIds: tids,
+        dependsOnWaves: [],
+        writeFiles: [],
+      })
+      idx += 1
+    }
+  }
+
+  if (!rawWaves.length && planDoc && !Array.isArray(planDoc)) {
+    const planRec = planDoc as Record<string, unknown>
+    if (typeof planRec.markdown === 'string' && planRec.markdown.trim()) {
+      const parsed = parsePiMarkdownWaves(planRec.markdown)
+      for (const pw of parsed) {
+        rawWaves.push({
+          id: pw.id,
+          order: pw.order,
+          name: pw.name,
+          phase: '',
+          targetWorktree: '',
+          taskIds: pw.taskIds,
+          dependsOnWaves: [],
+          writeFiles: [],
+        })
+      }
+    } else if (Array.isArray(planRec.task_ids) && planRec.task_ids.length) {
+      rawWaves.push({
+        id: 'wave-1',
+        order: 1,
+        name: 'Wave 1',
+        phase: '',
+        targetWorktree: '',
+        taskIds: planRec.task_ids.map((x) => String(x || '').trim()).filter(Boolean),
+        dependsOnWaves: [],
+        writeFiles: [],
+      })
+    }
+  }
+
+  rawWaves.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
+  if (!rawWaves.length) return empty('no_plan_waves')
+
+  // Ensure every task referenced in waves has a TaskDef and canonical lookup
+  const canonicalTaskId = new Map<string, string>()
+  for (const w of rawWaves) {
+    for (const tid of w.taskIds) {
+      if (!taskDefs.has(tid)) {
+        taskDefs.set(tid, {
+          id: tid,
+          title: tid,
+          waveId: w.id,
+          phase: w.phase,
+          targetWorktree: w.targetWorktree,
+          dependsOn: [],
+          files: w.taskIds.length === 1 ? [...w.writeFiles] : [],
+          planStatus: null,
+        })
+      } else {
+        const td = taskDefs.get(tid)!
+        if (!td.waveId) td.waveId = w.id
+        if (!td.phase && w.phase) td.phase = w.phase
+        if (!td.targetWorktree && w.targetWorktree) td.targetWorktree = w.targetWorktree
+        if (!td.files.length && w.taskIds.length === 1 && w.writeFiles.length) {
+          td.files = [...w.writeFiles]
+        }
+      }
+      canonicalTaskId.set(tid.toLowerCase(), tid)
+    }
+  }
+  for (const tid of taskDefs.keys()) {
+    canonicalTaskId.set(tid.toLowerCase(), tid)
+  }
+
+  // Locate execute run directory
+  const hasExecuteArtifacts = (runId: string): boolean => {
+    const runDir = resolve(sessionRunsDir, runId)
+    return (
+      existsSync(resolve(runDir, 'outputs', 'execution.json')) ||
+      existsSync(resolve(runDir, 'outputs', 'task-results.json')) ||
+      existsSync(resolve(runDir, 'evidence', 'summaries')) ||
+      existsSync(resolve(runDir, 'work', 'progress.json'))
+    )
+  }
+
+  let executeRunId: string | null = reqExecuteRunId || null
+  if (!executeRunId) {
+    executeRunId = allRuns.find((rid) => rid !== planRunId && hasExecuteArtifacts(rid))
+      ?? allRuns.find(hasExecuteArtifacts)
+      ?? null
+  }
+
+  const executeStatusNorm = String(input?.executeRunStatus || '').trim().toLowerCase()
+  const isLiveRun = executeStatusNorm === 'running' || executeStatusNorm === 'blocked' || executeStatusNorm === 'in_progress'
+
+  // Discover current + sibling git worktrees
+  const execGit = options.gitRunner ?? ((cwd: string, args: string[]) => runGitCommand(cwd, args, 2500, options.signal))
+  const discoveredWorktrees = new Map<string, GitWorktreeEntry & { isCurrent: boolean }>()
+  const currentKey = normalizeWorktreeKey(root)
+  discoveredWorktrees.set(currentKey, { path: root, branch: null, isCurrent: true })
+
+  const wtListRes = await execGit(root, ['-c', 'core.quotepath=false', 'worktree', 'list', '--porcelain'])
+  if (wtListRes.ok && wtListRes.stdout) {
+    for (const entry of parseGitWorktreeListPorcelain(wtListRes.stdout)) {
+      const k = normalizeWorktreeKey(entry.path)
+      if (!k) continue
+      const existing = discoveredWorktrees.get(k)
+      if (existing) {
+        if (!existing.branch && entry.branch) existing.branch = entry.branch
+      } else {
+        discoveredWorktrees.set(k, { path: entry.path, branch: entry.branch, isCurrent: k === currentKey })
+      }
+    }
+  }
+  for (const extra of options.extraWorktrees || []) {
+    if (!extra?.path) continue
+    const k = normalizeWorktreeKey(extra.path)
+    if (!k) continue
+    const existing = discoveredWorktrees.get(k)
+    if (existing) {
+      if (!existing.branch && extra.branch) existing.branch = extra.branch
+    } else {
+      discoveredWorktrees.set(k, { path: extra.path, branch: extra.branch ?? null, isCurrent: k === currentKey })
+    }
+  }
+
+  const worktreeCandidates = Array.from(discoveredWorktrees.values()).slice(0, 12)
+
+  // Evidence maps collected across current + sibling worktrees
+  const explicitResult = new Map<string, { status: WorkflowTaskProgressItem['status']; source: WorkflowTaskProgressItem['source']; verification?: string }>()
+  const summaryEvidence = new Map<string, { summaryPath: string; worktreeName: string; worktreeBranch?: string }>()
+  const worktreeDiffMatches = new Map<string, { worktreeName: string; worktreeBranch?: string; matchedFiles: string[] }>()
+  const worktreeActivities: WorkflowWorktreeActivity[] = []
+
+  const ingestRunArtifactsFromRoot = (basePath: string, wtName: string, wtBranch: string | null): string[] => {
+    if (!executeRunId) return []
+    const runDir = resolve(basePath, '.evolve', 'runs', sessionId, executeRunId)
+    if (!existsSync(runDir)) return []
+
+    const evidenceTaskIds: string[] = []
+
+    // 1. outputs/task-results.json
+    const trDoc = readJsonSafe(resolve(runDir, 'outputs', 'task-results.json'))
+    if (trDoc) {
+      const rows = Array.isArray(trDoc)
+        ? trDoc
+        : (Array.isArray((trDoc as Record<string, unknown>).results)
+            ? ((trDoc as Record<string, unknown>).results as unknown[])
+            : [])
+      for (const row of rows) {
+        if (!row || typeof row !== 'object') continue
+        const r = row as Record<string, unknown>
+        const rawId = String(r.id || r.task_id || '').trim()
+        const cid = canonicalTaskId.get(rawId.toLowerCase()) || rawId
+        const st = normalizeTaskStatusToken(r.status)
+        if (cid && st) {
+          explicitResult.set(cid, {
+            status: st,
+            source: 'task-results',
+            verification: typeof r.verification === 'string' ? r.verification.trim() : undefined,
+          })
+        }
+      }
+    }
+
+    // 2. outputs/execution.json
+    const execDoc = readJsonSafe(resolve(runDir, 'outputs', 'execution.json'))
+    if (execDoc && !Array.isArray(execDoc)) {
+      const rec = execDoc as Record<string, unknown>
+      const markList = (arr: unknown, st: WorkflowTaskProgressItem['status']) => {
+        if (!Array.isArray(arr)) return
+        for (const item of arr) {
+          const rawId = typeof item === 'string'
+            ? item.trim()
+            : (item && typeof item === 'object' ? String((item as { id?: unknown; task_id?: unknown }).id || (item as { task_id?: unknown }).task_id || '').trim() : '')
+          const cid = canonicalTaskId.get(rawId.toLowerCase()) || rawId
+          if (cid && !explicitResult.has(cid)) {
+            explicitResult.set(cid, { status: st, source: 'execution' })
+          }
+        }
+      }
+      markList(rec.completed_tasks, 'completed')
+      markList(rec.blocked_tasks, 'blocked')
+      markList(rec.failed_tasks, 'failed')
+    }
+
+    // 3. Optional live progress file: work/progress.json or outputs/progress.json
+    const progDoc = readJsonSafe(resolve(runDir, 'work', 'progress.json'))
+      ?? readJsonSafe(resolve(runDir, 'outputs', 'progress.json'))
+    if (progDoc && !Array.isArray(progDoc)) {
+      const tasksVal = (progDoc as Record<string, unknown>).tasks
+      if (Array.isArray(tasksVal)) {
+        for (const item of tasksVal) {
+          if (!item || typeof item !== 'object') continue
+          const r = item as Record<string, unknown>
+          const rawId = String(r.id || r.task_id || '').trim()
+          const cid = canonicalTaskId.get(rawId.toLowerCase()) || rawId
+          const st = normalizeTaskStatusToken(r.status)
+          if (cid && st && !explicitResult.has(cid)) {
+            explicitResult.set(cid, { status: st, source: 'progress' })
+          }
+        }
+      } else if (tasksVal && typeof tasksVal === 'object') {
+        for (const [rawId, val] of Object.entries(tasksVal as Record<string, unknown>)) {
+          const cid = canonicalTaskId.get(rawId.toLowerCase()) || rawId
+          const st = typeof val === 'string'
+            ? normalizeTaskStatusToken(val)
+            : (val && typeof val === 'object' ? normalizeTaskStatusToken((val as { status?: unknown }).status) : null)
+          if (cid && st && !explicitResult.has(cid)) {
+            explicitResult.set(cid, { status: st, source: 'progress' })
+          }
+        }
+      }
+    }
+
+    // 4. evidence/summaries/*.md (and legacy outputs/task-summaries/*.md)
+    const summaryDirCandidates = [
+      { dir: resolve(runDir, 'evidence', 'summaries'), relPrefix: 'evidence/summaries/' },
+      { dir: resolve(runDir, 'outputs', 'task-summaries'), relPrefix: 'outputs/task-summaries/' },
+    ]
+    for (const cand of summaryDirCandidates) {
+      if (!existsSync(cand.dir)) continue
+      try {
+        for (const fileName of readdirSync(cand.dir)) {
+          if (!fileName.toLowerCase().endsWith('.md')) continue
+          const base = fileName.slice(0, -3).trim()
+          const cid = canonicalTaskId.get(base.toLowerCase())
+          if (!cid) continue
+          if (!evidenceTaskIds.includes(cid)) evidenceTaskIds.push(cid)
+          if (!summaryEvidence.has(cid)) {
+            summaryEvidence.set(cid, {
+              summaryPath: `${cand.relPrefix}${fileName}`,
+              worktreeName: wtName,
+              worktreeBranch: wtBranch || undefined,
+            })
+          }
+        }
+      } catch {}
+    }
+
+    return evidenceTaskIds
+  }
+
+  let sinceIso = ''
+  if (input?.executeStartedAt) {
+    const ts = Date.parse(input.executeStartedAt)
+    if (Number.isFinite(ts)) {
+      sinceIso = new Date(Math.max(0, ts - 60_000)).toISOString()
+    }
+  }
+
+  // First pass across all worktrees: ingest explicit run artifacts & evidence summaries
+  // before evaluating git diffs, so we know which tasks are already completed and which files they own.
+  const wtEvidenceMap = new Map<string, string[]>()
+  for (const wt of worktreeCandidates) {
+    if (!wt.path || !existsSync(wt.path)) continue
+    const wtName = extractPathBasename(wt.path) || wt.branch || wt.path
+    const evidenceTasks = ingestRunArtifactsFromRoot(wt.path, wtName, wt.branch)
+    wtEvidenceMap.set(normalizeWorktreeKey(wt.path), evidenceTasks)
+  }
+
+  const isConfirmedCompleted = (tid: string): boolean => {
+    const exp = explicitResult.get(tid)
+    if (exp) return exp.status === 'completed'
+    if (summaryEvidence.has(tid)) return true
+    const td = taskDefs.get(tid)
+    return Boolean(td && td.planStatus === 'completed')
+  }
+
+  const areTaskDepsCompleted = (td: TaskDef): boolean =>
+    td.dependsOn.every((dep) => {
+      if (!taskDefs.has(dep)) return true
+      return isConfirmedCompleted(dep)
+    })
+
+  // Files already owned by confirmed-completed tasks (per target worktree or global)
+  const completedFilesByWt = new Map<string, string[]>()
+  for (const td of taskDefs.values()) {
+    if (!isConfirmedCompleted(td.id) || !td.files.length) continue
+    const wtKey = td.targetWorktree ? normalizeWorktreeKey(td.targetWorktree) : '*'
+    if (!completedFilesByWt.has(wtKey)) completedFilesByWt.set(wtKey, [])
+    completedFilesByWt.get(wtKey)!.push(...td.files)
+  }
+
+  for (const wt of worktreeCandidates) {
+    if (!wt.path || !existsSync(wt.path)) continue
+    const wtKey = normalizeWorktreeKey(wt.path)
+    const wtName = extractPathBasename(wt.path) || wt.branch || wt.path
+    const evidenceTasks = wtEvidenceMap.get(wtKey) || []
+
+    let dirtyFiles: string[] = []
+    let recentCommits: { subjects: string[]; files: string[] } = { subjects: [], files: [] }
+
+    if (isLiveRun) {
+      const statusRes = await execGit(wt.path, ['-c', 'core.quotepath=false', 'status', '--porcelain=v1'])
+      if (statusRes.ok && statusRes.stdout) {
+        dirtyFiles = parseGitStatusPorcelain(statusRes.stdout)
+      }
+      if (sinceIso) {
+        const logRes = await execGit(wt.path, [
+          '-c',
+          'core.quotepath=false',
+          'log',
+          `--since=${sinceIso}`,
+          '--name-only',
+          '--pretty=format:__COMMIT__:%h:%s',
+          '-n',
+          '15',
+        ])
+        if (logRes.ok && logRes.stdout) {
+          recentCommits = parseGitRecentCommits(logRes.stdout)
+        }
+      }
+    }
+
+    const touchedFiles = Array.from(new Set([...dirtyFiles, ...recentCommits.files]))
+    const matchedTasksSet = new Set<string>()
+    const matchedFilesSet = new Set<string>()
+    const completedOwnedInWt = [
+      ...(completedFilesByWt.get(wtKey) || []),
+      ...(completedFilesByWt.get('*') || []),
+    ]
+
+    if (touchedFiles.length > 0 || recentCommits.subjects.length > 0) {
+      for (const td of taskDefs.values()) {
+        // Guard 1: if task explicitly pins a target_worktree, never match edits from a different worktree
+        if (td.targetWorktree && normalizeWorktreeKey(td.targetWorktree) !== wtKey) {
+          continue
+        }
+        const completed = isConfirmedCompleted(td.id)
+        const hits: string[] = []
+        for (const decl of td.files) {
+          for (const actual of touchedFiles) {
+            if (repoPathsMatch(decl, actual)) {
+              hits.push(actual)
+              matchedFilesSet.add(actual)
+            }
+          }
+        }
+        const mentionedInCommit = recentCommits.subjects.some((subj) =>
+          subj.toLowerCase().includes(td.id.toLowerCase()),
+        )
+        if (!hits.length && !mentionedInCommit) continue
+
+        if (completed) {
+          matchedTasksSet.add(td.id)
+          continue
+        }
+
+        // Guard 2: a pending task whose depends_on prerequisites are not yet completed cannot be active
+        if (!areTaskDepsCompleted(td)) continue
+
+        // Guard 3: ignore dirty files already accounted for by an earlier completed task in this worktree
+        const freshHits = hits.filter(
+          (actual) => !completedOwnedInWt.some((owned) => repoPathsMatch(owned, actual)),
+        )
+        if (freshHits.length > 0 || mentionedInCommit) {
+          matchedTasksSet.add(td.id)
+          if (!worktreeDiffMatches.has(td.id)) {
+            worktreeDiffMatches.set(td.id, {
+              worktreeName: wtName,
+              worktreeBranch: wt.branch || undefined,
+              matchedFiles: Array.from(new Set(freshHits.length ? freshHits : hits)).slice(0, 8),
+            })
+          }
+        }
+      }
+    }
+
+    const nameLower = wtName.toLowerCase()
+    const branchLower = (wt.branch || '').toLowerCase()
+    const mentionedInPlan = Boolean(
+      !wt.isCurrent &&
+      planTextForMention &&
+      ((nameLower.length >= 2 && !GENERIC_BRANCH_NAMES.has(nameLower) && planTextForMention.includes(nameLower)) ||
+        (branchLower.length >= 2 && !GENERIC_BRANCH_NAMES.has(branchLower) && planTextForMention.includes(branchLower))),
+    )
+
+    const shouldReportWt =
+      matchedTasksSet.size > 0 ||
+      (!wt.isCurrent && (evidenceTasks.length > 0 || mentionedInPlan || recentCommits.subjects.length > 0))
+
+    if (shouldReportWt) {
+      worktreeActivities.push({
+        path: wt.path,
+        name: wtName,
+        branch: wt.branch,
+        isCurrent: wt.isCurrent,
+        dirtyCount: dirtyFiles.length,
+        recentCommitCount: recentCommits.subjects.length,
+        matchedTasks: Array.from(matchedTasksSet),
+        evidenceTasks,
+        matchedFiles: Array.from(matchedFilesSet).slice(0, 12),
+        mentionedInPlan,
+      })
+    }
+  }
+
+  // First pass: determine confirmed statuses for every task
+  const taskStatusMap = new Map<string, WorkflowTaskProgressItem>()
+  for (const w of rawWaves) {
+    for (const tid of w.taskIds) {
+      const td = taskDefs.get(tid)!
+      const exp = explicitResult.get(tid)
+      const sum = summaryEvidence.get(tid)
+      const diff = worktreeDiffMatches.get(tid)
+      let status: WorkflowTaskProgressItem['status'] = 'pending'
+      let source: WorkflowTaskProgressItem['source'] = 'plan'
+      let verification: string | undefined
+
+      if (exp) {
+        status = exp.status
+        source = exp.source
+        verification = exp.verification
+      } else if (sum) {
+        status = 'completed'
+        source = 'evidence-summary'
+      } else if (isLiveRun && diff) {
+        status = 'active'
+        source = 'worktree-diff'
+      } else if (td.planStatus && td.planStatus !== 'pending') {
+        status = td.planStatus
+        source = 'plan'
+      }
+
+      taskStatusMap.set(tid, {
+        id: tid,
+        title: td.title,
+        waveId: w.id,
+        ...(td.phase ? { phase: td.phase } : {}),
+        status,
+        source,
+        dependsOn: td.dependsOn,
+        files: td.files,
+        ...(diff?.matchedFiles?.length ? { matchedFiles: diff.matchedFiles } : {}),
+        ...(sum?.summaryPath ? { summaryPath: sum.summaryPath } : {}),
+        ...(diff?.worktreeName ? { worktreeName: diff.worktreeName } : sum?.worktreeName ? { worktreeName: sum.worktreeName } : {}),
+        ...(diff?.worktreeBranch ? { worktreeBranch: diff.worktreeBranch } : sum?.worktreeBranch ? { worktreeBranch: sum.worktreeBranch } : {}),
+        ...(verification ? { verification } : {}),
+      })
+    }
+  }
+
+  // Second pass: if run is live, mark ready frontier tasks in earliest incomplete wave as active (frontier)
+  const waveItems: WorkflowWaveProgressItem[] = []
+  let activeWaveId: string | null = null
+  const waveStatusById = new Map<string, WorkflowWaveProgressItem['status']>()
+
+  for (const w of rawWaves) {
+    const tasks = w.taskIds.map((tid) => taskStatusMap.get(tid)!).filter(Boolean)
+    const completedCount = tasks.filter((t) => t.status === 'completed').length
+    const hasBlocked = tasks.some((t) => t.status === 'blocked' || t.status === 'failed')
+    const hasExplicitActive = tasks.some((t) => t.status === 'active')
+    const prereqWavesDone = w.dependsOnWaves.every((depId) => waveStatusById.get(depId) === 'completed')
+
+    let waveStatus: WorkflowWaveProgressItem['status'] = 'pending'
+    if (tasks.length > 0 && completedCount === tasks.length) {
+      waveStatus = 'completed'
+    } else if (hasBlocked) {
+      waveStatus = 'blocked'
+    } else if (hasExplicitActive) {
+      waveStatus = 'running'
+    } else if (isLiveRun && !activeWaveId && prereqWavesDone) {
+      // Earliest incomplete wave whose prerequisites are satisfied -> frontier wave
+      const hasAnyReady = tasks.some(
+        (t) =>
+          t.status === 'pending' &&
+          t.dependsOn.every((dep) => {
+            const depItem = taskStatusMap.get(dep)
+            return !depItem || depItem.status === 'completed'
+          }),
+      )
+      if (hasAnyReady) {
+        waveStatus = 'running'
+        for (const t of tasks) {
+          if (
+            t.status === 'pending' &&
+            t.dependsOn.every((dep) => {
+              const depItem = taskStatusMap.get(dep)
+              return !depItem || depItem.status === 'completed'
+            })
+          ) {
+            t.status = 'active'
+            t.source = 'frontier'
+          }
+        }
+      }
+    }
+
+    if (waveStatus === 'running' && !activeWaveId) {
+      activeWaveId = w.id
+    }
+    waveStatusById.set(w.id, waveStatus)
+    waveItems.push({
+      id: w.id,
+      order: w.order,
+      name: w.name,
+      ...(w.phase ? { phase: w.phase } : {}),
+      status: waveStatus,
+      dependsOnWaves: w.dependsOnWaves,
+      completedCount,
+      totalCount: tasks.length,
+      tasks,
+    })
+  }
+
+  const totalTasks = waveItems.reduce((sum, w) => sum + w.totalCount, 0)
+  const completedTasks = waveItems.reduce((sum, w) => sum + w.completedCount, 0)
+
+  // Prioritize sibling worktrees first in display order
+  worktreeActivities.sort((a, b) => Number(a.isCurrent) - Number(b.isCurrent) || b.matchedTasks.length - a.matchedTasks.length)
+
+  return {
+    available: true,
+    sessionId,
+    planRunId,
+    executeRunId,
+    totalTasks,
+    completedTasks,
+    activeWaveId,
+    waves: waveItems,
+    worktrees: worktreeActivities,
+    scannedAt: now,
+  }
+}
+
+async function getWorkflowExecutionProgress(
+  orca: OrcaWorkerApi,
+  input: WorkflowExecutionProgressInput,
+  signal?: AbortSignal,
+): Promise<WorkflowExecutionProgressResponse> {
+  const ws = await getFocusedWorkspace(orca)
+  if (!ws.path || ws.remoteReason) {
+    return {
+      available: false,
+      sessionId: String(input?.sessionId || ''),
+      planRunId: null,
+      executeRunId: null,
+      totalTasks: 0,
+      completedTasks: 0,
+      activeWaveId: null,
+      waves: [],
+      worktrees: [],
+      scannedAt: Date.now(),
+      reason: ws.remoteReason || 'workspace_unavailable',
+    }
+  }
+  const extraWorktrees: GitWorktreeEntry[] = []
+  try {
+    const listed = await orca.host.call('workspace.list', {})
+    const curWs = listed.workspaces.find((w) => w.id === ws.workspaceId)
+    const curProjId = curWs?.projectId || null
+    const curProjName = ws.project || curWs?.project || null
+    for (const row of listed.workspaces) {
+      if (!row?.path || row.hostId && row.hostId !== ws.hostId) continue
+      const sameProj =
+        (curProjId && row.projectId && row.projectId === curProjId) ||
+        (curProjName && row.project && row.project === curProjName)
+      if (!sameProj) continue
+      extraWorktrees.push({ path: row.path, branch: row.branch ?? null })
+    }
+  } catch {
+    // Best-effort sibling discovery from Orca workspace list
+  }
+  return inspectWorkflowExecutionProgress(ws.path, input, { signal, extraWorktrees })
+}
+
+const MAX_RUN_FILE_READ_BYTES = 512 * 1024
+const ALLOWED_RUN_FILE_PREFIX_RE = /^(?:report\.md|knowledge-reads\.json|(?:evidence|outputs|work)\/.+)$/
+
+export function readLocalRunFile(
+  roots: string[],
+  input: ReadRunFileInput,
+): ReadRunFileResponse {
+  const sessionId = String(input?.sessionId || '').trim()
+  const runId = String(input?.runId || '').trim()
+  const rawRel = String(input?.relativePath || '').trim().replace(/\\/g, '/').replace(/^\.\//, '')
+  if (!sessionId || sessionId.startsWith('-') || !SAFE_PATH_SEGMENT_RE.test(sessionId)) {
+    return { found: false, error: 'Invalid sessionId' }
+  }
+  if (!runId || runId.startsWith('-') || !SAFE_PATH_SEGMENT_RE.test(runId)) {
+    return { found: false, error: 'Invalid runId' }
+  }
+  if (!rawRel || rawRel.startsWith('/') || rawRel.includes('..') || !ALLOWED_RUN_FILE_PREFIX_RE.test(rawRel)) {
+    return { found: false, error: `Invalid run file path: ${rawRel}` }
+  }
+  const relSegments = rawRel.split('/').filter(Boolean)
+  if (!relSegments.length || relSegments.some((seg) => seg === '.' || seg === '..')) {
+    return { found: false, error: `Invalid run file path: ${rawRel}` }
+  }
+
+  for (const baseRoot of roots) {
+    if (!baseRoot || !existsSync(baseRoot)) continue
+    const runDir = resolve(baseRoot, '.evolve', 'runs', sessionId, runId)
+    const targetPath = resolve(runDir, ...relSegments)
+    const normRunDir = normalizeWorktreeKey(runDir)
+    const normTarget = normalizeWorktreeKey(targetPath)
+    if (!normTarget.startsWith(`${normRunDir}/`)) continue
+    if (!existsSync(targetPath)) continue
+    try {
+      const st = statSync(targetPath)
+      if (!st.isFile()) continue
+      const buf = readFileSync(targetPath)
+      const truncated = buf.length > MAX_RUN_FILE_READ_BYTES
+      const slice = truncated ? buf.subarray(0, MAX_RUN_FILE_READ_BYTES) : buf
+      const sha256 = createHash('sha256').update(buf).digest('hex')
+      return {
+        found: true,
+        content: slice.toString('utf8'),
+        path: rawRel,
+        filePath: `.evolve/runs/${sessionId}/${runId}/${rawRel}`,
+        sizeBytes: buf.length,
+        sha256,
+        truncated,
+      }
+    } catch (err) {
+      return { found: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  }
+  return { found: false, error: `Run file not found: ${rawRel}` }
+}
+
+async function readRunFileHandler(
+  orca: OrcaWorkerApi,
+  input: ReadRunFileInput,
+  signal?: AbortSignal,
+): Promise<ReadRunFileResponse> {
+  const ws = await getFocusedWorkspace(orca)
+  if (!ws.path || ws.remoteReason) {
+    return { found: false, error: ws.remoteReason || 'Workspace unavailable' }
+  }
+  const direct = readLocalRunFile([ws.path], input)
+  if (direct.found) return direct
+
+  // Fallback: check sibling git worktrees of the same repo in case a subagent wrote there
+  const siblingRoots: string[] = []
+  const wtListRes = await runGitCommand(ws.path, ['-c', 'core.quotepath=false', 'worktree', 'list', '--porcelain'], 2000, signal)
+  if (wtListRes.ok && wtListRes.stdout) {
+    const curKey = normalizeWorktreeKey(ws.path)
+    for (const entry of parseGitWorktreeListPorcelain(wtListRes.stdout)) {
+      if (entry.path && normalizeWorktreeKey(entry.path) !== curKey) {
+        siblingRoots.push(entry.path)
+      }
+    }
+  }
+  if (siblingRoots.length) {
+    return readLocalRunFile(siblingRoots.slice(0, 10), input)
+  }
+  return direct
 }

@@ -227,6 +227,15 @@ function getCurrentWsId() {
   return (state.status && state.status.workspace && state.status.workspace.workspaceId) || activeWsId || '';
 }
 
+function isSameWorkspaceRef(reqPath, reqId) {
+  const curPath = getCurrentWsPath();
+  const curId = getCurrentWsId();
+  if (reqPath && curPath) return curPath === reqPath;
+  if (reqId && curId) return curId === reqId;
+  if (!reqPath && !reqId) return true;
+  return curPath === reqPath && curId === reqId;
+}
+
 function saveWorkspaceToMemory(wsPath, wsId) {
   if (!wsPath) return;
   const effectiveId = wsId || (state.status && state.status.workspace && state.status.workspace.workspaceId) || '';
@@ -234,6 +243,7 @@ function saveWorkspaceToMemory(wsPath, wsId) {
   const hasAnyData = Boolean(
     state.overview
     || state.codeOverview
+    || (state.wfDetail && state.wfDetail.data)
     || (state.data && Object.keys(state.data).some((k) => Boolean(state.data[k]))),
   );
   if (!hasAnyData) return;
@@ -245,6 +255,29 @@ function saveWorkspaceToMemory(wsPath, wsId) {
     wikiChanges: Array.isArray(state.wikiChanges) ? [...state.wikiChanges] : [],
     codeOverview: state.codeOverview,
     exportersLoaded: state.exportersLoaded,
+    wfDetail: (state.wfDetail && !state.wfDetail.loading && state.wfDetail.data)
+      ? { loading: false, error: null, id: state.wfDetail.id, data: state.wfDetail.data }
+      : null,
+    wfDetailCache: (state.wfDetailCache && typeof state.wfDetailCache === 'object') ? { ...state.wfDetailCache } : {},
+    wfSelectedStepId: state.wfSelectedStepId || null,
+    wfArtifactsExpanded: (state.wfArtifactsExpanded && typeof state.wfArtifactsExpanded === 'object') ? { ...state.wfArtifactsExpanded } : {},
+    wfProgressExpanded: (state.wfProgressExpanded && typeof state.wfProgressExpanded === 'object') ? { ...state.wfProgressExpanded } : {},
+    wfExecProgress: (state.wfExecProgress && state.wfExecProgress.data)
+      ? {
+          sessionId: state.wfExecProgress.sessionId,
+          runId: state.wfExecProgress.runId,
+          loading: false,
+          error: null,
+          data: state.wfExecProgress.data,
+        }
+      : null,
+    managedDetailId: state.managedDetailId || null,
+    hostDetail: (state.hostDetail && !state.hostDetail.loading && state.hostDetail.data)
+      ? { ...state.hostDetail, loading: false }
+      : null,
+    kbDetail: (state.kbDetail && !state.kbDetail.loading && state.kbDetail.data)
+      ? { ...state.kbDetail, loading: false }
+      : null,
     savedAt: Date.now(),
   });
   while (workspaceMemoryCache.size > MAX_MEM_WORKSPACES) {
@@ -310,6 +343,40 @@ function hydrateWorkspaceSnapshot(wsPath, wsId) {
   }
   if (src.exportersLoaded && Array.isArray(state.data.exporters)) {
     state.exportersLoaded = true;
+  }
+  if (!state.wfDetail && src.wfDetail && src.wfDetail.data) {
+    state.wfDetail = { loading: false, error: null, id: src.wfDetail.id, data: src.wfDetail.data };
+    restored = true;
+  }
+  if (src.wfDetailCache && typeof src.wfDetailCache === 'object') {
+    state.wfDetailCache = { ...src.wfDetailCache };
+  }
+  if (!state.wfSelectedStepId && src.wfSelectedStepId) {
+    state.wfSelectedStepId = src.wfSelectedStepId;
+  }
+  if (src.wfArtifactsExpanded && typeof src.wfArtifactsExpanded === 'object') {
+    state.wfArtifactsExpanded = { ...src.wfArtifactsExpanded };
+  }
+  if (src.wfProgressExpanded && typeof src.wfProgressExpanded === 'object') {
+    state.wfProgressExpanded = { ...src.wfProgressExpanded };
+  }
+  if (!state.wfExecProgress && src.wfExecProgress && src.wfExecProgress.data) {
+    state.wfExecProgress = {
+      sessionId: src.wfExecProgress.sessionId,
+      runId: src.wfExecProgress.runId,
+      loading: false,
+      error: null,
+      data: src.wfExecProgress.data,
+    };
+  }
+  if (!state.managedDetailId && src.managedDetailId) {
+    state.managedDetailId = src.managedDetailId;
+  }
+  if (!state.hostDetail && src.hostDetail && src.hostDetail.data) {
+    state.hostDetail = { ...src.hostDetail, loading: false };
+  }
+  if (!state.kbDetail && src.kbDetail && src.kbDetail.data) {
+    state.kbDetail = { ...src.kbDetail, loading: false };
   }
   return restored;
 }
@@ -915,6 +982,11 @@ async function loadActiveTab(opts = {}) {
         ? hostFilterRes.value
         : null;
       void loadWorkspaceTerminals(force);
+      if (state.wfDetail && state.wfDetail.id && typeof loadWorkflowDetail === 'function') {
+        void loadWorkflowDetail(state.wfDetail.id, { silent: true, forceProgress: force });
+      } else if (state.wfDetail && state.wfDetail.data && typeof loadWorkflowExecutionProgress === 'function') {
+        void loadWorkflowExecutionProgress(state.wfDetail.data, force);
+      }
     } else if (reqTab === 'codegraph') {
       const canOverview = isFeatureSupported('codeOverview');
       const needOverview = canOverview && (!state.codeOverview || state.tabDirty.codegraph || force);
@@ -1398,7 +1470,11 @@ function resetWorkspaceViewState() {
   state.codeSelected = null;
   state.codeBreadcrumbs = [];
   state.wfDetail = null;
+  state.wfDetailCache = {};
   state.wfSelectedStepId = null;
+  state.wfArtifactsExpanded = {};
+  state.wfProgressExpanded = {};
+  state.wfExecProgress = null;
   state.wfArtifact = null;
   state.managedDetailId = null;
   state.agentLogs = [];

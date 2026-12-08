@@ -314,6 +314,86 @@ export interface FocusKbInput {
   scope?: string
 }
 
+export interface ReadRunFileInput {
+  sessionId: string
+  runId: string
+  relativePath: string
+}
+
+export interface ReadRunFileResponse {
+  found: boolean
+  content?: string
+  path?: string
+  filePath?: string
+  sizeBytes?: number
+  sha256?: string
+  truncated?: boolean
+  error?: string
+}
+
+export interface WorkflowExecutionProgressInput {
+  sessionId: string
+  planRunId?: string
+  executeRunId?: string
+  executeRunStatus?: string
+  executeStartedAt?: string
+}
+
+export interface WorkflowTaskProgressItem {
+  id: string
+  title: string
+  waveId: string
+  phase?: string
+  status: 'completed' | 'active' | 'blocked' | 'failed' | 'pending'
+  source: 'task-results' | 'execution' | 'progress' | 'evidence-summary' | 'worktree-diff' | 'frontier' | 'plan'
+  dependsOn: string[]
+  files: string[]
+  matchedFiles?: string[]
+  summaryPath?: string
+  worktreeName?: string
+  worktreeBranch?: string
+  verification?: string
+}
+
+export interface WorkflowWaveProgressItem {
+  id: string
+  order: number
+  name: string
+  phase?: string
+  status: 'completed' | 'running' | 'blocked' | 'pending'
+  dependsOnWaves: string[]
+  completedCount: number
+  totalCount: number
+  tasks: WorkflowTaskProgressItem[]
+}
+
+export interface WorkflowWorktreeActivity {
+  path: string
+  name: string
+  branch: string | null
+  isCurrent: boolean
+  dirtyCount: number
+  recentCommitCount: number
+  matchedTasks: string[]
+  evidenceTasks: string[]
+  matchedFiles: string[]
+  mentionedInPlan: boolean
+}
+
+export interface WorkflowExecutionProgressResponse {
+  available: boolean
+  sessionId: string
+  planRunId: string | null
+  executeRunId: string | null
+  totalTasks: number
+  completedTasks: number
+  activeWaveId: string | null
+  waves: WorkflowWaveProgressItem[]
+  worktrees: WorkflowWorktreeActivity[]
+  scannedAt: number
+  reason?: string
+}
+
 declare module 'orca' {
   interface PluginRequests {
     'panel.status': { output: BackendStatus }
@@ -338,6 +418,14 @@ declare module 'orca' {
     'panel.translateText': { input: TranslateTextInput; output: TranslateTextResponse }
     'panel.getAgentLaunchPref': { output: OrcaAgentLaunchPref | null }
     'panel.saveAgentLaunchPref': { input: OrcaAgentLaunchPref; output: { saved: boolean; pref: OrcaAgentLaunchPref } }
+    'panel.getWorkflowExecutionProgress': {
+      input: WorkflowExecutionProgressInput
+      output: WorkflowExecutionProgressResponse
+    }
+    'panel.readRunFile': {
+      input: ReadRunFileInput
+      output: ReadRunFileResponse
+    }
   }
   interface PluginPanelEvents {
     'backend.status': BackendStatus
