@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-08
+
+### Added
+- **Artifact Preview Modal** in **Sessions** with Markdown rendering, read-only LLM translation, and one-click copy.
+- New worker RPCs (`panel.listWorkspaceTerminals`, `panel.focusTerminal`, `panel.translateText`) for listing/focusing active workspace terminal sessions and translating text content.
+- **Unified Control System** (`src/panel/core/controls.js`) standardizing selects, checkboxes, tooltips, and button hierarchy with native form semantics and improved keyboard and narrow-screen usability.
+- **Skill Safe Update** workflow in **Doctor & Config** (allowlisted `skill-update` CLI action) with conflict pre-check, safe update, force overwrite, and Agent-assisted merge entry, alongside collapsible persisted Doctor modules.
+- Expanded unit and VM-based panel regression tests in `src/worker.test.ts` covering workspace metadata resolution, unified controls, Skill safe updates, artifact preview/translation, terminal RPCs, and Triage/Telemetry signal handling.
+
+### Changed
+- Unified workspace project, worktree/folder, branch, and path resolution across the panel header and status bar, deduplicating identical labels and adding status/path tooltips with project-list, project-ID, and directory fallbacks.
+- Driven **Telemetry & Health** alerts from real backend signals (such as `promotion_candidates`) and aligned Skill governance prompts with `kb candidates route` / `publish` flows.
+- Filtered completed todo/triage items so Triage badges and pending candidate counts stay accurate.
+
+### Fixed
+- Fixed session list sorting, concurrent request race conditions, and narrow-viewport layout overflow across panel views.
+
 ## [0.3.0] - 2026-12-08
 
 ### Added
