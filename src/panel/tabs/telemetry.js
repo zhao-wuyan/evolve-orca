@@ -39,7 +39,8 @@ function buildTelemetryCompositePrompt(selectedIds, ctx) {
           'Steps:',
           '1. Inspect each finding target (`evolve kb get <id> --resolved`) prioritizing P0 -> P1 -> P2.',
           '2. Prepare minimal fixes (Wiki updates via `evolve kb propose`, never direct edits to `wiki/entries/`; stale/broken anchor updates; conflict or consolidation actions).',
-          '3. Present the fix plan for my approval before applying changes.',
+          `3. ${workspaceScratchGuardrail()}`,
+          '4. Present the fix plan for my approval before applying changes.',
         ].filter(Boolean).join('\n')
       : [
           `请按 ew-knowledge-curate 与 ew-knowledge 技能修复当前工作区的 ${findings.length} 条健康告警 Lint（${summaryLine}，作用域：${telScopeLabel}）。`,
@@ -51,7 +52,8 @@ function buildTelemetryCompositePrompt(selectedIds, ctx) {
           '请按以下步骤执行：',
           '1. 按 P0 → P1 → P2 优先级读取相关条目原文（`evolve kb get <id> --resolved`）并对照代码核实；',
           '2. 整理最小修复方案（涉及 Wiki 改动一律通过 `evolve kb propose`，严禁直接修改 `wiki/entries/`；失效锚点/过时内容更新或退役）；',
-          '3. 先给我输出修复清单，等我确认后再执行应用。',
+          `3. ${workspaceScratchGuardrail()}`,
+          '4. 先给我输出修复清单，等我确认后再执行应用。',
         ].filter(Boolean).join('\n');
     return { prompt, scopeLabel };
   }
@@ -111,7 +113,8 @@ function buildTelemetryCompositePrompt(selectedIds, ctx) {
         '',
         'Steps:',
         ...steps.map((s, idx) => `${idx + 1}. ${s}`),
-        `${steps.length + 1}. Present a prioritized action plan and wait for my explicit confirmation before mutating Wiki (\`evolve kb propose\` -> \`apply\`, never edit \`wiki/entries/\` directly) or KB records.`,
+        `${steps.length + 1}. ${workspaceScratchGuardrail()}`,
+        `${steps.length + 2}. Present a prioritized action plan and wait for my explicit confirmation before mutating Wiki (\`evolve kb propose\` -> \`apply\`, never edit \`wiki/entries/\` directly) or KB records.`,
       ].filter((line, idx, arr) => !(line === '' && arr[idx - 1] === '')).join('\n')
     : [
         `请按 ew-knowledge-curate（涉及 Wiki 更新时遵循 ew-knowledge）对当前知识库做一次健康整理（作用域：${telScopeLabel}，时间范围：${telSinceLabel}；范围：${parts.join('、')}）。`,
@@ -120,7 +123,8 @@ function buildTelemetryCompositePrompt(selectedIds, ctx) {
         '',
         '请按以下步骤执行：',
         ...steps.map((s, idx) => `${idx + 1}. ${s}`),
-        `${steps.length + 1}. 先输出按优先级排序的整理方案，等我确认后再执行写入与应用（Wiki 改动一律走 \`evolve kb propose\` → \`apply\`，严禁直接修改 \`wiki/entries/\`）。`,
+        `${steps.length + 1}. ${workspaceScratchGuardrail()}`,
+        `${steps.length + 2}. 先输出按优先级排序的整理方案，等我确认后再执行写入与应用（Wiki 改动一律走 \`evolve kb propose\` → \`apply\`，严禁直接修改 \`wiki/entries/\`）。`,
       ].filter((line, idx, arr) => !(line === '' && arr[idx - 1] === '')).join('\n');
 
   return { prompt, scopeLabel };

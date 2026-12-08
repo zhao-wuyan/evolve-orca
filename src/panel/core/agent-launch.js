@@ -3,6 +3,12 @@ const MODEL_PICKER_CHECK_SVG = '<svg class="model-opt-check" viewBox="0 0 12 12"
 const MODEL_PICKER_SEARCH_SVG = '<svg class="model-search-icon" viewBox="0 0 14 14" fill="none" aria-hidden="true"><circle cx="6.2" cy="6.2" r="4.1" stroke="currentColor" stroke-width="1.3"/><path d="M9.4 9.4L12.1 12.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
 const SKILL_MENU_CARET_SVG = '<svg class="conflict-resolve-caret" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>';
 
+function workspaceScratchGuardrail() {
+  return state.lang === 'en'
+    ? 'Never create temporary directories or scratch files (e.g. `.tmp-*`, `.gov/`) inside the repository root; write any JSON dumps, helper scripts, or `evolve kb propose` draft files to the OS temp directory (`$env:TEMP` / `/tmp`) or gitignored `.evolve/tmp/` and clean them up afterward.'
+    : '严禁在项目仓库根目录创建 `.tmp-*`、`.gov/` 等临时目录或中间文件；如需导出 JSON、跑统计脚本或暂存 `evolve kb propose` 草案文件，一律写入系统临时目录（`$env:TEMP` / `/tmp`）或已被忽略的 `.evolve/tmp/`，并在结束后清理。';
+}
+
 function renderSkillActionButton(opts) {
   const id = String((opts && opts.id) || 'skill-action');
   const label = String((opts && (opts.label || opts.triggerLabel)) || tr('Agent 处理', 'Run w/ Agent'));

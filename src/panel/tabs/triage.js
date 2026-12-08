@@ -135,7 +135,8 @@ function buildConflictCuratePrompt(list, scopeLabel, candidateLookup) {
         '1. Read both full texts (read closeout candidate from .evolve/closeout.db if candidate:* and read Wiki entry via `evolve kb get <id> --memory-backend local --resolved`).',
         '2. Summarize whether this is a real contradiction, an incremental addition, or a duplicate overlap, and recommend the resolution (`resolved_merged` / `resolved_superseded` / `dismissed`).',
         '3. If the Wiki needs an update, stage a `evolve kb propose` draft only (never edit `wiki/entries/` directly or apply without confirmation).',
-        '4. Wait for my confirmation before running `evolve kb apply` or `evolve kb conflicts resolve`.',
+        `4. ${workspaceScratchGuardrail()}`,
+        '5. Wait for my confirmation before running `evolve kb apply` or `evolve kb conflicts resolve`.',
       ].join('\n');
     }
     return [
@@ -147,7 +148,8 @@ function buildConflictCuratePrompt(list, scopeLabel, candidateLookup) {
       '1. 读取两边完整正文（candidate:* 从 .evolve/closeout.db 读取，Wiki 条目用 `evolve kb get <id> --memory-backend local --resolved` 读取）；',
       '2. 判断属于真实矛盾、值得吸收的新增要点，还是纯重复重叠，并给出推荐裁决（resolved_merged / resolved_superseded / dismissed）；',
       '3. 若需要更新 Wiki，仅通过 `evolve kb propose` 暂存变更提案（禁止直接改写 wiki/entries/ 或未经确认执行 apply）；',
-      '4. 呈现简洁结论等我确认后，再执行 `evolve kb apply` 和 `evolve kb conflicts resolve`。',
+      `4. ${workspaceScratchGuardrail()}`,
+      '5. 呈现简洁结论等我确认后，再执行 `evolve kb apply` 和 `evolve kb conflicts resolve`。',
     ].join('\n');
   }
 
@@ -167,7 +169,8 @@ function buildConflictCuratePrompt(list, scopeLabel, candidateLookup) {
       '   - Real conflicts: highlight exact contradiction & recommended choice;',
       '   - Valuable incremental points: consolidate into minimal `evolve kb propose` Wiki update draft(s) (do not apply yet, never write `wiki/entries/` directly);',
       '   - Redundant overlaps already covered by Wiki: list for batch `evolve kb conflicts resolve --status dismissed` or `resolved_superseded`.',
-      '3. Wait for my approval on the table before executing batch `kb apply` and `kb conflicts resolve`.',
+      `3. ${workspaceScratchGuardrail()}`,
+      '4. Wait for my approval on the table before executing batch `kb apply` and `kb conflicts resolve`.',
     ].filter(Boolean).join('\n');
   }
   return [
@@ -183,7 +186,8 @@ function buildConflictCuratePrompt(list, scopeLabel, candidateLookup) {
     '   - 真实冲突（conflict）：标出具体矛盾点与建议取舍；',
     '   - 值得吸收的新增要点：合并打包成尽量少的 `evolve kb propose` 提案暂存（先不要 apply，严禁直接修改 `wiki/entries/`）；',
     '   - 已被 Wiki 覆盖的纯重叠（overlap）：列出清单建议批量 `dismissed` 或 `resolved_superseded`；',
-    '3. 等我确认方案后，再批量执行 `evolve kb apply` 和 `evolve kb conflicts resolve`。',
+    `3. ${workspaceScratchGuardrail()}`,
+    '4. 等我确认方案后，再批量执行 `evolve kb apply` 和 `evolve kb conflicts resolve`。',
   ].filter(Boolean).join('\n');
 }
 
@@ -211,7 +215,8 @@ function buildHarvestCandidatesPrompt(candidates) {
       '   - Publish to Wiki (`evolve kb propose`, never write `wiki/entries/` directly);',
       '   - Route to Skill / deterministic check (`skill-design` / `skill-addition` / `deterministic-check`);',
       '   - Skip / duplicate noise already covered.',
-      '3. Present a concise review table and wait for my confirmation before executing `kb propose` / `kb apply` / candidate routing.',
+      `3. ${workspaceScratchGuardrail()}`,
+      '4. Present a concise review table and wait for my confirmation before executing `kb propose` / `kb apply` / candidate routing.',
     ].filter(Boolean).join('\n');
   }
   return [
@@ -227,7 +232,8 @@ function buildHarvestCandidatesPrompt(candidates) {
     '   - 值得发布到 Wiki：给出目标条目与合并后的 `evolve kb propose` 草案（严禁直接改写 `wiki/entries/`）；',
     '   - 适合路由到 Skill 或确定性检查：标明 `skill-design` / `skill-addition` / `deterministic-check` 及目标 Skill ID；',
     '   - 重复或低价值噪音：建议跳过/标记已处理；',
-    '3. 等我确认方案后，再执行 `kb propose` / `kb apply` 或候选路由写入。',
+    `3. ${workspaceScratchGuardrail()}`,
+    '4. 等我确认方案后，再执行 `kb propose` / `kb apply` 或候选路由写入。',
   ].filter(Boolean).join('\n');
 }
 
@@ -324,7 +330,8 @@ function buildRemindersPrompt(reminders, mode) {
         'Steps:',
         '1. Group reminders by conversation/session and check existing Wiki & working memory first to see what is already recorded.',
         '2. Note that `evolve kb harvest conversation` performs a full rescan and only produces staged candidates (not Wiki writes). If most conclusions of a session are already in the KB with only 1–2 incremental facts left, prefer `evolve kb reminders ack` + targeted `evolve kb add` instead of full-thread harvest to avoid duplicate candidates/conflicts.',
-        '3. Present a concise triage plan (Harvest / Ack + Incremental kb add / Ack) and wait for my confirmation before running commands.',
+        `3. ${workspaceScratchGuardrail()}`,
+        '4. Present a concise triage plan (Harvest / Ack + Incremental kb add / Ack) and wait for my confirmation before running commands.',
       ].filter(Boolean).join('\n');
     }
     return [
@@ -337,7 +344,8 @@ function buildRemindersPrompt(reminders, mode) {
       '请按以下步骤执行：',
       '1. 按会话归并提醒，先核对现有 Wiki 与记忆库中已沉淀的记录，排查重复项；',
       '2. 注意 `evolve kb harvest conversation` 会全量重扫会话且仅产出暂存候选（不直接写 Wiki）：若某会话大部分结论已入库、仅剩少量增量，优先走「`evolve kb reminders ack` + 单条 `evolve kb add`」，避免全量重扫制造重复候选与冲突；仅对高净值且尚未提炼的会话执行 `harvest conversation`；',
-      '3. 先输出分诊处理表（全量提炼 / 消除+增量补录 / 确认消除），等我确认后再执行命令。',
+      `3. ${workspaceScratchGuardrail()}`,
+      '4. 先输出分诊处理表（全量提炼 / 消除+增量补录 / 确认消除），等我确认后再执行命令。',
     ].filter(Boolean).join('\n');
   }
 
@@ -353,7 +361,8 @@ function buildRemindersPrompt(reminders, mode) {
       '1. Group reminders by conversation/session and check existing Wiki & working memory first to see what is already recorded.',
       '2. Note that `evolve kb harvest conversation` performs a full rescan and only produces staged candidates (not Wiki writes). If most conclusions of a session are already in the KB with only 1–2 incremental facts left, prefer `evolve kb reminders ack` + targeted `evolve kb add` instead of full-thread harvest to avoid duplicate candidates/conflicts.',
       '3. Evaluate `evolve_signal` items to see if any reflect real Skill/workflow defects requiring `/workflow-evolve` vs routine fixes safe to `ack`.',
-      '4. Present a concise triage plan (Harvest / Ack + Incremental kb add / Workflow-Evolve / Ack) and wait for my confirmation before running commands.',
+      `4. ${workspaceScratchGuardrail()}`,
+      '5. Present a concise triage plan (Harvest / Ack + Incremental kb add / Workflow-Evolve / Ack) and wait for my confirmation before running commands.',
     ].filter(Boolean).join('\n');
   }
   return [
@@ -367,7 +376,8 @@ function buildRemindersPrompt(reminders, mode) {
     '1. 按会话归并提醒，先核对现有 Wiki 与记忆库中已沉淀的记录，排查重复项；',
     '2. 注意 `evolve kb harvest conversation` 会全量重扫会话且仅产出暂存候选（不直接写 Wiki）：若某会话大部分结论已入库、仅剩少量增量，优先走「`evolve kb reminders ack` + 单条 `evolve kb add`」，避免全量重扫制造重复候选与冲突；仅对高净值且尚未提炼的会话执行 `harvest conversation`；',
     '3. 检查 `evolve_signal` 是否属于真实的 Skill/流程缺陷（若是则走 `/workflow-evolve` 评估），普通排错/样式微调直接建议 `ack`；',
-    '4. 先输出分诊处理表（全量提炼 / 消除+增量补录 / 演进 / 确认消除），等我确认后再执行命令。',
+    `4. ${workspaceScratchGuardrail()}`,
+    '5. 先输出分诊处理表（全量提炼 / 消除+增量补录 / 演进 / 确认消除），等我确认后再执行命令。',
   ].filter(Boolean).join('\n');
 }
 
@@ -591,6 +601,7 @@ function buildTriageCompositePrompt(selectedIds, buckets) {
         'Guardrails & Output:',
         '- Process items in pipeline order so overlapping reminders, candidates, conflicts, and Wiki drafts are consolidated once instead of duplicating work.',
         '- Never edit `wiki/entries/` directly; stage Wiki updates via `evolve kb propose` only.',
+        `- ${workspaceScratchGuardrail()}`,
         '- Present one concise combined triage table and wait for my explicit confirmation before running `kb apply`, `kb conflicts resolve`, `reminders ack`, or any Skill file edits.',
       ].join('\n')
     : [
@@ -601,6 +612,7 @@ function buildTriageCompositePrompt(selectedIds, buckets) {
         '治理约束与输出要求：',
         '- 按上下游顺序统一去重合并，避免同一条结论在提醒、候选、冲突和 Wiki 提案间重复处理；',
         '- 严禁直接改写 `wiki/entries/`，所有 Wiki 改动一律通过 `evolve kb propose` 暂存提案；',
+        `- ${workspaceScratchGuardrail()}`,
         '- 先呈现一张精简的综合治理方案汇总表，等我明确确认后，再批量执行 `kb apply`、`kb conflicts resolve`、`reminders ack` 或 Skill 文件修改。',
       ].join('\n');
 

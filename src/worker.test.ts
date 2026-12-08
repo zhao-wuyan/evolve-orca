@@ -2995,11 +2995,13 @@ test('P0/P1/P2: multi-scope Agent launch composer, click-only menus, and Cmd+K q
 
   assert.deepEqual(Array.from(res.defaultSelected), ['candidates', 'conflicts', 'changes', 'reminders_closeout'], 'unified triage should pre-select knowledge scopes while keeping evolve_signal opt-in')
   assert.ok(res.defaultPrompt.includes('ew-knowledge + ew-knowledge-curate') && res.defaultPrompt.includes('收尾候选提醒') && res.defaultPrompt.includes('知识冲突裁决'), 'multi-scope prompt should compose ordered governance stages')
+  assert.ok(res.defaultPrompt.includes('.evolve/tmp/') && res.defaultPrompt.includes('.tmp-*'), 'triage composite prompt should include workspace scratch guardrail')
   assert.ok(res.defaultModalHtml.includes('data-launch-scope-id="reminders_evolve"') && res.defaultModalHtml.includes('id="agent-launch-scope-all"'), 'launch modal should render interactive scope chips and select-all action')
   assert.ok(res.closeoutOnlyPrompt.includes('closeout_candidate') && !res.closeoutOnlyPrompt.includes('/workflow-evolve'), 'closeout-only reminder scope should omit /workflow-evolve')
   assert.ok(res.emptyScopeHtml.includes('agent-scope-empty') && res.emptyScopeHtml.includes('id="agent-launch-submit" disabled'), 'deselecting all scopes should show warning and disable launch button')
   assert.deepEqual(Array.from(res.telSelected), ['lint', 'zero_hits', 'freshness'], 'telemetry curate should pre-select lint, zero_hits, and freshness')
   assert.ok(res.telPrompt.includes('missing-topic') && res.telPrompt.includes('Stale rule'), 'telemetry composite prompt should include selected findings and zero-hit queries')
+  assert.ok(res.telPrompt.includes('.evolve/tmp/') && res.telPrompt.includes('.tmp-*'), 'telemetry composite prompt should include workspace scratch guardrail')
   assert.ok(res.cmdEmptyHtml.includes('data-cmd-action="quick-triage-all"') && res.cmdEmptyHtml.includes('data-cmd-action="quick-kb-export"'), 'Cmd+K empty state should render quick Skill actions')
   assert.ok(res.cmdNotionHtml.includes('data-cmd-action="quick-kb-export"') && !res.cmdNotionHtml.includes('data-cmd-action="quick-openviking"'), 'Cmd+K query should filter quick Skill actions by keywords')
   assert.deepEqual(Array.from(res.exportScopeIds), ['notion', 'local_bundle', 'custom_exporter'], 'selecting Notion export from Cmd+K should open multi-scope export launch modal')
