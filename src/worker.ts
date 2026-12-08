@@ -53,7 +53,7 @@ const ORCA_LIST_MODELS_TIMEOUT_MS = 25_000
 const ORCA_LAUNCH_AGENT_TIMEOUT_MS = 30_000
 const ORCA_MAX_PROMPT_CHARS = 16_000
 const VALID_REASONING_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh'])
-const MUTATING_CLI_ACTIONS = new Set(['harvest-pending', 'harvest-session', 'kb-config', 'kb-consolidate', 'skill-link-apply'])
+const MUTATING_CLI_ACTIONS = new Set(['harvest-pending', 'harvest-session', 'kb-config', 'kb-consolidate', 'skill-link-apply', 'skill-update'])
 const CACHEABLE_CLI_ACTIONS = new Set(['kb-topics', 'skill-status', 'skill-link-status', 'skill-validate', 'skill-learnings'])
 const CLI_CACHE_TTL_MS = 180_000
 const CLI_CACHE_MAX_ENTRIES = 40
@@ -1070,6 +1070,15 @@ export function buildCliActionArgs(input: PanelCliAction, root: string): string[
   if (input.action === 'skill-link-apply') {
     return ['skill', 'link', 'apply', '--root', root, '--format', 'json']
   }
+  if (input.action === 'skill-update') {
+    if (input.scope !== undefined && input.scope !== 'project' && input.scope !== 'user') {
+      throw invalidParamsError(`Invalid skill-update scope: ${String(input.scope)}`)
+    }
+    const scope = input.scope ?? 'project'
+    const args = ['skill', 'update', '--scope', scope, '--root', root, '--format', 'json']
+    if (input.force === true) args.push('--force')
+    return args
+  }
   if (input.action === 'skill-validate') {
     return ['skill', 'validate', '--all', '--working-tree', '--root', root, '--format', 'json']
   }
@@ -1984,7 +1993,9 @@ async function runEvolveCliAction(
       ? `session=${input.sessionId}`
       : input.action === 'skill-learnings'
         ? `entry=${input.entry}`
-        : input.action === 'kb-config'
+        : input.action === 'skill-update'
+          ? `scope=${input.scope ?? 'project'}${input.force ? ' · force' : ''}`
+          : input.action === 'kb-config'
           ? `scope=${input.scope ?? 'project'}${input.model ? ` · model=${input.model}` : ''}`
           : input.action === 'kb-consolidate'
             ? `scope=${input.scope ?? 'project'} · mode=${input.mode ?? 'auto'}${input.dryRun ? ' · dry-run' : ''}${input.forceFold ? ' · force-fold' : ''}`
@@ -2115,7 +2126,7 @@ async function runEvolveCliAction(
     })
   }
 
-  if (result.ok && input.action === 'skill-link-apply') {
+  if (result.ok && (input.action === 'skill-link-apply' || input.action === 'skill-update')) {
     invalidateSkillCaches(root)
   }
 

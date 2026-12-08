@@ -168,6 +168,21 @@ color: var(--muted-fg);
 .btn.ghost:hover:not(:disabled) { background: var(--muted); color: var(--fg); border-color: transparent; }
 .btn:disabled { opacity: 0.45; cursor: default; }
 .btn.sm { height: 24px; padding: 0 8px; font-size: 11px; }
+.btn.ai {
+border-color: color-mix(in srgb, #a78bfa 34%, var(--border));
+background: color-mix(in srgb, #8b5cf6 9%, var(--card));
+color: var(--fg);
+}
+.btn.ai:hover:not(:disabled) {
+background: color-mix(in srgb, #8b5cf6 18%, var(--card));
+border-color: color-mix(in srgb, #a78bfa 55%, var(--border));
+}
+.ai-spark {
+color: #a78bfa;
+font-size: 10.5px;
+line-height: 1;
+flex-shrink: 0;
+}
 .btn.ok { color: var(--ok); border-color: rgba(34, 197, 94, 0.32); }
 .btn.ok:hover:not(:disabled) { background: rgba(34, 197, 94, 0.14); border-color: rgba(34, 197, 94, 0.5); }
 .btn.danger { color: var(--danger); border-color: rgba(239, 68, 68, 0.35); }
@@ -275,16 +290,18 @@ outline: none;
 }
 .floating-tooltip {
 position: fixed;
-z-index: 999;
-max-width: min(280px, calc(100vw - 20px));
-padding: 8px 10px;
+z-index: 1050;
+max-width: min(280px, calc(100vw - 16px));
+padding: 6px 9px;
 border-radius: var(--r-ctrl);
-background: var(--surface-float);
+background: color-mix(in srgb, var(--popover) 96%, var(--fg) 4%);
 color: var(--popover-fg);
 border: 1px solid var(--border-float);
-box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-font-size: 11.5px;
-line-height: 1.5;
+backdrop-filter: blur(8px);
+box-shadow: 0 10px 24px rgba(0, 0, 0, 0.44), 0 2px 6px rgba(0, 0, 0, 0.28);
+font-size: 11px;
+line-height: 1.45;
+letter-spacing: 0.005em;
 white-space: pre-line;
 overflow-wrap: anywhere;
 pointer-events: none;
@@ -573,6 +590,238 @@ color: var(--fg);
 font-weight: 400;
 }
 .select.sm { height: 24px; padding: 0 6px; font-size: 11px; }
+.ui-select {
+position: relative;
+display: inline-flex;
+align-items: stretch;
+width: 100%;
+min-width: 0;
+max-width: 100%;
+flex-shrink: 0;
+}
+.ui-select-native {
+position: absolute !important;
+opacity: 0 !important;
+pointer-events: none !important;
+width: 0 !important;
+height: 0 !important;
+margin: 0 !important;
+padding: 0 !important;
+border: 0 !important;
+overflow: hidden !important;
+}
+.ui-select-trigger {
+appearance: none;
+flex: 1 1 auto;
+width: 100%;
+min-width: 0;
+height: 28px;
+padding: 0 7px 0 8px;
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 6px;
+border: 1px solid var(--border);
+border-radius: var(--r-ctrl);
+background: var(--card);
+color: var(--fg);
+font: inherit;
+font-size: 11.5px;
+text-align: left;
+cursor: pointer;
+transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease;
+}
+.ui-select.sm .ui-select-trigger {
+height: 24px;
+padding: 0 6px 0 7px;
+font-size: 11px;
+}
+.ui-select.agent-select .ui-select-trigger {
+height: 30px;
+padding: 0 8px;
+font-size: 11.5px;
+}
+.ui-select-trigger:hover:not(:disabled) {
+border-color: var(--muted-fg);
+background: var(--muted);
+}
+.ui-select-trigger:focus-visible,
+.ui-select-trigger.open {
+outline: none;
+border-color: var(--muted-fg);
+box-shadow: 0 0 0 2px var(--ring);
+}
+.ui-select-trigger:disabled {
+opacity: 0.55;
+cursor: not-allowed;
+}
+.ui-select-label {
+flex: 1;
+min-width: 0;
+overflow: hidden;
+text-overflow: ellipsis;
+white-space: nowrap;
+}
+.ui-select-caret {
+width: 12px;
+height: 12px;
+flex-shrink: 0;
+color: var(--muted-fg);
+transition: transform 140ms ease, color 140ms ease;
+}
+.ui-select-trigger.open .ui-select-caret {
+transform: rotate(180deg);
+color: var(--fg);
+}
+.ui-select-popover {
+position: fixed;
+z-index: 980;
+background: var(--popover);
+color: var(--popover-fg);
+border: 1px solid var(--border-float);
+border-radius: var(--r-panel);
+box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.28);
+overflow: hidden;
+}
+.ui-select-list {
+max-height: 260px;
+overflow-y: auto;
+padding: 4px;
+display: flex;
+flex-direction: column;
+gap: 2px;
+}
+.ui-select-group {
+display: flex;
+flex-direction: column;
+gap: 1px;
+}
+.ui-select-group + .ui-select-group {
+margin-top: 4px;
+padding-top: 4px;
+border-top: 1px solid var(--border);
+}
+.ui-select-group-head {
+padding: 4px 8px 2px;
+font-size: 10px;
+font-weight: 600;
+letter-spacing: 0.02em;
+color: var(--muted-fg);
+}
+.ui-select-opt {
+appearance: none;
+width: 100%;
+text-align: left;
+border: 1px solid transparent;
+border-radius: var(--r-ctrl);
+background: transparent;
+color: var(--fg);
+padding: 6px 8px;
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 8px;
+cursor: pointer;
+font: inherit;
+font-size: 11.5px;
+line-height: 1.32;
+transition: background 90ms ease, border-color 90ms ease;
+}
+.ui-select-opt:hover:not(:disabled),
+.ui-select-opt.highlighted:not(:disabled) {
+background: var(--muted);
+outline: none;
+}
+.ui-select-opt.active {
+background: var(--accent);
+border-color: var(--border);
+}
+.ui-select-opt.active.highlighted {
+border-color: var(--muted-fg);
+}
+.ui-select-opt:disabled {
+opacity: 0.45;
+cursor: not-allowed;
+}
+.ui-select-opt-label {
+flex: 1;
+min-width: 0;
+overflow: hidden;
+text-overflow: ellipsis;
+white-space: nowrap;
+}
+.ui-select-check {
+width: 13px;
+height: 13px;
+flex-shrink: 0;
+color: var(--fg);
+}
+input[type="checkbox"] {
+appearance: none;
+-webkit-appearance: none;
+position: relative;
+display: inline-grid;
+place-content: center;
+width: 14px;
+height: 14px;
+margin: 0;
+flex-shrink: 0;
+border-radius: 3.5px;
+border: 1px solid color-mix(in srgb, var(--muted-fg) 52%, var(--border));
+background: var(--card);
+color: var(--primary-fg);
+cursor: pointer;
+vertical-align: middle;
+transition: background 110ms ease, border-color 110ms ease, box-shadow 110ms ease;
+}
+input[type="checkbox"]::after {
+content: '';
+width: 7px;
+height: 4px;
+border-left: 1.75px solid currentColor;
+border-bottom: 1.75px solid currentColor;
+transform: translateY(-0.5px) rotate(-45deg) scale(0);
+opacity: 0;
+transition: transform 110ms ease, opacity 90ms ease;
+}
+input[type="checkbox"]:hover:not(:disabled) {
+border-color: var(--muted-fg);
+background: var(--muted);
+}
+input[type="checkbox"]:checked {
+background: var(--primary);
+border-color: var(--primary);
+}
+input[type="checkbox"]:checked::after {
+transform: translateY(-0.5px) rotate(-45deg) scale(1);
+opacity: 1;
+}
+input[type="checkbox"]:checked:hover:not(:disabled) {
+opacity: 0.9;
+}
+input[type="checkbox"]:focus-visible {
+outline: none;
+box-shadow: 0 0 0 2px var(--ring);
+}
+input[type="checkbox"]:disabled {
+opacity: 0.45;
+cursor: not-allowed;
+}
+.check-label {
+display: inline-flex;
+align-items: center;
+gap: 6px;
+font-size: 11.5px;
+color: var(--muted-fg);
+white-space: nowrap;
+cursor: pointer;
+user-select: none;
+transition: color 110ms ease;
+}
+.check-label:hover,
+.check-label:has(> input[type="checkbox"]:checked) {
+color: var(--fg);
+}
 .textarea {
 padding: 6px 9px;
 resize: vertical;
@@ -698,6 +947,82 @@ background: var(--bg);
 min-width: 0;
 }
 .kv-cell.full { grid-column: 1 / -1; }
+.kv-list {
+display: flex;
+flex-direction: column;
+border-top: 1px solid var(--border);
+margin-top: -2px;
+}
+.kv-line {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 12px;
+padding: 5px 2px;
+min-width: 0;
+font-size: 11.5px;
+line-height: 1.35;
+}
+.kv-line + .kv-line {
+border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+.kv-line:last-child {
+padding-bottom: 0;
+}
+.kv-key {
+color: var(--muted-fg);
+white-space: nowrap;
+flex-shrink: 0;
+}
+.kv-val {
+min-width: 0;
+overflow: hidden;
+text-overflow: ellipsis;
+white-space: nowrap;
+text-align: right;
+}
+.row-item.skill-row {
+padding: 5px 6px;
+gap: 5px;
+}
+.skill-row-id {
+display: inline-flex;
+align-items: baseline;
+gap: 6px;
+min-width: 0;
+flex: 1;
+overflow: hidden;
+}
+.skill-row-name {
+font-weight: 500;
+color: var(--fg);
+overflow: hidden;
+text-overflow: ellipsis;
+white-space: nowrap;
+min-width: 0;
+}
+.skill-row-ver {
+font-family: var(--font-mono);
+font-size: 10.5px;
+color: var(--muted-fg);
+white-space: nowrap;
+flex-shrink: 0;
+}
+.skill-conflict-box {
+padding: 8px 10px;
+border-radius: var(--r-ctrl);
+border: 1px solid rgba(245, 158, 11, 0.38);
+background: rgba(245, 158, 11, 0.08);
+display: flex;
+flex-direction: column;
+gap: 6px;
+font-size: 11.5px;
+}
+.skill-conflict-title {
+color: var(--warn);
+font-weight: 600;
+font-size: 11.5px;
+}
 @media (max-width: 360px) {
 .form-grid-2, .form-grid-3, .kv-grid { grid-template-columns: 1fr; }
 }
@@ -1318,6 +1643,11 @@ touch-action: manipulation;
 .input, .select, .textarea { font-size: 16px; }
 .input, .select { min-height: 38px; }
 .select.sm { min-height: 32px; font-size: 14px; }
+.ui-select-trigger { min-height: 38px; font-size: 14px; }
+.ui-select.sm .ui-select-trigger { min-height: 32px; font-size: 13px; }
+.ui-select-opt { padding: 8px 10px; font-size: 13px; }
+input[type="checkbox"] { width: 16px; height: 16px; }
+.check-label { min-height: 28px; }
 .row-item { padding: 10px 8px; }
 .cmd-item { padding: 10px; }
 }
@@ -2466,8 +2796,8 @@ grid-template-columns: 1fr;
       </div>
       <div style="display:flex;gap:6px;align-items:center;flex-shrink:0;">
         <button id="btn-activity" class="btn sm activity-btn" type="button" data-tip="查看后台任务执行进度、命令上下文与实时输出日志">任务</button>
-        <button id="btn-cmdk" class="btn sm" type="button" title="跨源统一检索（Cmd/Ctrl+K）"><span class="kb-shortcut-label">⌘K</span><span class="touch-search-label">搜索</span></button>
-        <button id="btn-refresh" class="btn sm" type="button">刷新</button>
+        <button id="btn-cmdk" class="btn sm" type="button" data-tip="跨源统一检索知识库、代码图谱与快捷 Skill（Cmd/Ctrl+K）"><span class="kb-shortcut-label">⌘K</span><span class="touch-search-label">搜索</span></button>
+        <button id="btn-refresh" class="btn sm" type="button" data-tip="跳过缓存强制刷新当前工作区的全部面板数据">刷新</button>
       </div>
     </header>
 
@@ -2688,6 +3018,7 @@ const tLintCat = (v) => tEnum('lintCat', v);
 const CODE_MODULE_DEFAULTS = ['summary', 'deps', 'hubs'];
 const TRIAGE_MODULE_DEFAULTS = ['unharvested', 'closeouts', 'candidates', 'changes', 'appliedChanges', 'conflicts', 'reminders', 'hookJobs'];
 const TELEMETRY_MODULE_DEFAULTS = ['overview', 'consolidate', 'queries', 'lint', 'graph', 'export'];
+const DOCTOR_MODULE_DEFAULTS = ['connection', 'features', 'storage', 'model', 'hooks', 'backlog', 'exporters', 'rawJson', 'skillAssets', 'skillLinks', 'skillValidate'];
 const state = {
 langPref: 'auto',
 lang: resolveUiLang('auto'),
@@ -2731,6 +3062,8 @@ skillLearningsCache: {},
 skillCachedFlags: { status: false, links: false, validate: false },
 skillLoading: false,
 skillError: null,
+skillUpdateConfirm: false,
+skillUpdateResult: null,
 tabDirty: { triage: true, kb: true, telemetry: true, sessions: true, codegraph: true, doctor: true },
 hostQuery: '',
 hostFilter: '',
@@ -2811,6 +3144,7 @@ runningKey: null,
 triageOpen: { diffId: null, publishKey: null, routeKey: null, conflictId: null },
 triageLayout: { order: [...TRIAGE_MODULE_DEFAULTS], collapsed: {} },
 telemetryLayout: { order: [...TELEMETRY_MODULE_DEFAULTS], collapsed: {} },
+doctorLayout: { order: [...DOCTOR_MODULE_DEFAULTS], collapsed: { rawJson: true } },
 sseRefreshPending: false,
 lastRefreshFinishedAt: 0,
 lastLocalMutationAt: 0,
@@ -2829,16 +3163,30 @@ return `<button type="button" class="help-tip" aria-label="${escapeHtml(tipText)
 }
 const tooltipEl = $('floating-tooltip');
 let activeTooltipTarget = null;
+let tooltipHoverTimer = null;
+function cancelTooltipTimer() {
+if (tooltipHoverTimer) {
+clearTimeout(tooltipHoverTimer);
+tooltipHoverTimer = null;
+}
+}
+function isTooltipSuppressedFor(target) {
+if (!target) return true;
+if (target.classList && target.classList.contains('open')) return true;
+if (typeof target.getAttribute === 'function' && target.getAttribute('aria-expanded') === 'true') return true;
+return false;
+}
 function showTooltip(target) {
+cancelTooltipTimer();
 const text = target && target.dataset && target.dataset.tip;
-if (!text) return;
+if (!text || isTooltipSuppressedFor(target)) return;
 activeTooltipTarget = target;
 tooltipEl.textContent = text;
 tooltipEl.hidden = false;
 tooltipEl.classList.remove('open');
 const rect = target.getBoundingClientRect();
 const tipRect = tooltipEl.getBoundingClientRect();
-const pad = 10;
+const pad = 8;
 let left = rect.left + rect.width / 2 - tipRect.width / 2;
 left = Math.max(pad, Math.min(window.innerWidth - tipRect.width - pad, left));
 let top = rect.bottom + 6;
@@ -2850,6 +3198,7 @@ tooltipEl.style.top = `${Math.round(top)}px`;
 requestAnimationFrame(() => tooltipEl.classList.add('open'));
 }
 function hideTooltip() {
+cancelTooltipTimer();
 activeTooltipTarget = null;
 tooltipEl.classList.remove('open');
 tooltipEl.hidden = true;
@@ -2857,13 +3206,26 @@ tooltipEl.hidden = true;
 document.addEventListener('pointerover', (e) => {
 if (e.pointerType === 'touch') return;
 const target = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
-if (target && target !== activeTooltipTarget) showTooltip(target);
+if (!target || isTooltipSuppressedFor(target)) return;
+if (target === activeTooltipTarget && !tooltipEl.hidden) return;
+cancelTooltipTimer();
+tooltipHoverTimer = setTimeout(() => {
+tooltipHoverTimer = null;
+if (target.isConnected && !isTooltipSuppressedFor(target)) {
+showTooltip(target);
+}
+}, 180);
 });
 document.addEventListener('pointerout', (e) => {
 if (e.pointerType === 'touch') return;
 const target = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
 if (target && (!e.relatedTarget || !target.contains(e.relatedTarget))) hideTooltip();
 });
+document.addEventListener('pointerdown', (e) => {
+const target = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
+if (target && target.classList && target.classList.contains('help-tip')) return;
+hideTooltip();
+}, true);
 document.addEventListener('click', (e) => {
 const target = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
 if (target && target.classList && target.classList.contains('help-tip')) {
@@ -2893,9 +3255,14 @@ function applyStaticI18n() {
 document.documentElement.lang = state.lang;
 const btnCmdk = $('btn-cmdk');
 if (btnCmdk) {
-btnCmdk.title = tr('跨源统一检索（Cmd/Ctrl+K）', 'Quick Search across KB & CodeGraph (Cmd/Ctrl+K)');
+btnCmdk.removeAttribute('title');
+btnCmdk.dataset.tip = tr('跨源统一检索知识库、代码图谱与快捷 Skill（Cmd/Ctrl+K）', 'Quick Search across KB, CodeGraph, and Skills (Cmd/Ctrl+K)');
 const touchLbl = btnCmdk.querySelector('.touch-search-label');
 if (touchLbl) touchLbl.textContent = tr('搜索', 'Search');
+}
+const btnRefresh = $('btn-refresh');
+if (btnRefresh) {
+btnRefresh.dataset.tip = tr('跳过缓存强制刷新当前工作区的全部面板数据', 'Bypass cache and force-refresh all panel data for this workspace');
 }
 if (typeof renderRefreshButton === 'function') {
 renderRefreshButton();
@@ -2937,6 +3304,397 @@ if (window.orca && window.orca.storage && typeof window.orca.storage.set === 'fu
 await window.orca.storage.set('uiLanguage', normalized);
 }
 } catch {}
+}
+const UI_SELECT_CARET_SVG = '<svg class="ui-select-caret" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const UI_SELECT_CHECK_SVG = '<svg class="ui-select-check" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 6.3L4.9 8.7L9.5 3.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+let uiSelectPopoverEl = null;
+let activeUiSelect = null;
+let uiSelectHighlightedIdx = -1;
+let uiSelectFlatOpts = [];
+function ensureUiSelectPopover() {
+if (uiSelectPopoverEl || typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') {
+return uiSelectPopoverEl;
+}
+const el = document.createElement('div');
+el.id = 'ui-select-popover';
+el.className = 'ui-select-popover';
+el.setAttribute('role', 'listbox');
+el.hidden = true;
+document.body.appendChild(el);
+uiSelectPopoverEl = el;
+return el;
+}
+function getSelectedOptionLabel(sel) {
+if (!sel || !sel.options || !sel.options.length) return '';
+const idx = sel.selectedIndex >= 0 ? sel.selectedIndex : 0;
+const opt = sel.options[idx];
+return opt ? String(opt.textContent || '').trim() : '';
+}
+function syncCustomSelect(sel) {
+if (!sel || !sel._uiSelectTrigger) return;
+const trigger = sel._uiSelectTrigger;
+const labelEl = trigger.querySelector('.ui-select-label');
+if (labelEl) {
+labelEl.textContent = getSelectedOptionLabel(sel);
+}
+trigger.disabled = Boolean(sel.disabled);
+const ariaLabel = sel.getAttribute('aria-label');
+if (ariaLabel) trigger.setAttribute('aria-label', ariaLabel);
+if (sel.dataset && sel.dataset.tip) {
+trigger.dataset.tip = sel.dataset.tip;
+}
+if (activeUiSelect === sel && sel.disabled) {
+closeUiSelectPopover(false);
+}
+}
+function positionUiSelectPopover(trigger, popover) {
+if (!trigger || !popover || typeof trigger.getBoundingClientRect !== 'function') return;
+const rect = trigger.getBoundingClientRect();
+const vw = window.innerWidth || 400;
+const vh = window.innerHeight || 600;
+const pad = 8;
+const gap = 4;
+const maxW = Math.max(120, Math.min(340, vw - pad * 2));
+popover.style.minWidth = `${Math.round(Math.min(rect.width, maxW))}px`;
+popover.style.maxWidth = `${Math.round(maxW)}px`;
+popover.style.width = 'auto';
+const popRect = popover.getBoundingClientRect();
+const popW = Math.min(maxW, Math.max(rect.width, Math.ceil(popRect.width)));
+popover.style.width = `${Math.round(popW)}px`;
+let left = rect.left;
+if (left + popW > vw - pad) {
+left = rect.right - popW;
+}
+left = Math.max(pad, Math.min(vw - popW - pad, left));
+const spaceBelow = vh - rect.bottom - pad - gap;
+const spaceAbove = rect.top - pad - gap;
+const listEl = popover.querySelector('.ui-select-list');
+const naturalH = Math.min(260, popRect.height || 180);
+let openAbove = false;
+let maxH = 260;
+if (spaceBelow < Math.min(naturalH, 160) && spaceAbove > spaceBelow) {
+openAbove = true;
+maxH = Math.max(96, Math.min(260, spaceAbove - 8));
+} else {
+maxH = Math.max(96, Math.min(260, spaceBelow - 8));
+}
+if (listEl) {
+listEl.style.maxHeight = `${Math.round(maxH)}px`;
+}
+const finalRect = popover.getBoundingClientRect();
+const top = openAbove
+? Math.max(pad, rect.top - finalRect.height - gap)
+: Math.min(vh - finalRect.height - pad, rect.bottom + gap);
+popover.style.left = `${Math.round(left)}px`;
+popover.style.top = `${Math.round(top)}px`;
+}
+function updateUiSelectHighlight(nextIdx) {
+if (!uiSelectPopoverEl || !uiSelectFlatOpts.length) return;
+const enabledIndices = uiSelectFlatOpts
+.map((o, i) => (o.disabled ? -1 : i))
+.filter((i) => i >= 0);
+if (!enabledIndices.length) {
+uiSelectHighlightedIdx = -1;
+return;
+}
+let targetIdx = nextIdx;
+if (targetIdx < 0) targetIdx = enabledIndices[enabledIndices.length - 1];
+if (targetIdx >= uiSelectFlatOpts.length) targetIdx = enabledIndices[0];
+if (uiSelectFlatOpts[targetIdx] && uiSelectFlatOpts[targetIdx].disabled) {
+targetIdx = enabledIndices[0];
+}
+uiSelectHighlightedIdx = targetIdx;
+const btns = uiSelectPopoverEl.querySelectorAll('.ui-select-opt');
+btns.forEach((btn) => {
+const idx = Number(btn.dataset.uiOptIdx);
+const isHl = idx === uiSelectHighlightedIdx;
+btn.classList.toggle('highlighted', isHl);
+if (isHl && typeof btn.scrollIntoView === 'function') {
+btn.scrollIntoView({ block: 'nearest' });
+}
+});
+}
+function closeUiSelectPopover(restoreFocus) {
+const prevSel = activeUiSelect;
+activeUiSelect = null;
+uiSelectHighlightedIdx = -1;
+uiSelectFlatOpts = [];
+if (uiSelectPopoverEl) {
+uiSelectPopoverEl.hidden = true;
+uiSelectPopoverEl.innerHTML = '';
+}
+if (prevSel && prevSel._uiSelectTrigger) {
+prevSel._uiSelectTrigger.classList.remove('open');
+prevSel._uiSelectTrigger.setAttribute('aria-expanded', 'false');
+if (restoreFocus && typeof prevSel._uiSelectTrigger.focus === 'function') {
+prevSel._uiSelectTrigger.focus();
+}
+}
+}
+function selectUiOptionAt(idx) {
+const sel = activeUiSelect;
+const opt = uiSelectFlatOpts[idx];
+if (!sel || !opt || opt.disabled) return;
+const changed = sel.value !== opt.value || sel.selectedIndex !== opt.nativeIndex;
+sel.selectedIndex = opt.nativeIndex;
+sel.value = opt.value;
+syncCustomSelect(sel);
+closeUiSelectPopover(true);
+if (changed && typeof sel.dispatchEvent === 'function') {
+sel.dispatchEvent(new Event('change', { bubbles: true }));
+sel.dispatchEvent(new Event('input', { bubbles: true }));
+}
+}
+function openUiSelectPopover(sel) {
+if (!sel || sel.disabled || !sel._uiSelectTrigger) return;
+const popover = ensureUiSelectPopover();
+if (!popover) return;
+if (activeUiSelect === sel && !popover.hidden) {
+closeUiSelectPopover(true);
+return;
+}
+if (activeUiSelect && activeUiSelect !== sel) {
+closeUiSelectPopover(false);
+}
+if (typeof hideTooltip === 'function') hideTooltip();
+if (typeof closeAllSkillActionMenus === 'function') closeAllSkillActionMenus(null);
+if (state && state.agentLaunch && state.agentLaunch.modelDropdownOpen && typeof closeModelDropdown === 'function') {
+closeModelDropdown(false);
+}
+if (state && state.kbTopicDropdownOpen) {
+state.kbTopicDropdownOpen = false;
+const tp = $('kb-topic-picker');
+if (tp) {
+const trig = tp.querySelector('.topic-trigger');
+const pop = tp.querySelector('.topic-popover');
+if (trig) {
+trig.classList.remove('open');
+trig.setAttribute('aria-expanded', 'false');
+}
+if (pop) pop.remove();
+}
+}
+activeUiSelect = sel;
+uiSelectFlatOpts = [];
+const selectedNativeIdx = sel.selectedIndex >= 0 ? sel.selectedIndex : 0;
+let nativeIdx = 0;
+const chunks = [];
+const renderOptionBtn = (optEl) => {
+const flatIdx = uiSelectFlatOpts.length;
+const isSel = nativeIdx === selectedNativeIdx;
+const text = String(optEl.textContent || '').trim();
+const entry = {
+value: optEl.value,
+label: text,
+disabled: Boolean(optEl.disabled),
+nativeIndex: nativeIdx,
+};
+uiSelectFlatOpts.push(entry);
+nativeIdx += 1;
+return `<button type="button" class="ui-select-opt ${isSel ? 'active' : ''}" role="option" aria-selected="${isSel ? 'true' : 'false'}" data-ui-opt-idx="${flatIdx}" ${entry.disabled ? 'disabled' : ''}>
+      <span class="ui-select-opt-label">${escapeHtml(text)}</span>
+      ${isSel ? UI_SELECT_CHECK_SVG : ''}
+    </button>`;
+};
+for (const child of Array.from(sel.children || [])) {
+if (child.tagName === 'OPTGROUP') {
+const groupLabel = child.getAttribute('label') || '';
+const groupOpts = Array.from(child.children || [])
+.filter((c) => c.tagName === 'OPTION')
+.map(renderOptionBtn)
+.join('');
+if (groupOpts) {
+chunks.push(`<div class="ui-select-group">${groupLabel ? `<div class="ui-select-group-head">${escapeHtml(groupLabel)}</div>` : ''}${groupOpts}</div>`);
+}
+} else if (child.tagName === 'OPTION') {
+chunks.push(renderOptionBtn(child));
+}
+}
+popover.innerHTML = `<div class="ui-select-list">${chunks.join('')}</div>`;
+popover.hidden = false;
+sel._uiSelectTrigger.classList.add('open');
+sel._uiSelectTrigger.setAttribute('aria-expanded', 'true');
+positionUiSelectPopover(sel._uiSelectTrigger, popover);
+const selectedFlatIdx = uiSelectFlatOpts.findIndex((o) => o.nativeIndex === selectedNativeIdx && !o.disabled);
+updateUiSelectHighlight(selectedFlatIdx >= 0 ? selectedFlatIdx : 0);
+popover.querySelectorAll('.ui-select-opt').forEach((btn) => {
+btn.addEventListener('pointerenter', () => {
+const idx = Number(btn.dataset.uiOptIdx);
+if (Number.isFinite(idx) && uiSelectFlatOpts[idx] && !uiSelectFlatOpts[idx].disabled) {
+uiSelectHighlightedIdx = idx;
+popover.querySelectorAll('.ui-select-opt.highlighted').forEach((el) => el.classList.remove('highlighted'));
+btn.classList.add('highlighted');
+}
+});
+btn.addEventListener('click', (e) => {
+e.preventDefault();
+e.stopPropagation();
+const idx = Number(btn.dataset.uiOptIdx);
+if (Number.isFinite(idx)) selectUiOptionAt(idx);
+});
+});
+}
+function enhanceOneCustomSelect(sel) {
+if (!sel || sel.tagName !== 'SELECT' || !sel.classList || !sel.classList.contains('select')) return;
+if (sel.dataset && sel.dataset.uiSelectEnhanced === '1') {
+syncCustomSelect(sel);
+return;
+}
+if (!sel.parentNode || typeof document.createElement !== 'function') return;
+const wrapper = document.createElement('div');
+wrapper.className = 'ui-select';
+if (sel.classList.contains('sm')) wrapper.classList.add('sm');
+if (sel.classList.contains('agent-select')) wrapper.classList.add('agent-select');
+const layoutProps = ['width', 'minWidth', 'maxWidth', 'flex', 'flexGrow', 'flexShrink', 'flexBasis'];
+for (const prop of layoutProps) {
+if (sel.style && sel.style[prop]) {
+wrapper.style[prop] = sel.style[prop];
+sel.style[prop] = '';
+}
+}
+const trigger = document.createElement('button');
+trigger.type = 'button';
+trigger.className = 'ui-select-trigger';
+trigger.setAttribute('role', 'combobox');
+trigger.setAttribute('aria-haspopup', 'listbox');
+trigger.setAttribute('aria-expanded', 'false');
+trigger.innerHTML = `<span class="ui-select-label"></span>${UI_SELECT_CARET_SVG}`;
+sel.parentNode.insertBefore(wrapper, sel);
+wrapper.appendChild(sel);
+wrapper.appendChild(trigger);
+sel.classList.add('ui-select-native');
+sel.tabIndex = -1;
+sel.setAttribute('aria-hidden', 'true');
+sel.dataset.uiSelectEnhanced = '1';
+sel._uiSelectTrigger = trigger;
+sel._uiSelectWrapper = wrapper;
+syncCustomSelect(sel);
+trigger.addEventListener('click', (e) => {
+e.preventDefault();
+e.stopPropagation();
+openUiSelectPopover(sel);
+});
+trigger.addEventListener('keydown', (e) => {
+if (sel.disabled) return;
+if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === ' ') {
+if (activeUiSelect !== sel) {
+e.preventDefault();
+e.stopPropagation();
+openUiSelectPopover(sel);
+}
+}
+});
+sel.addEventListener('focus', () => {
+if (trigger && !trigger.disabled && typeof trigger.focus === 'function') {
+trigger.focus();
+}
+});
+sel.addEventListener('change', () => syncCustomSelect(sel));
+}
+function enhanceCustomSelects(root) {
+if (!root || typeof document === 'undefined' || typeof document.createElement !== 'function') return;
+if (root.tagName === 'SELECT') {
+enhanceOneCustomSelect(root);
+return;
+}
+if (typeof root.querySelectorAll !== 'function') return;
+root.querySelectorAll('select.select').forEach((sel) => enhanceOneCustomSelect(sel));
+}
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+document.addEventListener('keydown', (e) => {
+if (!activeUiSelect || !uiSelectPopoverEl || uiSelectPopoverEl.hidden) return;
+if (e.key === 'Escape') {
+e.preventDefault();
+e.stopPropagation();
+closeUiSelectPopover(true);
+return;
+}
+if (e.key === 'Tab') {
+closeUiSelectPopover(false);
+return;
+}
+if (e.key === 'ArrowDown') {
+e.preventDefault();
+e.stopPropagation();
+let next = uiSelectHighlightedIdx + 1;
+while (next < uiSelectFlatOpts.length && uiSelectFlatOpts[next].disabled) next += 1;
+if (next >= uiSelectFlatOpts.length) next = 0;
+updateUiSelectHighlight(next);
+return;
+}
+if (e.key === 'ArrowUp') {
+e.preventDefault();
+e.stopPropagation();
+let prev = uiSelectHighlightedIdx - 1;
+while (prev >= 0 && uiSelectFlatOpts[prev].disabled) prev -= 1;
+if (prev < 0) prev = uiSelectFlatOpts.length - 1;
+updateUiSelectHighlight(prev);
+return;
+}
+if (e.key === 'Home') {
+e.preventDefault();
+e.stopPropagation();
+updateUiSelectHighlight(0);
+return;
+}
+if (e.key === 'End') {
+e.preventDefault();
+e.stopPropagation();
+updateUiSelectHighlight(uiSelectFlatOpts.length - 1);
+return;
+}
+if (e.key === 'Enter' || e.key === ' ') {
+e.preventDefault();
+e.stopPropagation();
+if (uiSelectHighlightedIdx >= 0) {
+selectUiOptionAt(uiSelectHighlightedIdx);
+}
+}
+}, true);
+document.addEventListener('pointerdown', (e) => {
+if (!activeUiSelect || !uiSelectPopoverEl || uiSelectPopoverEl.hidden) return;
+const t = e.target;
+if (uiSelectPopoverEl.contains(t)) return;
+if (activeUiSelect._uiSelectWrapper && activeUiSelect._uiSelectWrapper.contains(t)) return;
+closeUiSelectPopover(false);
+}, true);
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+window.addEventListener('resize', () => {
+if (activeUiSelect && uiSelectPopoverEl && !uiSelectPopoverEl.hidden && activeUiSelect._uiSelectTrigger) {
+positionUiSelectPopover(activeUiSelect._uiSelectTrigger, uiSelectPopoverEl);
+}
+});
+window.addEventListener('scroll', (e) => {
+if (!activeUiSelect || !uiSelectPopoverEl || uiSelectPopoverEl.hidden) return;
+if (e.target && uiSelectPopoverEl.contains(e.target)) return;
+closeUiSelectPopover(false);
+}, true);
+}
+if (typeof MutationObserver === 'function' && document.body) {
+const uiSelectObserver = new MutationObserver((mutations) => {
+if (activeUiSelect && !activeUiSelect.isConnected) {
+closeUiSelectPopover(false);
+}
+for (const m of mutations) {
+if (m.type === 'attributes' && m.target && m.target.tagName === 'SELECT') {
+syncCustomSelect(m.target);
+} else if (m.type === 'childList') {
+for (const node of Array.from(m.addedNodes || [])) {
+if (node && node.nodeType === 1) {
+enhanceCustomSelects(node);
+}
+}
+}
+}
+});
+uiSelectObserver.observe(document.body, {
+childList: true,
+subtree: true,
+attributes: true,
+attributeFilter: ['disabled'],
+});
+enhanceCustomSelects(document.body);
+}
 }
 function parseSemverTuple(raw) {
 const m = String(raw || '').trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)(?:\.(\d+))?/);
@@ -3555,7 +4313,7 @@ const extraAttrs = mod.extraAttrs ? ` ${mod.extraAttrs}` : '';
 return `<${tag}${extraAttrs} class="card cg-mod ${collapsed ? 'collapsed' : ''}" data-${modAttr}="${id}" draggable="true">
       <div class="cg-mod-head">
         <div class="cg-mod-trigger" data-${toggleAttr}="${id}" aria-expanded="${collapsed ? 'false' : 'true'}">
-          <span class="cg-grip" title="${tr('拖拽可调整模块顺序', 'Drag to reorder')}" aria-hidden="true">⋮⋮</span>
+          <span class="cg-grip" data-tip="${tr('拖拽可调整模块顺序', 'Drag to reorder')}" aria-hidden="true">⋮⋮</span>
           <span class="card-title">${mod.titleHtml}</span>
           ${mod.badgeHtml ? `<span class="cg-mod-badges">${mod.badgeHtml}</span>` : ''}
         </div>
@@ -5352,6 +6110,7 @@ const MODEL_PICKER_CARET_SVG = '<svg class="model-picker-caret" viewBox="0 0 12 
 const MODEL_PICKER_CHECK_SVG = '<svg class="model-opt-check" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 6.3L4.9 8.7L9.5 3.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const MODEL_PICKER_SEARCH_SVG = '<svg class="model-search-icon" viewBox="0 0 14 14" fill="none" aria-hidden="true"><circle cx="6.2" cy="6.2" r="4.1" stroke="currentColor" stroke-width="1.3"/><path d="M9.4 9.4L12.1 12.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
 const SKILL_MENU_CARET_SVG = '<svg class="conflict-resolve-caret" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>';
+const AI_SPARK_HTML = '<span class="ai-spark" aria-hidden="true">✦</span>';
 function workspaceScratchGuardrail() {
 return state.lang === 'en'
 ? 'Never create temporary directories or scratch files (e.g. `.tmp-*`, `.gov/`) inside the repository root; write any JSON dumps, helper scripts, or `evolve kb propose` draft files to the OS temp directory (`$env:TEMP` / `/tmp`) or gitignored `.evolve/tmp/` and clean them up afterward.'
@@ -5360,14 +6119,17 @@ return state.lang === 'en'
 function renderSkillActionButton(opts) {
 const id = String((opts && opts.id) || 'skill-action');
 const label = String((opts && (opts.label || opts.triggerLabel)) || tr('Agent 处理', 'Run w/ Agent'));
-const variant = opts && opts.variant === 'primary' ? 'primary' : (opts && opts.variant === 'ghost' ? 'ghost' : '');
+const variant = opts && opts.variant === 'primary'
+? 'primary'
+: (opts && opts.variant === 'ghost' ? 'ghost' : (opts && opts.variant === 'secondary' ? '' : 'ai'));
 const disabled = Boolean(opts && opts.disabled);
 const tip = String((opts && opts.tip) || '');
 const badge = opts && opts.badge !== undefined && opts.badge !== null && opts.badge !== '' ? String(opts.badge) : '';
 const badgeTone = opts && opts.badgeTone ? ` ${escapeHtml(opts.badgeTone)}` : '';
 const btnIdAttr = opts && opts.buttonId ? ` id="${escapeHtml(opts.buttonId)}"` : '';
-return `<button type="button"${btnIdAttr} class="btn sm ${variant}" data-skill-launch="${escapeHtml(id)}" ${disabled ? 'disabled' : ''} ${tip ? `data-tip="${escapeHtml(tip)}"` : ''}>
-    <span>${escapeHtml(label)}</span>
+const variantCls = variant ? ` ${variant}` : '';
+return `<button type="button"${btnIdAttr} class="btn sm${variantCls}" data-skill-launch="${escapeHtml(id)}" ${disabled ? 'disabled' : ''} ${tip ? `data-tip="${escapeHtml(tip)}"` : ''}>
+    ${AI_SPARK_HTML}<span>${escapeHtml(label)}</span>
     ${badge ? `<span class="pill${badgeTone}">${escapeHtml(badge)}</span>` : ''}
   </button>`;
 }
@@ -5387,14 +6149,17 @@ void fn(btn);
 function renderSkillActionMenu(opts) {
 const id = String((opts && opts.id) || 'skill-menu');
 const triggerLabel = String((opts && opts.triggerLabel) || tr('Agent 处理', 'Agent Actions'));
-const variant = opts && opts.variant === 'primary' ? 'primary' : (opts && opts.variant === 'ghost' ? 'ghost' : '');
+const variant = opts && opts.variant === 'primary'
+? 'primary'
+: (opts && opts.variant === 'ghost' ? 'ghost' : (opts && opts.variant === 'secondary' ? '' : 'ai'));
 const disabled = Boolean(opts && opts.disabled);
 const headerText = String((opts && opts.headerText) || '');
 const items = Array.isArray(opts && opts.items) ? opts.items.filter(Boolean) : [];
 if (!items.length) return '';
+const variantCls = variant ? ` ${variant}` : '';
 return `<div class="conflict-resolve-wrap" data-skill-menu="${escapeHtml(id)}">
-    <button type="button" class="btn sm ${variant} conflict-resolve-trigger" data-skill-menu-trigger="${escapeHtml(id)}" aria-haspopup="menu" aria-expanded="false" ${disabled ? 'disabled' : ''}>
-      <span>${escapeHtml(triggerLabel)}</span>
+    <button type="button" class="btn sm${variantCls} conflict-resolve-trigger" data-skill-menu-trigger="${escapeHtml(id)}" aria-haspopup="menu" aria-expanded="false" ${disabled ? 'disabled' : ''}>
+      ${AI_SPARK_HTML}<span>${escapeHtml(triggerLabel)}</span>
       ${SKILL_MENU_CARET_SVG}
     </button>
     <div class="conflict-resolve-menu" data-skill-menu-panel="${escapeHtml(id)}" role="menu">
@@ -6009,7 +6774,7 @@ const displayName = formatOrcaModelDisplayName(m);
 if (m.role) {
 const targetDisplay = provider ? `${provider} / ${displayName}` : displayName;
 const metaRaw = m.targetModel || m.launchModel || '';
-return `<button type="button" class="model-opt model-opt-role ${isSel ? 'active' : ''} ${isHl ? 'highlighted' : ''}" role="option" aria-selected="${isSel ? 'true' : 'false'}" data-model-value="${escapeHtml(m.id)}" data-model-idx="${flatIdx}" title="${escapeHtml(m.launchModel || m.id)}">
+return `<button type="button" class="model-opt model-opt-role ${isSel ? 'active' : ''} ${isHl ? 'highlighted' : ''}" role="option" aria-selected="${isSel ? 'true' : 'false'}" data-model-value="${escapeHtml(m.id)}" data-model-idx="${flatIdx}">
           <div class="model-opt-main">
             <div class="model-opt-head">
               <span class="model-chip role">${escapeHtml(m.role)}</span>
@@ -6022,7 +6787,7 @@ return `<button type="button" class="model-opt model-opt-role ${isSel ? 'active'
         </button>`;
 }
 const showMeta = Boolean(m.id && m.id !== displayName);
-return `<button type="button" class="model-opt ${isSel ? 'active' : ''} ${isHl ? 'highlighted' : ''}" role="option" aria-selected="${isSel ? 'true' : 'false'}" data-model-value="${escapeHtml(m.id)}" data-model-idx="${flatIdx}" title="${escapeHtml(m.id)}">
+return `<button type="button" class="model-opt ${isSel ? 'active' : ''} ${isHl ? 'highlighted' : ''}" role="option" aria-selected="${isSel ? 'true' : 'false'}" data-model-value="${escapeHtml(m.id)}" data-model-idx="${flatIdx}">
         <div class="model-opt-main">
           <div class="model-opt-head">
             <span class="model-opt-name">${escapeHtml(displayName)}</span>
@@ -6237,11 +7002,11 @@ container.innerHTML = `
         </div>
         <div id="agent-launch-model-picker" class="model-picker ${al.selectedModel ? 'has-value' : ''} ${al.modelDropdownOpen ? 'open' : ''}">
           <div class="model-trigger-row">
-            <button type="button" id="agent-launch-model-trigger" class="model-trigger ${al.modelDropdownOpen ? 'open' : ''} ${al.selectedModel ? 'has-value' : ''}" role="combobox" aria-haspopup="listbox" aria-expanded="${al.modelDropdownOpen ? 'true' : 'false'}" aria-controls="agent-launch-model-list" title="${escapeHtml(triggerTooltip)}" ${!al.selectedAgent ? 'disabled' : ''}>
+            <button type="button" id="agent-launch-model-trigger" class="model-trigger ${al.modelDropdownOpen ? 'open' : ''} ${al.selectedModel ? 'has-value' : ''}" role="combobox" aria-haspopup="listbox" aria-expanded="${al.modelDropdownOpen ? 'true' : 'false'}" aria-controls="agent-launch-model-list" ${triggerTooltip ? `data-tip="${escapeHtml(triggerTooltip)}"` : ''} ${!al.selectedAgent ? 'disabled' : ''}>
               <span class="model-trigger-content">${renderModelTriggerContent(selectedModelObj, al.selectedModel, savedPerAgent, modelPlaceholder)}</span>
               ${MODEL_PICKER_CARET_SVG}
             </button>
-            ${al.selectedModel ? `<button type="button" id="agent-launch-model-clear" class="model-clear-btn" aria-label="${tr('重置为默认模型', 'Reset to default model')}" title="${tr('重置为默认模型', 'Reset to default model')}">×</button>` : ''}
+            ${al.selectedModel ? `<button type="button" id="agent-launch-model-clear" class="model-clear-btn" aria-label="${tr('重置为默认模型', 'Reset to default model')}" data-tip="${tr('重置为默认模型', 'Reset to default model')}">×</button>` : ''}
           </div>
           ${al.modelDropdownOpen ? `<div id="agent-launch-model-popover" class="model-popover" role="dialog" aria-label="${tr('选择模型或角色', 'Select model or role')}">
             <div class="model-popover-head">
@@ -6292,7 +7057,7 @@ container.innerHTML = `
     <div class="field-row" style="justify-content:space-between;padding-top:4px;border-top:1px solid var(--border);">
       <button type="button" class="btn sm" id="agent-launch-copy">${al.copiedFeedback ? tr('已复制', 'Copied') : tr('复制指令', 'Copy Prompt')}</button>
       <div class="field-row">
-        <button type="button" class="btn sm" id="agent-launch-cancel" ${al.launching ? 'disabled' : ''}>${tr('取消', 'Cancel')}</button>
+        <button type="button" class="btn sm ghost" id="agent-launch-cancel" ${al.launching ? 'disabled' : ''}>${tr('取消', 'Cancel')}</button>
         <button type="button" class="btn sm primary" id="agent-launch-submit" ${canLaunch ? '' : 'disabled'}>${al.launching ? tr('正在拉起 Agent…', 'Launching…') : tr('启动解决', 'Launch Agent')}</button>
       </div>
     </div>
@@ -7289,10 +8054,10 @@ return `<div class="row-item">
         </div>
         <div class="row-aside">
           <span class="pill ${isApplied ? 'ok' : 'warn'}">${escapeHtml(isApplied ? tOp('applied') : tOp(ch.operation))}</span>
-          <button class="btn sm" type="button" data-toggle-diff="${escapeHtml(ch.id)}">${showDiff ? tr('收起 Diff', 'Hide Diff') : tr('查看 Diff', 'View Diff')}</button>
+          <button class="btn sm ghost" type="button" data-toggle-diff="${escapeHtml(ch.id)}">${showDiff ? tr('收起 Diff', 'Hide Diff') : tr('查看 Diff', 'View Diff')}</button>
           ${isApplied
-            ? `<button class="btn sm" type="button" data-open-kb="${escapeHtml(ch.entry)}">${tr('查看条目', 'Open Entry')}</button>`
-            : `<button class="btn sm primary" type="button" data-apply-change="${escapeHtml(ch.id)}" ${busyCh ? 'disabled' : ''}>${busyCh ? tr('应用中…', 'Applying…') : tr('应用变更', 'Apply')}</button>`}
+            ? `<button class="btn sm ghost" type="button" data-open-kb="${escapeHtml(ch.entry)}">${tr('查看条目', 'Open Entry')}</button>`
+            : `<button class="btn sm ok" type="button" data-apply-change="${escapeHtml(ch.id)}" ${busyCh ? 'disabled' : ''} data-tip="${tr('将此受治理 Wiki 草案正式写入项目 wiki/ 并刷新索引', 'Apply this governed Wiki proposal to wiki/ and update the index')}">${busyCh ? tr('应用中…', 'Applying…') : tr('应用变更', 'Apply')}</button>`}
         </div>
       </div>
       ${showDiff ? renderInlineDiff(ch.before, ch.after) : ''}
@@ -7375,7 +8140,7 @@ const closeoutBadgeHtml = pendingCloseoutJobs.length > 0
 addTriageSection(
 'closeouts',
 `${tr('收尾任务队列', 'Closeout Queue')} ${helpIcon(tr('执行 session complete 后自动生成的后台知识收尾任务队列。默认仅统计和展示未完成任务，可切换查看已完成历史；点击「全部提炼」会在后台运行 evolve kb harvest pending（不受 2 分钟 RPC 超时限制）。', 'Background closeout queue created by session complete. Defaults to pending jobs with a toggle for completed history. Click Harvest All to run evolve kb harvest pending in background.'))}`,
-`<button class="btn primary sm" type="button" id="btn-harvest-pending" ${harvestAllDisabled ? 'disabled' : ''} data-tip="${escapeHtml(harvestAllTip)}">${state.runningKey === 'pending' || bgHarvestPendingRunning ? tr('后台执行中…', 'Running…') : tr('全部提炼', 'Harvest All')}</button>`,
+`<button class="btn sm" type="button" id="btn-harvest-pending" ${harvestAllDisabled ? 'disabled' : ''} data-tip="${escapeHtml(harvestAllTip)}">${state.runningKey === 'pending' || bgHarvestPendingRunning ? tr('后台执行中…', 'Running…') : tr('全部提炼', 'Harvest All')}</button>`,
 `${closeoutFilterBarHtml}${closeoutRowsHtml}`,
 closeoutBadgeHtml,
 );
@@ -7423,7 +8188,7 @@ return `<div class="row-item">
               </select>
             </div>
             <div class="field-row" style="justify-content:flex-end;">
-              <button class="btn sm" type="button" data-cancel-triage-form>${tr('取消', 'Cancel')}</button>
+              <button class="btn sm ghost" type="button" data-cancel-triage-form>${tr('取消', 'Cancel')}</button>
               <button class="btn sm primary" type="submit" ${busyCand ? 'disabled' : ''}>${tr('确认发布', 'Publish')}</button>
             </div>
           </form>` : ''}
@@ -7449,7 +8214,7 @@ return `<div class="row-item">
               <input class="input" name="skillId" placeholder="${tr('可选目标 Skill ID（如 ew-orchestrate）', 'Optional target Skill ID (e.g. ew-orchestrate)')}" value="${escapeHtml((rs && rs.skill_id) || '')}" />
             </div>
             <div class="field-row" style="justify-content:flex-end;">
-              <button class="btn sm" type="button" data-cancel-triage-form>${tr('取消', 'Cancel')}</button>
+              <button class="btn sm ghost" type="button" data-cancel-triage-form>${tr('取消', 'Cancel')}</button>
               <button class="btn sm primary" type="submit" ${busyCand ? 'disabled' : ''}>${tr('确认路由', 'Save Route')}</button>
             </div>
           </form>` : ''}
@@ -7612,8 +8377,8 @@ return `<div class="row-item">
           <div class="field-row" style="justify-content:space-between;">
             <span class="muted" style="font-size:11px;">${tr('拿不准或需要合并进 Wiki？可交给新 Agent 处理：', 'Unsure or need to merge into Wiki? Delegate to an Agent:')}</span>
             <div class="field-row">
-              <button class="btn sm" type="button" data-copy-conflict-prompt="${escapeHtml(conflictId)}">${tr('复制指令', 'Copy Prompt')}</button>
-              <button class="btn sm primary" type="button" data-launch-conflict-agent="${escapeHtml(conflictId)}">${tr('Agent解决', 'Resolve w/ Agent')}</button>
+              <button class="btn sm" type="button" data-copy-conflict-prompt="${escapeHtml(conflictId)}" data-tip="${tr('复制该冲突的整理提示词到剪贴板，可粘贴给任意 Agent', 'Copy curation prompt for this conflict to clipboard')}">${tr('复制指令', 'Copy Prompt')}</button>
+              <button class="btn sm ai" type="button" data-launch-conflict-agent="${escapeHtml(conflictId)}" data-tip="${tr('打开 Agent 弹框按 ew-knowledge-curate 对比并处理此条冲突', 'Open Agent modal to inspect and resolve this conflict via ew-knowledge-curate')}">${AI_SPARK_HTML}<span>${tr('Agent解决', 'Resolve w/ Agent')}</span></button>
             </div>
           </div>
           <form data-conflict-form="${escapeHtml(conflictId)}" style="display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:1px solid var(--border);">
@@ -7635,7 +8400,7 @@ return `<div class="row-item">
             </div>
             <div><textarea class="textarea" name="rationale" placeholder="${tr('可选裁决说明（如：已有 Wiki 已覆盖此规则）…', 'Optional rationale (e.g. already covered by existing Wiki)…')}"></textarea></div>
             <div class="field-row" style="justify-content:flex-end;">
-              <button class="btn sm" type="button" data-cancel-triage-form>${tr('取消', 'Cancel')}</button>
+              <button class="btn sm ghost" type="button" data-cancel-triage-form>${tr('取消', 'Cancel')}</button>
               <button class="btn sm primary" type="submit" ${busyConf ? 'disabled' : ''}>${tr('提交裁决', 'Submit')}</button>
             </div>
           </form>
@@ -7648,7 +8413,7 @@ return `<div class="conflict-batch-confirm" data-batch-confirm-box="${escapeHtml
         <div>${escapeHtml(labelText)}</div>
         <div class="field-row">
           <input class="input" id="batch-dismiss-rationale" value="${escapeHtml(tr('批量忽略非矛盾的主题重叠告警', 'Batch dismissed non-contradictory topic overlaps'))}" placeholder="${tr('可选说明…', 'Optional rationale…')}" />
-          <button class="btn sm" type="button" data-cancel-batch-dismiss ${cv.batchBusy ? 'disabled' : ''}>${tr('取消', 'Cancel')}</button>
+          <button class="btn sm ghost" type="button" data-cancel-batch-dismiss ${cv.batchBusy ? 'disabled' : ''}>${tr('取消', 'Cancel')}</button>
           <button class="btn sm primary" type="button" data-exec-batch-dismiss="${escapeHtml(batchKey)}" ${cv.batchBusy ? 'disabled' : ''}>${cv.batchBusy ? escapeHtml(cv.batchProgress || tr('处理中…', 'Working…')) : tr(`确认批量忽略 (${targetList.length})`, `Confirm Dismiss (${targetList.length})`)}</button>
         </div>
       </div>`;
@@ -7736,11 +8501,11 @@ return `<div class="conflict-group ${isCollapsed ? 'collapsed' : ''}">
               </div>` : ''}
             </div>
             <div class="conflict-group-sub">
-              ${targetId && targetTitle !== targetId ? `<span class="muted mono conflict-group-id" title="${escapeHtml(targetId)}">${escapeHtml(targetId)}</span>` : ''}
+              ${targetId && targetTitle !== targetId ? `<span class="muted mono conflict-group-id" data-tip="${escapeHtml(targetId)}">${escapeHtml(targetId)}</span>` : ''}
               <div class="conflict-group-actions">
                 ${targetId ? `<button class="btn sm ghost" type="button" data-open-kb="${escapeHtml(targetId)}">${tr('查看 Wiki', 'Open')}</button>` : ''}
-                <button class="btn sm" type="button" data-launch-group-agent="${escapeHtml(targetKey)}" ${cv.batchBusy ? 'disabled' : ''}>${tr('Agent解决', 'Resolve w/ Agent')}</button>
-                ${gOverlap > 0 ? `<button class="btn sm ghost" type="button" data-open-batch-dismiss="${escapeHtml(targetKey)}" ${cv.batchBusy ? 'disabled' : ''}>${tr(`忽略重叠 (${gOverlap})`, `Dismiss (${gOverlap})`)}</button>` : ''}
+                <button class="btn sm ai" type="button" data-launch-group-agent="${escapeHtml(targetKey)}" ${cv.batchBusy ? 'disabled' : ''} data-tip="${tr('打开 Agent 弹框批量归类并处理该目标条目下的全部冲突', 'Open Agent modal to batch-resolve all conflicts for this target entry')}">${AI_SPARK_HTML}<span>${tr('Agent解决', 'Resolve w/ Agent')}</span></button>
+                ${gOverlap > 0 ? `<button class="btn sm ghost" type="button" data-open-batch-dismiss="${escapeHtml(targetKey)}" ${cv.batchBusy ? 'disabled' : ''} data-tip="${tr('本地批量关闭本组纯主题重叠告警，不触碰真冲突与 Wiki', 'Batch dismiss overlap-only warnings in this group without modifying Wiki')}">${tr(`忽略重叠 (${gOverlap})`, `Dismiss (${gOverlap})`)}</button>` : ''}
               </div>
             </div>
           </div>
@@ -7836,7 +8601,6 @@ const triageActionBarHtml = triageActionParts.length > 0 ? `<div class="triage-a
         id: 'triage-composite',
         buttonId: 'btn-triage-launch-all',
         label: tr('Agent 综合处理', 'Agent Triage'),
-        variant: 'primary',
         tip: tr('拉起单个 Agent，在弹框中自由勾选组合提炼候选、知识冲突、Wiki 变更与提醒一次清空', 'Launch a single Agent and combine candidates, conflicts, Wiki changes, and reminders in one pass'),
       })}
     </div>
@@ -8389,20 +9153,20 @@ return `
           ${(rec.tags || []).map((tg) => `<span class="pill">#${escapeHtml(tg)}</span>`).join('')}
         </div>
         <div style="display:flex;gap:4px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end;">
-          ${isFuzzy && isFeatureSupported('kbTierFilter') ? `<button class="btn sm primary" type="button" data-drill-fuzzy="${escapeHtml(recId)}" data-drill-label="${escapeHtml(formatKbTitle(rec))}">${tr('簇内下钻', 'Drill Down')}</button>` : ''}
+          ${isFuzzy && isFeatureSupported('kbTierFilter') ? `<button class="btn sm" type="button" data-drill-fuzzy="${escapeHtml(recId)}" data-drill-label="${escapeHtml(formatKbTitle(rec))}" data-tip="${tr('进入该模糊摘要节点，查看被折叠进来的底层成员记忆', 'Drill into this fuzzy summary to inspect its folded member memories')}">${tr('簇内下钻', 'Drill Down')}</button>` : ''}
           ${isEpisodic ? `<button class="btn sm" type="button" id="btn-kb-edit">${detail.editing ? tr('取消编辑', 'Cancel') : tr('编辑', 'Edit')}</button>` : ''}
           ${isEpisodic ? `<button class="btn sm danger" type="button" id="btn-kb-del-toggle">${tr('删除', 'Delete')}</button>` : ''}
           ${!isEpisodic && rec.scope === 'project' ? `<button class="btn sm ghost" type="button" data-open-file="wiki/${escapeHtml(recId)}.md">${tr('打开文件', 'Open File')}</button>` : ''}
-          ${!isEpisodic ? `<button class="btn sm" type="button" data-wiki-quick="update">${tr('起草更新', 'Update')}</button>` : ''}
-          ${!isEpisodic && rec.kind === 'reference' ? `<button class="btn sm primary" type="button" data-wiki-quick="promote">${tr('晋升约束', 'Promote')}</button>` : ''}
-          ${!isEpisodic && rec.status !== 'deprecated' ? `<button class="btn sm danger" type="button" data-wiki-quick="retire">${tr('起草退役', 'Retire')}</button>` : ''}
+          ${!isEpisodic ? `<button class="btn sm" type="button" data-wiki-quick="update" data-tip="${tr('基于当前条目起草受治理的 Wiki 内容更新草案', 'Draft a governed Wiki content update based on this entry')}">${tr('起草更新', 'Update')}</button>` : ''}
+          ${!isEpisodic && rec.kind === 'reference' ? `<button class="btn sm" type="button" data-wiki-quick="promote" data-tip="${tr('将该参考条目晋升为必须遵守的硬约束（constraint）草案', 'Propose promoting this reference into an enforceable constraint')}">${tr('晋升约束', 'Promote')}</button>` : ''}
+          ${!isEpisodic && rec.status !== 'deprecated' ? `<button class="btn sm danger" type="button" data-wiki-quick="retire" data-tip="${tr('起草该条目的退役草案，审核应用后不再作为活跃规则注入', 'Draft retiring this entry so it is no longer injected as active guidance')}">${tr('起草退役', 'Retire')}</button>` : ''}
         </div>
       </div>
       <div class="muted mono" style="word-break:break-all;font-size:10.5px;">ID ${escapeHtml(recId)}${rec.authority ? ` · ${escapeHtml(rec.authority)}` : ''}</div>
       ${detail.confirmDelete ? `<div class="inline-form">
         <div style="color:var(--danger);font-weight:500;">${tr('确认删除这条情景记忆？（历史版本会归档至 memory_history）', 'Delete this episodic memory? (Previous versions stay archived in memory_history)')}</div>
         <div class="field-row" style="justify-content:flex-end;">
-          <button class="btn sm" type="button" id="btn-kb-del-cancel">${tr('取消', 'Cancel')}</button>
+          <button class="btn sm ghost" type="button" id="btn-kb-del-cancel">${tr('取消', 'Cancel')}</button>
           <button class="btn sm danger" type="button" id="btn-kb-del-confirm">${tr('确认删除', 'Confirm Delete')}</button>
         </div>
       </div>` : ''}
@@ -8420,7 +9184,7 @@ return `
         </div>` : ''}
         <div><label class="field-label">${tr('来源证据（留空保持现有，逗号分隔）', 'Evidence sources (leave blank to keep, comma-separated)')}</label><input class="input" name="sources" value="${escapeHtml((rec.sources || []).join(', '))}" /></div>
         <div class="field-row" style="justify-content:flex-end;">
-          <button class="btn sm" type="button" id="btn-kb-edit-cancel">${tr('取消', 'Cancel')}</button>
+          <button class="btn sm ghost" type="button" id="btn-kb-edit-cancel">${tr('取消', 'Cancel')}</button>
           <button class="btn sm primary" type="submit">${tr('保存更新', 'Save')}</button>
         </div>
       </form>` : `<div class="detail-body">${escapeHtml(rec.content || rec.snippet || '')}</div>`}
@@ -8502,8 +9266,8 @@ const stagedHtml = stagedCh
         </div>
         ${renderInlineDiff(stagedCh.before, stagedCh.after)}
         <div class="field-row" style="justify-content:flex-end;">
-          <button class="btn sm" type="button" id="btn-staged-to-triage">${tr('留待「待处理」', 'Keep in Inbox')}</button>
-          <button class="btn sm primary" type="button" id="btn-staged-apply" ${state.runningKey === 'kb-staged-apply' ? 'disabled' : ''}>${state.runningKey === 'kb-staged-apply' ? tr('应用中…', 'Applying…') : tr('立即批准并应用', 'Approve & Apply')}</button>
+          <button class="btn sm" type="button" id="btn-staged-to-triage" data-tip="${tr('暂不立即写入，保留在「待处理」标签页稍后审核', 'Keep this staged proposal in the Inbox for later review')}">${tr('留待「待处理」', 'Keep in Inbox')}</button>
+          <button class="btn sm primary" type="button" id="btn-staged-apply" ${state.runningKey === 'kb-staged-apply' ? 'disabled' : ''} data-tip="${tr('确认 Diff 无误，立即写入 wiki/ 并刷新索引', 'Approve this diff, write to wiki/, and refresh the index now')}">${state.runningKey === 'kb-staged-apply' ? tr('应用中…', 'Applying…') : tr('立即批准并应用', 'Approve & Apply')}</button>
         </div>
       </div>`
 : '';
@@ -8511,7 +9275,7 @@ const createFormHtml = state.kbFormMode === 'episodic'
 ? `<form id="kb-create-episodic" class="card">
         <div class="card-head">
           <span class="card-title">${tr('新建情景记忆', 'New Episodic Memory')}</span>
-          <button class="btn sm" type="button" data-close-kb-form>${tr('取消', 'Cancel')}</button>
+          <button class="btn sm ghost" type="button" data-close-kb-form>${tr('取消', 'Cancel')}</button>
         </div>
         <div><label class="field-label">${tr('内容', 'Content')}</label><textarea class="textarea" name="content" placeholder="${tr('记录确认的决策、根因或验证过的方法…', 'Record confirmed decision, root cause, or verified method…')}" required></textarea></div>
         <div class="field-row">
@@ -8530,7 +9294,7 @@ const createFormHtml = state.kbFormMode === 'episodic'
         </div>` : ''}
         <div><input class="input" name="evidence" placeholder="${tr('来源证据（逗号分隔，如 file:src/worker.ts）', 'Evidence sources (comma-separated, e.g. file:src/worker.ts)')}" /></div>
         <div class="field-row" style="justify-content:flex-end;">
-          <button class="btn sm" type="button" data-close-kb-form>${tr('取消', 'Cancel')}</button>
+          <button class="btn sm ghost" type="button" data-close-kb-form>${tr('取消', 'Cancel')}</button>
           <button class="btn sm primary" type="submit">${tr('保存记忆', 'Save Memory')}</button>
         </div>
       </form>`
@@ -8538,7 +9302,7 @@ const createFormHtml = state.kbFormMode === 'episodic'
 ? `<form id="kb-propose-wiki" class="card">
         <div class="card-head">
           <span class="card-title">${tr('提议 Wiki 变更（受治理暂存）', 'Propose Wiki Change (Governed Stage)')}</span>
-          <button class="btn sm" type="button" data-close-kb-form>${tr('取消', 'Cancel')}</button>
+          <button class="btn sm ghost" type="button" data-close-kb-form>${tr('取消', 'Cancel')}</button>
         </div>
         <div class="field-row">
           <select class="select" name="operation" id="wiki-op-select" style="width:96px;">
@@ -8562,7 +9326,7 @@ const createFormHtml = state.kbFormMode === 'episodic'
         <div><label class="field-label">${tr('正文（Markdown）', 'Body (Markdown)')}</label><textarea class="textarea" name="body" placeholder="${tr('附日期与代码锚点的事实/规范正文…', 'Facts or rules with dates and code anchors…')}" ${wd.operation === 'create' || wd.operation === 'update' ? 'required' : ''}>${escapeHtml(wd.body || '')}</textarea></div>` : ''}
         <div><input class="input" name="evidence" placeholder="${tr('证据锚点（必填，逗号分隔）', 'Evidence anchors (required, comma-separated)')}" value="${escapeHtml(wd.evidence || 'manual:evolve-studio')}" required /></div>
         <div class="field-row" style="justify-content:flex-end;">
-          <button class="btn sm" type="button" data-close-kb-form>${tr('取消', 'Cancel')}</button>
+          <button class="btn sm ghost" type="button" data-close-kb-form>${tr('取消', 'Cancel')}</button>
           <button class="btn sm primary" type="submit">${tr('生成草案', 'Stage Proposal')}</button>
         </div>
       </form>`
@@ -8625,7 +9389,7 @@ for (const tp of matched) {
 const display = formatTopicLabel(tp.topic);
 const breakdown = formatTopicBreakdown(tp);
 const active = state.kbTopic === tp.topic;
-rows.push(`<button type="button" class="topic-option ${active ? 'active' : ''}" data-kb-topic="${escapeHtml(tp.topic)}" title="${escapeHtml(tp.topic)}" role="option" aria-selected="${active ? 'true' : 'false'}">
+rows.push(`<button type="button" class="topic-option ${active ? 'active' : ''}" data-kb-topic="${escapeHtml(tp.topic)}" data-tip="${escapeHtml(tp.topic)}" role="option" aria-selected="${active ? 'true' : 'false'}">
         <span class="topic-option-main">
           <span class="topic-option-name clamp-2">${escapeHtml(display)}</span>
           ${breakdown ? `<span class="topic-option-meta">${escapeHtml(breakdown)}</span>` : ''}
@@ -8704,7 +9468,7 @@ body.innerHTML = `
           <span style="font-weight:600;">${tr('簇内下钻模式', 'Fuzzy Cluster Drill-Down')}:</span>
           <span class="mono">${escapeHtml(state.kbWithinFuzzyLabel || state.kbWithinFuzzyId)}</span>
         </div>
-        <button class="btn sm" type="button" id="btn-exit-fuzzy-drill">${tr('退出下钻', 'Exit Drill-Down')}</button>
+        <button class="btn sm ghost" type="button" id="btn-exit-fuzzy-drill">${tr('退出下钻', 'Exit Drill-Down')}</button>
       </div>` : ''}
       <div class="toolbar-row">
         <div class="chip-bar">
@@ -8736,8 +9500,8 @@ body.innerHTML = `
         </div>
         <div class="field-row">
           ${kbCurateBtnHtml}
-          <button class="btn sm" type="button" id="btn-new-episodic">${tr('+ 新建记忆', '+ Memory')}</button>
-          <button class="btn sm" type="button" id="btn-new-wiki">${tr('+ 提议 Wiki', '+ Wiki')}</button>
+          <button class="btn sm" type="button" id="btn-new-episodic" data-tip="${tr('手动录入一条情景记忆（经验、决策或已验证修复）', 'Manually record an episodic memory (decision, root cause, or verified fix)')}">${tr('+ 新建记忆', '+ Memory')}</button>
+          <button class="btn sm" type="button" id="btn-new-wiki" data-tip="${tr('起草受治理的 Wiki 变更草案（走 propose → 审核 → apply 流程）', 'Draft a governed Wiki change proposal (propose → review → apply)')}">${tr('+ 提议 Wiki', '+ Wiki')}</button>
         </div>
       </div>
       ${showTierControls && !state.kbWithinFuzzyId ? `<div class="kb-subbar">
@@ -8755,7 +9519,7 @@ body.innerHTML = `
           </div>
         </div>
         ${(showTopicPicker || state.kbQuery) ? `<div class="kb-subbar-right">
-          ${state.kbQuery ? `<label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap;" data-tip="${tr('搜索命中模糊记忆时自动展开最相关的折叠成员。', 'Automatically expand top matching folded members for fuzzy hits.')}">
+          ${state.kbQuery ? `<label class="check-label" style="font-size:11px;" data-tip="${tr('搜索命中模糊记忆时自动展开最相关的折叠成员。', 'Automatically expand top matching folded members for fuzzy hits.')}">
             <input type="checkbox" id="kb-expand-fuzzy" ${state.kbExpandFuzzy ? 'checked' : ''} /> ${tr('展开模糊成员', 'Expand fuzzy')}
           </label>` : ''}
           ${showTopicPicker ? `<div id="kb-topic-picker" class="topic-picker ${state.kbTopic ? 'has-value' : ''}">
@@ -8765,7 +9529,7 @@ body.innerHTML = `
               ${!state.kbTopic && sortedTopics.length ? `<span class="topic-trigger-count">${sortedTopics.length}</span>` : ''}
               ${TOPIC_CARET_SVG}
             </button>
-            ${state.kbTopic ? `<button type="button" id="kb-topic-clear" class="topic-clear" aria-label="${tr('清除主题筛选', 'Clear topic filter')}" title="${tr('清除主题筛选', 'Clear topic filter')}">×</button>` : ''}
+            ${state.kbTopic ? `<button type="button" id="kb-topic-clear" class="topic-clear" aria-label="${tr('清除主题筛选', 'Clear topic filter')}" data-tip="${tr('清除主题筛选', 'Clear topic filter')}">×</button>` : ''}
             ${state.kbTopicDropdownOpen ? `<div id="kb-topic-popover" class="topic-popover" role="listbox" aria-label="${tr('按主题筛选', 'Filter by topic')}">
               <div class="topic-popover-head">
                 <input id="kb-topic-search" class="input" type="search" placeholder="${tr('搜索主题…', 'Filter topics…')}" value="${escapeHtml(state.kbTopicFilter)}" autocomplete="off" />
@@ -9655,7 +10419,7 @@ return `<div class="graph-groups">
         const hasOpen = g.conflicts + g.overlaps > 0;
         return `<details class="graph-group">
           <summary>
-            <span class="graph-group-title" title="${escapeHtml(`${tMeta.label} (${g.targetId})`)}">
+            <span class="graph-group-title" data-tip="${escapeHtml(`${tMeta.label} (${g.targetId})`)}">
               <span class="graph-group-title-text">${escapeHtml(tMeta.label)}</span>
             </span>
             <span class="graph-group-aside">
@@ -9663,7 +10427,7 @@ return `<div class="graph-groups">
               ${g.overlaps ? `<span class="pill warn">${tRel('overlap')} ${g.overlaps}</span>` : ''}
               ${g.resolved ? `<span class="pill ok">${tr('已裁决', 'Resolved')} ${g.resolved}</span>` : ''}
               <button type="button" class="btn sm ghost" data-lint-target="${escapeHtml(g.targetId)}" data-lint-scope="${escapeHtml(state.telemetryScope || 'local')}" data-stop-summary>${tr('查看', 'Open')}</button>
-              ${hasOpen ? `<button type="button" class="btn sm" data-jump-triage-conflicts="1" data-stop-summary>${tr('去裁决', 'Resolve')}</button>` : ''}
+              ${hasOpen ? `<button type="button" class="btn sm" data-jump-triage-conflicts="1" data-stop-summary data-tip="${tr('跳转到「待处理 → 冲突」对未决冲突进行裁决或交给 Agent 处理', 'Jump to Inbox → Conflicts to resolve or delegate open conflicts')}">${tr('去裁决', 'Resolve')}</button>` : ''}
             </span>
           </summary>
           <div class="graph-group-list">
@@ -9681,7 +10445,7 @@ return `<div class="graph-groups">
               const detailText = unresolved ? c.reason : (c.resolution_rationale || c.reason);
               return `<div class="graph-group-item">
                 <div class="graph-group-item-main">
-                  <span class="clamp-2" title="${escapeHtml(c.left_id)}">${escapeHtml(lMeta.label)}</span>
+                  <span class="clamp-2" data-tip="${escapeHtml(c.left_id)}">${escapeHtml(lMeta.label)}</span>
                   ${detailText ? `<span class="muted" style="font-size:10.5px;">${escapeHtml(shortLabel(detailText, 90))}</span>` : ''}
                 </div>
                 <span class="pill ${pillCls}">${escapeHtml(pillText)}</span>
@@ -9735,15 +10499,15 @@ if (canConsolidate) {
 addTelSection(
 'consolidate',
 `${tr('分层记忆聚簇整理', 'Fuzzy Memory Consolidation')} ${helpIcon(tr('将非冲突冷记忆下沉至深层（不删除原文）并合成模糊记忆摘要，支持先预演再执行。', 'Folds non-conflicting cold memories to deep tier without deleting originals and synthesizes fuzzy summary indices.'))}`,
-`<button id="btn-consolidate-dry" class="btn sm" type="button" ${busyConsolidate ? 'disabled' : ''}>${busyConsolidate ? tr('整理中…', 'Running…') : tr('预演整理', 'Dry Run')}</button>
-      <button id="btn-consolidate-run" class="btn sm primary" type="button" ${busyConsolidate ? 'disabled' : ''}>${busyConsolidate ? tr('整理中…', 'Running…') : tr('执行聚簇整理', 'Consolidate')}</button>`,
+`<button id="btn-consolidate-dry" class="btn sm ghost" type="button" ${busyConsolidate ? 'disabled' : ''} data-tip="${tr('仅预览将被折叠的冷记忆与聚簇摘要，不写入数据库', 'Preview which cold memories would be folded without writing to DB')}">${busyConsolidate ? tr('整理中…', 'Running…') : tr('预演整理', 'Dry Run')}</button>
+      <button id="btn-consolidate-run" class="btn sm" type="button" ${busyConsolidate ? 'disabled' : ''} data-tip="${tr('在后台把非冲突冷记忆折叠至深层并合成模糊摘要（不删除原文）', 'Fold non-conflicting cold memories to deep tier and synthesize fuzzy summaries in background (originals preserved)')}">${busyConsolidate ? tr('整理中…', 'Running…') : tr('执行聚簇整理', 'Consolidate')}</button>`,
 `<div class="field-row" style="flex-wrap:wrap;gap:8px;">
         <select id="tel-consolidate-mode" class="select sm" style="width:128px;" aria-label="${tr('整理模式', 'Consolidation mode')}">
           <option value="auto" ${state.consolidateMode === 'auto' ? 'selected' : ''}>${tr('自动 (auto)', 'Auto')}</option>
           <option value="extractive" ${state.consolidateMode === 'extractive' ? 'selected' : ''}>${tr('抽取式 (无LLM)', 'Extractive')}</option>
           <option value="llm" ${state.consolidateMode === 'llm' ? 'selected' : ''}>${tr('LLM 精炼', 'LLM')}</option>
         </select>
-        <label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;white-space:nowrap;" data-tip="${tr('忽略冷却与新鲜度阈值，强制折叠所有符合条件的非冲突记忆。', 'Fold eligible non-conflicting memories regardless of decay threshold.')}">
+        <label class="check-label" data-tip="${tr('忽略冷却与新鲜度阈值，强制折叠所有符合条件的非冲突记忆。', 'Fold eligible non-conflicting memories regardless of decay threshold.')}">
           <input type="checkbox" id="tel-consolidate-force" ${state.consolidateForceFold ? 'checked' : ''} /> ${tr('强制折叠', 'Force fold')}
         </label>
       </div>`,
@@ -9783,8 +10547,8 @@ return `<div class="row-item">
           </div>
         </div>
         ${f.category === 'consolidation_candidate' && canConsolidate ? `<div class="chip-bar" style="margin-top:4px;">
-          <button type="button" class="btn sm" data-lint-consolidate="dry" ${busyConsolidate ? 'disabled' : ''}>${tr('预演整理', 'Preview Consolidate')}</button>
-          <button type="button" class="btn sm primary" data-lint-consolidate="run" ${busyConsolidate ? 'disabled' : ''}>${tr('立即聚簇整理', 'Consolidate Now')}</button>
+          <button type="button" class="btn sm ghost" data-lint-consolidate="dry" ${busyConsolidate ? 'disabled' : ''} data-tip="${tr('仅预览将被折叠的冷记忆与聚簇摘要，不写入数据库', 'Preview consolidation candidates without modifying DB')}">${tr('预演整理', 'Preview Consolidate')}</button>
+          <button type="button" class="btn sm" data-lint-consolidate="run" ${busyConsolidate ? 'disabled' : ''} data-tip="${tr('立即在后台执行记忆聚簇整理并合成模糊摘要', 'Run fuzzy memory consolidation in background now')}">${tr('立即聚簇整理', 'Consolidate Now')}</button>
         </div>` : ''}
         ${targets.length ? `<div class="chip-bar" style="margin-top:3px;">
           ${targets.map((tid) => `<button type="button" class="link-chip" data-lint-target="${escapeHtml(tid)}" data-lint-scope="${escapeHtml(f.scope || 'project')}">${tr('查看', 'Open')} ${escapeHtml(String(tid).slice(0, 26))}</button>`).join('')}
@@ -9833,9 +10597,9 @@ addTelSection(
             const toMeta = resolveKnowledgeNodeMeta(edge.to_id, {}, labelIndex);
             return `<div class="graph-group-item">
               <div class="chip-bar" style="flex:1;min-width:0;">
-                <button type="button" class="link-chip" data-lint-target="${escapeHtml(edge.from_id)}" data-lint-scope="${escapeHtml(state.telemetryScope)}" title="${escapeHtml(edge.from_id)}">${escapeHtml(shortLabel(fromMeta.label, 24))}</button>
+                <button type="button" class="link-chip" data-lint-target="${escapeHtml(edge.from_id)}" data-lint-scope="${escapeHtml(state.telemetryScope)}" data-tip="${escapeHtml(edge.from_id)}">${escapeHtml(shortLabel(fromMeta.label, 24))}</button>
                 <span class="pill">${escapeHtml(tRel(edge.relation))}</span>
-                <button type="button" class="link-chip" data-lint-target="${escapeHtml(edge.to_id)}" data-lint-scope="${escapeHtml(state.telemetryScope)}" title="${escapeHtml(edge.to_id)}">${escapeHtml(shortLabel(toMeta.label, 24))}</button>
+                <button type="button" class="link-chip" data-lint-target="${escapeHtml(edge.to_id)}" data-lint-scope="${escapeHtml(state.telemetryScope)}" data-tip="${escapeHtml(edge.to_id)}">${escapeHtml(shortLabel(toMeta.label, 24))}</button>
               </div>
             </div>`;
           }).join('')}
@@ -9870,15 +10634,15 @@ tr('知识导出', 'Knowledge Export'),
       <input class="input" name="out" placeholder="${tr('可选导出路径（留空则仅返回预览）', 'Optional output path (leave blank for preview)')}" />
     </div>
     <div class="field-row" style="justify-content:space-between;">
-      <div class="field-row">
-        <label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;white-space:nowrap;">
+      <div class="field-row" style="gap:10px;">
+        <label class="check-label">
           <input type="checkbox" name="dryRun" checked /> ${tr('仅预演', 'Dry Run')}
         </label>
-        <label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;white-space:nowrap;">
+        <label class="check-label">
           <input type="checkbox" name="includeDeprecated" /> ${tr('含已退役', 'Include deprecated')}
         </label>
       </div>
-      <button class="btn primary sm" type="submit" ${busyExp ? 'disabled' : ''}>${busyExp ? tr('导出中…', 'Exporting…') : tr('执行导出', 'Export')}</button>
+      <button class="btn primary sm" type="submit" ${busyExp ? 'disabled' : ''} data-tip="${tr('按所选适配器与作用域生成知识导出包（勾选「仅预演」时不写磁盘）', 'Export knowledge bundle with selected adapter and scope (Dry Run previews without writing files)')}">${busyExp ? tr('导出中…', 'Exporting…') : tr('执行导出', 'Export')}</button>
     </div>
     ${state.exportResult ? `<pre class="code-preview" style="max-height:180px;">${escapeHtml(JSON.stringify(state.exportResult, null, 2).slice(0, 4000))}</pre>` : ''}`,
 'form',
@@ -9911,7 +10675,7 @@ body.innerHTML = `
       <div class="field-row">
         ${visibleSectionIds.length >= 2 ? `<button class="btn sm ghost" type="button" id="btn-tel-toggle-all" data-tip="${allVisibleCollapsed ? tr('展开当前显示的所有卡片模块', 'Expand all visible cards') : tr('收起当前显示的所有卡片模块，方便浏览下方内容', 'Collapse all visible cards')}">${allVisibleCollapsed ? tr('全部展开', 'Expand All') : tr('全部收起', 'Collapse All')}</button>` : ''}
         ${telCurateBtnHtml}
-        <button id="btn-sync-lint" class="btn sm primary" type="button" ${busyLint ? 'disabled' : ''}>${busyLint ? tr('同步中…', 'Syncing…') : tr('运行体检并同步冲突', 'Run Lint & Sync')}</button>
+        <button id="btn-sync-lint" class="btn sm" type="button" ${busyLint ? 'disabled' : ''} data-tip="${tr('运行完整健康体检（Lint），并将最新检测到的冲突同步至待处理台账', 'Run a full Lint health check and sync newly detected conflicts to the inbox')}">${busyLint ? tr('体检中…', 'Linting…') : tr('立即体检', 'Run Lint')}</button>
       </div>
     </div>
     ${sectionsHtml}`;
@@ -10120,7 +10884,7 @@ return `
           ${s.current_step ? `<span class="pill">${tr('当前步', 'step')}:${escapeHtml(s.current_step)}</span>` : ''}
           ${activeRun ? `<span class="pill warn">run:${escapeHtml(activeRun.id)}</span>` : ''}
         </div>
-        ${s.status !== 'completed' ? `<div style="display:flex;gap:4px;align-items:center;">${wfResumeBtnHtml}<button class="btn sm ok" type="button" id="btn-wf-complete">${tr('完成会话', 'Complete')}</button></div>` : ''}
+        ${s.status !== 'completed' ? `<div style="display:flex;gap:4px;align-items:center;">${wfResumeBtnHtml}<button class="btn sm ok" type="button" id="btn-wf-complete" data-tip="${tr('结束当前工作流会话，冻结证据并自动排队知识收尾提炼', 'Complete this workflow session, freeze evidence, and queue knowledge closeout')}">${tr('完成会话', 'Complete')}</button></div>` : ''}
       </div>
       ${s.objective ? `<div class="muted">${escapeHtml(s.objective)}</div>` : ''}
       ${s.definition_of_done ? `<div class="muted" style="font-size:11px;">DoD: ${escapeHtml(s.definition_of_done)}</div>` : ''}
@@ -10202,7 +10966,7 @@ return `
       ${wfArt ? `<div class="lineage-grid">
         <div class="card-head">
           <span class="muted mono">${tr('产物', 'Artifact')}: ${escapeHtml(wfArt.id)}${wfArt.meta ? ` · ${escapeHtml(wfArt.meta)}` : ''}</span>
-          <button class="btn sm" type="button" id="btn-wf-art-close">${tr('收起', 'Close')}</button>
+          <button class="btn sm ghost" type="button" id="btn-wf-art-close">${tr('收起', 'Close')}</button>
         </div>
         <pre class="code-preview" style="max-height:220px;">${escapeHtml(wfArt.text.slice(0, 8000))}${wfArt.truncated ? tr('\n…（产物过长已截断）', '\n…(truncated)') : ''}</pre>
       </div>` : ''}
@@ -10248,8 +11012,8 @@ return `
       </div>
       <div class="muted mono" style="font-size:10.5px;word-break:break-all;">CWD: ${escapeHtml(ag.effectiveCwd || ag.cwd || '')}</div>
       ${ag.status !== 'closed' ? `<div class="field-row" style="justify-content:flex-end;">
-        <button class="btn sm" type="button" data-ag-interrupt="${escapeHtml(ag.id)}" ${busyAg ? 'disabled' : ''}>${tr('中断', 'Interrupt')}</button>
-        <button class="btn sm danger" type="button" data-ag-close="${escapeHtml(ag.id)}" data-ag-has-wt="${ag.worktree ? '1' : '0'}" ${busyAg ? 'disabled' : ''}>${ag.worktree ? tr('关闭并清理 Worktree', 'Close & Clean Worktree') : tr('关闭', 'Close')}</button>
+        <button class="btn sm" type="button" data-ag-interrupt="${escapeHtml(ag.id)}" ${busyAg ? 'disabled' : ''} data-tip="${tr('向托管 Agent 发送中断信号，停止当前运行中的回合', 'Send an interrupt signal to stop the active managed agent turn')}">${tr('中断', 'Interrupt')}</button>
+        <button class="btn sm danger" type="button" data-ag-close="${escapeHtml(ag.id)}" data-ag-has-wt="${ag.worktree ? '1' : '0'}" ${busyAg ? 'disabled' : ''} data-tip="${tr('终止该托管 Agent 会话（若绑定临时 Worktree 将一并清理）', 'Close this managed agent session and clean up its temporary worktree if present')}">${ag.worktree ? tr('关闭并清理 Worktree', 'Close & Clean Worktree') : tr('关闭', 'Close')}</button>
       </div>` : ''}
       ${turns.length ? `<div class="lineage-grid">
         <div class="muted">${tr('历史回合', 'Turns')} (${turns.length}):</div>
@@ -10278,7 +11042,7 @@ return `
           <button class="btn sm ghost" type="button" data-host-page="${curPage - 1}" ${curPage <= 1 ? 'disabled' : ''}>${tr('上一页', 'Prev')}</button>
           <button class="btn sm ghost" type="button" data-host-page="${curPage + 1}" ${curPage >= totalPages ? 'disabled' : ''}>${tr('下一页', 'Next')}</button>
           ${hostEvolveBtnHtml}
-          <button class="btn sm primary" type="button" data-host-harvest="${escapeHtml(hostDet.session)}" data-host-name="${escapeHtml(hostDet.host || '')}" ${state.runningKey === hKey ? 'disabled' : ''}>${state.runningKey === hKey ? tr('提炼中…', 'Harvesting…') : tr('提炼候选', 'Harvest')}</button>
+          <button class="btn sm" type="button" data-host-harvest="${escapeHtml(hostDet.session)}" data-host-name="${escapeHtml(hostDet.host || '')}" ${state.runningKey === hKey ? 'disabled' : ''} data-tip="${tr('从该宿主历史对话中提取经验候选，进入「待处理」审核', 'Extract knowledge candidates from this host transcript into Inbox')}">${state.runningKey === hKey ? tr('提炼中…', 'Harvesting…') : tr('提炼候选', 'Harvest')}</button>
         </div>
       </div>
       ${hostDet.data.path ? `<div class="muted mono" style="font-size:10.5px;word-break:break-all;">${escapeHtml(hostDet.data.path)}</div>` : ''}
@@ -10381,7 +11145,7 @@ body.innerHTML = `
         <div class="card-head">
           <span class="card-title">${tr('宿主历史会话', 'Host Transcripts')}</span>
           <div style="display:flex;gap:6px;align-items:center;">
-            <button class="btn sm" type="button" id="btn-host-sync" ${state.runningKey === 'host-sync' ? 'disabled' : ''}>${state.runningKey === 'host-sync' ? tr('同步中…', 'Syncing…') : (state.hostFilter ? `${tr('同步', 'Sync')} ${state.hostFilter}` : tr('同步全部', 'Sync All'))}</button>
+            <button class="btn sm" type="button" id="btn-host-sync" ${state.runningKey === 'host-sync' ? 'disabled' : ''} data-tip="${tr('扫描本机 AI 宿主会话记录，增量同步最新对话历史', 'Scan local AI host transcripts and incrementally sync new sessions')}">${state.runningKey === 'host-sync' ? tr('同步中…', 'Syncing…') : (state.hostFilter ? `${tr('同步', 'Sync')} ${state.hostFilter}` : tr('同步全部', 'Sync All'))}</button>
             <span class="pill">${host.length}</span>
           </div>
         </div>
@@ -10397,16 +11161,16 @@ body.innerHTML = `
           <input id="host-search-input" class="input" type="search" placeholder="${tr('搜索宿主对话历史…', 'Search host transcripts…')}" value="${escapeHtml(state.hostQuery)}" />
           <button class="btn" type="submit">${tr('搜索', 'Search')}</button>
         </form>
-        <div class="field-row" style="font-size:11.5px;color:var(--muted-fg);gap:10px;">
-          <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" id="chk-host-all-projects" ${state.sessionAllProjects ? 'checked' : ''} /> ${tr('跨项目', 'All projects')}</label>
-          <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" id="chk-host-signals" ${state.hostSignalsOnly ? 'checked' : ''} /> ${tr('仅含信号', 'Signals only')}</label>
-          <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" id="chk-host-regex" ${state.hostRegex ? 'checked' : ''} /> ${tr('正则', 'Regex')}</label>
-          <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" id="chk-host-tools" ${state.hostIncludeTools ? 'checked' : ''} /> ${tr('含工具调用', 'Include tools')}</label>
+        <div class="field-row" style="gap:10px;">
+          <label class="check-label"><input type="checkbox" id="chk-host-all-projects" ${state.sessionAllProjects ? 'checked' : ''} /> ${tr('跨项目', 'All projects')}</label>
+          <label class="check-label"><input type="checkbox" id="chk-host-signals" ${state.hostSignalsOnly ? 'checked' : ''} /> ${tr('仅含信号', 'Signals only')}</label>
+          <label class="check-label"><input type="checkbox" id="chk-host-regex" ${state.hostRegex ? 'checked' : ''} /> ${tr('正则', 'Regex')}</label>
+          <label class="check-label"><input type="checkbox" id="chk-host-tools" ${state.hostIncludeTools ? 'checked' : ''} /> ${tr('含工具调用', 'Include tools')}</label>
         </div>
         ${hostSearch ? `
           <div class="card-head" style="padding-top:2px;">
             <span class="muted">${tr('搜索结果', 'Search Results')} (${hostSearch.length})</span>
-            <button class="btn sm" type="button" id="btn-host-search-clear">${tr('返回全部', 'Show All')}</button>
+            <button class="btn sm ghost" type="button" id="btn-host-search-clear">${tr('返回全部', 'Show All')}</button>
           </div>
           ${hostSearch.length ? hostSearch.slice(0, 20).map((hit) => {
             const sid = hit.session || hit.sessionId || '';
@@ -10992,7 +11756,7 @@ symbolDetailHtml = `<div class="drawer-card">
         <div class="card-head">
           <span class="card-title mono" style="min-width:0;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(sym.qualifiedName || sym.title || sym.name || sym.id)}</span>
           <div style="display:flex;gap:4px;flex-shrink:0;">
-            ${filePath ? `<button class="btn sm primary" type="button" data-open-file="${escapeHtml(filePath)}">${tr('在编辑器打开', 'Open in Editor')}</button>` : ''}
+            ${filePath ? `<button class="btn sm" type="button" data-open-file="${escapeHtml(filePath)}" data-tip="${tr('在 Orca 编辑器中打开该符号所在源码文件', 'Open the source file containing this symbol in Orca editor')}">${tr('在编辑器打开', 'Open in Editor')}</button>` : ''}
             <button class="btn sm ghost" type="button" id="btn-cg-detail-close">${tr('关闭', 'Close')}</button>
           </div>
         </div>
@@ -11038,8 +11802,8 @@ bodyHtml: `
         </div>
         ${renderKindDistributionSvg(ov.kindCounts)}
         <div class="field-row" style="justify-content:flex-end;">
-          <button id="btn-cg-sync" class="btn sm" type="button" ${busyRebuild ? 'disabled' : ''}>${tr('增量同步', 'Sync')}</button>
-          <button id="btn-cg-build" class="btn sm" type="button" ${busyRebuild ? 'disabled' : ''}>${tr('全量重建', 'Rebuild')}</button>
+          <button id="btn-cg-sync" class="btn sm" type="button" ${busyRebuild ? 'disabled' : ''} data-tip="${tr('仅重新解析自上次索引以来有改动的代码文件', 'Incrementally re-index files changed since the last build')}">${tr('增量同步', 'Sync')}</button>
+          <button id="btn-cg-build" class="btn sm" type="button" ${busyRebuild ? 'disabled' : ''} data-tip="${tr('从头全量扫描仓库源码并重建 CodeGraph 索引', 'Scan the entire repository and rebuild the CodeGraph index from scratch')}">${tr('全量重建', 'Rebuild')}</button>
         </div>`,
 };
 if (ov.fileEdges && ov.fileEdges.length) {
@@ -11132,8 +11896,8 @@ const searchCardHtml = `<div class="card">
       <span class="card-title">${isFiltering ? tr('检索结果', 'Search Results') : tr('代码图谱符号', 'CodeGraph Symbols')} ${isFiltering ? `<span class="pill">${hits.length}</span>` : ''}</span>
       <div style="display:flex;gap:4px;align-items:center;">
         ${hits.length ? `<button id="btn-cg-group-toggle" class="btn sm ghost" type="button">${state.codeGroupByFile ? tr('按文件分组', 'Group by File') : tr('扁平列表', 'Flat List')}</button>` : ''}
-        ${isFiltering ? `<button id="btn-cg-reset-search" class="btn sm" type="button">${tr('返回总览', 'Overview')}</button>` : ''}
-        ${!isFiltering && !(ov && ov.indexed) ? `<button id="btn-cg-sync" class="btn sm" type="button" ${busyRebuild ? 'disabled' : ''}>${tr('增量同步', 'Sync')}</button><button id="btn-cg-build" class="btn sm" type="button" ${busyRebuild ? 'disabled' : ''}>${tr('全量重建', 'Rebuild')}</button>` : ''}
+        ${isFiltering ? `<button id="btn-cg-reset-search" class="btn sm ghost" type="button">${tr('返回总览', 'Overview')}</button>` : ''}
+        ${!isFiltering && !(ov && ov.indexed) ? `<button id="btn-cg-sync" class="btn sm" type="button" ${busyRebuild ? 'disabled' : ''} data-tip="${tr('仅重新解析自上次索引以来有改动的代码文件', 'Incrementally re-index files changed since the last build')}">${tr('增量同步', 'Sync')}</button><button id="btn-cg-build" class="btn sm" type="button" ${busyRebuild ? 'disabled' : ''} data-tip="${tr('从头全量扫描仓库源码并重建 CodeGraph 索引', 'Scan the entire repository and rebuild the CodeGraph index from scratch')}">${tr('全量重建', 'Rebuild')}</button>` : ''}
       </div>
     </div>
     ${state.codePathFilter ? `<div class="chip-bar">
@@ -11323,6 +12087,9 @@ else bucket.broken += 1;
 }
 const busyVal = state.runningKey === 'skill-validate';
 const busyLinkApply = state.runningKey === 'skill-link-apply';
+const busyUpdate = state.runningKey === 'skill-update';
+const locallyModifiedSkills = skillList.filter((sk) => sk.status === 'locally_modified');
+const outdatedSkills = skillList.filter((sk) => sk.status === 'outdated' || sk.status === 'not_installed');
 const failedVals = Array.isArray(skVal && skVal.failedResults)
 ? skVal.failedResults
 : ((skVal && Array.isArray(skVal.results)) ? skVal.results.filter((r) => !r.ok) : []);
@@ -11332,7 +12099,6 @@ const dirtyCmds = Array.isArray(skVal && skVal.dirtyCommands)
 const skillEvolveBtnHtml = renderSkillActionButton({
 id: 'doctor-skill-evolve',
 label: tr('Skill 演进', 'Evolve'),
-variant: 'primary',
 tip: tr('拉起 Agent 按 /workflow-evolve 收集运行历史与信号并评估 Skill 改进方案', 'Launch Agent to run /workflow-evolve across recent run history and signals'),
 });
 const skillValFixBtnHtml = failedVals.length ? renderSkillActionButton({
@@ -11342,95 +12108,140 @@ badge: failedVals.length,
 badgeTone: 'err',
 tip: tr('拉起 Agent 按 ew-skill-design 修复失败的 Skill 契约与链接', 'Launch Agent to repair failed skill contracts via ew-skill-design'),
 }) : '';
-return `
-      ${state.skillError ? `<div class="err-box">${escapeHtml(state.skillError)}</div>` : ''}
-      ${state.skillLoading && !skStatus ? `<div class="empty">${tr('正在读取项目 Skill 状态与宿主链接…', 'Loading project skills and host links…')}</div>` : ''}
-      <div class="card">
-        <div class="card-head">
-          <span class="card-title">${tr('已安装 Skill 资产', 'Installed Skills')} ${helpIcon(tr('读取 evolve skill status（带文件指纹缓存），展示已安装的 Skill 包版本与校验摘要；点击「经验」可查看学习沉淀压力。', 'Reads evolve skill status (fingerprint-cached) to compare installed skills against the bundled CLI version.'))}</span>
-          <div style="display:flex;gap:4px;align-items:center;">
-            ${state.skillCachedFlags.status ? `<span class="pill">${tr('已缓存', 'Cached')}</span>` : ''}
-            ${skStatus && skStatus.bundle_version ? `<span class="pill">v${escapeHtml(skStatus.bundle_version)}</span>` : ''}
-            ${skillEvolveBtnHtml}
-            <button class="btn sm" type="button" id="btn-skill-refresh" ${state.skillLoading ? 'disabled' : ''}>${state.skillLoading ? tr('刷新中…', 'Refreshing…') : tr('强制刷新', 'Force Refresh')}</button>
+const skillMergeConflictBtnHtml = renderSkillActionButton({
+id: 'doctor-skill-merge-conflict',
+label: tr('Agent 合并冲突', 'Merge w/ Agent'),
+tip: tr('拉起 Agent 按 ew-skill-design 对比本地改动与内置新版，安全合并冲突后重新校验', 'Launch Agent via ew-skill-design to compare local edits with bundled skills and merge safely'),
+});
+const updateBtnLabel = busyUpdate
+? tr('更新中…', 'Updating…')
+: (outdatedSkills.length > 0
+? tr(`更新 Skill (${outdatedSkills.length})`, `Update (${outdatedSkills.length})`)
+: tr('更新 Skill', 'Update Skills'));
+const updateBtnTip = locallyModifiedSkills.length > 0
+? tr(
+`运行 evolve skill update 同步更新内置 Skill 包并刷新宿主链接（当前检测到 ${locallyModifiedSkills.length} 个本地修改项，点击后将先弹出冲突确认，不会静默覆盖）`,
+`Run evolve skill update to upgrade bundled Skills and refresh links (${locallyModifiedSkills.length} locally modified skill(s) detected; will prompt before overwriting)`,
+)
+: tr(
+'运行 evolve skill update 同步更新项目内已安装的内置 Skill 包并自动刷新宿主链接（若存在本地修改冲突会自动跳过并提示）',
+'Run evolve skill update to upgrade bundled project Skills and refresh host links (preserves locally modified skills and reports conflicts)',
+);
+const updRes = state.skillUpdateResult;
+const updPreserved = Array.isArray(updRes && updRes.preserved) ? updRes.preserved : [];
+const updWarnings = Array.isArray(updRes && updRes.warnings) ? updRes.warnings : [];
+const preflightConflictHtml = (state.skillUpdateConfirm && locallyModifiedSkills.length > 0)
+? `<div class="skill-conflict-box" id="skill-update-confirm-box">
+          <div class="skill-conflict-title">${tr(`检测到 ${locallyModifiedSkills.length} 个 Skill 存在本地修改，更新可能冲突`, `${locallyModifiedSkills.length} locally modified skill(s) may conflict with update`)}</div>
+          <div class="chip-bar">${locallyModifiedSkills.map((sk) => `<span class="pill warn mono">${escapeHtml(sk.name)}</span>`).join('')}</div>
+          <div class="muted">${tr('「安全更新」会保留本地修改并仅更新无冲突 Skill；若需融合本地改动与上游新版建议交给 Agent 合并；「强制覆盖」将丢弃本地修改。', 'Safe Update skips locally modified skills and upgrades the rest; use Agent Merge to combine local edits with upstream; Force Overwrite discards local edits.')}</div>
+          <div class="field-row" style="justify-content:flex-end;flex-wrap:wrap;">
+            <button class="btn sm ghost" type="button" id="btn-skill-update-cancel" ${busyUpdate ? 'disabled' : ''}>${tr('取消', 'Cancel')}</button>
+            ${skillMergeConflictBtnHtml}
+            <button class="btn sm danger" type="button" id="btn-skill-update-force" ${busyUpdate ? 'disabled' : ''} data-tip="${tr('追加 --force 强制用 CLI 内置版本覆盖所有本地修改', 'Pass --force to overwrite all locally modified skills with bundled versions')}">${tr('强制覆盖全部', 'Force Overwrite')}</button>
+            <button class="btn sm primary" type="button" id="btn-skill-update-safe" ${busyUpdate ? 'disabled' : ''}>${tr('安全更新（跳过冲突）', 'Safe Update')}</button>
           </div>
-        </div>
-        ${primaryTarget && primaryTarget.summary ? `<div class="chip-bar">
-          <span class="pill ok">${tr('最新', 'Up to date')} ${primaryTarget.summary.up_to_date ?? 0}</span>
-          ${(primaryTarget.summary.outdated ?? 0) > 0 ? `<span class="pill warn">${tr('待更新', 'Outdated')} ${primaryTarget.summary.outdated}</span>` : ''}
-          ${(primaryTarget.summary.locally_modified ?? 0) > 0 ? `<span class="pill warn">${tr('本地修改', 'Modified')} ${primaryTarget.summary.locally_modified}</span>` : ''}
-          ${(primaryTarget.summary.retired ?? 0) > 0 ? `<span class="pill">${tr('已移除', 'Retired')} ${primaryTarget.summary.retired}</span>` : ''}
-          ${(primaryTarget.summary.not_installed ?? 0) > 0 ? `<span class="pill">${tr('未安装', 'Not installed')} ${primaryTarget.summary.not_installed}</span>` : ''}
-          ${primaryTarget.instructions_status ? `<span class="pill">AGENTS.md: ${escapeHtml(tStatus(primaryTarget.instructions_status))}</span>` : ''}
-        </div>` : ''}
-        ${skillList.length ? skillList.map((sk) => {
-          const entryPath = `.evolve/skills/${sk.name}/SKILL.md`;
-          const isLearnOpen = Boolean(skLearn && skLearn.entry === entryPath);
-          const busyLearn = state.runningKey === `skill-learn:${entryPath}`;
-          const stLabel = tStatus(sk.status || 'unknown');
-          return `<div class="row-item">
+        </div>`
+: '';
+const postUpdateConflictHtml = (updRes && (updPreserved.length > 0 || updWarnings.length > 0))
+? `<div class="skill-conflict-box" id="skill-update-conflict-box">
+          <div class="skill-conflict-title">${tr(
+            `更新已保护 ${updPreserved.length} 个冲突/本地修改 Skill（升级 ${(updRes.upgraded || []).length} · 新增 ${(updRes.installed || []).length}）`,
+            `Preserved ${updPreserved.length} conflicted/modified skill(s) (upgraded ${(updRes.upgraded || []).length} · installed ${(updRes.installed || []).length})`,
+          )}</div>
+          ${updPreserved.length ? `<div class="chip-bar">${updPreserved.map((name) => `<span class="pill warn mono">${escapeHtml(name)}</span>`).join('')}</div>` : ''}
+          ${updWarnings.length ? `<div class="muted" style="font-size:11px;">${updWarnings.slice(0, 6).map((w) => `• ${escapeHtml(w)}`).join('<br/>')}</div>` : ''}
+          <div class="field-row" style="justify-content:flex-end;flex-wrap:wrap;">
+            <button class="btn sm ghost" type="button" id="btn-skill-update-result-close">${tr('关闭', 'Dismiss')}</button>
+            ${skillMergeConflictBtnHtml}
+            ${updPreserved.length ? `<button class="btn sm danger" type="button" id="btn-skill-update-force-retry" ${busyUpdate ? 'disabled' : ''} data-tip="${tr('用 --force 强制覆盖被保留的本地修改项，丢弃本地差异', 'Re-run with --force to overwrite preserved local edits')}">${tr('强制覆盖保留项', 'Force Overwrite')}</button>` : ''}
+          </div>
+        </div>`
+: '';
+const skillMods = {
+skillAssets: {
+id: 'skillAssets',
+titleHtml: `${tr('已安装 Skill 资产', 'Installed Skills')} ${helpIcon(tr('读取 evolve skill status（带文件指纹缓存），展示已安装的 Skill 包版本与校验摘要；点击「更新 Skill」可同步升级内置包，点击「经验」可查看学习沉淀压力。', 'Reads evolve skill status (fingerprint-cached) to compare installed skills against the bundled CLI version.'))}`,
+badgeHtml: `${state.skillCachedFlags.status ? `<span class="pill">${tr('已缓存', 'Cached')}</span>` : ''}${skStatus && skStatus.bundle_version ? `<span class="pill">v${escapeHtml(skStatus.bundle_version)}</span>` : ''}`,
+controlsHtml: `${skillEvolveBtnHtml}<button class="btn sm" type="button" id="btn-skill-update" ${busyUpdate || state.skillLoading ? 'disabled' : ''} data-tip="${escapeHtml(updateBtnTip)}">${escapeHtml(updateBtnLabel)}</button><button class="btn sm" type="button" id="btn-skill-refresh" ${state.skillLoading || busyUpdate ? 'disabled' : ''} data-tip="${tr('忽略本地指纹缓存，重新扫描 Skill 安装、链接与校验状态', 'Bypass local cache and rescan Skill install, link, and validation status')}">${state.skillLoading ? tr('刷新中…', 'Refreshing…') : tr('强制刷新', 'Force Refresh')}</button>`,
+bodyHtml: `
+          ${primaryTarget && primaryTarget.summary ? `<div class="chip-bar">
+            <span class="pill ok">${tr('最新', 'Up to date')} ${primaryTarget.summary.up_to_date ?? 0}</span>
+            ${(primaryTarget.summary.outdated ?? 0) > 0 ? `<span class="pill warn">${tr('待更新', 'Outdated')} ${primaryTarget.summary.outdated}</span>` : ''}
+            ${(primaryTarget.summary.locally_modified ?? 0) > 0 ? `<span class="pill warn">${tr('本地修改', 'Modified')} ${primaryTarget.summary.locally_modified}</span>` : ''}
+            ${(primaryTarget.summary.retired ?? 0) > 0 ? `<span class="pill">${tr('已移除', 'Retired')} ${primaryTarget.summary.retired}</span>` : ''}
+            ${(primaryTarget.summary.not_installed ?? 0) > 0 ? `<span class="pill">${tr('未安装', 'Not installed')} ${primaryTarget.summary.not_installed}</span>` : ''}
+            ${primaryTarget.instructions_status ? `<span class="pill">AGENTS.md: ${escapeHtml(tStatus(primaryTarget.instructions_status))}</span>` : ''}
+          </div>` : ''}
+          ${preflightConflictHtml}
+          ${postUpdateConflictHtml}
+          ${skillList.length ? skillList.map((sk) => {
+            const entryPath = `.evolve/skills/${sk.name}/SKILL.md`;
+            const isLearnOpen = Boolean(skLearn && skLearn.entry === entryPath);
+            const busyLearn = state.runningKey === `skill-learn:${entryPath}`;
+            const stLabel = tStatus(sk.status || 'unknown');
+            const instVer = sk.installed_version || '';
+            const bndlVer = sk.bundle_version || '';
+            const verText = (sk.status === 'outdated' && instVer && bndlVer && instVer !== bndlVer)
+              ? `v${instVer} → v${bndlVer}`
+              : `v${instVer || bndlVer || '-'}`;
+            return `<div class="row-item skill-row">
+              <div class="row-main">
+                <div class="skill-row-id" data-tip="${escapeHtml(`${sk.name} · ${verText} · ${stLabel}`)}">
+                  <span class="skill-row-name mono">${escapeHtml(sk.name)}</span>
+                  <span class="skill-row-ver">${escapeHtml(verText)}</span>
+                </div>
+                <div class="row-aside">
+                  <span class="pill ${sk.status === 'up_to_date' ? 'ok' : sk.status === 'outdated' || sk.status === 'locally_modified' ? 'warn' : ''}">${escapeHtml(stLabel)}</span>
+                  <button class="btn sm ghost" type="button" data-open-file="${escapeHtml(entryPath)}">${tr('打开', 'Open')}</button>
+                  <button class="btn sm ghost" type="button" data-skill-learnings="${escapeHtml(entryPath)}" ${busyLearn ? 'disabled' : ''}>${busyLearn ? tr('读取中…', 'Loading…') : (isLearnOpen ? tr('收起', 'Hide') : tr('经验', 'Learnings'))}</button>
+                </div>
+              </div>
+              ${isLearnOpen ? `<div class="inline-form">
+                ${skLearn.error ? `<div class="err-box">${escapeHtml(skLearn.error)}</div>` : skLearn.data ? `
+                  <div class="chip-bar">
+                    <span class="pill">${tr('总条目', 'Total')} ${skLearn.data.total ?? 0}</span>
+                    <span class="pill">${tr('内联', 'Inline')} ${skLearn.data.inline ?? 0}</span>
+                    <span class="pill">${tr('观测运行', 'Observed runs')} ${skLearn.data.observed_runs ?? 0}</span>
+                    <span class="pill ${skLearn.data.consolidate_recommended ? 'warn' : 'ok'}">${skLearn.data.consolidate_recommended ? tr('建议整合', 'Consolidate') : tr('健康', 'Healthy')}</span>
+                    ${skLearn.data.consolidate_recommended ? renderSkillActionButton({
+                      id: 'doctor-skill-consolidate',
+                      label: tr('整合经验', 'Consolidate'),
+                      tip: tr(`按 ew-skill-design 整合 ${sk.name} 中膨胀的内联学习条目并重新校验`, `Consolidate bloated inline learnings in ${sk.name} via ew-skill-design`),
+                    }) : ''}
+                  </div>
+                  ${Array.isArray(skLearn.data.reasons) && skLearn.data.reasons.length ? `<div class="muted">${escapeHtml(skLearn.data.reasons.join('；'))}</div>` : ''}
+                  ${Array.isArray(skLearn.data.learnings) && skLearn.data.learnings.length ? skLearn.data.learnings.slice(0, 8).map((lr) => `<div class="mono muted">• ${escapeHtml(lr.id || lr.title || JSON.stringify(lr).slice(0, 120))}</div>`).join('') : `<div class="muted">${tr('当前无内联学习条目', 'No inline learnings yet')}</div>`}
+                ` : `<div class="muted">${tr('无数据', 'No data')}</div>`}
+              </div>` : ''}
+            </div>`;
+          }).join('') : `<div class="muted">${tr('当前工作区未检测到 `.evolve/skills` 安装记录', 'No installed skills detected in `.evolve/skills`')}</div>`}`,
+},
+skillLinks: {
+id: 'skillLinks',
+titleHtml: `${tr('多宿主 Skill 链接健康', 'Host Skill Links')} ${helpIcon(tr('检查 .evolve/skills 到各 AI 宿主目录（codex / claude / agy / omp）的符号链接/Junction 状态。', 'Checks symlinks/junctions from .evolve/skills to each AI host directory.'))}`,
+badgeHtml: state.skillCachedFlags.links ? `<span class="pill">${tr('已缓存', 'Cached')}</span>` : '',
+controlsHtml: `<button class="btn sm" type="button" id="btn-skill-link-apply" ${busyLinkApply ? 'disabled' : ''} data-tip="${tr('将 .evolve/skills 重新链接到各 AI 宿主目录，修复缺失或损坏链接', 'Re-link .evolve/skills into AI host directories to repair missing or broken links')}">${busyLinkApply ? tr('应用中…', 'Applying…') : tr('应用/修复链接', 'Apply Links')}</button>`,
+bodyHtml: `
+          ${byHost.size ? Array.from(byHost.entries()).map(([hostName, stat]) => `<div class="row-item">
             <div class="row-main">
               <div class="row-body">
-                <span class="row-title mono">${escapeHtml(sk.name)}</span>
-                <div class="muted mono">v${escapeHtml(sk.installed_version || sk.bundle_version || '-')} · ${escapeHtml(stLabel)}</div>
+                <strong class="row-title mono">${escapeHtml(hostName)}</strong>
+                <div class="muted mono">${tr('正常', 'OK')}:${stat.ok} · ${tr('缺失', 'Missing')}:${stat.missing} · ${tr('损坏', 'Broken')}:${stat.broken} · ${tr('冲突', 'Conflict')}:${stat.conflict}</div>
               </div>
               <div class="row-aside">
-                <span class="pill ${sk.status === 'up_to_date' ? 'ok' : sk.status === 'outdated' || sk.status === 'locally_modified' ? 'warn' : ''}">${escapeHtml(stLabel)}</span>
-                <button class="btn sm ghost" type="button" data-open-file="${escapeHtml(entryPath)}">${tr('打开', 'Open')}</button>
-                <button class="btn sm" type="button" data-skill-learnings="${escapeHtml(entryPath)}" ${busyLearn ? 'disabled' : ''}>${busyLearn ? tr('读取中…', 'Loading…') : (isLearnOpen ? tr('收起', 'Hide') : tr('经验', 'Learnings'))}</button>
+                <span class="pill ${stat.broken > 0 || stat.conflict > 0 ? 'err' : stat.missing > 0 ? 'warn' : 'ok'}">${stat.ok}/${stat.total}</span>
               </div>
             </div>
-            ${isLearnOpen ? `<div class="inline-form">
-              ${skLearn.error ? `<div class="err-box">${escapeHtml(skLearn.error)}</div>` : skLearn.data ? `
-                <div class="chip-bar">
-                  <span class="pill">${tr('总条目', 'Total')} ${skLearn.data.total ?? 0}</span>
-                  <span class="pill">${tr('内联', 'Inline')} ${skLearn.data.inline ?? 0}</span>
-                  <span class="pill">${tr('观测运行', 'Observed runs')} ${skLearn.data.observed_runs ?? 0}</span>
-                  <span class="pill ${skLearn.data.consolidate_recommended ? 'warn' : 'ok'}">${skLearn.data.consolidate_recommended ? tr('建议整合', 'Consolidate') : tr('健康', 'Healthy')}</span>
-                  ${skLearn.data.consolidate_recommended ? renderSkillActionButton({
-                    id: 'doctor-skill-consolidate',
-                    label: tr('整合经验', 'Consolidate'),
-                    tip: tr(`按 ew-skill-design 整合 ${sk.name} 中膨胀的内联学习条目并重新校验`, `Consolidate bloated inline learnings in ${sk.name} via ew-skill-design`),
-                  }) : ''}
-                </div>
-                ${Array.isArray(skLearn.data.reasons) && skLearn.data.reasons.length ? `<div class="muted">${escapeHtml(skLearn.data.reasons.join('；'))}</div>` : ''}
-                ${Array.isArray(skLearn.data.learnings) && skLearn.data.learnings.length ? skLearn.data.learnings.slice(0, 8).map((lr) => `<div class="mono muted">• ${escapeHtml(lr.id || lr.title || JSON.stringify(lr).slice(0, 120))}</div>`).join('') : `<div class="muted">${tr('当前无内联学习条目', 'No inline learnings yet')}</div>`}
-              ` : `<div class="muted">${tr('无数据', 'No data')}</div>`}
-            </div>` : ''}
-          </div>`;
-        }).join('') : `<div class="muted">${tr('当前工作区未检测到 `.evolve/skills` 安装记录', 'No installed skills detected in `.evolve/skills`')}</div>`}
-      </div>
-      <div class="card">
-        <div class="card-head">
-          <span class="card-title">${tr('多宿主 Skill 链接健康', 'Host Skill Links')} ${helpIcon(tr('检查 .evolve/skills 到各 AI 宿主目录（codex / claude / agy / omp）的符号链接/Junction 状态。', 'Checks symlinks/junctions from .evolve/skills to each AI host directory.'))}</span>
-          <div style="display:flex;gap:4px;align-items:center;">
-            ${state.skillCachedFlags.links ? `<span class="pill">${tr('已缓存', 'Cached')}</span>` : ''}
-            <button class="btn sm" type="button" id="btn-skill-link-apply" ${busyLinkApply ? 'disabled' : ''}>${busyLinkApply ? tr('应用中…', 'Applying…') : tr('应用/修复链接', 'Apply Links')}</button>
-          </div>
-        </div>
-        ${byHost.size ? Array.from(byHost.entries()).map(([hostName, stat]) => `<div class="row-item">
-          <div class="row-main">
-            <div class="row-body">
-              <strong class="row-title mono">${escapeHtml(hostName)}</strong>
-              <div class="muted mono">${tr('正常', 'OK')}:${stat.ok} · ${tr('缺失', 'Missing')}:${stat.missing} · ${tr('损坏', 'Broken')}:${stat.broken} · ${tr('冲突', 'Conflict')}:${stat.conflict}</div>
-            </div>
-            <div class="row-aside">
-              <span class="pill ${stat.broken > 0 || stat.conflict > 0 ? 'err' : stat.missing > 0 ? 'warn' : 'ok'}">${stat.ok}/${stat.total}</span>
-            </div>
-          </div>
-        </div>`).join('') : `<div class="muted">${tr('暂无宿主链接状态记录', 'No host link records found')}</div>`}
-        ${linkWarnings.length ? `<div class="muted" style="font-size:11px;">${linkWarnings.map((w) => `• ${escapeHtml(w)}`).join('<br/>')}</div>` : ''}
-      </div>
-      <div class="card">
-        <div class="card-head">
-          <span class="card-title">${tr('Skill 契约校验', 'Skill Validation')} ${helpIcon(tr('运行 evolve skill validate --all --working-tree（worker 侧自动瘦身与指纹缓存），检查所有已提交 Skill 包的 frontmatter、必读链接与工作区脏状态。', 'Runs evolve skill validate --all --working-tree (slimmed & fingerprint-cached in worker).'))}</span>
-          <div style="display:flex;gap:4px;align-items:center;">
-            ${state.skillCachedFlags.validate ? `<span class="pill">${tr('已缓存', 'Cached')}</span>` : ''}
-            ${skillValFixBtnHtml}
-            <button class="btn sm primary" type="button" id="btn-skill-validate" ${busyVal ? 'disabled' : ''}>${busyVal ? tr('校验中…', 'Validating…') : (skVal ? tr('重新校验', 'Re-validate') : tr('运行全量校验', 'Validate All'))}</button>
-          </div>
-        </div>
-        ${skVal ? `
+          </div>`).join('') : `<div class="muted">${tr('暂无宿主链接状态记录', 'No host link records found')}</div>`}
+          ${linkWarnings.length ? `<div class="muted" style="font-size:11px;">${linkWarnings.map((w) => `• ${escapeHtml(w)}`).join('<br/>')}</div>` : ''}`,
+},
+skillValidate: {
+id: 'skillValidate',
+titleHtml: `${tr('Skill 契约校验', 'Skill Validation')} ${helpIcon(tr('运行 evolve skill validate --all --working-tree（worker 侧自动瘦身与指纹缓存），检查所有已提交 Skill 包的 frontmatter、必读链接与工作区脏状态。', 'Runs evolve skill validate --all --working-tree (slimmed & fingerprint-cached in worker).'))}`,
+badgeHtml: state.skillCachedFlags.validate ? `<span class="pill">${tr('已缓存', 'Cached')}</span>` : '',
+controlsHtml: `${skillValFixBtnHtml}<button class="btn sm" type="button" id="btn-skill-validate" ${busyVal ? 'disabled' : ''} data-tip="${tr('执行 evolve skill validate 检查所有 Skill 契约与工作区漂移', 'Run evolve skill validate to verify Skill contracts and working-tree drift')}">${busyVal ? tr('校验中…', 'Validating…') : (skVal ? tr('重新校验', 'Re-validate') : tr('运行全量校验', 'Validate All'))}</button>`,
+bodyHtml: `${skVal ? `
           <div class="chip-bar">
             <span class="pill ${skVal.failed > 0 ? 'err' : 'ok'}">${tr('通过', 'Passed')} ${skVal.passed ?? 0} / ${skVal.total ?? 0}</span>
             ${skVal.failed > 0 ? `<span class="pill err">${tr('失败', 'Failed')} ${skVal.failed}</span>` : ''}
@@ -11438,8 +12249,11 @@ return `
           </div>
           ${failedVals.length ? failedVals.map((r) => `<div class="err-box">${escapeHtml(r.command)}: ${escapeHtml(r.error || 'validation failed')}</div>`).join('') : `<div class="muted">${tr('所有 Skill 契约校验通过', 'All skill contracts passed validation')}</div>`}
           ${dirtyCmds.length ? `<div class="muted mono" style="font-size:11px;">${tr('未提交变更 Skill', 'Modified skills')}: ${escapeHtml(dirtyCmds.join(', '))}</div>` : ''}
-        ` : `<div class="muted">${tr('点击「运行全量校验」检查当前项目所有 Skill 契约与漂移状态', 'Click Validate All to check project skill contracts and drift')}</div>`}
-      </div>`;
+        ` : `<div class="muted">${tr('点击「运行全量校验」检查当前项目所有 Skill 契约与漂移状态', 'Click Validate All to check project skill contracts and drift')}</div>`}`,
+},
+};
+const skillBannerHtml = `${state.skillError ? `<div class="err-box">${escapeHtml(state.skillError)}</div>` : ''}${state.skillLoading && !skStatus ? `<div class="empty">${tr('正在读取项目 Skill 状态与宿主链接…', 'Loading project skills and host links…')}</div>` : ''}`;
+return { bannerHtml: skillBannerHtml, modDefs: skillMods };
 };
 const busyModelSave = state.runningKey === 'kb-config';
 const busyProbe = state.runningKey === 'kb-doctor-llm';
@@ -11447,32 +12261,39 @@ const probe = state.llmProbeResult;
 const featureList = getFeatureSupportList();
 const supportedFeatureCount = featureList.filter((f) => f.supported).length;
 const supportsBatchCompare = isFeatureSupported('harvestBatchCompare');
-body.innerHTML = `
-    ${renderNoticeBanner()}
-    <div class="chip-bar" role="group" aria-label="${tr('配置视图切换', 'Settings sections')}">
-      <button type="button" class="chip ${docSec === 'env' ? 'active' : ''}" data-doctor-section="env">${tr('环境与模型', 'Environment & Model')}</button>
-      <button type="button" class="chip ${docSec === 'skills' ? 'active' : ''}" data-doctor-section="skills">${tr('Skill 治理', 'Skill Governance')}</button>
-    </div>
-    ${docSec === 'skills' ? renderSkillsSection() : `
-    <div class="card">
-      <div class="card-head">
-        <span class="card-title">${tr('连接与界面设置', 'Connection & Preferences')}</span>
-        <select id="ui-lang-select" class="select sm" style="width:128px;" aria-label="${tr('界面语言', 'Display language')}">
-          <option value="auto" ${state.langPref === 'auto' ? 'selected' : ''}>${tr('跟随 Orca', 'Follow Orca')}</option>
-          <option value="zh-CN" ${state.langPref === 'zh-CN' ? 'selected' : ''}>简体中文</option>
-          <option value="en" ${state.langPref === 'en' ? 'selected' : ''}>English</option>
-        </select>
-      </div>
-      <div class="row-item"><span class="muted">${tr('Evolve 版本', 'Evolve Version')}</span><span class="mono">${escapeHtml(st.version || '-')} (API v${st.apiVersion ?? '?'})</span></div>
-      <div class="row-item"><span class="muted">${tr('工作区路径', 'Workspace Path')}</span><span class="mono" style="word-break:break-all;">${escapeHtml(st.workspace.path || '-')}</span></div>
-      <div class="row-item"><span class="muted">${tr('能力集', 'Capabilities')}</span><span class="mono">${escapeHtml((st.capabilities || []).join(', '))}</span></div>
-    </div>
-    <div class="card" id="doctor-feature-support-card">
-      <div class="card-head">
-        <span class="card-title">${tr('CLI 功能支持度', 'CLI Feature Support')} ${helpIcon(tr('插件会基于当前 Evolve CLI 的 capabilities 与版本号自动启用或隐藏高级特性，避免旧版后端静默失效。', 'Features are automatically enabled or hidden based on the connected Evolve CLI capabilities and version.'))}</span>
-        <span class="pill ${supportedFeatureCount === featureList.length ? 'ok' : 'warn'}">${supportedFeatureCount}/${featureList.length} ${tr('已启用', 'enabled')}</span>
-      </div>
-      ${featureList.map((feat) => `<div class="row-item" data-tip="${escapeHtml(feat.desc)}">
+const buildEnvMods = () => {
+const envMods = {};
+envMods.connection = {
+id: 'connection',
+titleHtml: tr('连接与界面设置', 'Connection & Preferences'),
+badgeHtml: '',
+controlsHtml: `<select id="ui-lang-select" class="select sm" style="width:112px;" aria-label="${tr('界面语言', 'Display language')}">
+        <option value="auto" ${state.langPref === 'auto' ? 'selected' : ''}>${tr('跟随 Orca', 'Follow Orca')}</option>
+        <option value="zh-CN" ${state.langPref === 'zh-CN' ? 'selected' : ''}>简体中文</option>
+        <option value="en" ${state.langPref === 'en' ? 'selected' : ''}>English</option>
+      </select>`,
+bodyHtml: `<div class="kv-list">
+        <div class="kv-line">
+          <span class="kv-key">${tr('Evolve 版本', 'Evolve Version')}</span>
+          <span class="kv-val mono">${escapeHtml(st.version || '-')} (API v${st.apiVersion ?? '?'})</span>
+        </div>
+        <div class="kv-line">
+          <span class="kv-key">${tr('工作区路径', 'Workspace Path')}</span>
+          <span class="kv-val mono" ${st.workspace.path ? `data-tip="${escapeHtml(st.workspace.path)}"` : ''}>${escapeHtml(st.workspace.path || '-')}</span>
+        </div>
+        <div class="kv-line">
+          <span class="kv-key">${tr('能力集', 'Capabilities')}</span>
+          <span class="kv-val mono" ${(st.capabilities || []).length ? `data-tip="${escapeHtml((st.capabilities || []).join(', '))}"` : ''}>${escapeHtml((st.capabilities || []).join(', ') || '-')}</span>
+        </div>
+      </div>`,
+};
+envMods.features = {
+id: 'features',
+extraAttrs: 'id="doctor-feature-support-card"',
+titleHtml: `${tr('CLI 功能支持度', 'CLI Feature Support')} ${helpIcon(tr('插件会基于当前 Evolve CLI 的 capabilities 与版本号自动启用或隐藏高级特性，避免旧版后端静默失效。', 'Features are automatically enabled or hidden based on the connected Evolve CLI capabilities and version.'))}`,
+badgeHtml: `<span class="pill ${supportedFeatureCount === featureList.length ? 'ok' : 'warn'}">${supportedFeatureCount}/${featureList.length} ${tr('已启用', 'enabled')}</span>`,
+controlsHtml: '',
+bodyHtml: `${featureList.map((feat) => `<div class="row-item" data-tip="${escapeHtml(feat.desc)}">
         <div class="row-main">
           <div class="row-body">
             <span class="row-title">${escapeHtml(feat.label)}</span>
@@ -11483,162 +12304,221 @@ body.innerHTML = `
           </div>
         </div>
       </div>`).join('')}
-      ${supportedFeatureCount < featureList.length ? `<div class="muted" style="font-size:11px;margin-top:4px;">${tr('升级本地 self-evolving-workflow CLI 后重载插件即可自动解锁以上未启用能力。', 'Upgrade your local self-evolving-workflow CLI and reload to unlock the remaining features automatically.')}</div>` : ''}
-    </div>
-    ${storage ? `<div class="card">
-      <div class="card-head"><span class="card-title">${tr('存储状态', 'Storage')}</span><span class="pill">${escapeHtml(storage.mode || 'evolve')}</span></div>
-      <div class="metrics">
-        <div class="row-item"><div class="card-head"><span>.evolve</span>${boolPill(storage.hasEvolveDir)}</div></div>
-        <div class="row-item"><div class="card-head"><span>Wiki</span>${boolPill(storage.hasWiki)}</div></div>
-        <div class="row-item"><div class="card-head"><span>${tr('记忆库', 'Memory DB')}</span>${boolPill(storage.hasMemoryDb)}</div></div>
-        <div class="row-item"><div class="card-head"><span>${tr('统计库', 'Telemetry DB')}</span>${boolPill(storage.hasTelemetryDb)}</div></div>
-        <div class="row-item"><div class="card-head"><span>${tr('代码图', 'CodeGraph')}</span>${boolPill(storage.hasCodeGraph)}</div></div>
-        <div class="row-item"><div class="card-head"><span>${tr('工作流库', 'Workflow DB')}</span>${boolPill(storage.hasWorkflowDb)}</div></div>
-      </div>
-    </div>` : ''}
-    ${model ? `<div class="card">
-      <div class="card-head">
-        <span class="card-title">${tr('外部模型配置', 'Extraction Model')} ${helpIcon(tr('用于记忆自动抽取与会话收尾提炼的 OpenAI 兼容接口；API Key 仅写入不回显，也可通过 AGENT_MEMORY_LLM_* 环境变量覆盖。', 'OpenAI-compatible endpoint used for memory extraction and session harvest. API Key is write-only and never echoed.'))}</span>
-        <div style="display:flex;gap:4px;align-items:center;">
-          ${boolPill(model.modelConfigured && model.apiKeyConfigured, tr('已配置', 'Configured'), tr('未配置', 'Unset'))}
-          <button class="btn sm" type="button" id="btn-llm-probe" ${busyProbe ? 'disabled' : ''}>${busyProbe ? tr('探测中…', 'Testing…') : tr('测试连通', 'Test')}</button>
-          <button class="btn sm primary" type="button" id="btn-model-form-toggle">${state.modelFormOpen ? tr('收起', 'Close') : tr('配置模型', 'Configure')}</button>
+      ${supportedFeatureCount < featureList.length ? `<div class="muted" style="font-size:11px;margin-top:4px;">${tr('升级本地 self-evolving-workflow CLI 后重载插件即可自动解锁以上未启用能力。', 'Upgrade your local self-evolving-workflow CLI and reload to unlock the remaining features automatically.')}</div>` : ''}`,
+};
+if (storage) {
+envMods.storage = {
+id: 'storage',
+titleHtml: tr('存储状态', 'Storage'),
+badgeHtml: `<span class="pill">${escapeHtml(storage.mode || 'evolve')}</span>`,
+controlsHtml: '',
+bodyHtml: `<div class="metrics">
+          <div class="row-item"><div class="card-head"><span>.evolve</span>${boolPill(storage.hasEvolveDir)}</div></div>
+          <div class="row-item"><div class="card-head"><span>Wiki</span>${boolPill(storage.hasWiki)}</div></div>
+          <div class="row-item"><div class="card-head"><span>${tr('记忆库', 'Memory DB')}</span>${boolPill(storage.hasMemoryDb)}</div></div>
+          <div class="row-item"><div class="card-head"><span>${tr('统计库', 'Telemetry DB')}</span>${boolPill(storage.hasTelemetryDb)}</div></div>
+          <div class="row-item"><div class="card-head"><span>${tr('代码图', 'CodeGraph')}</span>${boolPill(storage.hasCodeGraph)}</div></div>
+          <div class="row-item"><div class="card-head"><span>${tr('工作流库', 'Workflow DB')}</span>${boolPill(storage.hasWorkflowDb)}</div></div>
+        </div>`,
+};
+}
+if (model) {
+envMods.model = {
+id: 'model',
+titleHtml: `${tr('外部模型配置', 'Extraction Model')} ${helpIcon(tr('用于记忆自动抽取与会话收尾提炼的 OpenAI 兼容接口；API Key 仅写入不回显，也可通过 AGENT_MEMORY_LLM_* 环境变量覆盖。', 'OpenAI-compatible endpoint used for memory extraction and session harvest. API Key is write-only and never echoed.'))}`,
+badgeHtml: boolPill(model.modelConfigured && model.apiKeyConfigured, tr('已配置', 'Configured'), tr('未配置', 'Unset')),
+controlsHtml: `<button class="btn sm" type="button" id="btn-llm-probe" ${busyProbe ? 'disabled' : ''} data-tip="${tr('向当前配置的外部模型接口发送一次轻量探测请求，验证可用性', 'Send a lightweight probe request to verify the configured LLM endpoint')}">${busyProbe ? tr('探测中…', 'Testing…') : tr('测试连通', 'Test')}</button><button class="btn sm" type="button" id="btn-model-form-toggle" data-tip="${tr('配置记忆抽取与会话收尾提炼使用的外部模型接口与参数', 'Configure the external LLM endpoint and parameters for extraction and harvest')}">${state.modelFormOpen ? tr('收起', 'Close') : tr('配置模型', 'Configure')}</button>`,
+bodyHtml: `<div class="kv-grid">
+          <div class="kv-cell">
+            <span class="muted" style="font-size:10.5px;">${tr('当前模型', 'Model')}</span>
+            <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(model.model || tr('未设置', 'Not set'))}</span>
+          </div>
+          <div class="kv-cell">
+            <span class="muted" style="font-size:10.5px;">API Key</span>
+            <div><span class="pill ${model.apiKeyConfigured ? 'ok' : 'warn'}">${model.apiKeyConfigured ? tr('已配置（不回显）', 'Configured') : tr('未配置', 'Missing')}</span></div>
+          </div>
+          ${model.baseUrl ? `<div class="kv-cell full">
+            <span class="muted" style="font-size:10.5px;">${tr('接口地址 Base URL', 'Base URL')}</span>
+            <span class="mono" style="word-break:break-all;">${escapeHtml(model.baseUrl)}</span>
+          </div>` : ''}
         </div>
-      </div>
-      <div class="kv-grid">
-        <div class="kv-cell">
-          <span class="muted" style="font-size:10.5px;">${tr('当前模型', 'Model')}</span>
-          <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(model.model || tr('未设置', 'Not set'))}</span>
-        </div>
-        <div class="kv-cell">
-          <span class="muted" style="font-size:10.5px;">API Key</span>
-          <div><span class="pill ${model.apiKeyConfigured ? 'ok' : 'warn'}">${model.apiKeyConfigured ? tr('已配置（不回显）', 'Configured') : tr('未配置', 'Missing')}</span></div>
-        </div>
-        ${model.baseUrl ? `<div class="kv-cell full">
-          <span class="muted" style="font-size:10.5px;">${tr('接口地址 Base URL', 'Base URL')}</span>
-          <span class="mono" style="word-break:break-all;">${escapeHtml(model.baseUrl)}</span>
+        ${(model.reasoningEffort || model.temperature !== undefined || model.maxTokens !== undefined || model.timeoutMs !== undefined || (supportsBatchCompare && model.batchCompare !== undefined)) ? `<div class="chip-bar">
+          ${model.reasoningEffort ? `<span class="pill">${tr('推理强度', 'effort')}: ${escapeHtml(model.reasoningEffort)}</span>` : ''}
+          ${model.temperature !== undefined ? `<span class="pill">temp: ${model.temperature}</span>` : ''}
+          ${model.maxTokens !== undefined ? `<span class="pill">max: ${model.maxTokens}</span>` : ''}
+          ${model.timeoutMs !== undefined ? `<span class="pill">timeout: ${model.timeoutMs}ms</span>` : ''}
+          ${supportsBatchCompare && model.batchCompare !== undefined ? `<span class="pill">${tr('批量查重', 'batch-compare')}: ${model.batchCompare ? tr('开', 'on') : tr('关', 'off')}</span>` : ''}
         </div>` : ''}
-      </div>
-      ${(model.reasoningEffort || model.temperature !== undefined || model.maxTokens !== undefined || model.timeoutMs !== undefined || (supportsBatchCompare && model.batchCompare !== undefined)) ? `<div class="chip-bar">
-        ${model.reasoningEffort ? `<span class="pill">${tr('推理强度', 'effort')}: ${escapeHtml(model.reasoningEffort)}</span>` : ''}
-        ${model.temperature !== undefined ? `<span class="pill">temp: ${model.temperature}</span>` : ''}
-        ${model.maxTokens !== undefined ? `<span class="pill">max: ${model.maxTokens}</span>` : ''}
-        ${model.timeoutMs !== undefined ? `<span class="pill">timeout: ${model.timeoutMs}ms</span>` : ''}
-        ${supportsBatchCompare && model.batchCompare !== undefined ? `<span class="pill">${tr('批量查重', 'batch-compare')}: ${model.batchCompare ? tr('开', 'on') : tr('关', 'off')}</span>` : ''}
-      </div>` : ''}
-      ${probe ? `<div class="${probe.ok ? 'ctx-summary' : 'err-box'}">${probe.ok ? tr('✓ LLM 连通性测试通过（模型正常响应）', '✓ LLM probe succeeded') : `${tr('✕ LLM 连通性测试失败', '✕ LLM probe failed')}: ${escapeHtml(probe.error || tr('未知错误', 'Unknown error'))}`}</div>` : ''}
-      ${state.modelFormOpen ? `<form id="doctor-model-form" class="inline-form">
-        <div class="form-grid-2">
-          <div class="form-field">
-            <label class="field-label">${tr('配置作用域', 'Scope')}</label>
-            <select class="select" name="scope">
-              <option value="project">${tr('当前项目', 'Project')} (.evolve)</option>
-              <option value="global">${tr('全局', 'Global')} (~/.evolve)</option>
-            </select>
-          </div>
-          <div class="form-field">
-            <label class="field-label">${tr('模型名称', 'Model')}</label>
-            <input class="input mono" name="model" placeholder="${tr('如 gpt-4o-mini / deepseek-chat', 'e.g. gpt-4o-mini')}" value="${escapeHtml(model.model || '')}" />
-          </div>
-        </div>
-        <div class="form-field">
-          <label class="field-label">${tr('接口地址 Base URL（OpenAI 兼容）', 'Base URL (OpenAI-compatible)')}</label>
-          <input class="input mono" name="baseUrl" placeholder="https://api.openai.com/v1" value="${escapeHtml(model.baseUrl || '')}" />
-        </div>
-        <div class="form-field">
-          <label class="field-label">${tr('API Key（只写不回显；留空保持现有配置或环境变量）', 'API Key (write-only; leave blank to keep existing)')}</label>
-          <input class="input mono" name="apiKey" type="password" autocomplete="off" placeholder="${tr('sk-...（留空不修改）', 'sk-... (leave blank to keep)')}" />
-        </div>
-        <details class="form-details" ${(model.reasoningEffort || model.temperature !== undefined || model.topP !== undefined || model.maxTokens !== undefined || model.timeoutMs !== undefined || model.batchCompare !== undefined) ? 'open' : ''}>
-          <summary>${tr('高级参数（可选：推理强度、温度、超时、Token 上限、批量查重）', 'Advanced parameters (optional)')}</summary>
-          <div class="form-details-body">
-            <div class="form-grid-2">
-              <div class="form-field">
-                <label class="field-label">${tr('推理强度', 'Reasoning Effort')}</label>
-                <select class="select" name="reasoningEffort">
-                  <option value="">${tr('默认不覆盖', 'Default')}</option>
-                  ${['none', 'minimal', 'low', 'medium', 'high', 'xhigh'].map((ef) => `<option value="${ef}" ${model.reasoningEffort === ef ? 'selected' : ''}>${ef}</option>`).join('')}
-                </select>
-              </div>
-              <div class="form-field">
-                <label class="field-label">${tr('超时时间 (ms)', 'Timeout (ms)')}</label>
-                <input class="input mono" name="timeoutMs" type="number" step="1000" min="1000" max="3600000" placeholder="240000" value="${model.timeoutMs !== undefined ? escapeHtml(String(model.timeoutMs)) : ''}" />
-              </div>
-            </div>
-            <div class="form-grid-3">
-              <div class="form-field">
-                <label class="field-label">Temp (0-2)</label>
-                <input class="input mono" name="temperature" type="number" step="0.1" min="0" max="2" placeholder="${tr('可选', 'Opt.')}" value="${model.temperature !== undefined ? escapeHtml(String(model.temperature)) : ''}" />
-              </div>
-              <div class="form-field">
-                <label class="field-label">Top P (0-1)</label>
-                <input class="input mono" name="topP" type="number" step="0.05" min="0" max="1" placeholder="${tr('可选', 'Opt.')}" value="${model.topP !== undefined ? escapeHtml(String(model.topP)) : ''}" />
-              </div>
-              <div class="form-field">
-                <label class="field-label">Max Tokens</label>
-                <input class="input mono" name="maxTokens" type="number" min="1" max="1000000" placeholder="${tr('可选', 'Opt.')}" value="${model.maxTokens !== undefined ? escapeHtml(String(model.maxTokens)) : ''}" />
-              </div>
-            </div>
-            ${supportsBatchCompare ? `<div class="form-field">
-              <label class="field-label">${tr('收尾 Wiki 查重合并（小批 6 条 + 失败回退逐条）', 'Closeout Wiki Batch Compare (6/batch + single fallback)')}</label>
-              <select class="select" name="batchCompare">
-                <option value="" ${model.batchCompare === undefined ? 'selected' : ''}>${tr('默认（关闭，逐条查重）', 'Default (off, single-item)')}</option>
-                <option value="true" ${model.batchCompare === true ? 'selected' : ''}>${tr('开启（小批合并查重）', 'Enabled (small-batch compare)')}</option>
-                <option value="false" ${model.batchCompare === false ? 'selected' : ''}>${tr('关闭（逐条查重）', 'Disabled (single-item compare)')}</option>
+        ${probe ? `<div class="${probe.ok ? 'ctx-summary' : 'err-box'}">${probe.ok ? tr('✓ LLM 连通性测试通过（模型正常响应）', '✓ LLM probe succeeded') : `${tr('✕ LLM 连通性测试失败', '✕ LLM probe failed')}: ${escapeHtml(probe.error || tr('未知错误', 'Unknown error'))}`}</div>` : ''}
+        ${state.modelFormOpen ? `<form id="doctor-model-form" class="inline-form">
+          <div class="form-grid-2">
+            <div class="form-field">
+              <label class="field-label">${tr('配置作用域', 'Scope')}</label>
+              <select class="select" name="scope">
+                <option value="project">${tr('当前项目', 'Project')} (.evolve)</option>
+                <option value="global">${tr('全局', 'Global')} (~/.evolve)</option>
               </select>
-            </div>` : ''}
-          </div>
-        </details>
-        <div class="form-actions">
-          <button class="btn sm danger" type="button" id="btn-model-clear" ${busyModelSave ? 'disabled' : ''}>${tr('清除模型配置', 'Clear Model')}</button>
-          <div class="field-row">
-            <button class="btn sm" type="button" id="btn-model-cancel">${tr('取消', 'Cancel')}</button>
-            <button class="btn sm primary" type="submit" ${busyModelSave ? 'disabled' : ''}>${busyModelSave ? tr('保存中…', 'Saving…') : tr('保存配置', 'Save')}</button>
-          </div>
-        </div>
-      </form>` : ''}
-    </div>` : ''}
-    ${hooks.length ? `<div class="card">
-      <div class="card-head"><span class="card-title">${tr('宿主 Hooks 配置', 'Host Hooks')} ${helpIcon(tr('启停单个宿主时自动保留同作用域下已启用的其他宿主，不会误覆盖。', 'Toggling a single host preserves other enabled hosts in the same scope.'))}</span><span class="pill">${hooks.length} ${tr('个宿主', 'hosts')}</span></div>
-      ${hooks.map((hk) => {
-        const scopes = Array.isArray(hk.scopes) ? hk.scopes : [];
-        const proj = scopes.find((sc) => sc.scope === 'project');
-        const usr = scopes.find((sc) => sc.scope === 'user');
-        const projEnabled = Boolean(proj && ((proj.stop && proj.stop.count > 0) || (proj.session_start && proj.session_start.count > 0)));
-        const usrEnabled = Boolean(usr && ((usr.stop && usr.stop.count > 0) || (usr.session_start && usr.session_start.count > 0)));
-        return `<div class="row-item">
-          <div class="row-main">
-            <div class="row-body">
-              <strong class="row-title mono">${escapeHtml(hk.host)}</strong>
-              <div class="muted mono">${tr('项目', 'Project')}: ${proj ? `stop:${proj.stop ? proj.stop.count : 0} start:${proj.session_start ? proj.session_start.count : 0}` : 'n/a'} · ${tr('用户', 'User')}: ${usr ? `stop:${usr.stop ? usr.stop.count : 0} start:${usr.session_start ? usr.session_start.count : 0}` : 'n/a'}${hk.duplicate_hooks ? ` · ${tr('存在重复', 'Duplicate')}` : ''}</div>
             </div>
-            <div class="row-aside">
-              ${boolPill(hk.configuration_current, tr('最新', 'Active'), hk.duplicate_hooks ? tr('重复', 'Duplicate') : tr('未启用', 'Off'))}
-              <button class="btn sm ${projEnabled ? 'danger' : ''}" type="button" data-hook-host="${escapeHtml(hk.host)}" data-hook-scope="project" data-hook-enabled="${projEnabled ? '1' : '0'}">${projEnabled ? tr('停用项目', 'Disable Proj') : tr('启用项目', 'Enable Proj')}</button>
-              <button class="btn sm ${usrEnabled ? 'danger' : ''}" type="button" data-hook-host="${escapeHtml(hk.host)}" data-hook-scope="user" data-hook-enabled="${usrEnabled ? '1' : '0'}">${usrEnabled ? tr('停用用户', 'Disable User') : tr('启用用户', 'Enable User')}</button>
+            <div class="form-field">
+              <label class="field-label">${tr('模型名称', 'Model')}</label>
+              <input class="input mono" name="model" placeholder="${tr('如 gpt-4o-mini / deepseek-chat', 'e.g. gpt-4o-mini')}" value="${escapeHtml(model.model || '')}" />
             </div>
           </div>
-        </div>`;
-      }).join('')}
-    </div>` : ''}
-    ${backlog ? `<div class="card">
-      <div class="card-title">${tr('待办积压', 'Backlog')}</div>
-      <div class="metrics">
-        <div class="metric"><div class="metric-label">${tr('未提炼会话', 'Unharvested')}</div><div class="metric-val">${backlog.unharvestedSessions ?? 0}</div></div>
-        <div class="metric"><div class="metric-label">${tr('待处理收尾', 'Pending Closeouts')}</div><div class="metric-val">${backlog.pendingCloseouts ?? 0}</div></div>
-        <div class="metric"><div class="metric-label">${tr('开放提醒', 'Open Reminders')}</div><div class="metric-val">${backlog.openReminders ?? 0}</div></div>
-        <div class="metric"><div class="metric-label">${tr('Hook 队列 / 失败', 'Hook Queue / Failed')}</div><div class="metric-val">${backlog.pendingHookJobs ?? 0} / ${backlog.failedHookJobs ?? 0}</div></div>
+          <div class="form-field">
+            <label class="field-label">${tr('接口地址 Base URL（OpenAI 兼容）', 'Base URL (OpenAI-compatible)')}</label>
+            <input class="input mono" name="baseUrl" placeholder="https://api.openai.com/v1" value="${escapeHtml(model.baseUrl || '')}" />
+          </div>
+          <div class="form-field">
+            <label class="field-label">${tr('API Key（只写不回显；留空保持现有配置或环境变量）', 'API Key (write-only; leave blank to keep existing)')}</label>
+            <input class="input mono" name="apiKey" type="password" autocomplete="off" placeholder="${tr('sk-...（留空不修改）', 'sk-... (leave blank to keep)')}" />
+          </div>
+          <details class="form-details" ${(model.reasoningEffort || model.temperature !== undefined || model.topP !== undefined || model.maxTokens !== undefined || model.timeoutMs !== undefined || model.batchCompare !== undefined) ? 'open' : ''}>
+            <summary>${tr('高级参数（可选：推理强度、温度、超时、Token 上限、批量查重）', 'Advanced parameters (optional)')}</summary>
+            <div class="form-details-body">
+              <div class="form-grid-2">
+                <div class="form-field">
+                  <label class="field-label">${tr('推理强度', 'Reasoning Effort')}</label>
+                  <select class="select" name="reasoningEffort">
+                    <option value="">${tr('默认不覆盖', 'Default')}</option>
+                    ${['none', 'minimal', 'low', 'medium', 'high', 'xhigh'].map((ef) => `<option value="${ef}" ${model.reasoningEffort === ef ? 'selected' : ''}>${ef}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label class="field-label">${tr('超时时间 (ms)', 'Timeout (ms)')}</label>
+                  <input class="input mono" name="timeoutMs" type="number" step="1000" min="1000" max="3600000" placeholder="240000" value="${model.timeoutMs !== undefined ? escapeHtml(String(model.timeoutMs)) : ''}" />
+                </div>
+              </div>
+              <div class="form-grid-3">
+                <div class="form-field">
+                  <label class="field-label">Temp (0-2)</label>
+                  <input class="input mono" name="temperature" type="number" step="0.1" min="0" max="2" placeholder="${tr('可选', 'Opt.')}" value="${model.temperature !== undefined ? escapeHtml(String(model.temperature)) : ''}" />
+                </div>
+                <div class="form-field">
+                  <label class="field-label">Top P (0-1)</label>
+                  <input class="input mono" name="topP" type="number" step="0.05" min="0" max="1" placeholder="${tr('可选', 'Opt.')}" value="${model.topP !== undefined ? escapeHtml(String(model.topP)) : ''}" />
+                </div>
+                <div class="form-field">
+                  <label class="field-label">Max Tokens</label>
+                  <input class="input mono" name="maxTokens" type="number" min="1" max="1000000" placeholder="${tr('可选', 'Opt.')}" value="${model.maxTokens !== undefined ? escapeHtml(String(model.maxTokens)) : ''}" />
+                </div>
+              </div>
+              ${supportsBatchCompare ? `<div class="form-field">
+                <label class="field-label">${tr('收尾 Wiki 查重合并（小批 6 条 + 失败回退逐条）', 'Closeout Wiki Batch Compare (6/batch + single fallback)')}</label>
+                <select class="select" name="batchCompare">
+                  <option value="" ${model.batchCompare === undefined ? 'selected' : ''}>${tr('默认（关闭，逐条查重）', 'Default (off, single-item)')}</option>
+                  <option value="true" ${model.batchCompare === true ? 'selected' : ''}>${tr('开启（小批合并查重）', 'Enabled (small-batch compare)')}</option>
+                  <option value="false" ${model.batchCompare === false ? 'selected' : ''}>${tr('关闭（逐条查重）', 'Disabled (single-item compare)')}</option>
+                </select>
+              </div>` : ''}
+            </div>
+          </details>
+          <div class="form-actions">
+            <button class="btn sm danger" type="button" id="btn-model-clear" ${busyModelSave ? 'disabled' : ''} data-tip="${tr('清除当前作用域下的模型名称覆盖，回退默认或环境变量配置', 'Clear model override in this scope to fall back to default or env vars')}">${tr('清除模型配置', 'Clear Model')}</button>
+            <div class="field-row">
+              <button class="btn sm ghost" type="button" id="btn-model-cancel">${tr('取消', 'Cancel')}</button>
+              <button class="btn sm primary" type="submit" ${busyModelSave ? 'disabled' : ''}>${busyModelSave ? tr('保存中…', 'Saving…') : tr('保存配置', 'Save')}</button>
+            </div>
+          </div>
+        </form>` : ''}`,
+};
+}
+if (hooks.length) {
+envMods.hooks = {
+id: 'hooks',
+titleHtml: `${tr('宿主 Hooks 配置', 'Host Hooks')} ${helpIcon(tr('启停单个宿主时自动保留同作用域下已启用的其他宿主，不会误覆盖。', 'Toggling a single host preserves other enabled hosts in the same scope.'))}`,
+badgeHtml: `<span class="pill">${hooks.length} ${tr('个宿主', 'hosts')}</span>`,
+controlsHtml: '',
+bodyHtml: hooks.map((hk) => {
+const scopes = Array.isArray(hk.scopes) ? hk.scopes : [];
+const proj = scopes.find((sc) => sc.scope === 'project');
+const usr = scopes.find((sc) => sc.scope === 'user');
+const projEnabled = Boolean(proj && ((proj.stop && proj.stop.count > 0) || (proj.session_start && proj.session_start.count > 0)));
+const usrEnabled = Boolean(usr && ((usr.stop && usr.stop.count > 0) || (usr.session_start && usr.session_start.count > 0)));
+return `<div class="row-item">
+            <div class="row-main">
+              <div class="row-body">
+                <strong class="row-title mono">${escapeHtml(hk.host)}</strong>
+                <div class="muted mono">${tr('项目', 'Project')}: ${proj ? `stop:${proj.stop ? proj.stop.count : 0} start:${proj.session_start ? proj.session_start.count : 0}` : 'n/a'} · ${tr('用户', 'User')}: ${usr ? `stop:${usr.stop ? usr.stop.count : 0} start:${usr.session_start ? usr.session_start.count : 0}` : 'n/a'}${hk.duplicate_hooks ? ` · ${tr('存在重复', 'Duplicate')}` : ''}</div>
+              </div>
+              <div class="row-aside">
+                ${boolPill(hk.configuration_current, tr('最新', 'Active'), hk.duplicate_hooks ? tr('重复', 'Duplicate') : tr('未启用', 'Off'))}
+                <button class="btn sm ${projEnabled ? 'danger' : ''}" type="button" data-hook-host="${escapeHtml(hk.host)}" data-hook-scope="project" data-hook-enabled="${projEnabled ? '1' : '0'}" data-tip="${tr('为当前项目作用域安装或移除该宿主的 Evolve 生命周期 Hook', 'Install or remove Evolve lifecycle hooks for this host at project scope')}">${projEnabled ? tr('停用项目', 'Disable Proj') : tr('启用项目', 'Enable Proj')}</button>
+                <button class="btn sm ${usrEnabled ? 'danger' : ''}" type="button" data-hook-host="${escapeHtml(hk.host)}" data-hook-scope="user" data-hook-enabled="${usrEnabled ? '1' : '0'}" data-tip="${tr('为用户全局作用域安装或移除该宿主的 Evolve 生命周期 Hook', 'Install or remove Evolve lifecycle hooks for this host at user scope')}">${usrEnabled ? tr('停用用户', 'Disable User') : tr('启用用户', 'Enable User')}</button>
+              </div>
+            </div>
+          </div>`;
+}).join(''),
+};
+}
+if (backlog) {
+envMods.backlog = {
+id: 'backlog',
+titleHtml: tr('待办积压', 'Backlog'),
+badgeHtml: '',
+controlsHtml: '',
+bodyHtml: `<div class="metrics">
+          <div class="metric"><div class="metric-label">${tr('未提炼会话', 'Unharvested')}</div><div class="metric-val">${backlog.unharvestedSessions ?? 0}</div></div>
+          <div class="metric"><div class="metric-label">${tr('待处理收尾', 'Pending Closeouts')}</div><div class="metric-val">${backlog.pendingCloseouts ?? 0}</div></div>
+          <div class="metric"><div class="metric-label">${tr('开放提醒', 'Open Reminders')}</div><div class="metric-val">${backlog.openReminders ?? 0}</div></div>
+          <div class="metric"><div class="metric-label">${tr('Hook 队列 / 失败', 'Hook Queue / Failed')}</div><div class="metric-val">${backlog.pendingHookJobs ?? 0} / ${backlog.failedHookJobs ?? 0}</div></div>
+        </div>`,
+};
+}
+if (exporters.length) {
+envMods.exporters = {
+id: 'exporters',
+titleHtml: tr('可用导出适配器', 'Exporters'),
+badgeHtml: `<span class="pill">${exporters.length}</span>`,
+controlsHtml: '',
+bodyHtml: `<div class="chip-bar">${exporters.map((ex) => `<span class="pill">${escapeHtml(ex.name)}</span>`).join('')}</div>`,
+};
+}
+if (d) {
+envMods.rawJson = {
+id: 'rawJson',
+titleHtml: tr('原始诊断 JSON', 'Raw Doctor JSON'),
+badgeHtml: '<span class="pill">JSON</span>',
+controlsHtml: '',
+bodyHtml: `<pre class="code-preview">${escapeHtml(JSON.stringify(d, null, 2))}</pre>`,
+};
+}
+return envMods;
+};
+const sectionPayload = docSec === 'skills'
+? renderSkillsSection()
+: { bannerHtml: '', modDefs: buildEnvMods() };
+const { visibleIds: visibleDoctorIds, html: doctorSectionsHtml } = renderReorderableModules(
+sectionPayload.modDefs,
+state.doctorLayout,
+{
+modAttr: 'doc-sec',
+toggleAttr: 'doc-toggle-sec',
+moveAttr: 'doc-move',
+dirAttr: 'doc-dir',
+},
+);
+const allDoctorCollapsed = visibleDoctorIds.length > 0
+&& visibleDoctorIds.every((id) => Boolean(state.doctorLayout.collapsed && state.doctorLayout.collapsed[id]));
+body.innerHTML = `
+    ${renderNoticeBanner()}
+    <div class="toolbar-row">
+      <div class="chip-bar" role="group" aria-label="${tr('配置视图切换', 'Settings sections')}">
+        <button type="button" class="chip ${docSec === 'env' ? 'active' : ''}" data-doctor-section="env">${tr('环境与模型', 'Environment & Model')}</button>
+        <button type="button" class="chip ${docSec === 'skills' ? 'active' : ''}" data-doctor-section="skills">${tr('Skill 治理', 'Skill Governance')}</button>
       </div>
-    </div>` : ''}
-    ${exporters.length ? `<div class="card">
-      <div class="card-head"><span class="card-title">${tr('可用导出适配器', 'Exporters')}</span><span class="pill">${exporters.length}</span></div>
-      <div class="chip-bar">${exporters.map((ex) => `<span class="pill">${escapeHtml(ex.name)}</span>`).join('')}</div>
-    </div>` : ''}
-    ${d ? `<details class="card">
-      <summary class="card-title" style="cursor:pointer;">${tr('原始诊断 JSON', 'Raw Doctor JSON')}</summary>
-      <pre class="code-preview" style="margin-top:8px;">${escapeHtml(JSON.stringify(d, null, 2))}</pre>
-    </details>` : ''}`}`;
+      ${visibleDoctorIds.length >= 2 ? `<button class="btn sm ghost" type="button" id="btn-doctor-toggle-all" data-tip="${allDoctorCollapsed ? tr('展开当前显示的所有卡片模块', 'Expand all visible cards') : tr('收起当前显示的所有卡片模块，方便浏览下方内容', 'Collapse all visible cards')}">${allDoctorCollapsed ? tr('全部展开', 'Expand All') : tr('全部收起', 'Collapse All')}</button>` : ''}
+    </div>
+    ${sectionPayload.bannerHtml}
+    ${doctorSectionsHtml}`;
 bindNoticeClose();
+bindReorderableModules(body, visibleDoctorIds, state.doctorLayout, {
+modAttr: 'doc-sec',
+toggleAttr: 'doc-toggle-sec',
+moveAttr: 'doc-move',
+dirAttr: 'doc-dir',
+storageKey: 'doctorLayout',
+toggleAllBtnId: 'btn-doctor-toggle-all',
+});
 const langSel = $('ui-lang-select');
 if (langSel) {
 langSel.addEventListener('change', () => {
@@ -11665,6 +12545,9 @@ const toggleModelBtn = $('btn-model-form-toggle');
 if (toggleModelBtn) {
 toggleModelBtn.addEventListener('click', () => {
 state.modelFormOpen = !state.modelFormOpen;
+if (state.modelFormOpen && state.doctorLayout && state.doctorLayout.collapsed && state.doctorLayout.collapsed.model) {
+delete state.doctorLayout.collapsed.model;
+}
 renderBody();
 });
 }
@@ -11680,6 +12563,9 @@ if (probeBtn) {
 probeBtn.addEventListener('click', async () => {
 state.runningKey = 'kb-doctor-llm';
 state.llmProbeResult = null;
+if (state.doctorLayout && state.doctorLayout.collapsed && state.doctorLayout.collapsed.model) {
+delete state.doctorLayout.collapsed.model;
+}
 renderBody();
 try {
 const { data } = await runCliJsonAction({ action: 'kb-doctor-llm' }, 60000);
@@ -11765,6 +12651,97 @@ state.runningKey = null;
 const skRefreshBtn = $('btn-skill-refresh');
 if (skRefreshBtn) {
 skRefreshBtn.addEventListener('click', () => void loadSkillGovernance(true));
+}
+const runSkillUpdate = async (force) => {
+state.skillUpdateConfirm = false;
+state.runningKey = 'skill-update';
+state.notice = null;
+if (state.doctorLayout && state.doctorLayout.collapsed && state.doctorLayout.collapsed.skillAssets) {
+delete state.doctorLayout.collapsed.skillAssets;
+}
+renderBody();
+try {
+const { data } = await runCliJsonAction({ action: 'skill-update', scope: 'project', ...(force ? { force: true } : {}) }, 60000);
+const skData = (data && data.skills && typeof data.skills === 'object') ? data.skills : {};
+const upgraded = Array.isArray(skData.upgraded) ? skData.upgraded : [];
+const installed = Array.isArray(skData.installed) ? skData.installed : [];
+const kept = Array.isArray(skData.kept) ? skData.kept : [];
+const preserved = Array.isArray(skData.preserved) ? skData.preserved : [];
+const pruned = Array.isArray(skData.pruned) ? skData.pruned : [];
+const warnings = Array.isArray(data && data.warnings) ? data.warnings : [];
+if (preserved.length > 0 || warnings.length > 0) {
+state.skillUpdateResult = { upgraded, installed, kept, preserved, pruned, warnings, force: Boolean(force) };
+state.notice = {
+tone: 'warn',
+title: tr(
+`Skill 更新存在 ${preserved.length} 项本地冲突已保护跳过（升级 ${upgraded.length} · 新增 ${installed.length}）`,
+`Skill update preserved ${preserved.length} locally modified item(s) (upgraded ${upgraded.length}, installed ${installed.length})`,
+),
+detail: warnings[0] || tr('请查看下方冲突提示，选择交给 Agent 合并或强制覆盖。', 'Inspect the conflict notice below to merge with Agent or force overwrite.'),
+};
+} else {
+state.skillUpdateResult = null;
+state.notice = {
+tone: 'ok',
+title: tr(
+`Skill 更新完成：升级 ${upgraded.length} · 新增 ${installed.length} · 保持最新 ${kept.length}${pruned.length ? ` · 清理 ${pruned.length}` : ''}`,
+`Skill update complete: ${upgraded.length} upgraded, ${installed.length} installed, ${kept.length} up to date${pruned.length ? `, ${pruned.length} pruned` : ''}`,
+),
+detail: force ? tr('已按强制模式覆盖本地差异并刷新宿主链接。', 'Forced overwrite applied and host links refreshed.') : '',
+};
+}
+await loadSkillGovernance(true);
+} catch (err) {
+state.notice = { tone: 'err', title: tr('更新 Skill 失败', 'Skill update failed'), detail: err instanceof Error ? err.message : String(err) };
+renderBody();
+} finally {
+state.runningKey = null;
+renderBody();
+}
+};
+const skUpdateBtn = $('btn-skill-update');
+if (skUpdateBtn) {
+skUpdateBtn.addEventListener('click', () => {
+const skTargets = Array.isArray(state.skillStatus && state.skillStatus.targets) ? state.skillStatus.targets : [];
+const pTarget = skTargets.find((t) => t && t.host === 'evolve') || skTargets[0] || null;
+const pSkills = Array.isArray(pTarget && pTarget.skills) ? pTarget.skills : [];
+const hasLocalMod = pSkills.some((sk) => sk && sk.status === 'locally_modified');
+if (hasLocalMod) {
+state.skillUpdateConfirm = true;
+if (state.doctorLayout && state.doctorLayout.collapsed && state.doctorLayout.collapsed.skillAssets) {
+delete state.doctorLayout.collapsed.skillAssets;
+}
+renderBody();
+return;
+}
+void runSkillUpdate(false);
+});
+}
+const skUpdateCancelBtn = $('btn-skill-update-cancel');
+if (skUpdateCancelBtn) {
+skUpdateCancelBtn.addEventListener('click', () => {
+state.skillUpdateConfirm = false;
+renderBody();
+});
+}
+const skUpdateSafeBtn = $('btn-skill-update-safe');
+if (skUpdateSafeBtn) {
+skUpdateSafeBtn.addEventListener('click', () => void runSkillUpdate(false));
+}
+const skUpdateForceBtn = $('btn-skill-update-force');
+if (skUpdateForceBtn) {
+skUpdateForceBtn.addEventListener('click', () => void runSkillUpdate(true));
+}
+const skUpdateForceRetryBtn = $('btn-skill-update-force-retry');
+if (skUpdateForceRetryBtn) {
+skUpdateForceRetryBtn.addEventListener('click', () => void runSkillUpdate(true));
+}
+const skUpdateResultCloseBtn = $('btn-skill-update-result-close');
+if (skUpdateResultCloseBtn) {
+skUpdateResultCloseBtn.addEventListener('click', () => {
+state.skillUpdateResult = null;
+renderBody();
+});
 }
 const skLinkApplyBtn = $('btn-skill-link-apply');
 if (skLinkApplyBtn) {
@@ -11857,6 +12834,40 @@ return [
 '请逐一检查失败的 Skill 包（`SKILL.md`、frontmatter、必读链接、契约字段），先列出修复方案等我确认后再修改，并用 `evolve skill validate --all --working-tree` 复验通过。',
 ].join('\n');
 };
+const buildSkillMergeConflictPrompt = () => {
+const skTargets = Array.isArray(state.skillStatus && state.skillStatus.targets) ? state.skillStatus.targets : [];
+const pTarget = skTargets.find((t) => t && t.host === 'evolve') || skTargets[0] || null;
+const modNames = (Array.isArray(pTarget && pTarget.skills) ? pTarget.skills : [])
+.filter((sk) => sk && sk.status === 'locally_modified')
+.map((sk) => sk.name);
+const preservedNames = Array.isArray(state.skillUpdateResult && state.skillUpdateResult.preserved)
+? state.skillUpdateResult.preserved
+: [];
+const conflictNames = Array.from(new Set([...preservedNames, ...modNames]));
+const warnLines = Array.isArray(state.skillUpdateResult && state.skillUpdateResult.warnings)
+? state.skillUpdateResult.warnings.slice(0, 8)
+: [];
+if (state.lang === 'en') {
+return [
+`Use the ew-skill-design skill to resolve Skill update conflicts for: ${conflictNames.join(', ') || 'locally modified skills'}.`,
+warnLines.length ? `\nCLI warnings:\n${warnLines.map((w) => `- ${w}`).join('\n')}` : '',
+'',
+'Steps:',
+'1. Inspect `evolve skill status --format json` and compare local modifications against the bundled CLI skill version.',
+'2. Preserve intentional project customizations while merging upstream improvements cleanly.',
+'3. Present the diff plan for my approval before modifying `.evolve/skills/`, then run `evolve skill validate --all --working-tree` and `evolve skill link apply`.',
+].filter(Boolean).join('\n');
+}
+return [
+`请按 ew-skill-design 技能协助处理项目 Skill 更新冲突：${conflictNames.join('、') || '本地已修改 Skill'}。`,
+warnLines.length ? `\nCLI 告警信息：\n${warnLines.map((w) => `- ${w}`).join('\n')}` : '',
+'',
+'请按以下步骤执行：',
+'1. 运行 `evolve skill status --format json`，对比本地已修改的 Skill 与当前 CLI 内置版本的差异；',
+'2. 梳理哪些是有意保留的项目定制改动、哪些是上游新版更新，给出安全合并方案；',
+'3. 先输出变更清单等我确认后再落盘，并运行 `evolve skill validate --all --working-tree` 与 `evolve skill link apply` 验证通过。',
+].filter(Boolean).join('\n');
+};
 bindSkillActionButtons(body, {
 'doctor-skill-evolve': () => {
 openLaunchAgentModal({
@@ -11878,6 +12889,13 @@ openLaunchAgentModal({
 title: tr('Agent 修复 Skill 契约校验', 'Fix Skill Validation w/ Agent'),
 scopeLabel: tr('Skill 契约校验失败项（ew-skill-design）', 'Failed skill validation checks (ew-skill-design)'),
 prompt: buildSkillValFixPrompt(),
+});
+},
+'doctor-skill-merge-conflict': () => {
+openLaunchAgentModal({
+title: tr('Agent 合并 Skill 更新冲突', 'Merge Skill Update Conflicts w/ Agent'),
+scopeLabel: tr('Skill 本地修改冲突合并（ew-skill-design）', 'Skill local-modification merge (ew-skill-design)'),
+prompt: buildSkillMergeConflictPrompt(),
 });
 },
 });
@@ -12909,6 +13927,8 @@ state.skillLearnings = null;
 state.skillLearningsCache = {};
 state.skillCachedFlags = { status: false, links: false, validate: false };
 state.skillError = null;
+state.skillUpdateConfirm = false;
+state.skillUpdateResult = null;
 state.exportersLoaded = false;
 markAllTabsDirty();
 state.hostDetail = null;
@@ -12998,6 +14018,7 @@ savedTriageLayout,
 savedTriageCollapsed,
 savedTelemetryLayout,
 savedTelemetryCollapsed,
+savedDoctorLayout,
 savedSnapshots,
 savedAgentLaunchPref,
 ] = await Promise.all([
@@ -13008,6 +14029,7 @@ hasStorage ? window.orca.storage.get('triageLayout').catch(() => null) : Promise
 hasStorage ? window.orca.storage.get('triageCollapsed').catch(() => null) : Promise.resolve(null),
 hasStorage ? window.orca.storage.get('telemetryLayout').catch(() => null) : Promise.resolve(null),
 hasStorage ? window.orca.storage.get('telemetryCollapsed').catch(() => null) : Promise.resolve(null),
+hasStorage ? window.orca.storage.get('doctorLayout').catch(() => null) : Promise.resolve(null),
 hasStorage ? window.orca.storage.get(SNAPSHOT_STORAGE_KEY).catch(() => null) : Promise.resolve(null),
 hasStorage ? window.orca.storage.get('orcaAgentLaunchPref').catch(() => null) : Promise.resolve(null),
 ]);
@@ -13032,6 +14054,10 @@ if (state.tab === 'triage' && state.data.triage) renderBody();
 if (savedTelemetryLayout || savedTelemetryCollapsed) {
 state.telemetryLayout = normalizeModuleLayout(savedTelemetryLayout, TELEMETRY_MODULE_DEFAULTS, savedTelemetryCollapsed);
 if (state.tab === 'telemetry' && state.data.telemetry) renderBody();
+}
+if (savedDoctorLayout && typeof savedDoctorLayout === 'object' && !Array.isArray(savedDoctorLayout)) {
+state.doctorLayout = normalizeModuleLayout(savedDoctorLayout, DOCTOR_MODULE_DEFAULTS);
+if (state.tab === 'doctor' && state.data.doctor) renderBody();
 }
 await hydrateAgentLaunchPrefFromStores(savedAgentLaunchPref);
 if (savedSnapshots && typeof savedSnapshots === 'object' && !Array.isArray(savedSnapshots)) {

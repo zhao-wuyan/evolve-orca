@@ -2,6 +2,7 @@ const MODEL_PICKER_CARET_SVG = '<svg class="model-picker-caret" viewBox="0 0 12 
 const MODEL_PICKER_CHECK_SVG = '<svg class="model-opt-check" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 6.3L4.9 8.7L9.5 3.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const MODEL_PICKER_SEARCH_SVG = '<svg class="model-search-icon" viewBox="0 0 14 14" fill="none" aria-hidden="true"><circle cx="6.2" cy="6.2" r="4.1" stroke="currentColor" stroke-width="1.3"/><path d="M9.4 9.4L12.1 12.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
 const SKILL_MENU_CARET_SVG = '<svg class="conflict-resolve-caret" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>';
+const AI_SPARK_HTML = '<span class="ai-spark" aria-hidden="true">✦</span>';
 
 function workspaceScratchGuardrail() {
   return state.lang === 'en'
@@ -12,14 +13,17 @@ function workspaceScratchGuardrail() {
 function renderSkillActionButton(opts) {
   const id = String((opts && opts.id) || 'skill-action');
   const label = String((opts && (opts.label || opts.triggerLabel)) || tr('Agent 处理', 'Run w/ Agent'));
-  const variant = opts && opts.variant === 'primary' ? 'primary' : (opts && opts.variant === 'ghost' ? 'ghost' : '');
+  const variant = opts && opts.variant === 'primary'
+    ? 'primary'
+    : (opts && opts.variant === 'ghost' ? 'ghost' : (opts && opts.variant === 'secondary' ? '' : 'ai'));
   const disabled = Boolean(opts && opts.disabled);
   const tip = String((opts && opts.tip) || '');
   const badge = opts && opts.badge !== undefined && opts.badge !== null && opts.badge !== '' ? String(opts.badge) : '';
   const badgeTone = opts && opts.badgeTone ? ` ${escapeHtml(opts.badgeTone)}` : '';
   const btnIdAttr = opts && opts.buttonId ? ` id="${escapeHtml(opts.buttonId)}"` : '';
-  return `<button type="button"${btnIdAttr} class="btn sm ${variant}" data-skill-launch="${escapeHtml(id)}" ${disabled ? 'disabled' : ''} ${tip ? `data-tip="${escapeHtml(tip)}"` : ''}>
-    <span>${escapeHtml(label)}</span>
+  const variantCls = variant ? ` ${variant}` : '';
+  return `<button type="button"${btnIdAttr} class="btn sm${variantCls}" data-skill-launch="${escapeHtml(id)}" ${disabled ? 'disabled' : ''} ${tip ? `data-tip="${escapeHtml(tip)}"` : ''}>
+    ${AI_SPARK_HTML}<span>${escapeHtml(label)}</span>
     ${badge ? `<span class="pill${badgeTone}">${escapeHtml(badge)}</span>` : ''}
   </button>`;
 }
@@ -41,14 +45,17 @@ function bindSkillActionButtons(root, handlers) {
 function renderSkillActionMenu(opts) {
   const id = String((opts && opts.id) || 'skill-menu');
   const triggerLabel = String((opts && opts.triggerLabel) || tr('Agent 处理', 'Agent Actions'));
-  const variant = opts && opts.variant === 'primary' ? 'primary' : (opts && opts.variant === 'ghost' ? 'ghost' : '');
+  const variant = opts && opts.variant === 'primary'
+    ? 'primary'
+    : (opts && opts.variant === 'ghost' ? 'ghost' : (opts && opts.variant === 'secondary' ? '' : 'ai'));
   const disabled = Boolean(opts && opts.disabled);
   const headerText = String((opts && opts.headerText) || '');
   const items = Array.isArray(opts && opts.items) ? opts.items.filter(Boolean) : [];
   if (!items.length) return '';
+  const variantCls = variant ? ` ${variant}` : '';
   return `<div class="conflict-resolve-wrap" data-skill-menu="${escapeHtml(id)}">
-    <button type="button" class="btn sm ${variant} conflict-resolve-trigger" data-skill-menu-trigger="${escapeHtml(id)}" aria-haspopup="menu" aria-expanded="false" ${disabled ? 'disabled' : ''}>
-      <span>${escapeHtml(triggerLabel)}</span>
+    <button type="button" class="btn sm${variantCls} conflict-resolve-trigger" data-skill-menu-trigger="${escapeHtml(id)}" aria-haspopup="menu" aria-expanded="false" ${disabled ? 'disabled' : ''}>
+      ${AI_SPARK_HTML}<span>${escapeHtml(triggerLabel)}</span>
       ${SKILL_MENU_CARET_SVG}
     </button>
     <div class="conflict-resolve-menu" data-skill-menu-panel="${escapeHtml(id)}" role="menu">
@@ -695,7 +702,7 @@ function renderModelPickerListHtml(models, selectedModel, query, activeIndex, mo
       if (m.role) {
         const targetDisplay = provider ? `${provider} / ${displayName}` : displayName;
         const metaRaw = m.targetModel || m.launchModel || '';
-        return `<button type="button" class="model-opt model-opt-role ${isSel ? 'active' : ''} ${isHl ? 'highlighted' : ''}" role="option" aria-selected="${isSel ? 'true' : 'false'}" data-model-value="${escapeHtml(m.id)}" data-model-idx="${flatIdx}" title="${escapeHtml(m.launchModel || m.id)}">
+        return `<button type="button" class="model-opt model-opt-role ${isSel ? 'active' : ''} ${isHl ? 'highlighted' : ''}" role="option" aria-selected="${isSel ? 'true' : 'false'}" data-model-value="${escapeHtml(m.id)}" data-model-idx="${flatIdx}">
           <div class="model-opt-main">
             <div class="model-opt-head">
               <span class="model-chip role">${escapeHtml(m.role)}</span>
@@ -708,7 +715,7 @@ function renderModelPickerListHtml(models, selectedModel, query, activeIndex, mo
         </button>`;
       }
       const showMeta = Boolean(m.id && m.id !== displayName);
-      return `<button type="button" class="model-opt ${isSel ? 'active' : ''} ${isHl ? 'highlighted' : ''}" role="option" aria-selected="${isSel ? 'true' : 'false'}" data-model-value="${escapeHtml(m.id)}" data-model-idx="${flatIdx}" title="${escapeHtml(m.id)}">
+      return `<button type="button" class="model-opt ${isSel ? 'active' : ''} ${isHl ? 'highlighted' : ''}" role="option" aria-selected="${isSel ? 'true' : 'false'}" data-model-value="${escapeHtml(m.id)}" data-model-idx="${flatIdx}">
         <div class="model-opt-main">
           <div class="model-opt-head">
             <span class="model-opt-name">${escapeHtml(displayName)}</span>
@@ -938,11 +945,11 @@ function renderLaunchAgentModal() {
         </div>
         <div id="agent-launch-model-picker" class="model-picker ${al.selectedModel ? 'has-value' : ''} ${al.modelDropdownOpen ? 'open' : ''}">
           <div class="model-trigger-row">
-            <button type="button" id="agent-launch-model-trigger" class="model-trigger ${al.modelDropdownOpen ? 'open' : ''} ${al.selectedModel ? 'has-value' : ''}" role="combobox" aria-haspopup="listbox" aria-expanded="${al.modelDropdownOpen ? 'true' : 'false'}" aria-controls="agent-launch-model-list" title="${escapeHtml(triggerTooltip)}" ${!al.selectedAgent ? 'disabled' : ''}>
+            <button type="button" id="agent-launch-model-trigger" class="model-trigger ${al.modelDropdownOpen ? 'open' : ''} ${al.selectedModel ? 'has-value' : ''}" role="combobox" aria-haspopup="listbox" aria-expanded="${al.modelDropdownOpen ? 'true' : 'false'}" aria-controls="agent-launch-model-list" ${triggerTooltip ? `data-tip="${escapeHtml(triggerTooltip)}"` : ''} ${!al.selectedAgent ? 'disabled' : ''}>
               <span class="model-trigger-content">${renderModelTriggerContent(selectedModelObj, al.selectedModel, savedPerAgent, modelPlaceholder)}</span>
               ${MODEL_PICKER_CARET_SVG}
             </button>
-            ${al.selectedModel ? `<button type="button" id="agent-launch-model-clear" class="model-clear-btn" aria-label="${tr('重置为默认模型', 'Reset to default model')}" title="${tr('重置为默认模型', 'Reset to default model')}">×</button>` : ''}
+            ${al.selectedModel ? `<button type="button" id="agent-launch-model-clear" class="model-clear-btn" aria-label="${tr('重置为默认模型', 'Reset to default model')}" data-tip="${tr('重置为默认模型', 'Reset to default model')}">×</button>` : ''}
           </div>
           ${al.modelDropdownOpen ? `<div id="agent-launch-model-popover" class="model-popover" role="dialog" aria-label="${tr('选择模型或角色', 'Select model or role')}">
             <div class="model-popover-head">
@@ -993,7 +1000,7 @@ function renderLaunchAgentModal() {
     <div class="field-row" style="justify-content:space-between;padding-top:4px;border-top:1px solid var(--border);">
       <button type="button" class="btn sm" id="agent-launch-copy">${al.copiedFeedback ? tr('已复制', 'Copied') : tr('复制指令', 'Copy Prompt')}</button>
       <div class="field-row">
-        <button type="button" class="btn sm" id="agent-launch-cancel" ${al.launching ? 'disabled' : ''}>${tr('取消', 'Cancel')}</button>
+        <button type="button" class="btn sm ghost" id="agent-launch-cancel" ${al.launching ? 'disabled' : ''}>${tr('取消', 'Cancel')}</button>
         <button type="button" class="btn sm primary" id="agent-launch-submit" ${canLaunch ? '' : 'disabled'}>${al.launching ? tr('正在拉起 Agent…', 'Launching…') : tr('启动解决', 'Launch Agent')}</button>
       </div>
     </div>

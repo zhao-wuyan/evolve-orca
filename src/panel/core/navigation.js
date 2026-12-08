@@ -308,7 +308,7 @@ function renderReorderableModules(modDefs, layout, opts) {
     return `<${tag}${extraAttrs} class="card cg-mod ${collapsed ? 'collapsed' : ''}" data-${modAttr}="${id}" draggable="true">
       <div class="cg-mod-head">
         <div class="cg-mod-trigger" data-${toggleAttr}="${id}" aria-expanded="${collapsed ? 'false' : 'true'}">
-          <span class="cg-grip" title="${tr('拖拽可调整模块顺序', 'Drag to reorder')}" aria-hidden="true">⋮⋮</span>
+          <span class="cg-grip" data-tip="${tr('拖拽可调整模块顺序', 'Drag to reorder')}" aria-hidden="true">⋮⋮</span>
           <span class="card-title">${mod.titleHtml}</span>
           ${mod.badgeHtml ? `<span class="cg-mod-badges">${mod.badgeHtml}</span>` : ''}
         </div>

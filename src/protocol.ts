@@ -91,6 +91,7 @@ export type PanelCliAction =
   | { action: 'skill-status'; force?: boolean }
   | { action: 'skill-link-status'; force?: boolean }
   | { action: 'skill-link-apply' }
+  | { action: 'skill-update'; scope?: 'project' | 'user'; force?: boolean }
   | { action: 'skill-validate'; force?: boolean }
   | { action: 'skill-learnings'; entry: string; force?: boolean }
 

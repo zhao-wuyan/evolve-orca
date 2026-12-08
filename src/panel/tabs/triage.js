@@ -771,10 +771,10 @@ function renderTriageTab(body, d, counts) {
         </div>
         <div class="row-aside">
           <span class="pill ${isApplied ? 'ok' : 'warn'}">${escapeHtml(isApplied ? tOp('applied') : tOp(ch.operation))}</span>
-          <button class="btn sm" type="button" data-toggle-diff="${escapeHtml(ch.id)}">${showDiff ? tr('收起 Diff', 'Hide Diff') : tr('查看 Diff', 'View Diff')}</button>
+          <button class="btn sm ghost" type="button" data-toggle-diff="${escapeHtml(ch.id)}">${showDiff ? tr('收起 Diff', 'Hide Diff') : tr('查看 Diff', 'View Diff')}</button>
           ${isApplied
-            ? `<button class="btn sm" type="button" data-open-kb="${escapeHtml(ch.entry)}">${tr('查看条目', 'Open Entry')}</button>`
-            : `<button class="btn sm primary" type="button" data-apply-change="${escapeHtml(ch.id)}" ${busyCh ? 'disabled' : ''}>${busyCh ? tr('应用中…', 'Applying…') : tr('应用变更', 'Apply')}</button>`}
+            ? `<button class="btn sm ghost" type="button" data-open-kb="${escapeHtml(ch.entry)}">${tr('查看条目', 'Open Entry')}</button>`
+            : `<button class="btn sm ok" type="button" data-apply-change="${escapeHtml(ch.id)}" ${busyCh ? 'disabled' : ''} data-tip="${tr('将此受治理 Wiki 草案正式写入项目 wiki/ 并刷新索引', 'Apply this governed Wiki proposal to wiki/ and update the index')}">${busyCh ? tr('应用中…', 'Applying…') : tr('应用变更', 'Apply')}</button>`}
         </div>
       </div>
       ${showDiff ? renderInlineDiff(ch.before, ch.after) : ''}
@@ -859,7 +859,7 @@ function renderTriageTab(body, d, counts) {
     addTriageSection(
       'closeouts',
       `${tr('收尾任务队列', 'Closeout Queue')} ${helpIcon(tr('执行 session complete 后自动生成的后台知识收尾任务队列。默认仅统计和展示未完成任务，可切换查看已完成历史；点击「全部提炼」会在后台运行 evolve kb harvest pending（不受 2 分钟 RPC 超时限制）。', 'Background closeout queue created by session complete. Defaults to pending jobs with a toggle for completed history. Click Harvest All to run evolve kb harvest pending in background.'))}`,
-      `<button class="btn primary sm" type="button" id="btn-harvest-pending" ${harvestAllDisabled ? 'disabled' : ''} data-tip="${escapeHtml(harvestAllTip)}">${state.runningKey === 'pending' || bgHarvestPendingRunning ? tr('后台执行中…', 'Running…') : tr('全部提炼', 'Harvest All')}</button>`,
+      `<button class="btn sm" type="button" id="btn-harvest-pending" ${harvestAllDisabled ? 'disabled' : ''} data-tip="${escapeHtml(harvestAllTip)}">${state.runningKey === 'pending' || bgHarvestPendingRunning ? tr('后台执行中…', 'Running…') : tr('全部提炼', 'Harvest All')}</button>`,
       `${closeoutFilterBarHtml}${closeoutRowsHtml}`,
       closeoutBadgeHtml,
     );
@@ -907,7 +907,7 @@ function renderTriageTab(body, d, counts) {
               </select>
             </div>
             <div class="field-row" style="justify-content:flex-end;">
-              <button class="btn sm" type="button" data-cancel-triage-form>${tr('取消', 'Cancel')}</button>
+              <button class="btn sm ghost" type="button" data-cancel-triage-form>${tr('取消', 'Cancel')}</button>
               <button class="btn sm primary" type="submit" ${busyCand ? 'disabled' : ''}>${tr('确认发布', 'Publish')}</button>
             </div>
           </form>` : ''}
@@ -933,7 +933,7 @@ function renderTriageTab(body, d, counts) {
               <input class="input" name="skillId" placeholder="${tr('可选目标 Skill ID（如 ew-orchestrate）', 'Optional target Skill ID (e.g. ew-orchestrate)')}" value="${escapeHtml((rs && rs.skill_id) || '')}" />
             </div>
             <div class="field-row" style="justify-content:flex-end;">
-              <button class="btn sm" type="button" data-cancel-triage-form>${tr('取消', 'Cancel')}</button>
+              <button class="btn sm ghost" type="button" data-cancel-triage-form>${tr('取消', 'Cancel')}</button>
               <button class="btn sm primary" type="submit" ${busyCand ? 'disabled' : ''}>${tr('确认路由', 'Save Route')}</button>
             </div>
           </form>` : ''}
@@ -1102,8 +1102,8 @@ function renderTriageTab(body, d, counts) {
           <div class="field-row" style="justify-content:space-between;">
             <span class="muted" style="font-size:11px;">${tr('拿不准或需要合并进 Wiki？可交给新 Agent 处理：', 'Unsure or need to merge into Wiki? Delegate to an Agent:')}</span>
             <div class="field-row">
-              <button class="btn sm" type="button" data-copy-conflict-prompt="${escapeHtml(conflictId)}">${tr('复制指令', 'Copy Prompt')}</button>
-              <button class="btn sm primary" type="button" data-launch-conflict-agent="${escapeHtml(conflictId)}">${tr('Agent解决', 'Resolve w/ Agent')}</button>
+              <button class="btn sm" type="button" data-copy-conflict-prompt="${escapeHtml(conflictId)}" data-tip="${tr('复制该冲突的整理提示词到剪贴板，可粘贴给任意 Agent', 'Copy curation prompt for this conflict to clipboard')}">${tr('复制指令', 'Copy Prompt')}</button>
+              <button class="btn sm ai" type="button" data-launch-conflict-agent="${escapeHtml(conflictId)}" data-tip="${tr('打开 Agent 弹框按 ew-knowledge-curate 对比并处理此条冲突', 'Open Agent modal to inspect and resolve this conflict via ew-knowledge-curate')}">${AI_SPARK_HTML}<span>${tr('Agent解决', 'Resolve w/ Agent')}</span></button>
             </div>
           </div>
           <form data-conflict-form="${escapeHtml(conflictId)}" style="display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:1px solid var(--border);">
@@ -1125,7 +1125,7 @@ function renderTriageTab(body, d, counts) {
             </div>
             <div><textarea class="textarea" name="rationale" placeholder="${tr('可选裁决说明（如：已有 Wiki 已覆盖此规则）…', 'Optional rationale (e.g. already covered by existing Wiki)…')}"></textarea></div>
             <div class="field-row" style="justify-content:flex-end;">
-              <button class="btn sm" type="button" data-cancel-triage-form>${tr('取消', 'Cancel')}</button>
+              <button class="btn sm ghost" type="button" data-cancel-triage-form>${tr('取消', 'Cancel')}</button>
               <button class="btn sm primary" type="submit" ${busyConf ? 'disabled' : ''}>${tr('提交裁决', 'Submit')}</button>
             </div>
           </form>
@@ -1139,7 +1139,7 @@ function renderTriageTab(body, d, counts) {
         <div>${escapeHtml(labelText)}</div>
         <div class="field-row">
           <input class="input" id="batch-dismiss-rationale" value="${escapeHtml(tr('批量忽略非矛盾的主题重叠告警', 'Batch dismissed non-contradictory topic overlaps'))}" placeholder="${tr('可选说明…', 'Optional rationale…')}" />
-          <button class="btn sm" type="button" data-cancel-batch-dismiss ${cv.batchBusy ? 'disabled' : ''}>${tr('取消', 'Cancel')}</button>
+          <button class="btn sm ghost" type="button" data-cancel-batch-dismiss ${cv.batchBusy ? 'disabled' : ''}>${tr('取消', 'Cancel')}</button>
           <button class="btn sm primary" type="button" data-exec-batch-dismiss="${escapeHtml(batchKey)}" ${cv.batchBusy ? 'disabled' : ''}>${cv.batchBusy ? escapeHtml(cv.batchProgress || tr('处理中…', 'Working…')) : tr(`确认批量忽略 (${targetList.length})`, `Confirm Dismiss (${targetList.length})`)}</button>
         </div>
       </div>`;
@@ -1231,11 +1231,11 @@ function renderTriageTab(body, d, counts) {
               </div>` : ''}
             </div>
             <div class="conflict-group-sub">
-              ${targetId && targetTitle !== targetId ? `<span class="muted mono conflict-group-id" title="${escapeHtml(targetId)}">${escapeHtml(targetId)}</span>` : ''}
+              ${targetId && targetTitle !== targetId ? `<span class="muted mono conflict-group-id" data-tip="${escapeHtml(targetId)}">${escapeHtml(targetId)}</span>` : ''}
               <div class="conflict-group-actions">
                 ${targetId ? `<button class="btn sm ghost" type="button" data-open-kb="${escapeHtml(targetId)}">${tr('查看 Wiki', 'Open')}</button>` : ''}
-                <button class="btn sm" type="button" data-launch-group-agent="${escapeHtml(targetKey)}" ${cv.batchBusy ? 'disabled' : ''}>${tr('Agent解决', 'Resolve w/ Agent')}</button>
-                ${gOverlap > 0 ? `<button class="btn sm ghost" type="button" data-open-batch-dismiss="${escapeHtml(targetKey)}" ${cv.batchBusy ? 'disabled' : ''}>${tr(`忽略重叠 (${gOverlap})`, `Dismiss (${gOverlap})`)}</button>` : ''}
+                <button class="btn sm ai" type="button" data-launch-group-agent="${escapeHtml(targetKey)}" ${cv.batchBusy ? 'disabled' : ''} data-tip="${tr('打开 Agent 弹框批量归类并处理该目标条目下的全部冲突', 'Open Agent modal to batch-resolve all conflicts for this target entry')}">${AI_SPARK_HTML}<span>${tr('Agent解决', 'Resolve w/ Agent')}</span></button>
+                ${gOverlap > 0 ? `<button class="btn sm ghost" type="button" data-open-batch-dismiss="${escapeHtml(targetKey)}" ${cv.batchBusy ? 'disabled' : ''} data-tip="${tr('本地批量关闭本组纯主题重叠告警，不触碰真冲突与 Wiki', 'Batch dismiss overlap-only warnings in this group without modifying Wiki')}">${tr(`忽略重叠 (${gOverlap})`, `Dismiss (${gOverlap})`)}</button>` : ''}
               </div>
             </div>
           </div>
@@ -1333,7 +1333,6 @@ function renderTriageTab(body, d, counts) {
         id: 'triage-composite',
         buttonId: 'btn-triage-launch-all',
         label: tr('Agent 综合处理', 'Agent Triage'),
-        variant: 'primary',
         tip: tr('拉起单个 Agent，在弹框中自由勾选组合提炼候选、知识冲突、Wiki 变更与提醒一次清空', 'Launch a single Agent and combine candidates, conflicts, Wiki changes, and reminders in one pass'),
       })}
     </div>

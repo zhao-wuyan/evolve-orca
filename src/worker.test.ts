@@ -3479,3 +3479,303 @@ test('panel header deduplicates worktree/branch main and formats renamed worktre
   assert.equal(out.extremeFallback.subHidden, true)
   assert.equal(out.extremeFallback.branchHidden, true)
 })
+
+test('panel enforces commit-only primary buttons and L2-AI sparkle styling across tabs', () => {
+  const html = readFileSync(resolve(repoRoot, 'panel.html'), 'utf8')
+  const css = readFileSync(resolve(repoRoot, 'src/panel/styles/base.css'), 'utf8')
+  const agentLaunch = readFileSync(resolve(repoRoot, 'src/panel/core/agent-launch.js'), 'utf8')
+  const telemetry = readFileSync(resolve(repoRoot, 'src/panel/tabs/telemetry.js'), 'utf8')
+  const triage = readFileSync(resolve(repoRoot, 'src/panel/tabs/triage.js'), 'utf8')
+  const doctor = readFileSync(resolve(repoRoot, 'src/panel/tabs/doctor.js'), 'utf8')
+
+  assert.match(css, /\.btn\.ai\s*\{/, 'base.css must define .btn.ai tier')
+  assert.match(css, /\.ai-spark\s*\{/, 'base.css must define .ai-spark icon style')
+  assert.match(agentLaunch, /class="ai-spark"[^>]*>✦<\/span>/, 'AI skill launchers must render ✦ sparkle indicator')
+  assert.match(html, /\.btn\.ai\s*\{/, 'built panel.html must include .btn.ai CSS rule')
+
+  // Browse-mode action buttons should not use white .primary
+  assert.doesNotMatch(telemetry, /id="btn-sync-lint" class="btn[^"]*primary/, 'Run Lint & Sync should be L2 secondary, not primary')
+  assert.doesNotMatch(telemetry, /id="btn-consolidate-run" class="btn[^"]*primary/, 'Consolidate card action should be L2 secondary, not primary')
+  assert.match(telemetry, /id="btn-consolidate-dry" class="btn sm ghost"/, 'Dry-run preview should be L3 ghost')
+  assert.doesNotMatch(triage, /class="btn[^"]*primary[^"]*"[^>]*id="btn-harvest-pending"/, 'Harvest All header button should be L2 secondary')
+  assert.match(triage, /class="btn sm ok"[^>]*data-apply-change=/, 'Apply Wiki change row action should use semantic .ok')
+  assert.doesNotMatch(doctor, /class="btn[^"]*primary[^"]*"[^>]*id="btn-model-form-toggle"/, 'Configure/Close form toggle must not use primary')
+  assert.doesNotMatch(doctor, /class="btn[^"]*primary[^"]*"[^>]*id="btn-skill-validate"/, 'Validate All card action should be L2 secondary')
+})
+
+test('unified custom select, checkbox, and floating-tooltip system covers all panel sources without native title tooltips', () => {
+  const html = readFileSync(resolve(repoRoot, 'panel.html'), 'utf8')
+  const compCss = readFileSync(resolve(repoRoot, 'src/panel/styles/components.css'), 'utf8')
+  const stateJs = readFileSync(resolve(repoRoot, 'src/panel/core/state.js'), 'utf8')
+  const controlsJs = readFileSync(resolve(repoRoot, 'src/panel/core/controls.js'), 'utf8')
+
+  assert.match(compCss, /\.ui-select-popover\s*\{/, 'components.css must style custom select popover')
+  assert.match(compCss, /input\[type="checkbox"\]\s*\{/, 'components.css must style native checkboxes uniformly')
+  assert.match(compCss, /\.check-label\s*\{/, 'components.css must define unified .check-label')
+  assert.match(controlsJs, /function enhanceCustomSelects\(/, 'controls.js must implement enhanceCustomSelects')
+  assert.match(html, /function enhanceCustomSelects\(/, 'built panel.html must include controls.js custom select enhancer')
+  assert.match(stateJs, /function isTooltipSuppressedFor\(/, 'state.js must suppress tooltips on open dropdown triggers')
+
+  const panelSources = [
+    'src/panel/template.html',
+    'src/panel/core/agent-launch.js',
+    'src/panel/core/navigation.js',
+    'src/panel/tabs/triage.js',
+    'src/panel/tabs/kb.js',
+    'src/panel/tabs/telemetry.js',
+    'src/panel/tabs/sessions.js',
+    'src/panel/tabs/codegraph.js',
+    'src/panel/tabs/doctor.js',
+  ]
+  for (const rel of panelSources) {
+    const src = readFileSync(resolve(repoRoot, rel), 'utf8')
+    assert.doesNotMatch(src, /\btitle="/, `${rel} must use styled data-tip instead of native browser title="" tooltips`)
+  }
+
+  for (const id of [
+    'id="btn-cmdk"',
+    'id="btn-refresh"',
+    'id="btn-consolidate-dry"',
+    'id="btn-consolidate-run"',
+    'id="btn-cg-sync"',
+    'id="btn-cg-build"',
+    'id="btn-skill-validate"',
+    'id="btn-llm-probe"',
+    'id="btn-wf-complete"',
+    'id="btn-new-episodic"',
+    'id="btn-new-wiki"',
+  ]) {
+    const idx = html.indexOf(id)
+    assert.ok(idx !== -1, `panel.html should contain ${id}`)
+    const snippet = html.slice(Math.max(0, idx - 60), idx + 280)
+    assert.match(snippet, /data-tip=/, `${id} should provide a floating data-tip explanation`)
+  }
+})
+
+test('renderDoctorTab renders collapsible cards with expand/collapse-all in both env and skills views', async () => {
+  const vm = await import('node:vm')
+  const makeStubEl = () => ({
+    innerHTML: '',
+    textContent: '',
+    value: '',
+    hidden: false,
+    disabled: false,
+    dataset: {} as Record<string, string>,
+    style: {} as Record<string, string>,
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false } },
+    setAttribute() {},
+    removeAttribute() {},
+    addEventListener() {},
+    querySelector() { return null },
+    querySelectorAll() { return [] },
+    getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 } },
+  })
+  const ctx = {
+    document: {
+      getElementById: () => makeStubEl(),
+      addEventListener() {},
+      documentElement: { lang: 'zh-CN' },
+    },
+    window: { addEventListener() {}, orca: {} },
+    requestAnimationFrame: (fn: () => void) => fn(),
+    setTimeout,
+    clearTimeout,
+    URLSearchParams,
+    Map,
+    Set,
+    Array,
+    Object,
+    Date,
+    Number,
+    String,
+    Boolean,
+    Math,
+    JSON,
+    RegExp,
+    Error,
+    Promise,
+    console,
+  }
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/capabilities.js',
+    'src/panel/core/api.js',
+    'src/panel/core/navigation.js',
+    'src/panel/core/agent-launch.js',
+    'src/panel/tabs/doctor.js',
+  ]
+  const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+  const body = makeStubEl()
+  const out = vm.runInNewContext(
+    `(function(body) {
+      ${combined}
+      function renderBody() {}
+      function renderTabs() {}
+      function refreshAll() {}
+      function loadSkillGovernance() {}
+      function setUiLanguage() {}
+      state.status = {
+        state: 'connected',
+        version: '0.12.0',
+        apiVersion: 1,
+        capabilities: ['triage', 'kb', 'doctor'],
+        workspace: { path: 'C:/repo/evolve-orca' },
+      };
+      const sampleDoctor = {
+        storage: { mode: 'evolve', hasEvolveDir: true, hasWiki: true, hasMemoryDb: true },
+        model: { model: 'gpt-4o-mini', modelConfigured: true, apiKeyConfigured: true },
+        hooks: [{ host: 'codex', configuration_current: true, scopes: [] }],
+        backlog: { unharvestedSessions: 0, pendingCloseouts: 0, openReminders: 0 },
+      };
+      state.doctorSection = 'env';
+      renderDoctorTab(body, sampleDoctor);
+      const envHtml = String(body.innerHTML);
+
+      state.doctorSection = 'skills';
+      state.skillStatus = { bundle_version: '0.12.0', targets: [{ skills: [{ name: 'ew-knowledge', status: 'up_to_date' }] }] };
+      renderDoctorTab(body, sampleDoctor);
+      const skillsHtml = String(body.innerHTML);
+
+      return { envHtml, skillsHtml };
+    })`,
+    ctx,
+  )(body) as { envHtml: string; skillsHtml: string }
+
+  assert.ok(out.envHtml.includes('id="btn-doctor-toggle-all"'), 'env view should render Collapse/Expand All button')
+  assert.ok(out.envHtml.includes('data-doc-sec="connection"') && out.envHtml.includes('data-doc-toggle-sec="connection"'), 'connection card should be collapsible')
+  assert.ok(out.envHtml.includes('id="doctor-feature-support-card"') && out.envHtml.includes('data-doc-sec="features"'), 'features card should keep id and be collapsible')
+  assert.ok(out.envHtml.includes('data-doc-sec="model"') && out.envHtml.includes('data-doc-sec="storage"'), 'model and storage cards should be collapsible')
+  assert.ok(out.envHtml.includes('class="card cg-mod collapsed" data-doc-sec="rawJson"'), 'rawJson card should start collapsed by default')
+  assert.ok(out.envHtml.includes('class="kv-list"'), 'connection card should use compact kv-list layout')
+
+  assert.ok(out.skillsHtml.includes('id="btn-doctor-toggle-all"'), 'skills view should render Collapse/Expand All button')
+  assert.ok(out.skillsHtml.includes('data-doc-sec="skillAssets"') && out.skillsHtml.includes('data-doc-sec="skillLinks"') && out.skillsHtml.includes('data-doc-sec="skillValidate"'), 'all 3 skill cards should be collapsible')
+  assert.doesNotMatch(out.skillsHtml, /class="btn sm primary"[^>]*data-skill-launch="doctor-skill-evolve"/, 'Skill Evolve button should use L2-AI instead of white primary')
+})
+
+test('skill-update allowlist args and single-line skill rows with conflict confirmation work cleanly', async () => {
+  assert.deepEqual(main.buildCliActionArgs({ action: 'skill-update' }, '/repo'), [
+    'skill',
+    'update',
+    '--scope',
+    'project',
+    '--root',
+    '/repo',
+    '--format',
+    'json',
+  ])
+  assert.deepEqual(main.buildCliActionArgs({ action: 'skill-update', scope: 'user', force: true }, '/repo'), [
+    'skill',
+    'update',
+    '--scope',
+    'user',
+    '--root',
+    '/repo',
+    '--format',
+    'json',
+    '--force',
+  ])
+  assert.throws(
+    () => main.buildCliActionArgs({ action: 'skill-update', scope: 'evil' as 'project' }, '/repo'),
+    /Invalid skill-update scope/,
+  )
+
+  const vm = await import('node:vm')
+  const makeStubEl = () => ({
+    innerHTML: '',
+    textContent: '',
+    value: '',
+    hidden: false,
+    disabled: false,
+    dataset: {} as Record<string, string>,
+    style: {} as Record<string, string>,
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false } },
+    setAttribute() {},
+    removeAttribute() {},
+    addEventListener() {},
+    querySelector() { return null },
+    querySelectorAll() { return [] },
+    getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 } },
+  })
+  const ctx = {
+    document: {
+      getElementById: () => makeStubEl(),
+      addEventListener() {},
+      documentElement: { lang: 'zh-CN' },
+    },
+    window: { addEventListener() {}, orca: {} },
+    requestAnimationFrame: (fn: () => void) => fn(),
+    setTimeout,
+    clearTimeout,
+    URLSearchParams,
+    Map,
+    Set,
+    Array,
+    Object,
+    Date,
+    Number,
+    String,
+    Boolean,
+    Math,
+    JSON,
+    RegExp,
+    Error,
+    Promise,
+    console,
+  }
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/capabilities.js',
+    'src/panel/core/api.js',
+    'src/panel/core/navigation.js',
+    'src/panel/core/agent-launch.js',
+    'src/panel/tabs/doctor.js',
+  ]
+  const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+  const body = makeStubEl()
+  const res = vm.runInNewContext(
+    `(function(body) {
+      ${combined}
+      function renderBody() {}
+      function renderTabs() {}
+      function refreshAll() {}
+      function loadSkillGovernance() {}
+      function setUiLanguage() {}
+      state.status = { state: 'connected', version: '0.12.0', apiVersion: 1, capabilities: ['doctor'], workspace: { path: '/repo' } };
+      state.doctorSection = 'skills';
+      state.skillStatus = {
+        bundle_version: '0.12.0',
+        targets: [{
+          host: 'evolve',
+          summary: { up_to_date: 1, outdated: 1, locally_modified: 1 },
+          skills: [
+            { name: 'ew-knowledge', status: 'up_to_date', installed_version: '0.4.0', bundle_version: '0.4.0' },
+            { name: 'ew-orchestrate', status: 'outdated', installed_version: '0.7.0', bundle_version: '0.8.0' },
+            { name: 'ew-impeccable', status: 'locally_modified', installed_version: '4.9.2', bundle_version: '4.9.2' },
+          ],
+        }],
+      };
+      state.skillUpdateConfirm = true;
+      state.skillUpdateResult = {
+        upgraded: ['ew-orchestrate'],
+        installed: [],
+        kept: ['ew-knowledge'],
+        preserved: ['ew-impeccable'],
+        pruned: [],
+        warnings: ['Preserved locally modified skill ew-impeccable (re-run with --force to overwrite)'],
+      };
+      renderDoctorTab(body, {});
+      return String(body.innerHTML);
+    })`,
+    ctx,
+  )(body) as string
+
+  assert.ok(res.includes('class="row-item skill-row"'), 'skill rows should use single-line compact .skill-row')
+  assert.ok(res.includes('v0.7.0 → v0.8.0'), 'outdated skill should display inline version upgrade arrow')
+  assert.ok(res.includes('id="btn-skill-update"'), 'Skill Governance should include Update Skills button')
+  assert.ok(res.includes('更新 Skill (1)'), 'Update button should show outdated count when updates exist')
+  assert.ok(res.includes('id="skill-update-confirm-box"') && res.includes('id="btn-skill-update-safe"') && res.includes('id="btn-skill-update-force"'), 'pre-flight conflict box should offer safe update and force overwrite')
+  assert.ok(res.includes('id="skill-update-conflict-box"') && res.includes('data-skill-launch="doctor-skill-merge-conflict"'), 'post-update conflict box should list preserved skills and offer Agent merge')
+})

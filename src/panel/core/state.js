@@ -1,6 +1,7 @@
 const CODE_MODULE_DEFAULTS = ['summary', 'deps', 'hubs'];
 const TRIAGE_MODULE_DEFAULTS = ['unharvested', 'closeouts', 'candidates', 'changes', 'appliedChanges', 'conflicts', 'reminders', 'hookJobs'];
 const TELEMETRY_MODULE_DEFAULTS = ['overview', 'consolidate', 'queries', 'lint', 'graph', 'export'];
+const DOCTOR_MODULE_DEFAULTS = ['connection', 'features', 'storage', 'model', 'hooks', 'backlog', 'exporters', 'rawJson', 'skillAssets', 'skillLinks', 'skillValidate'];
 
 const state = {
   langPref: 'auto',
@@ -45,6 +46,8 @@ const state = {
   skillCachedFlags: { status: false, links: false, validate: false },
   skillLoading: false,
   skillError: null,
+  skillUpdateConfirm: false,
+  skillUpdateResult: null,
   tabDirty: { triage: true, kb: true, telemetry: true, sessions: true, codegraph: true, doctor: true },
   hostQuery: '',
   hostFilter: '',
@@ -125,6 +128,7 @@ const state = {
   triageOpen: { diffId: null, publishKey: null, routeKey: null, conflictId: null },
   triageLayout: { order: [...TRIAGE_MODULE_DEFAULTS], collapsed: {} },
   telemetryLayout: { order: [...TELEMETRY_MODULE_DEFAULTS], collapsed: {} },
+  doctorLayout: { order: [...DOCTOR_MODULE_DEFAULTS], collapsed: { rawJson: true } },
   sseRefreshPending: false,
   lastRefreshFinishedAt: 0,
   lastLocalMutationAt: 0,
@@ -147,16 +151,30 @@ function helpIcon(tipText) {
 
 const tooltipEl = $('floating-tooltip');
 let activeTooltipTarget = null;
+let tooltipHoverTimer = null;
+function cancelTooltipTimer() {
+  if (tooltipHoverTimer) {
+    clearTimeout(tooltipHoverTimer);
+    tooltipHoverTimer = null;
+  }
+}
+function isTooltipSuppressedFor(target) {
+  if (!target) return true;
+  if (target.classList && target.classList.contains('open')) return true;
+  if (typeof target.getAttribute === 'function' && target.getAttribute('aria-expanded') === 'true') return true;
+  return false;
+}
 function showTooltip(target) {
+  cancelTooltipTimer();
   const text = target && target.dataset && target.dataset.tip;
-  if (!text) return;
+  if (!text || isTooltipSuppressedFor(target)) return;
   activeTooltipTarget = target;
   tooltipEl.textContent = text;
   tooltipEl.hidden = false;
   tooltipEl.classList.remove('open');
   const rect = target.getBoundingClientRect();
   const tipRect = tooltipEl.getBoundingClientRect();
-  const pad = 10;
+  const pad = 8;
   let left = rect.left + rect.width / 2 - tipRect.width / 2;
   left = Math.max(pad, Math.min(window.innerWidth - tipRect.width - pad, left));
   let top = rect.bottom + 6;
@@ -169,6 +187,7 @@ function showTooltip(target) {
 }
 
 function hideTooltip() {
+  cancelTooltipTimer();
   activeTooltipTarget = null;
   tooltipEl.classList.remove('open');
   tooltipEl.hidden = true;
@@ -177,13 +196,26 @@ function hideTooltip() {
 document.addEventListener('pointerover', (e) => {
   if (e.pointerType === 'touch') return;
   const target = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
-  if (target && target !== activeTooltipTarget) showTooltip(target);
+  if (!target || isTooltipSuppressedFor(target)) return;
+  if (target === activeTooltipTarget && !tooltipEl.hidden) return;
+  cancelTooltipTimer();
+  tooltipHoverTimer = setTimeout(() => {
+    tooltipHoverTimer = null;
+    if (target.isConnected && !isTooltipSuppressedFor(target)) {
+      showTooltip(target);
+    }
+  }, 180);
 });
 document.addEventListener('pointerout', (e) => {
   if (e.pointerType === 'touch') return;
   const target = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
   if (target && (!e.relatedTarget || !target.contains(e.relatedTarget))) hideTooltip();
 });
+document.addEventListener('pointerdown', (e) => {
+  const target = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
+  if (target && target.classList && target.classList.contains('help-tip')) return;
+  hideTooltip();
+}, true);
 document.addEventListener('click', (e) => {
   const target = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
   if (target && target.classList && target.classList.contains('help-tip')) {
@@ -214,9 +246,14 @@ function applyStaticI18n() {
   document.documentElement.lang = state.lang;
   const btnCmdk = $('btn-cmdk');
   if (btnCmdk) {
-    btnCmdk.title = tr('跨源统一检索（Cmd/Ctrl+K）', 'Quick Search across KB & CodeGraph (Cmd/Ctrl+K)');
+    btnCmdk.removeAttribute('title');
+    btnCmdk.dataset.tip = tr('跨源统一检索知识库、代码图谱与快捷 Skill（Cmd/Ctrl+K）', 'Quick Search across KB, CodeGraph, and Skills (Cmd/Ctrl+K)');
     const touchLbl = btnCmdk.querySelector('.touch-search-label');
     if (touchLbl) touchLbl.textContent = tr('搜索', 'Search');
+  }
+  const btnRefresh = $('btn-refresh');
+  if (btnRefresh) {
+    btnRefresh.dataset.tip = tr('跳过缓存强制刷新当前工作区的全部面板数据', 'Bypass cache and force-refresh all panel data for this workspace');
   }
   if (typeof renderRefreshButton === 'function') {
     renderRefreshButton();

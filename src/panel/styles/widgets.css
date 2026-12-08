@@ -201,6 +201,11 @@
   .input, .select, .textarea { font-size: 16px; }
   .input, .select { min-height: 38px; }
   .select.sm { min-height: 32px; font-size: 14px; }
+  .ui-select-trigger { min-height: 38px; font-size: 14px; }
+  .ui-select.sm .ui-select-trigger { min-height: 32px; font-size: 13px; }
+  .ui-select-opt { padding: 8px 10px; font-size: 13px; }
+  input[type="checkbox"] { width: 16px; height: 16px; }
+  .check-label { min-height: 28px; }
   .row-item { padding: 10px 8px; }
   .cmd-item { padding: 10px; }
 }

@@ -300,7 +300,7 @@ function renderTelemetryTab(body, d, counts) {
         const hasOpen = g.conflicts + g.overlaps > 0;
         return `<details class="graph-group">
           <summary>
-            <span class="graph-group-title" title="${escapeHtml(`${tMeta.label} (${g.targetId})`)}">
+            <span class="graph-group-title" data-tip="${escapeHtml(`${tMeta.label} (${g.targetId})`)}">
               <span class="graph-group-title-text">${escapeHtml(tMeta.label)}</span>
             </span>
             <span class="graph-group-aside">
@@ -308,7 +308,7 @@ function renderTelemetryTab(body, d, counts) {
               ${g.overlaps ? `<span class="pill warn">${tRel('overlap')} ${g.overlaps}</span>` : ''}
               ${g.resolved ? `<span class="pill ok">${tr('已裁决', 'Resolved')} ${g.resolved}</span>` : ''}
               <button type="button" class="btn sm ghost" data-lint-target="${escapeHtml(g.targetId)}" data-lint-scope="${escapeHtml(state.telemetryScope || 'local')}" data-stop-summary>${tr('查看', 'Open')}</button>
-              ${hasOpen ? `<button type="button" class="btn sm" data-jump-triage-conflicts="1" data-stop-summary>${tr('去裁决', 'Resolve')}</button>` : ''}
+              ${hasOpen ? `<button type="button" class="btn sm" data-jump-triage-conflicts="1" data-stop-summary data-tip="${tr('跳转到「待处理 → 冲突」对未决冲突进行裁决或交给 Agent 处理', 'Jump to Inbox → Conflicts to resolve or delegate open conflicts')}">${tr('去裁决', 'Resolve')}</button>` : ''}
             </span>
           </summary>
           <div class="graph-group-list">
@@ -326,7 +326,7 @@ function renderTelemetryTab(body, d, counts) {
               const detailText = unresolved ? c.reason : (c.resolution_rationale || c.reason);
               return `<div class="graph-group-item">
                 <div class="graph-group-item-main">
-                  <span class="clamp-2" title="${escapeHtml(c.left_id)}">${escapeHtml(lMeta.label)}</span>
+                  <span class="clamp-2" data-tip="${escapeHtml(c.left_id)}">${escapeHtml(lMeta.label)}</span>
                   ${detailText ? `<span class="muted" style="font-size:10.5px;">${escapeHtml(shortLabel(detailText, 90))}</span>` : ''}
                 </div>
                 <span class="pill ${pillCls}">${escapeHtml(pillText)}</span>
@@ -380,15 +380,15 @@ function renderTelemetryTab(body, d, counts) {
     addTelSection(
       'consolidate',
       `${tr('分层记忆聚簇整理', 'Fuzzy Memory Consolidation')} ${helpIcon(tr('将非冲突冷记忆下沉至深层（不删除原文）并合成模糊记忆摘要，支持先预演再执行。', 'Folds non-conflicting cold memories to deep tier without deleting originals and synthesizes fuzzy summary indices.'))}`,
-      `<button id="btn-consolidate-dry" class="btn sm" type="button" ${busyConsolidate ? 'disabled' : ''}>${busyConsolidate ? tr('整理中…', 'Running…') : tr('预演整理', 'Dry Run')}</button>
-      <button id="btn-consolidate-run" class="btn sm primary" type="button" ${busyConsolidate ? 'disabled' : ''}>${busyConsolidate ? tr('整理中…', 'Running…') : tr('执行聚簇整理', 'Consolidate')}</button>`,
+      `<button id="btn-consolidate-dry" class="btn sm ghost" type="button" ${busyConsolidate ? 'disabled' : ''} data-tip="${tr('仅预览将被折叠的冷记忆与聚簇摘要，不写入数据库', 'Preview which cold memories would be folded without writing to DB')}">${busyConsolidate ? tr('整理中…', 'Running…') : tr('预演整理', 'Dry Run')}</button>
+      <button id="btn-consolidate-run" class="btn sm" type="button" ${busyConsolidate ? 'disabled' : ''} data-tip="${tr('在后台把非冲突冷记忆折叠至深层并合成模糊摘要（不删除原文）', 'Fold non-conflicting cold memories to deep tier and synthesize fuzzy summaries in background (originals preserved)')}">${busyConsolidate ? tr('整理中…', 'Running…') : tr('执行聚簇整理', 'Consolidate')}</button>`,
       `<div class="field-row" style="flex-wrap:wrap;gap:8px;">
         <select id="tel-consolidate-mode" class="select sm" style="width:128px;" aria-label="${tr('整理模式', 'Consolidation mode')}">
           <option value="auto" ${state.consolidateMode === 'auto' ? 'selected' : ''}>${tr('自动 (auto)', 'Auto')}</option>
           <option value="extractive" ${state.consolidateMode === 'extractive' ? 'selected' : ''}>${tr('抽取式 (无LLM)', 'Extractive')}</option>
           <option value="llm" ${state.consolidateMode === 'llm' ? 'selected' : ''}>${tr('LLM 精炼', 'LLM')}</option>
         </select>
-        <label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;white-space:nowrap;" data-tip="${tr('忽略冷却与新鲜度阈值，强制折叠所有符合条件的非冲突记忆。', 'Fold eligible non-conflicting memories regardless of decay threshold.')}">
+        <label class="check-label" data-tip="${tr('忽略冷却与新鲜度阈值，强制折叠所有符合条件的非冲突记忆。', 'Fold eligible non-conflicting memories regardless of decay threshold.')}">
           <input type="checkbox" id="tel-consolidate-force" ${state.consolidateForceFold ? 'checked' : ''} /> ${tr('强制折叠', 'Force fold')}
         </label>
       </div>`,
@@ -428,8 +428,8 @@ function renderTelemetryTab(body, d, counts) {
           </div>
         </div>
         ${f.category === 'consolidation_candidate' && canConsolidate ? `<div class="chip-bar" style="margin-top:4px;">
-          <button type="button" class="btn sm" data-lint-consolidate="dry" ${busyConsolidate ? 'disabled' : ''}>${tr('预演整理', 'Preview Consolidate')}</button>
-          <button type="button" class="btn sm primary" data-lint-consolidate="run" ${busyConsolidate ? 'disabled' : ''}>${tr('立即聚簇整理', 'Consolidate Now')}</button>
+          <button type="button" class="btn sm ghost" data-lint-consolidate="dry" ${busyConsolidate ? 'disabled' : ''} data-tip="${tr('仅预览将被折叠的冷记忆与聚簇摘要，不写入数据库', 'Preview consolidation candidates without modifying DB')}">${tr('预演整理', 'Preview Consolidate')}</button>
+          <button type="button" class="btn sm" data-lint-consolidate="run" ${busyConsolidate ? 'disabled' : ''} data-tip="${tr('立即在后台执行记忆聚簇整理并合成模糊摘要', 'Run fuzzy memory consolidation in background now')}">${tr('立即聚簇整理', 'Consolidate Now')}</button>
         </div>` : ''}
         ${targets.length ? `<div class="chip-bar" style="margin-top:3px;">
           ${targets.map((tid) => `<button type="button" class="link-chip" data-lint-target="${escapeHtml(tid)}" data-lint-scope="${escapeHtml(f.scope || 'project')}">${tr('查看', 'Open')} ${escapeHtml(String(tid).slice(0, 26))}</button>`).join('')}
@@ -478,9 +478,9 @@ function renderTelemetryTab(body, d, counts) {
             const toMeta = resolveKnowledgeNodeMeta(edge.to_id, {}, labelIndex);
             return `<div class="graph-group-item">
               <div class="chip-bar" style="flex:1;min-width:0;">
-                <button type="button" class="link-chip" data-lint-target="${escapeHtml(edge.from_id)}" data-lint-scope="${escapeHtml(state.telemetryScope)}" title="${escapeHtml(edge.from_id)}">${escapeHtml(shortLabel(fromMeta.label, 24))}</button>
+                <button type="button" class="link-chip" data-lint-target="${escapeHtml(edge.from_id)}" data-lint-scope="${escapeHtml(state.telemetryScope)}" data-tip="${escapeHtml(edge.from_id)}">${escapeHtml(shortLabel(fromMeta.label, 24))}</button>
                 <span class="pill">${escapeHtml(tRel(edge.relation))}</span>
-                <button type="button" class="link-chip" data-lint-target="${escapeHtml(edge.to_id)}" data-lint-scope="${escapeHtml(state.telemetryScope)}" title="${escapeHtml(edge.to_id)}">${escapeHtml(shortLabel(toMeta.label, 24))}</button>
+                <button type="button" class="link-chip" data-lint-target="${escapeHtml(edge.to_id)}" data-lint-scope="${escapeHtml(state.telemetryScope)}" data-tip="${escapeHtml(edge.to_id)}">${escapeHtml(shortLabel(toMeta.label, 24))}</button>
               </div>
             </div>`;
           }).join('')}
@@ -515,15 +515,15 @@ function renderTelemetryTab(body, d, counts) {
       <input class="input" name="out" placeholder="${tr('可选导出路径（留空则仅返回预览）', 'Optional output path (leave blank for preview)')}" />
     </div>
     <div class="field-row" style="justify-content:space-between;">
-      <div class="field-row">
-        <label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;white-space:nowrap;">
+      <div class="field-row" style="gap:10px;">
+        <label class="check-label">
           <input type="checkbox" name="dryRun" checked /> ${tr('仅预演', 'Dry Run')}
         </label>
-        <label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;white-space:nowrap;">
+        <label class="check-label">
           <input type="checkbox" name="includeDeprecated" /> ${tr('含已退役', 'Include deprecated')}
         </label>
       </div>
-      <button class="btn primary sm" type="submit" ${busyExp ? 'disabled' : ''}>${busyExp ? tr('导出中…', 'Exporting…') : tr('执行导出', 'Export')}</button>
+      <button class="btn primary sm" type="submit" ${busyExp ? 'disabled' : ''} data-tip="${tr('按所选适配器与作用域生成知识导出包（勾选「仅预演」时不写磁盘）', 'Export knowledge bundle with selected adapter and scope (Dry Run previews without writing files)')}">${busyExp ? tr('导出中…', 'Exporting…') : tr('执行导出', 'Export')}</button>
     </div>
     ${state.exportResult ? `<pre class="code-preview" style="max-height:180px;">${escapeHtml(JSON.stringify(state.exportResult, null, 2).slice(0, 4000))}</pre>` : ''}`,
     'form',
@@ -556,7 +556,7 @@ function renderTelemetryTab(body, d, counts) {
       <div class="field-row">
         ${visibleSectionIds.length >= 2 ? `<button class="btn sm ghost" type="button" id="btn-tel-toggle-all" data-tip="${allVisibleCollapsed ? tr('展开当前显示的所有卡片模块', 'Expand all visible cards') : tr('收起当前显示的所有卡片模块，方便浏览下方内容', 'Collapse all visible cards')}">${allVisibleCollapsed ? tr('全部展开', 'Expand All') : tr('全部收起', 'Collapse All')}</button>` : ''}
         ${telCurateBtnHtml}
-        <button id="btn-sync-lint" class="btn sm primary" type="button" ${busyLint ? 'disabled' : ''}>${busyLint ? tr('同步中…', 'Syncing…') : tr('运行体检并同步冲突', 'Run Lint & Sync')}</button>
+        <button id="btn-sync-lint" class="btn sm" type="button" ${busyLint ? 'disabled' : ''} data-tip="${tr('运行完整健康体检（Lint），并将最新检测到的冲突同步至待处理台账', 'Run a full Lint health check and sync newly detected conflicts to the inbox')}">${busyLint ? tr('体检中…', 'Linting…') : tr('立即体检', 'Run Lint')}</button>
       </div>
     </div>
     ${sectionsHtml}`;

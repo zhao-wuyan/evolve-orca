@@ -1009,6 +1009,8 @@ window.orca.plugin.on('workspace.switched', (nextWs) => {
   state.skillLearningsCache = {};
   state.skillCachedFlags = { status: false, links: false, validate: false };
   state.skillError = null;
+  state.skillUpdateConfirm = false;
+  state.skillUpdateResult = null;
   state.exportersLoaded = false;
   markAllTabsDirty();
   state.hostDetail = null;
@@ -1099,6 +1101,7 @@ applyStaticI18n();
       savedTriageCollapsed,
       savedTelemetryLayout,
       savedTelemetryCollapsed,
+      savedDoctorLayout,
       savedSnapshots,
       savedAgentLaunchPref,
     ] = await Promise.all([
@@ -1109,6 +1112,7 @@ applyStaticI18n();
       hasStorage ? window.orca.storage.get('triageCollapsed').catch(() => null) : Promise.resolve(null),
       hasStorage ? window.orca.storage.get('telemetryLayout').catch(() => null) : Promise.resolve(null),
       hasStorage ? window.orca.storage.get('telemetryCollapsed').catch(() => null) : Promise.resolve(null),
+      hasStorage ? window.orca.storage.get('doctorLayout').catch(() => null) : Promise.resolve(null),
       hasStorage ? window.orca.storage.get(SNAPSHOT_STORAGE_KEY).catch(() => null) : Promise.resolve(null),
       hasStorage ? window.orca.storage.get('orcaAgentLaunchPref').catch(() => null) : Promise.resolve(null),
     ]);
@@ -1137,6 +1141,11 @@ applyStaticI18n();
     if (savedTelemetryLayout || savedTelemetryCollapsed) {
       state.telemetryLayout = normalizeModuleLayout(savedTelemetryLayout, TELEMETRY_MODULE_DEFAULTS, savedTelemetryCollapsed);
       if (state.tab === 'telemetry' && state.data.telemetry) renderBody();
+    }
+
+    if (savedDoctorLayout && typeof savedDoctorLayout === 'object' && !Array.isArray(savedDoctorLayout)) {
+      state.doctorLayout = normalizeModuleLayout(savedDoctorLayout, DOCTOR_MODULE_DEFAULTS);
+      if (state.tab === 'doctor' && state.data.doctor) renderBody();
     }
 
     await hydrateAgentLaunchPrefFromStores(savedAgentLaunchPref);

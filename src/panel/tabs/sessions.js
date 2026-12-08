@@ -56,7 +56,7 @@ function renderSessionsTab(body, d, counts) {
           ${s.current_step ? `<span class="pill">${tr('当前步', 'step')}:${escapeHtml(s.current_step)}</span>` : ''}
           ${activeRun ? `<span class="pill warn">run:${escapeHtml(activeRun.id)}</span>` : ''}
         </div>
-        ${s.status !== 'completed' ? `<div style="display:flex;gap:4px;align-items:center;">${wfResumeBtnHtml}<button class="btn sm ok" type="button" id="btn-wf-complete">${tr('完成会话', 'Complete')}</button></div>` : ''}
+        ${s.status !== 'completed' ? `<div style="display:flex;gap:4px;align-items:center;">${wfResumeBtnHtml}<button class="btn sm ok" type="button" id="btn-wf-complete" data-tip="${tr('结束当前工作流会话，冻结证据并自动排队知识收尾提炼', 'Complete this workflow session, freeze evidence, and queue knowledge closeout')}">${tr('完成会话', 'Complete')}</button></div>` : ''}
       </div>
       ${s.objective ? `<div class="muted">${escapeHtml(s.objective)}</div>` : ''}
       ${s.definition_of_done ? `<div class="muted" style="font-size:11px;">DoD: ${escapeHtml(s.definition_of_done)}</div>` : ''}
@@ -138,7 +138,7 @@ function renderSessionsTab(body, d, counts) {
       ${wfArt ? `<div class="lineage-grid">
         <div class="card-head">
           <span class="muted mono">${tr('产物', 'Artifact')}: ${escapeHtml(wfArt.id)}${wfArt.meta ? ` · ${escapeHtml(wfArt.meta)}` : ''}</span>
-          <button class="btn sm" type="button" id="btn-wf-art-close">${tr('收起', 'Close')}</button>
+          <button class="btn sm ghost" type="button" id="btn-wf-art-close">${tr('收起', 'Close')}</button>
         </div>
         <pre class="code-preview" style="max-height:220px;">${escapeHtml(wfArt.text.slice(0, 8000))}${wfArt.truncated ? tr('\n…（产物过长已截断）', '\n…(truncated)') : ''}</pre>
       </div>` : ''}
@@ -185,8 +185,8 @@ function renderSessionsTab(body, d, counts) {
       </div>
       <div class="muted mono" style="font-size:10.5px;word-break:break-all;">CWD: ${escapeHtml(ag.effectiveCwd || ag.cwd || '')}</div>
       ${ag.status !== 'closed' ? `<div class="field-row" style="justify-content:flex-end;">
-        <button class="btn sm" type="button" data-ag-interrupt="${escapeHtml(ag.id)}" ${busyAg ? 'disabled' : ''}>${tr('中断', 'Interrupt')}</button>
-        <button class="btn sm danger" type="button" data-ag-close="${escapeHtml(ag.id)}" data-ag-has-wt="${ag.worktree ? '1' : '0'}" ${busyAg ? 'disabled' : ''}>${ag.worktree ? tr('关闭并清理 Worktree', 'Close & Clean Worktree') : tr('关闭', 'Close')}</button>
+        <button class="btn sm" type="button" data-ag-interrupt="${escapeHtml(ag.id)}" ${busyAg ? 'disabled' : ''} data-tip="${tr('向托管 Agent 发送中断信号，停止当前运行中的回合', 'Send an interrupt signal to stop the active managed agent turn')}">${tr('中断', 'Interrupt')}</button>
+        <button class="btn sm danger" type="button" data-ag-close="${escapeHtml(ag.id)}" data-ag-has-wt="${ag.worktree ? '1' : '0'}" ${busyAg ? 'disabled' : ''} data-tip="${tr('终止该托管 Agent 会话（若绑定临时 Worktree 将一并清理）', 'Close this managed agent session and clean up its temporary worktree if present')}">${ag.worktree ? tr('关闭并清理 Worktree', 'Close & Clean Worktree') : tr('关闭', 'Close')}</button>
       </div>` : ''}
       ${turns.length ? `<div class="lineage-grid">
         <div class="muted">${tr('历史回合', 'Turns')} (${turns.length}):</div>
@@ -216,7 +216,7 @@ function renderSessionsTab(body, d, counts) {
           <button class="btn sm ghost" type="button" data-host-page="${curPage - 1}" ${curPage <= 1 ? 'disabled' : ''}>${tr('上一页', 'Prev')}</button>
           <button class="btn sm ghost" type="button" data-host-page="${curPage + 1}" ${curPage >= totalPages ? 'disabled' : ''}>${tr('下一页', 'Next')}</button>
           ${hostEvolveBtnHtml}
-          <button class="btn sm primary" type="button" data-host-harvest="${escapeHtml(hostDet.session)}" data-host-name="${escapeHtml(hostDet.host || '')}" ${state.runningKey === hKey ? 'disabled' : ''}>${state.runningKey === hKey ? tr('提炼中…', 'Harvesting…') : tr('提炼候选', 'Harvest')}</button>
+          <button class="btn sm" type="button" data-host-harvest="${escapeHtml(hostDet.session)}" data-host-name="${escapeHtml(hostDet.host || '')}" ${state.runningKey === hKey ? 'disabled' : ''} data-tip="${tr('从该宿主历史对话中提取经验候选，进入「待处理」审核', 'Extract knowledge candidates from this host transcript into Inbox')}">${state.runningKey === hKey ? tr('提炼中…', 'Harvesting…') : tr('提炼候选', 'Harvest')}</button>
         </div>
       </div>
       ${hostDet.data.path ? `<div class="muted mono" style="font-size:10.5px;word-break:break-all;">${escapeHtml(hostDet.data.path)}</div>` : ''}
@@ -321,7 +321,7 @@ function renderSessionsTab(body, d, counts) {
         <div class="card-head">
           <span class="card-title">${tr('宿主历史会话', 'Host Transcripts')}</span>
           <div style="display:flex;gap:6px;align-items:center;">
-            <button class="btn sm" type="button" id="btn-host-sync" ${state.runningKey === 'host-sync' ? 'disabled' : ''}>${state.runningKey === 'host-sync' ? tr('同步中…', 'Syncing…') : (state.hostFilter ? `${tr('同步', 'Sync')} ${state.hostFilter}` : tr('同步全部', 'Sync All'))}</button>
+            <button class="btn sm" type="button" id="btn-host-sync" ${state.runningKey === 'host-sync' ? 'disabled' : ''} data-tip="${tr('扫描本机 AI 宿主会话记录，增量同步最新对话历史', 'Scan local AI host transcripts and incrementally sync new sessions')}">${state.runningKey === 'host-sync' ? tr('同步中…', 'Syncing…') : (state.hostFilter ? `${tr('同步', 'Sync')} ${state.hostFilter}` : tr('同步全部', 'Sync All'))}</button>
             <span class="pill">${host.length}</span>
           </div>
         </div>
@@ -337,16 +337,16 @@ function renderSessionsTab(body, d, counts) {
           <input id="host-search-input" class="input" type="search" placeholder="${tr('搜索宿主对话历史…', 'Search host transcripts…')}" value="${escapeHtml(state.hostQuery)}" />
           <button class="btn" type="submit">${tr('搜索', 'Search')}</button>
         </form>
-        <div class="field-row" style="font-size:11.5px;color:var(--muted-fg);gap:10px;">
-          <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" id="chk-host-all-projects" ${state.sessionAllProjects ? 'checked' : ''} /> ${tr('跨项目', 'All projects')}</label>
-          <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" id="chk-host-signals" ${state.hostSignalsOnly ? 'checked' : ''} /> ${tr('仅含信号', 'Signals only')}</label>
-          <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" id="chk-host-regex" ${state.hostRegex ? 'checked' : ''} /> ${tr('正则', 'Regex')}</label>
-          <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" id="chk-host-tools" ${state.hostIncludeTools ? 'checked' : ''} /> ${tr('含工具调用', 'Include tools')}</label>
+        <div class="field-row" style="gap:10px;">
+          <label class="check-label"><input type="checkbox" id="chk-host-all-projects" ${state.sessionAllProjects ? 'checked' : ''} /> ${tr('跨项目', 'All projects')}</label>
+          <label class="check-label"><input type="checkbox" id="chk-host-signals" ${state.hostSignalsOnly ? 'checked' : ''} /> ${tr('仅含信号', 'Signals only')}</label>
+          <label class="check-label"><input type="checkbox" id="chk-host-regex" ${state.hostRegex ? 'checked' : ''} /> ${tr('正则', 'Regex')}</label>
+          <label class="check-label"><input type="checkbox" id="chk-host-tools" ${state.hostIncludeTools ? 'checked' : ''} /> ${tr('含工具调用', 'Include tools')}</label>
         </div>
         ${hostSearch ? `
           <div class="card-head" style="padding-top:2px;">
             <span class="muted">${tr('搜索结果', 'Search Results')} (${hostSearch.length})</span>
-            <button class="btn sm" type="button" id="btn-host-search-clear">${tr('返回全部', 'Show All')}</button>
+            <button class="btn sm ghost" type="button" id="btn-host-search-clear">${tr('返回全部', 'Show All')}</button>
           </div>
           ${hostSearch.length ? hostSearch.slice(0, 20).map((hit) => {
             const sid = hit.session || hit.sessionId || '';

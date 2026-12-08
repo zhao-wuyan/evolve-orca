@@ -37,7 +37,7 @@ function renderCodeGraphTab(body, d, counts) {
         <div class="card-head">
           <span class="card-title mono" style="min-width:0;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(sym.qualifiedName || sym.title || sym.name || sym.id)}</span>
           <div style="display:flex;gap:4px;flex-shrink:0;">
-            ${filePath ? `<button class="btn sm primary" type="button" data-open-file="${escapeHtml(filePath)}">${tr('在编辑器打开', 'Open in Editor')}</button>` : ''}
+            ${filePath ? `<button class="btn sm" type="button" data-open-file="${escapeHtml(filePath)}" data-tip="${tr('在 Orca 编辑器中打开该符号所在源码文件', 'Open the source file containing this symbol in Orca editor')}">${tr('在编辑器打开', 'Open in Editor')}</button>` : ''}
             <button class="btn sm ghost" type="button" id="btn-cg-detail-close">${tr('关闭', 'Close')}</button>
           </div>
         </div>
@@ -84,8 +84,8 @@ function renderCodeGraphTab(body, d, counts) {
         </div>
         ${renderKindDistributionSvg(ov.kindCounts)}
         <div class="field-row" style="justify-content:flex-end;">
-          <button id="btn-cg-sync" class="btn sm" type="button" ${busyRebuild ? 'disabled' : ''}>${tr('增量同步', 'Sync')}</button>
-          <button id="btn-cg-build" class="btn sm" type="button" ${busyRebuild ? 'disabled' : ''}>${tr('全量重建', 'Rebuild')}</button>
+          <button id="btn-cg-sync" class="btn sm" type="button" ${busyRebuild ? 'disabled' : ''} data-tip="${tr('仅重新解析自上次索引以来有改动的代码文件', 'Incrementally re-index files changed since the last build')}">${tr('增量同步', 'Sync')}</button>
+          <button id="btn-cg-build" class="btn sm" type="button" ${busyRebuild ? 'disabled' : ''} data-tip="${tr('从头全量扫描仓库源码并重建 CodeGraph 索引', 'Scan the entire repository and rebuild the CodeGraph index from scratch')}">${tr('全量重建', 'Rebuild')}</button>
         </div>`,
     };
     if (ov.fileEdges && ov.fileEdges.length) {
@@ -180,8 +180,8 @@ function renderCodeGraphTab(body, d, counts) {
       <span class="card-title">${isFiltering ? tr('检索结果', 'Search Results') : tr('代码图谱符号', 'CodeGraph Symbols')} ${isFiltering ? `<span class="pill">${hits.length}</span>` : ''}</span>
       <div style="display:flex;gap:4px;align-items:center;">
         ${hits.length ? `<button id="btn-cg-group-toggle" class="btn sm ghost" type="button">${state.codeGroupByFile ? tr('按文件分组', 'Group by File') : tr('扁平列表', 'Flat List')}</button>` : ''}
-        ${isFiltering ? `<button id="btn-cg-reset-search" class="btn sm" type="button">${tr('返回总览', 'Overview')}</button>` : ''}
-        ${!isFiltering && !(ov && ov.indexed) ? `<button id="btn-cg-sync" class="btn sm" type="button" ${busyRebuild ? 'disabled' : ''}>${tr('增量同步', 'Sync')}</button><button id="btn-cg-build" class="btn sm" type="button" ${busyRebuild ? 'disabled' : ''}>${tr('全量重建', 'Rebuild')}</button>` : ''}
+        ${isFiltering ? `<button id="btn-cg-reset-search" class="btn sm ghost" type="button">${tr('返回总览', 'Overview')}</button>` : ''}
+        ${!isFiltering && !(ov && ov.indexed) ? `<button id="btn-cg-sync" class="btn sm" type="button" ${busyRebuild ? 'disabled' : ''} data-tip="${tr('仅重新解析自上次索引以来有改动的代码文件', 'Incrementally re-index files changed since the last build')}">${tr('增量同步', 'Sync')}</button><button id="btn-cg-build" class="btn sm" type="button" ${busyRebuild ? 'disabled' : ''} data-tip="${tr('从头全量扫描仓库源码并重建 CodeGraph 索引', 'Scan the entire repository and rebuild the CodeGraph index from scratch')}">${tr('全量重建', 'Rebuild')}</button>` : ''}
       </div>
     </div>
     ${state.codePathFilter ? `<div class="chip-bar">

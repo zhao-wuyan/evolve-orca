@@ -56,20 +56,20 @@ function renderKbTab(body, d, counts) {
           ${(rec.tags || []).map((tg) => `<span class="pill">#${escapeHtml(tg)}</span>`).join('')}
         </div>
         <div style="display:flex;gap:4px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end;">
-          ${isFuzzy && isFeatureSupported('kbTierFilter') ? `<button class="btn sm primary" type="button" data-drill-fuzzy="${escapeHtml(recId)}" data-drill-label="${escapeHtml(formatKbTitle(rec))}">${tr('簇内下钻', 'Drill Down')}</button>` : ''}
+          ${isFuzzy && isFeatureSupported('kbTierFilter') ? `<button class="btn sm" type="button" data-drill-fuzzy="${escapeHtml(recId)}" data-drill-label="${escapeHtml(formatKbTitle(rec))}" data-tip="${tr('进入该模糊摘要节点，查看被折叠进来的底层成员记忆', 'Drill into this fuzzy summary to inspect its folded member memories')}">${tr('簇内下钻', 'Drill Down')}</button>` : ''}
           ${isEpisodic ? `<button class="btn sm" type="button" id="btn-kb-edit">${detail.editing ? tr('取消编辑', 'Cancel') : tr('编辑', 'Edit')}</button>` : ''}
           ${isEpisodic ? `<button class="btn sm danger" type="button" id="btn-kb-del-toggle">${tr('删除', 'Delete')}</button>` : ''}
           ${!isEpisodic && rec.scope === 'project' ? `<button class="btn sm ghost" type="button" data-open-file="wiki/${escapeHtml(recId)}.md">${tr('打开文件', 'Open File')}</button>` : ''}
-          ${!isEpisodic ? `<button class="btn sm" type="button" data-wiki-quick="update">${tr('起草更新', 'Update')}</button>` : ''}
-          ${!isEpisodic && rec.kind === 'reference' ? `<button class="btn sm primary" type="button" data-wiki-quick="promote">${tr('晋升约束', 'Promote')}</button>` : ''}
-          ${!isEpisodic && rec.status !== 'deprecated' ? `<button class="btn sm danger" type="button" data-wiki-quick="retire">${tr('起草退役', 'Retire')}</button>` : ''}
+          ${!isEpisodic ? `<button class="btn sm" type="button" data-wiki-quick="update" data-tip="${tr('基于当前条目起草受治理的 Wiki 内容更新草案', 'Draft a governed Wiki content update based on this entry')}">${tr('起草更新', 'Update')}</button>` : ''}
+          ${!isEpisodic && rec.kind === 'reference' ? `<button class="btn sm" type="button" data-wiki-quick="promote" data-tip="${tr('将该参考条目晋升为必须遵守的硬约束（constraint）草案', 'Propose promoting this reference into an enforceable constraint')}">${tr('晋升约束', 'Promote')}</button>` : ''}
+          ${!isEpisodic && rec.status !== 'deprecated' ? `<button class="btn sm danger" type="button" data-wiki-quick="retire" data-tip="${tr('起草该条目的退役草案，审核应用后不再作为活跃规则注入', 'Draft retiring this entry so it is no longer injected as active guidance')}">${tr('起草退役', 'Retire')}</button>` : ''}
         </div>
       </div>
       <div class="muted mono" style="word-break:break-all;font-size:10.5px;">ID ${escapeHtml(recId)}${rec.authority ? ` · ${escapeHtml(rec.authority)}` : ''}</div>
       ${detail.confirmDelete ? `<div class="inline-form">
         <div style="color:var(--danger);font-weight:500;">${tr('确认删除这条情景记忆？（历史版本会归档至 memory_history）', 'Delete this episodic memory? (Previous versions stay archived in memory_history)')}</div>
         <div class="field-row" style="justify-content:flex-end;">
-          <button class="btn sm" type="button" id="btn-kb-del-cancel">${tr('取消', 'Cancel')}</button>
+          <button class="btn sm ghost" type="button" id="btn-kb-del-cancel">${tr('取消', 'Cancel')}</button>
           <button class="btn sm danger" type="button" id="btn-kb-del-confirm">${tr('确认删除', 'Confirm Delete')}</button>
         </div>
       </div>` : ''}
@@ -87,7 +87,7 @@ function renderKbTab(body, d, counts) {
         </div>` : ''}
         <div><label class="field-label">${tr('来源证据（留空保持现有，逗号分隔）', 'Evidence sources (leave blank to keep, comma-separated)')}</label><input class="input" name="sources" value="${escapeHtml((rec.sources || []).join(', '))}" /></div>
         <div class="field-row" style="justify-content:flex-end;">
-          <button class="btn sm" type="button" id="btn-kb-edit-cancel">${tr('取消', 'Cancel')}</button>
+          <button class="btn sm ghost" type="button" id="btn-kb-edit-cancel">${tr('取消', 'Cancel')}</button>
           <button class="btn sm primary" type="submit">${tr('保存更新', 'Save')}</button>
         </div>
       </form>` : `<div class="detail-body">${escapeHtml(rec.content || rec.snippet || '')}</div>`}
@@ -170,8 +170,8 @@ function renderKbTab(body, d, counts) {
         </div>
         ${renderInlineDiff(stagedCh.before, stagedCh.after)}
         <div class="field-row" style="justify-content:flex-end;">
-          <button class="btn sm" type="button" id="btn-staged-to-triage">${tr('留待「待处理」', 'Keep in Inbox')}</button>
-          <button class="btn sm primary" type="button" id="btn-staged-apply" ${state.runningKey === 'kb-staged-apply' ? 'disabled' : ''}>${state.runningKey === 'kb-staged-apply' ? tr('应用中…', 'Applying…') : tr('立即批准并应用', 'Approve & Apply')}</button>
+          <button class="btn sm" type="button" id="btn-staged-to-triage" data-tip="${tr('暂不立即写入，保留在「待处理」标签页稍后审核', 'Keep this staged proposal in the Inbox for later review')}">${tr('留待「待处理」', 'Keep in Inbox')}</button>
+          <button class="btn sm primary" type="button" id="btn-staged-apply" ${state.runningKey === 'kb-staged-apply' ? 'disabled' : ''} data-tip="${tr('确认 Diff 无误，立即写入 wiki/ 并刷新索引', 'Approve this diff, write to wiki/, and refresh the index now')}">${state.runningKey === 'kb-staged-apply' ? tr('应用中…', 'Applying…') : tr('立即批准并应用', 'Approve & Apply')}</button>
         </div>
       </div>`
     : '';
@@ -179,7 +179,7 @@ function renderKbTab(body, d, counts) {
     ? `<form id="kb-create-episodic" class="card">
         <div class="card-head">
           <span class="card-title">${tr('新建情景记忆', 'New Episodic Memory')}</span>
-          <button class="btn sm" type="button" data-close-kb-form>${tr('取消', 'Cancel')}</button>
+          <button class="btn sm ghost" type="button" data-close-kb-form>${tr('取消', 'Cancel')}</button>
         </div>
         <div><label class="field-label">${tr('内容', 'Content')}</label><textarea class="textarea" name="content" placeholder="${tr('记录确认的决策、根因或验证过的方法…', 'Record confirmed decision, root cause, or verified method…')}" required></textarea></div>
         <div class="field-row">
@@ -198,7 +198,7 @@ function renderKbTab(body, d, counts) {
         </div>` : ''}
         <div><input class="input" name="evidence" placeholder="${tr('来源证据（逗号分隔，如 file:src/worker.ts）', 'Evidence sources (comma-separated, e.g. file:src/worker.ts)')}" /></div>
         <div class="field-row" style="justify-content:flex-end;">
-          <button class="btn sm" type="button" data-close-kb-form>${tr('取消', 'Cancel')}</button>
+          <button class="btn sm ghost" type="button" data-close-kb-form>${tr('取消', 'Cancel')}</button>
           <button class="btn sm primary" type="submit">${tr('保存记忆', 'Save Memory')}</button>
         </div>
       </form>`
@@ -206,7 +206,7 @@ function renderKbTab(body, d, counts) {
     ? `<form id="kb-propose-wiki" class="card">
         <div class="card-head">
           <span class="card-title">${tr('提议 Wiki 变更（受治理暂存）', 'Propose Wiki Change (Governed Stage)')}</span>
-          <button class="btn sm" type="button" data-close-kb-form>${tr('取消', 'Cancel')}</button>
+          <button class="btn sm ghost" type="button" data-close-kb-form>${tr('取消', 'Cancel')}</button>
         </div>
         <div class="field-row">
           <select class="select" name="operation" id="wiki-op-select" style="width:96px;">
@@ -230,7 +230,7 @@ function renderKbTab(body, d, counts) {
         <div><label class="field-label">${tr('正文（Markdown）', 'Body (Markdown)')}</label><textarea class="textarea" name="body" placeholder="${tr('附日期与代码锚点的事实/规范正文…', 'Facts or rules with dates and code anchors…')}" ${wd.operation === 'create' || wd.operation === 'update' ? 'required' : ''}>${escapeHtml(wd.body || '')}</textarea></div>` : ''}
         <div><input class="input" name="evidence" placeholder="${tr('证据锚点（必填，逗号分隔）', 'Evidence anchors (required, comma-separated)')}" value="${escapeHtml(wd.evidence || 'manual:evolve-studio')}" required /></div>
         <div class="field-row" style="justify-content:flex-end;">
-          <button class="btn sm" type="button" data-close-kb-form>${tr('取消', 'Cancel')}</button>
+          <button class="btn sm ghost" type="button" data-close-kb-form>${tr('取消', 'Cancel')}</button>
           <button class="btn sm primary" type="submit">${tr('生成草案', 'Stage Proposal')}</button>
         </div>
       </form>`
@@ -294,7 +294,7 @@ function renderKbTab(body, d, counts) {
       const display = formatTopicLabel(tp.topic);
       const breakdown = formatTopicBreakdown(tp);
       const active = state.kbTopic === tp.topic;
-      rows.push(`<button type="button" class="topic-option ${active ? 'active' : ''}" data-kb-topic="${escapeHtml(tp.topic)}" title="${escapeHtml(tp.topic)}" role="option" aria-selected="${active ? 'true' : 'false'}">
+      rows.push(`<button type="button" class="topic-option ${active ? 'active' : ''}" data-kb-topic="${escapeHtml(tp.topic)}" data-tip="${escapeHtml(tp.topic)}" role="option" aria-selected="${active ? 'true' : 'false'}">
         <span class="topic-option-main">
           <span class="topic-option-name clamp-2">${escapeHtml(display)}</span>
           ${breakdown ? `<span class="topic-option-meta">${escapeHtml(breakdown)}</span>` : ''}
@@ -373,7 +373,7 @@ function renderKbTab(body, d, counts) {
           <span style="font-weight:600;">${tr('簇内下钻模式', 'Fuzzy Cluster Drill-Down')}:</span>
           <span class="mono">${escapeHtml(state.kbWithinFuzzyLabel || state.kbWithinFuzzyId)}</span>
         </div>
-        <button class="btn sm" type="button" id="btn-exit-fuzzy-drill">${tr('退出下钻', 'Exit Drill-Down')}</button>
+        <button class="btn sm ghost" type="button" id="btn-exit-fuzzy-drill">${tr('退出下钻', 'Exit Drill-Down')}</button>
       </div>` : ''}
       <div class="toolbar-row">
         <div class="chip-bar">
@@ -405,8 +405,8 @@ function renderKbTab(body, d, counts) {
         </div>
         <div class="field-row">
           ${kbCurateBtnHtml}
-          <button class="btn sm" type="button" id="btn-new-episodic">${tr('+ 新建记忆', '+ Memory')}</button>
-          <button class="btn sm" type="button" id="btn-new-wiki">${tr('+ 提议 Wiki', '+ Wiki')}</button>
+          <button class="btn sm" type="button" id="btn-new-episodic" data-tip="${tr('手动录入一条情景记忆（经验、决策或已验证修复）', 'Manually record an episodic memory (decision, root cause, or verified fix)')}">${tr('+ 新建记忆', '+ Memory')}</button>
+          <button class="btn sm" type="button" id="btn-new-wiki" data-tip="${tr('起草受治理的 Wiki 变更草案（走 propose → 审核 → apply 流程）', 'Draft a governed Wiki change proposal (propose → review → apply)')}">${tr('+ 提议 Wiki', '+ Wiki')}</button>
         </div>
       </div>
       ${showTierControls && !state.kbWithinFuzzyId ? `<div class="kb-subbar">
@@ -424,7 +424,7 @@ function renderKbTab(body, d, counts) {
           </div>
         </div>
         ${(showTopicPicker || state.kbQuery) ? `<div class="kb-subbar-right">
-          ${state.kbQuery ? `<label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap;" data-tip="${tr('搜索命中模糊记忆时自动展开最相关的折叠成员。', 'Automatically expand top matching folded members for fuzzy hits.')}">
+          ${state.kbQuery ? `<label class="check-label" style="font-size:11px;" data-tip="${tr('搜索命中模糊记忆时自动展开最相关的折叠成员。', 'Automatically expand top matching folded members for fuzzy hits.')}">
             <input type="checkbox" id="kb-expand-fuzzy" ${state.kbExpandFuzzy ? 'checked' : ''} /> ${tr('展开模糊成员', 'Expand fuzzy')}
           </label>` : ''}
           ${showTopicPicker ? `<div id="kb-topic-picker" class="topic-picker ${state.kbTopic ? 'has-value' : ''}">
@@ -434,7 +434,7 @@ function renderKbTab(body, d, counts) {
               ${!state.kbTopic && sortedTopics.length ? `<span class="topic-trigger-count">${sortedTopics.length}</span>` : ''}
               ${TOPIC_CARET_SVG}
             </button>
-            ${state.kbTopic ? `<button type="button" id="kb-topic-clear" class="topic-clear" aria-label="${tr('清除主题筛选', 'Clear topic filter')}" title="${tr('清除主题筛选', 'Clear topic filter')}">×</button>` : ''}
+            ${state.kbTopic ? `<button type="button" id="kb-topic-clear" class="topic-clear" aria-label="${tr('清除主题筛选', 'Clear topic filter')}" data-tip="${tr('清除主题筛选', 'Clear topic filter')}">×</button>` : ''}
             ${state.kbTopicDropdownOpen ? `<div id="kb-topic-popover" class="topic-popover" role="listbox" aria-label="${tr('按主题筛选', 'Filter by topic')}">
               <div class="topic-popover-head">
                 <input id="kb-topic-search" class="input" type="search" placeholder="${tr('搜索主题…', 'Filter topics…')}" value="${escapeHtml(state.kbTopicFilter)}" autocomplete="off" />
