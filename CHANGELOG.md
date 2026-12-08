@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-08
+
+### Added
+- **Evolve Reader (`evolve-reader` Custom Editor / `reader.html`)** and shared Markdown/JSON renderer (`src/panel/core/markdown.js`) for viewing Knowledge Base entries and Session artifacts in a wide Orca main editor tab or inline sidebar panel modal, controlled by the new `readerMode` (`editor` / `modal`) setting in manifest settings and **Doctor & Config**.
+- New worker RPCs (`panel.openMarkdownPreview`, `panel.previewHeartbeat`, `panel.cleanupPreview`, `panel.focusKb`) and `open-kb` panel command for preview lifecycle cleanup, artifact navigation, and focusing KB records from the reader.
+- **Knowledge Base Storage View** with Wiki/DB storage badges, storage filters, and collapsible lineage/conflict views, plus contextual storage readiness tooltips in **Doctor & Config**.
+- Bilingual documentation (`README.md` in Simplified Chinese and `README.en.md` in English) with mock-data workbench screenshots under `docs/images/`.
+- Extended panel build (`scripts/build-panel.mjs`), pre-commit hook (`.githooks/pre-commit`), release pre-flight verification (`scripts/release.mjs`), and unit/VM test suites in `src/worker.test.ts` to build, verify, and test `reader.html` alongside `panel.html`.
+
+### Changed
+- Extended `panel.openFile` with optional `basePath` support for resolving relative paths from Markdown previews and reader views.
+
+### Fixed
+- Show workspace switching state immediately and synchronize the backend workspace root before refreshing views to avoid stale cross-workspace data bleed.
+
 ## [0.4.0] - 2026-12-08
 
 ### Added
