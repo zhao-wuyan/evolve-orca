@@ -15,6 +15,7 @@ import type {
   ModelContextSummary,
   OpenMarkdownPreviewInput,
   OpenMarkdownPreviewResponse,
+  OrcaAgentEffortOption,
   OrcaAgentLaunchModelPref,
   OrcaAgentLaunchPref,
   OrcaAgentModelOption,
@@ -37,6 +38,8 @@ import type {
   TranslateTextResponse,
   WorkflowExecutionProgressInput,
   WorkflowExecutionProgressResponse,
+  WorkflowPhaseProgressItem,
+  WorkflowRunProgressSummary,
   WorkflowTaskProgressItem,
   WorkflowWaveProgressItem,
   WorkflowWorktreeActivity,
@@ -83,6 +86,17 @@ const SAFE_TERMINAL_HANDLE_RE = /^[A-Za-z0-9._:@/-]{1,160}$/
 const OMP_ROLE_NAME_RE = /^[A-Za-z0-9._-]{1,64}$/
 const OMP_THINKING_SUFFIX_RE = /^(.+):(off|minimal|low|medium|high|xhigh|max|auto)$/i
 const OMP_ROLES_TIMEOUT_MS = 6_000
+const OMP_MODELS_TIMEOUT_MS = 12_000
+const OMP_THINKING_LABELS: Record<string, string> = {
+  off: 'Off',
+  minimal: 'Minimal',
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'XHigh',
+  max: 'Max',
+  auto: 'Auto',
+}
 const ORCA_AGENTS_CACHE_TTL_MS = 60_000
 const ORCA_MODELS_CACHE_TTL_MS = 300_000
 const ORCA_TERMINALS_CACHE_TTL_MS = 3_000
@@ -453,8 +467,49 @@ export function getHttpCacheTtlMs(
   return HTTP_CACHE_DEFAULT_TTL_MS
 }
 
+export function normalizeWorkspaceRootKey(root: string): string {
+  const trimmed = String(root ?? '').trim()
+  if (!trimmed) return ''
+  const isWinStyle = process.platform === 'win32' || /^[A-Za-z]:[\\/]/.test(trimmed) || /^\\\\/.test(trimmed)
+  if (isWinStyle) {
+    let norm = trimmed.replace(/\\/g, '/')
+    if (norm.length > 3) norm = norm.replace(/\/+$/, '')
+    return norm.toLowerCase()
+  }
+  return trimmed.length > 1 ? trimmed.replace(/\/+$/, '') : trimmed
+}
+
+export function sameWorkspaceRoot(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return Boolean(!a && !b)
+  return normalizeWorkspaceRootKey(a) === normalizeWorkspaceRootKey(b)
+}
+
+export function isTransientFetchNetworkError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false
+  const e = err as { name?: unknown; message?: unknown; code?: unknown; cause?: unknown }
+  const name = typeof e.name === 'string' ? e.name : ''
+  if (name === 'AbortError' || name === 'TimeoutError') return false
+  const message = typeof e.message === 'string' ? e.message : ''
+  if (name === 'TypeError' && /fetch failed/i.test(message)) return true
+  const cause = e.cause && typeof e.cause === 'object' ? (e.cause as { code?: unknown; message?: unknown }) : null
+  const code = typeof cause?.code === 'string' ? cause.code : (typeof e.code === 'string' ? e.code : '')
+  if (
+    code === 'ECONNRESET' ||
+    code === 'ECONNREFUSED' ||
+    code === 'EPIPE' ||
+    code === 'ETIMEDOUT' ||
+    code === 'UND_ERR_SOCKET' ||
+    code === 'UND_ERR_CLOSED' ||
+    code === 'UND_ERR_CONNECT_TIMEOUT'
+  ) {
+    return true
+  }
+  const causeMsg = typeof cause?.message === 'string' ? cause.message : ''
+  return /other side closed|socket hang up|ECONNRESET|ECONNREFUSED|UND_ERR_SOCKET/i.test(causeMsg)
+}
+
 function httpCacheKey(root: string, path: string, qs: string): string {
-  return `${root}|${path}${qs}`
+  return `${normalizeWorkspaceRootKey(root)}|${path}${qs}`
 }
 
 function setHttpGetCache(key: string, ttlMs: number, response: { status: number; data: unknown }): void {
@@ -467,7 +522,7 @@ function setHttpGetCache(key: string, ttlMs: number, response: { status: number;
 }
 
 export function invalidateHttpGetCache(root?: string | null, includeStatic = false, hard = false): void {
-  const prefix = root ? `${root}|` : ''
+  const prefix = root ? `${normalizeWorkspaceRootKey(root)}|` : ''
   for (const [key, entry] of Array.from(httpGetCache.entries())) {
     if (prefix && !key.startsWith(prefix)) continue
     if (!includeStatic && key.endsWith('|/api/v1/exporters')) continue
@@ -480,7 +535,7 @@ export function invalidateHttpGetCache(root?: string | null, includeStatic = fal
 }
 
 function readBootstrapEntry(root: string, pathAndQs: string, now: number): { data: unknown; fresh: boolean } | null {
-  const entry = httpGetCache.get(`${root}|${pathAndQs}`)
+  const entry = httpGetCache.get(`${normalizeWorkspaceRootKey(root)}|${pathAndQs}`)
   if (!entry) return null
   const age = now - entry.cachedAt
   if (age > HTTP_CACHE_STALE_MAX_AGE_MS) return null
@@ -1560,6 +1615,11 @@ async function recordHostFailure(
   return entry
 }
 
+function isTransientHostLifecycleError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '')
+  return /plugin is not enabled|current consent|Plugin deactivated|Request aborted|Action cancelled/i.test(msg)
+}
+
 async function clearHostFailure(orca: OrcaWorkerApi, hostKey?: string): Promise<void> {
   await ensurePersistedHostFailuresLoaded(orca)
   let changedPersistent = false
@@ -1664,9 +1724,10 @@ async function listOrcaEnvironments(force = false, log?: (msg: string) => void):
     }
   })()
   orcaEnvsInFlight = promise
-  void promise.finally(() => {
+  const clearEnvsInFlight = () => {
     if (orcaEnvsInFlight === promise) orcaEnvsInFlight = null
-  })
+  }
+  void promise.then(clearEnvsInFlight, clearEnvsInFlight)
   return promise
 }
 
@@ -1767,11 +1828,12 @@ async function listRemoteEnvironmentWorktrees(
     }
   })()
   orcaRemoteWorktreesInFlight.set(envId, promise)
-  void promise.finally(() => {
+  const clearRemoteWorktreesInFlight = () => {
     if (orcaRemoteWorktreesInFlight.get(envId) === promise) {
       orcaRemoteWorktreesInFlight.delete(envId)
     }
-  })
+  }
+  void promise.then(clearRemoteWorktreesInFlight, clearRemoteWorktreesInFlight)
   return promise
 }
 
@@ -2599,7 +2661,7 @@ async function spawnBackend(orca: OrcaWorkerApi, ws: WorkspaceSnapshot, root: st
   if (isRemoteWorkspace(ws)) {
     return spawnRemoteBackend(orca, ws, root)
   }
-  const rawBin = await orca.settings.get('evolveBin')
+  const rawBin = await orca.settings.get('evolveBin').catch(() => '')
   const { command, prefixArgs, extraEnv } = resolveDirectCommandSpec(typeof rawBin === 'string' ? rawBin : '')
   const token = randomBytes(24).toString('hex')
   const args = [...prefixArgs, 'kb', 'ui', '--root', root, '--port', '0', '--format', 'json']
@@ -2744,11 +2806,15 @@ async function spawnBackend(orca: OrcaWorkerApi, ws: WorkspaceSnapshot, root: st
   return backend
 }
 
-async function syncBackendRoot(backend: RunningBackend, targetRoot: string): Promise<void> {
+async function syncBackendRoot(
+  backend: RunningBackend,
+  targetRoot: string,
+  log?: (msg: string) => void,
+): Promise<void> {
   const effectiveTarget = backend.transport === 'wsl'
     ? (parseWslUncPath(targetRoot)?.linuxPath ?? targetRoot)
     : targetRoot
-  if (backend.root === effectiveTarget && !workspaceSelectPromise && !pendingBackendRoot) {
+  if (sameWorkspaceRoot(backend.root, effectiveTarget) && !workspaceSelectPromise && !pendingBackendRoot) {
     return
   }
   pendingBackendRoot = effectiveTarget
@@ -2756,27 +2822,54 @@ async function syncBackendRoot(backend: RunningBackend, targetRoot: string): Pro
     workspaceSelectPromise = (async () => {
       while (pendingBackendRoot && activeBackend === backend && isBackendAlive(backend)) {
         const desiredRoot = pendingBackendRoot
-        if (backend.root === desiredRoot) {
+        if (sameWorkspaceRoot(backend.root, desiredRoot)) {
           if (pendingBackendRoot === desiredRoot) pendingBackendRoot = null
           break
         }
         const prevRoot = backend.root
+        let selectedOk = false
+        let unreachableLocal = false
         if (backend.remote) {
-          await backend.remote.selectWorkspace(desiredRoot).catch(() => undefined)
+          selectedOk = await backend.remote.selectWorkspace(desiredRoot).then(() => true, () => false)
         } else {
-          await fetch(`${backend.url}/api/v1/workspaces/select`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Evolve-Token': backend.token,
-            },
-            body: JSON.stringify({ root: desiredRoot }),
-            signal: AbortSignal.timeout(5_000),
-          }).catch(() => undefined)
+          const postSelect = async (forceClose: boolean): Promise<boolean> => {
+            const res = await fetch(`${backend.url}/api/v1/workspaces/select`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Evolve-Token': backend.token,
+                ...(forceClose ? { Connection: 'close' } : {}),
+              },
+              body: JSON.stringify({ root: desiredRoot }),
+              signal: AbortSignal.timeout(5_000),
+            })
+            return res.ok
+          }
+          try {
+            selectedOk = await postSelect(false)
+          } catch (err) {
+            if (isTransientFetchNetworkError(err) && isBackendAlive(backend)) {
+              try {
+                selectedOk = await postSelect(true)
+              } catch (retryErr) {
+                if (isTransientFetchNetworkError(retryErr)) {
+                  unreachableLocal = true
+                  log?.(`Local Evolve backend unreachable during workspaces/select (${retryErr instanceof Error ? retryErr.message : String(retryErr)}); recycling backend`)
+                }
+              }
+            }
+          }
+        }
+        if (unreachableLocal) {
+          if (pendingBackendRoot === desiredRoot) pendingBackendRoot = null
+          await stopSingleBackend(backend)
+          break
         }
         if (activeBackend !== backend || !isBackendAlive(backend)) break
-        backend.root = desiredRoot
-        invalidateHttpGetCache(prevRoot)
+        if (selectedOk) {
+          backend.root = desiredRoot
+          invalidateHttpGetCache(prevRoot)
+        }
         if (pendingBackendRoot === desiredRoot) {
           pendingBackendRoot = null
           break
@@ -2789,7 +2882,11 @@ async function syncBackendRoot(backend: RunningBackend, targetRoot: string): Pro
   await workspaceSelectPromise
 }
 
-async function ensureBackend(orca: OrcaWorkerApi, explicitRoot?: string): Promise<RunningBackend> {
+async function ensureBackend(
+  orca: OrcaWorkerApi,
+  explicitRoot?: string,
+  options?: { recordFailure?: boolean },
+): Promise<RunningBackend> {
   const targetRoot = explicitRoot ?? activeWorkspace.path
   if (!targetRoot) {
     throw new Error(activeWorkspace.remoteReason ?? 'No active local Orca workspace detected.')
@@ -2801,13 +2898,16 @@ async function ensureBackend(orca: OrcaWorkerApi, explicitRoot?: string): Promis
     if (activeBackend.hostKey === desiredHostKey) {
       activeBackend.lastUsedAt = Date.now()
       clearBackendIdleTimer(activeBackend)
-      if (activeBackend.root !== targetRoot || workspaceSelectPromise || pendingBackendRoot) {
-        await syncBackendRoot(activeBackend, targetRoot)
+      if (!sameWorkspaceRoot(activeBackend.root, targetRoot) || workspaceSelectPromise || pendingBackendRoot) {
+        await syncBackendRoot(activeBackend, targetRoot, (msg) => orca.log(msg))
       }
-      return activeBackend
+      if (isBackendAlive(activeBackend)) {
+        return activeBackend
+      }
+    } else {
+      // Park previous host backend in the keep-alive pool instead of killing it
+      parkActiveBackend((msg) => orca.log(msg))
     }
-    // Park previous host backend in the keep-alive pool instead of killing it
-    parkActiveBackend((msg) => orca.log(msg))
   } else if (activeBackend) {
     activeBackend = null
   }
@@ -2820,14 +2920,16 @@ async function ensureBackend(orca: OrcaWorkerApi, explicitRoot?: string): Promis
     activeBackend = pooled
     pendingBackendRoot = null
     workspaceSelectPromise = null
-    if (pooled.root !== targetRoot) {
-      await syncBackendRoot(pooled, targetRoot)
+    if (!sameWorkspaceRoot(pooled.root, targetRoot)) {
+      await syncBackendRoot(pooled, targetRoot, (msg) => orca.log(msg))
     }
-    void subscribeSse(orca, pooled)
-    scheduleStatusBarSync(orca, STATUS_BAR_FALLBACK_DELAY_MS, Date.now())
-    return pooled
+    if (isBackendAlive(pooled) && activeBackend === pooled) {
+      void subscribeSse(orca, pooled)
+      scheduleStatusBarSync(orca, STATUS_BAR_FALLBACK_DELAY_MS, Date.now())
+      return pooled
+    }
   }
-  if (pooled) {
+  if (pooled && !isBackendAlive(pooled)) {
     backendPool.delete(desiredHostKey)
   }
 
@@ -2849,7 +2951,12 @@ async function ensureBackend(orca: OrcaWorkerApi, explicitRoot?: string): Promis
         return b
       })
       .catch(async (err) => {
-        if (startEpoch === activationEpoch && !(err instanceof CachedHostFailureError)) {
+        if (
+          startEpoch === activationEpoch &&
+          options?.recordFailure !== false &&
+          !(err instanceof CachedHostFailureError) &&
+          !isTransientHostLifecycleError(err)
+        ) {
           const recorded = await recordHostFailure(orca, desiredHostKey, remoteWs, err)
           throw new RemoteBackendError(recorded.code, recorded.message, recorded.bin)
         }
@@ -2873,8 +2980,8 @@ async function ensureBackend(orca: OrcaWorkerApi, explicitRoot?: string): Promis
       activeBackend = backend
       void subscribeSse(orca, backend)
     }
-    if (latestRoot && backend.root !== latestRoot) {
-      await syncBackendRoot(backend, latestRoot)
+    if (latestRoot && !sameWorkspaceRoot(backend.root, latestRoot)) {
+      await syncBackendRoot(backend, latestRoot, (msg) => orca.log(msg))
     }
   }
   return backend
@@ -2883,6 +2990,7 @@ async function ensureBackend(orca: OrcaWorkerApi, explicitRoot?: string): Promis
 function raceWithAbortSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise
   if (signal.aborted) {
+    void promise.catch(() => undefined)
     return Promise.reject(signal.reason ?? new Error('Request aborted'))
   }
   return new Promise<T>((resolvePromise, rejectPromise) => {
@@ -2926,6 +3034,27 @@ async function fetchBackendGet(
     }
   }
 
+  const doLocalGet = async (forceClose: boolean): Promise<{ status: number; data: unknown }> => {
+    const res = await fetch(`${backend.url}${path}${qs}`, {
+      method: 'GET',
+      headers: {
+        'X-Evolve-Token': backend.token,
+        ...(forceClose ? { Connection: 'close' } : {}),
+      },
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    const raw = await res.text()
+    let data: unknown = null
+    if (raw) {
+      try {
+        data = JSON.parse(raw)
+      } catch {
+        data = { raw }
+      }
+    }
+    return { status: res.status, data }
+  }
+
   const flight = (async (): Promise<{ status: number; data: unknown }> => {
     let response: { status: number; data: unknown }
     if (backend.remote) {
@@ -2937,23 +3066,15 @@ async function fetchBackendGet(
         timeoutMs,
       })
     } else {
-      const res = await fetch(`${backend.url}${path}${qs}`, {
-        method: 'GET',
-        headers: {
-          'X-Evolve-Token': backend.token,
-        },
-        signal: AbortSignal.timeout(timeoutMs),
-      })
-      const raw = await res.text()
-      let data: unknown = null
-      if (raw) {
-        try {
-          data = JSON.parse(raw)
-        } catch {
-          data = { raw }
+      try {
+        response = await doLocalGet(false)
+      } catch (err) {
+        if (isTransientFetchNetworkError(err) && !signal?.aborted && isBackendAlive(backend)) {
+          response = await doLocalGet(true)
+        } else {
+          throw err
         }
       }
-      response = { status: res.status, data }
     }
     const ok = response.status >= 200 && response.status < 300
     if (ttlMs > 0 && ok) {
@@ -2966,11 +3087,12 @@ async function fetchBackendGet(
 
   if (ttlMs > 0 && !bypassCache) {
     inFlightHttpGets.set(key, flight)
-    void flight.finally(() => {
+    const cleanup = () => {
       if (inFlightHttpGets.get(key) === flight) {
         inFlightHttpGets.delete(key)
       }
-    })
+    }
+    void flight.then(cleanup, cleanup)
   }
   return raceWithAbortSignal(flight, signal)
 }
@@ -2982,7 +3104,7 @@ async function proxyHttpRequest(
 ): Promise<{ status: number; data: unknown }> {
   const path = validateApiPath(input.path)
   const method = input.method === 'POST' ? 'POST' : 'GET'
-  const backend = await ensureBackend(orca)
+  let backend = await ensureBackend(orca)
   const qs = buildQueryString(input.query)
   const timeoutMs =
     path === '/api/v1/sessions/host/harvest' ||
@@ -2993,15 +3115,35 @@ async function proxyHttpRequest(
       : REQUEST_TIMEOUT_MS
 
   if (method === 'GET') {
-    const result = await fetchBackendGet(
-      backend,
-      path,
-      qs,
-      timeoutMs,
-      Boolean(input.bypassCache),
-      signal,
-      input.query,
-    )
+    let result: { status: number; data: unknown }
+    try {
+      result = await fetchBackendGet(
+        backend,
+        path,
+        qs,
+        timeoutMs,
+        Boolean(input.bypassCache),
+        signal,
+        input.query,
+      )
+    } catch (err) {
+      if (!backend.remote && !signal.aborted && isTransientFetchNetworkError(err)) {
+        orca.log(`Local Evolve GET ${path} failed (${err instanceof Error ? err.message : String(err)}); restarting backend and retrying once`)
+        await stopSingleBackend(backend)
+        backend = await ensureBackend(orca)
+        result = await fetchBackendGet(
+          backend,
+          path,
+          qs,
+          timeoutMs,
+          true,
+          signal,
+          input.query,
+        )
+      } else {
+        throw err
+      }
+    }
     if (result.status >= 200 && result.status < 300) {
       if (input.query && (input.query.syncLint === true || input.query.syncLint === 'true')) {
         invalidateHttpGetCache(backend.root)
@@ -4367,7 +4509,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.events.on('workspace.changed', async (payload) => {
     if (myEpoch !== activationEpoch) return
     const seq = ++workspaceChangeSeq
-    const autoFollow = await orca.settings.get('autoFollowWorkspace')
+    const autoFollow = await orca.settings.get('autoFollowWorkspace').catch(() => true)
     if (autoFollow === false || seq !== workspaceChangeSeq || myEpoch !== activationEpoch) return
     const prev = activeWorkspace
     const preloadedContext = payload && typeof payload === 'object' && 'context' in payload
@@ -4455,8 +4597,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     void (async () => {
       const ws = await getFocusedWorkspace(orca, false)
       if (!ws.path || ws.remoteReason || isRemoteWorkspace(ws) || activeBackend || startPromisesByHost.size > 0 || trackedTasks.length > 0) return
-      const backend = await ensureBackend(orca, ws.path)
-      if (activeBackend !== backend || backend.root !== ws.path) return
+      const backend = await ensureBackend(orca, ws.path, { recordFailure: false })
+      if (activeBackend !== backend || !sameWorkspaceRoot(backend.root, ws.path)) return
       // Pre-populate Worker SWR cache with overview, triage, and default KB page
       const [ovRes] = await Promise.allSettled([
         fetchBackendGet(backend, '/api/v1/overview', '', REQUEST_TIMEOUT_MS, false),
@@ -4466,7 +4608,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (ovRes.status === 'fulfilled' && ovRes.value.status >= 200 && ovRes.value.status < 300 && ovRes.value.data && typeof ovRes.value.data === 'object') {
         void syncStatusBar(orca, ovRes.value.data as { counts?: TriageCountsSnapshot })
       }
-      if (activeBackend === backend && backend.root === ws.path) {
+      if (activeBackend === backend && sameWorkspaceRoot(backend.root, ws.path)) {
         void fetchBackendGet(
           backend,
           '/api/v1/kb/list',
@@ -4680,11 +4822,18 @@ export function buildOrcaAgentLaunchArgs(input: LaunchOrcaAgentInput, root: stri
   const args = ['agent', 'launch', '--agent', agent, '--worktree', `path:${root}`, '--prompt', prompt]
   const model = typeof input.model === 'string' ? input.model.trim() : ''
   if (model) {
-    if (model.startsWith('-') || !SAFE_ORCA_MODEL_ID_RE.test(model)) {
-      throw new Error(`Invalid Orca model ID: ${model}`)
-    }
-    args.push('--model', model)
     const effort = typeof input.effort === 'string' ? input.effort.trim() : ''
+    let effectiveModel = model
+    if (agent === 'omp' && effort) {
+      const suffixMatch = OMP_THINKING_SUFFIX_RE.exec(effectiveModel)
+      if (suffixMatch) {
+        effectiveModel = suffixMatch[1].trim()
+      }
+    }
+    if (effectiveModel.startsWith('-') || !SAFE_ORCA_MODEL_ID_RE.test(effectiveModel)) {
+      throw new Error(`Invalid Orca model ID: ${effectiveModel}`)
+    }
+    args.push('--model', effectiveModel)
     if (effort) {
       if (!SAFE_ORCA_EFFORT_RE.test(effort)) {
         throw new Error(`Invalid reasoning effort: ${effort}`)
@@ -4901,6 +5050,67 @@ async function loadOmpModelRoles(root: string, signal: AbortSignal): Promise<Rec
   return readOmpModelRolesFromDisk(root)
 }
 
+function formatOmpThinkingLabel(level: string): string {
+  const lower = level.toLowerCase()
+  return OMP_THINKING_LABELS[lower] ?? (lower ? `${lower[0].toUpperCase()}${lower.slice(1)}` : level)
+}
+
+export function parseOmpModelThinkingJson(rawStdout: string): Map<string, OrcaAgentEffortOption[]> {
+  const out = new Map<string, OrcaAgentEffortOption[]>()
+  const parsed = parseOrcaCliJson(rawStdout)
+  const rawModels = parsed && Array.isArray(parsed.models) ? parsed.models : null
+  if (!rawModels) return out
+  for (const item of rawModels) {
+    if (!item || typeof item !== 'object') continue
+    const m = item as Record<string, unknown>
+    if (!Array.isArray(m.thinking) || m.thinking.length === 0) continue
+    const seen = new Set<string>()
+    const efforts: OrcaAgentEffortOption[] = []
+    for (const rawLevel of m.thinking) {
+      if (typeof rawLevel !== 'string') continue
+      const value = rawLevel.trim().toLowerCase()
+      if (!value || !SAFE_ORCA_EFFORT_RE.test(value) || seen.has(value)) continue
+      seen.add(value)
+      efforts.push({ value, label: formatOmpThinkingLabel(value) })
+    }
+    if (!efforts.length) continue
+    const selector = typeof m.selector === 'string' ? m.selector.trim() : ''
+    const provider = typeof m.provider === 'string' ? m.provider.trim() : ''
+    const id = typeof m.id === 'string' ? m.id.trim() : ''
+    const keys = [selector, provider && id ? `${provider}/${id}` : ''].filter(Boolean)
+    for (const key of keys) {
+      if (!out.has(key)) out.set(key, efforts)
+      const lowerKey = key.toLowerCase()
+      if (!out.has(lowerKey)) out.set(lowerKey, efforts)
+    }
+  }
+  return out
+}
+
+async function loadOmpModelThinkingMap(
+  root: string,
+  signal: AbortSignal,
+): Promise<Map<string, OrcaAgentEffortOption[]>> {
+  const spec = resolveOmpCliSpec()
+  try {
+    const run = await spawnEvolveSubprocess({
+      command: spec.command,
+      prefixArgs: spec.prefixArgs,
+      extraEnv: spec.extraEnv,
+      cliArgs: ['models', '--json'],
+      cwd: root && existsSync(root) ? root : process.cwd(),
+      signal,
+      timeoutMs: OMP_MODELS_TIMEOUT_MS,
+    })
+    if (run.exitCode === 0) {
+      return parseOmpModelThinkingJson(run.stdout)
+    }
+  } catch {
+    // Fail soft when OMP CLI is unavailable or times out
+  }
+  return new Map()
+}
+
 export function buildOmpRoleModelOptions(
   roles: Record<string, string>,
   baseModels: OrcaAgentModelOption[],
@@ -4929,6 +5139,7 @@ export function buildOmpRoleModelOptions(
       ? targetModel.slice(provider.length + 1)
       : targetModel
     const label = matched?.label || strippedTarget || targetModel
+    const efforts = matched?.efforts && matched.efforts.length ? matched.efforts : undefined
     return {
       id: `role:${roleName}`,
       launchModel: selector,
@@ -4937,6 +5148,7 @@ export function buildOmpRoleModelOptions(
       targetModel,
       ...(provider ? { provider } : {}),
       ...(targetThinking ? { targetThinking } : {}),
+      ...(efforts ? { efforts } : {}),
       ...(roleName === 'default' ? { isDefault: true } : {}),
     }
   })
@@ -5092,8 +5304,12 @@ async function listOrcaAgentModels(
   const spec = resolveOrcaCliSpec()
   const ompRolesPromise =
     agent === 'omp' && !isRemoteWorkspace(ws) ? loadOmpModelRoles(root, signal).catch(() => ({})) : Promise.resolve({})
+  const ompThinkingPromise =
+    agent === 'omp' && !isRemoteWorkspace(ws)
+      ? loadOmpModelThinkingMap(root, signal).catch(() => new Map<string, OrcaAgentEffortOption[]>())
+      : Promise.resolve(new Map<string, OrcaAgentEffortOption[]>())
   try {
-    const [run, ompRoles] = await Promise.all([
+    const [run, ompRoles, ompThinkingMap] = await Promise.all([
       spawnEvolveSubprocess({
         command: spec.command,
         prefixArgs: spec.prefixArgs,
@@ -5104,6 +5320,7 @@ async function listOrcaAgentModels(
         timeoutMs: ORCA_LIST_MODELS_TIMEOUT_MS,
       }),
       ompRolesPromise,
+      ompThinkingPromise,
     ])
     const parsed = parseOrcaCliJson(run.stdout)
     const rawResult = parsed && parsed.ok === true && parsed.result && typeof parsed.result === 'object'
@@ -5124,7 +5341,7 @@ async function listOrcaAgentModels(
         const id = String(m.id ?? '').trim()
         const label = String(m.label ?? id).trim() || id
         const provider = extractOrcaModelProvider(m.provider, id)
-        const efforts = Array.isArray(m.efforts)
+        const orcaEfforts = Array.isArray(m.efforts)
           ? m.efforts
               .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object'))
               .map((e) => ({
@@ -5133,6 +5350,11 @@ async function listOrcaAgentModels(
               }))
               .filter((e) => Boolean(e.value))
           : undefined
+        const efforts = orcaEfforts && orcaEfforts.length
+          ? orcaEfforts
+          : agent === 'omp'
+            ? (ompThinkingMap.get(id) ?? ompThinkingMap.get(id.toLowerCase()))
+            : undefined
         return {
           id,
           label,
@@ -6204,6 +6426,15 @@ function normalizeTaskStatusToken(raw: unknown): WorkflowTaskProgressItem['statu
   return null
 }
 
+function normalizeExecutionStatusToken(raw: unknown): 'completed' | 'partial' | 'blocked' | null {
+  const s = String(raw || '').trim().toLowerCase()
+  if (!s) return null
+  if (s === 'completed' || s === 'done' || s === 'passed' || s === 'ok') return 'completed'
+  if (s === 'partial' || s === 'partially_completed' || s === 'phase_completed' || s === 'in_progress_partial') return 'partial'
+  if (s === 'blocked' || s === 'failed' || s === 'error') return 'blocked'
+  return null
+}
+
 function extractTaskFiles(rawFiles: unknown): string[] {
   if (!Array.isArray(rawFiles)) return []
   const out: string[] = []
@@ -6351,6 +6582,17 @@ export async function inspectWorkflowExecutionProgress(
   }
   if (reqExecuteRunId && (reqExecuteRunId.startsWith('-') || !SAFE_PATH_SEGMENT_RE.test(reqExecuteRunId))) {
     return empty('invalid_execute_run_id')
+  }
+  const reqExecuteRunIds: string[] = []
+  if (Array.isArray(input?.executeRunIds)) {
+    for (const rawRid of input.executeRunIds) {
+      const rid = String(rawRid || '').trim()
+      if (!rid) continue
+      if (rid.startsWith('-') || !SAFE_PATH_SEGMENT_RE.test(rid)) {
+        return empty('invalid_execute_run_id')
+      }
+      if (!reqExecuteRunIds.includes(rid)) reqExecuteRunIds.push(rid)
+    }
   }
 
   const runsBase = resolve(root, '.evolve', 'runs')
@@ -6576,7 +6818,7 @@ export async function inspectWorkflowExecutionProgress(
     canonicalTaskId.set(tid.toLowerCase(), tid)
   }
 
-  // Locate execute run directory
+  // Locate execute run directory list (ordered oldest -> newest for cumulative multi-run aggregation)
   const hasExecuteArtifacts = (runId: string): boolean => {
     const runDir = resolve(sessionRunsDir, runId)
     return (
@@ -6587,12 +6829,22 @@ export async function inspectWorkflowExecutionProgress(
     )
   }
 
-  let executeRunId: string | null = reqExecuteRunId || null
-  if (!executeRunId) {
-    executeRunId = allRuns.find((rid) => rid !== planRunId && hasExecuteArtifacts(rid))
-      ?? allRuns.find(hasExecuteArtifacts)
-      ?? null
+  const orderedExecuteRunIds: string[] = [...reqExecuteRunIds]
+  if (reqExecuteRunId && !orderedExecuteRunIds.includes(reqExecuteRunId)) {
+    orderedExecuteRunIds.push(reqExecuteRunId)
   }
+  if (!orderedExecuteRunIds.length) {
+    const discovered = allRuns.filter((rid) => rid !== planRunId && hasExecuteArtifacts(rid)).reverse()
+    if (discovered.length) {
+      orderedExecuteRunIds.push(...discovered)
+    } else {
+      const fallback = allRuns.find(hasExecuteArtifacts)
+      if (fallback) orderedExecuteRunIds.push(fallback)
+    }
+  }
+
+  const executeRunId: string | null = reqExecuteRunId
+    || (orderedExecuteRunIds.length ? orderedExecuteRunIds[orderedExecuteRunIds.length - 1] : null)
 
   const executeStatusNorm = String(input?.executeRunStatus || '').trim().toLowerCase()
   const isLiveRun = executeStatusNorm === 'running' || executeStatusNorm === 'blocked' || executeStatusNorm === 'in_progress'
@@ -6630,18 +6882,36 @@ export async function inspectWorkflowExecutionProgress(
 
   const worktreeCandidates = Array.from(discoveredWorktrees.values()).slice(0, 12)
 
-  // Evidence maps collected across current + sibling worktrees
-  const explicitResult = new Map<string, { status: WorkflowTaskProgressItem['status']; source: WorkflowTaskProgressItem['source']; verification?: string }>()
-  const summaryEvidence = new Map<string, { summaryPath: string; worktreeName: string; worktreeBranch?: string }>()
+  // Evidence maps collected across execute runs & current + sibling worktrees
+  const explicitResult = new Map<string, { status: WorkflowTaskProgressItem['status']; source: WorkflowTaskProgressItem['source']; runId: string; verification?: string }>()
+  const summaryEvidence = new Map<string, { summaryPath: string; runId: string; worktreeName: string; worktreeBranch?: string }>()
   const worktreeDiffMatches = new Map<string, { worktreeName: string; worktreeBranch?: string; matchedFiles: string[] }>()
   const worktreeActivities: WorkflowWorktreeActivity[] = []
 
-  const ingestRunArtifactsFromRoot = (basePath: string, wtName: string, wtBranch: string | null): string[] => {
-    if (!executeRunId) return []
-    const runDir = resolve(basePath, '.evolve', 'runs', sessionId, executeRunId)
-    if (!existsSync(runDir)) return []
+  const plannedWaveTaskIds: string[] = []
+  const plannedWaveTaskSet = new Set<string>()
+  for (const w of rawWaves) {
+    for (const tid of w.taskIds) {
+      if (!plannedWaveTaskSet.has(tid)) {
+        plannedWaveTaskSet.add(tid)
+        plannedWaveTaskIds.push(tid)
+      }
+    }
+  }
+
+  const scanRunArtifactsFromRoot = (
+    targetRunId: string,
+    basePath: string,
+    wtName: string,
+    wtBranch: string | null,
+    runExplicit: Map<string, { status: WorkflowTaskProgressItem['status']; source: WorkflowTaskProgressItem['source']; verification?: string }>,
+    runSummaries: Map<string, { summaryPath: string; worktreeName: string; worktreeBranch?: string }>,
+  ): { evidenceTaskIds: string[]; explicitExecStatus: 'completed' | 'partial' | 'blocked' | null } => {
+    const runDir = resolve(basePath, '.evolve', 'runs', sessionId, targetRunId)
+    if (!existsSync(runDir)) return { evidenceTaskIds: [], explicitExecStatus: null }
 
     const evidenceTaskIds: string[] = []
+    let explicitExecStatus: 'completed' | 'partial' | 'blocked' | null = null
 
     // 1. outputs/task-results.json
     const trDoc = readJsonSafe(resolve(runDir, 'outputs', 'task-results.json'))
@@ -6658,7 +6928,7 @@ export async function inspectWorkflowExecutionProgress(
         const cid = canonicalTaskId.get(rawId.toLowerCase()) || rawId
         const st = normalizeTaskStatusToken(r.status)
         if (cid && st) {
-          explicitResult.set(cid, {
+          runExplicit.set(cid, {
             status: st,
             source: 'task-results',
             verification: typeof r.verification === 'string' ? r.verification.trim() : undefined,
@@ -6671,6 +6941,7 @@ export async function inspectWorkflowExecutionProgress(
     const execDoc = readJsonSafe(resolve(runDir, 'outputs', 'execution.json'))
     if (execDoc && !Array.isArray(execDoc)) {
       const rec = execDoc as Record<string, unknown>
+      explicitExecStatus = normalizeExecutionStatusToken(rec.status)
       const markList = (arr: unknown, st: WorkflowTaskProgressItem['status']) => {
         if (!Array.isArray(arr)) return
         for (const item of arr) {
@@ -6678,8 +6949,8 @@ export async function inspectWorkflowExecutionProgress(
             ? item.trim()
             : (item && typeof item === 'object' ? String((item as { id?: unknown; task_id?: unknown }).id || (item as { task_id?: unknown }).task_id || '').trim() : '')
           const cid = canonicalTaskId.get(rawId.toLowerCase()) || rawId
-          if (cid && !explicitResult.has(cid)) {
-            explicitResult.set(cid, { status: st, source: 'execution' })
+          if (cid && !runExplicit.has(cid)) {
+            runExplicit.set(cid, { status: st, source: 'execution' })
           }
         }
       }
@@ -6700,8 +6971,8 @@ export async function inspectWorkflowExecutionProgress(
           const rawId = String(r.id || r.task_id || '').trim()
           const cid = canonicalTaskId.get(rawId.toLowerCase()) || rawId
           const st = normalizeTaskStatusToken(r.status)
-          if (cid && st && !explicitResult.has(cid)) {
-            explicitResult.set(cid, { status: st, source: 'progress' })
+          if (cid && st && !runExplicit.has(cid)) {
+            runExplicit.set(cid, { status: st, source: 'progress' })
           }
         }
       } else if (tasksVal && typeof tasksVal === 'object') {
@@ -6710,8 +6981,8 @@ export async function inspectWorkflowExecutionProgress(
           const st = typeof val === 'string'
             ? normalizeTaskStatusToken(val)
             : (val && typeof val === 'object' ? normalizeTaskStatusToken((val as { status?: unknown }).status) : null)
-          if (cid && st && !explicitResult.has(cid)) {
-            explicitResult.set(cid, { status: st, source: 'progress' })
+          if (cid && st && !runExplicit.has(cid)) {
+            runExplicit.set(cid, { status: st, source: 'progress' })
           }
         }
       }
@@ -6731,8 +7002,8 @@ export async function inspectWorkflowExecutionProgress(
           const cid = canonicalTaskId.get(base.toLowerCase())
           if (!cid) continue
           if (!evidenceTaskIds.includes(cid)) evidenceTaskIds.push(cid)
-          if (!summaryEvidence.has(cid)) {
-            summaryEvidence.set(cid, {
+          if (!runSummaries.has(cid)) {
+            runSummaries.set(cid, {
               summaryPath: `${cand.relPrefix}${fileName}`,
               worktreeName: wtName,
               worktreeBranch: wtBranch || undefined,
@@ -6742,7 +7013,7 @@ export async function inspectWorkflowExecutionProgress(
       } catch {}
     }
 
-    return evidenceTaskIds
+    return { evidenceTaskIds, explicitExecStatus }
   }
 
   let sinceIso = ''
@@ -6753,22 +7024,106 @@ export async function inspectWorkflowExecutionProgress(
     }
   }
 
-  // First pass across all worktrees: ingest explicit run artifacts & evidence summaries
-  // before evaluating git diffs, so we know which tasks are already completed and which files they own.
-  const wtEvidenceMap = new Map<string, string[]>()
-  for (const wt of worktreeCandidates) {
-    if (!wt.path || !existsSync(wt.path)) continue
-    const wtName = extractPathBasename(wt.path) || wt.branch || wt.path
-    const evidenceTasks = ingestRunArtifactsFromRoot(wt.path, wtName, wt.branch)
-    wtEvidenceMap.set(normalizeWorktreeKey(wt.path), evidenceTasks)
-  }
-
   const isConfirmedCompleted = (tid: string): boolean => {
     const exp = explicitResult.get(tid)
     if (exp) return exp.status === 'completed'
     if (summaryEvidence.has(tid)) return true
     const td = taskDefs.get(tid)
     return Boolean(td && td.planStatus === 'completed')
+  }
+
+  // First pass across ordered execute runs & all worktrees: ingest explicit run artifacts & evidence summaries
+  // before evaluating git diffs, so we know cumulative progress and which files completed tasks own.
+  const wtEvidenceMap = new Map<string, string[]>()
+  const runProgressSummaries: WorkflowRunProgressSummary[] = []
+  let latestExplicitExecStatus: 'completed' | 'partial' | 'blocked' | null = null
+
+  for (const targetRunId of orderedExecuteRunIds) {
+    const runExplicit = new Map<string, { status: WorkflowTaskProgressItem['status']; source: WorkflowTaskProgressItem['source']; verification?: string }>()
+    const runSummaries = new Map<string, { summaryPath: string; worktreeName: string; worktreeBranch?: string }>()
+    let runExplicitExecStatus: 'completed' | 'partial' | 'blocked' | null = null
+
+    for (const wt of worktreeCandidates) {
+      if (!wt.path || !existsSync(wt.path)) continue
+      const wtKey = normalizeWorktreeKey(wt.path)
+      const wtName = extractPathBasename(wt.path) || wt.branch || wt.path
+      const scanned = scanRunArtifactsFromRoot(targetRunId, wt.path, wtName, wt.branch, runExplicit, runSummaries)
+      if (!runExplicitExecStatus && scanned.explicitExecStatus) {
+        runExplicitExecStatus = scanned.explicitExecStatus
+      }
+      if (scanned.evidenceTaskIds.length) {
+        const existing = wtEvidenceMap.get(wtKey) || []
+        for (const tid of scanned.evidenceTaskIds) {
+          if (!existing.includes(tid)) existing.push(tid)
+        }
+        wtEvidenceMap.set(wtKey, existing)
+      }
+    }
+
+    const newlyCompleted: string[] = []
+    const reportedCompleted: string[] = []
+    let runHasBlocked = false
+
+    for (const [cid, entry] of runExplicit.entries()) {
+      const wasCompleted = isConfirmedCompleted(cid)
+      if (entry.status === 'blocked' || entry.status === 'failed') runHasBlocked = true
+      if (entry.status === 'completed') {
+        if (!reportedCompleted.includes(cid)) reportedCompleted.push(cid)
+        if (!wasCompleted && !newlyCompleted.includes(cid)) newlyCompleted.push(cid)
+        const prev = explicitResult.get(cid)
+        explicitResult.set(cid, {
+          status: 'completed',
+          source: entry.source,
+          runId: prev && prev.status === 'completed' ? prev.runId : targetRunId,
+          verification: entry.verification || prev?.verification,
+        })
+      } else if (!wasCompleted) {
+        explicitResult.set(cid, {
+          status: entry.status,
+          source: entry.source,
+          runId: targetRunId,
+          verification: entry.verification,
+        })
+      }
+    }
+
+    for (const [cid, sum] of runSummaries.entries()) {
+      const wasCompleted = isConfirmedCompleted(cid)
+      if (!reportedCompleted.includes(cid)) reportedCompleted.push(cid)
+      if (!wasCompleted && !newlyCompleted.includes(cid)) newlyCompleted.push(cid)
+      summaryEvidence.set(cid, {
+        summaryPath: sum.summaryPath,
+        runId: targetRunId,
+        worktreeName: sum.worktreeName,
+        worktreeBranch: sum.worktreeBranch,
+      })
+    }
+
+    if (runExplicitExecStatus) {
+      latestExplicitExecStatus = runExplicitExecStatus
+    }
+
+    const cumulativeCompleted = plannedWaveTaskIds.filter((tid) => isConfirmedCompleted(tid)).length
+    const totalPlanned = plannedWaveTaskIds.length
+    const isThisLiveRun = isLiveRun && targetRunId === executeRunId
+    let derivedRunStatus: 'completed' | 'partial' | 'blocked' | undefined
+    if (totalPlanned > 0 && cumulativeCompleted >= totalPlanned && !runHasBlocked) {
+      derivedRunStatus = 'completed'
+    } else if (runHasBlocked || runExplicitExecStatus === 'blocked') {
+      derivedRunStatus = 'blocked'
+    } else if (!isThisLiveRun && ((cumulativeCompleted > 0 && cumulativeCompleted < totalPlanned) || runExplicitExecStatus === 'partial')) {
+      derivedRunStatus = 'partial'
+    } else if (runExplicitExecStatus) {
+      derivedRunStatus = runExplicitExecStatus
+    }
+
+    runProgressSummaries.push({
+      runId: targetRunId,
+      ...(derivedRunStatus ? { executionStatus: derivedRunStatus } : {}),
+      completedTaskIds: newlyCompleted.length ? newlyCompleted : reportedCompleted,
+      cumulativeCompleted,
+      totalTasks: totalPlanned,
+    })
   }
 
   const areTaskDepsCompleted = (td: TaskDef): boolean =>
@@ -6927,6 +7282,10 @@ export async function inspectWorkflowExecutionProgress(
         source = 'plan'
       }
 
+      const completedInRunId = status === 'completed'
+        ? (sum?.runId || (exp?.status === 'completed' ? exp.runId : undefined))
+        : undefined
+
       taskStatusMap.set(tid, {
         id: tid,
         title: td.title,
@@ -6938,6 +7297,7 @@ export async function inspectWorkflowExecutionProgress(
         files: td.files,
         ...(diff?.matchedFiles?.length ? { matchedFiles: diff.matchedFiles } : {}),
         ...(sum?.summaryPath ? { summaryPath: sum.summaryPath } : {}),
+        ...(completedInRunId ? { completedInRunId } : {}),
         ...(diff?.worktreeName ? { worktreeName: diff.worktreeName } : sum?.worktreeName ? { worktreeName: sum.worktreeName } : {}),
         ...(diff?.worktreeBranch ? { worktreeBranch: diff.worktreeBranch } : sum?.worktreeBranch ? { worktreeBranch: sum.worktreeBranch } : {}),
         ...(verification ? { verification } : {}),
@@ -7010,6 +7370,56 @@ export async function inspectWorkflowExecutionProgress(
 
   const totalTasks = waveItems.reduce((sum, w) => sum + w.totalCount, 0)
   const completedTasks = waveItems.reduce((sum, w) => sum + w.completedCount, 0)
+  const hasAnyBlocked = waveItems.some((w) => w.status === 'blocked')
+
+  // Aggregate per-phase progress summary when waves declare phase / workstream labels
+  const phaseOrder: string[] = []
+  const phaseBuckets = new Map<string, { completedCount: number; totalCount: number; waveCount: number; hasBlocked: boolean; hasRunning: boolean }>()
+  for (const w of waveItems) {
+    const ph = String(w.phase || '').trim()
+    if (!ph) continue
+    if (!phaseBuckets.has(ph)) {
+      phaseOrder.push(ph)
+      phaseBuckets.set(ph, { completedCount: 0, totalCount: 0, waveCount: 0, hasBlocked: false, hasRunning: false })
+    }
+    const b = phaseBuckets.get(ph)!
+    b.completedCount += w.completedCount
+    b.totalCount += w.totalCount
+    b.waveCount += 1
+    if (w.status === 'blocked') b.hasBlocked = true
+    if (w.status === 'running') b.hasRunning = true
+  }
+  const phases: WorkflowPhaseProgressItem[] = phaseOrder.map((ph) => {
+    const b = phaseBuckets.get(ph)!
+    let status: WorkflowPhaseProgressItem['status'] = 'pending'
+    if (b.totalCount > 0 && b.completedCount >= b.totalCount) {
+      status = 'completed'
+    } else if (b.hasBlocked) {
+      status = 'blocked'
+    } else if (b.hasRunning) {
+      status = 'running'
+    } else if (b.completedCount > 0) {
+      status = 'partial'
+    }
+    return {
+      phase: ph,
+      status,
+      completedCount: b.completedCount,
+      totalCount: b.totalCount,
+      waveCount: b.waveCount,
+    }
+  })
+
+  let executionStatus: WorkflowExecutionProgressResponse['executionStatus'] = 'pending'
+  if (totalTasks > 0 && completedTasks >= totalTasks && !hasAnyBlocked) {
+    executionStatus = 'completed'
+  } else if (hasAnyBlocked || latestExplicitExecStatus === 'blocked') {
+    executionStatus = 'blocked'
+  } else if (isLiveRun) {
+    executionStatus = 'running'
+  } else if ((completedTasks > 0 && completedTasks < totalTasks) || latestExplicitExecStatus === 'partial') {
+    executionStatus = 'partial'
+  }
 
   // Prioritize sibling worktrees first in display order
   worktreeActivities.sort((a, b) => Number(a.isCurrent) - Number(b.isCurrent) || b.matchedTasks.length - a.matchedTasks.length)
@@ -7019,10 +7429,13 @@ export async function inspectWorkflowExecutionProgress(
     sessionId,
     planRunId,
     executeRunId,
+    executionStatus,
     totalTasks,
     completedTasks,
     activeWaveId,
     waves: waveItems,
+    ...(phases.length ? { phases } : {}),
+    ...(runProgressSummaries.length ? { runs: runProgressSummaries } : {}),
     worktrees: worktreeActivities,
     scannedAt: now,
   }

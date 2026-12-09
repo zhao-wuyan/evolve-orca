@@ -6,8 +6,8 @@ const AI_SPARK_HTML = '<span class="ai-spark" aria-hidden="true">✦</span>';
 
 function workspaceScratchGuardrail() {
   return state.lang === 'en'
-    ? 'Never create temporary directories or scratch files (e.g. `.tmp-*`, `.gov/`) inside the repository root; write any JSON dumps, helper scripts, or `evolve kb propose` draft files to the OS temp directory (`$env:TEMP` / `/tmp`) or gitignored `.evolve/tmp/` and clean them up afterward.'
-    : '严禁在项目仓库根目录创建 `.tmp-*`、`.gov/` 等临时目录或中间文件；如需导出 JSON、跑统计脚本或暂存 `evolve kb propose` 草案文件，一律写入系统临时目录（`$env:TEMP` / `/tmp`）或已被忽略的 `.evolve/tmp/`，并在结束后清理。';
+    ? 'Never create temporary directories or scratch files (e.g. `.tmp-*`) inside the repository root; write any temporary files, scripts, or draft JSON to the OS temp directory (`$env:TEMP` / `/tmp`) or gitignored `.evolve/tmp/` and clean them up afterward.'
+    : '严禁在项目仓库根目录创建 `.tmp-*` 等临时目录或中间文件；如需导出临时文件、脚本或草案 JSON，一律写入系统临时目录（`$env:TEMP` / `/tmp`）或已被忽略的 `.evolve/tmp/`，并在结束后清理。';
 }
 
 function renderSkillActionButton(opts) {
@@ -863,10 +863,10 @@ function renderLaunchAgentModal() {
 
   const effortPlaceholder = !al.selectedModel
     ? tr('先选模型后可选', 'Select a model first')
-    : efforts.length > 0
-      ? tr('跟随模型默认', 'Follow model default')
-      : (selectedModelObj && selectedModelObj.role && selectedModelObj.targetThinking)
-        ? tr(`角色预设：${selectedModelObj.targetThinking}`, `Role preset: ${selectedModelObj.targetThinking}`)
+    : (selectedModelObj && selectedModelObj.role && selectedModelObj.targetThinking)
+      ? tr(`角色预设：${selectedModelObj.targetThinking}`, `Role preset: ${selectedModelObj.targetThinking}`)
+      : efforts.length > 0
+        ? tr('跟随模型默认', 'Follow model default')
         : tr('该模型无独立思考强度', 'No effort options');
 
   const hasRoles = models.some((m) => Boolean(m && m.role));

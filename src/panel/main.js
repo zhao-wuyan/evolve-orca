@@ -396,13 +396,25 @@ function getCurrentWsId() {
   return (state.status && state.status.workspace && state.status.workspace.workspaceId) || activeWsId || '';
 }
 
+function normalizeWsPathForCompare(p) {
+  if (typeof p !== 'string') return '';
+  const trimmed = p.trim();
+  if (!trimmed) return '';
+  const isWinStyle = /^[A-Za-z]:[\\/]/.test(trimmed) || /^\\\\/.test(trimmed) || trimmed.includes('\\');
+  let norm = trimmed.replace(/\\/g, '/');
+  if (norm.length > 3 || (!isWinStyle && norm.length > 1)) {
+    norm = norm.replace(/\/+$/, '');
+  }
+  return isWinStyle ? norm.toLowerCase() : norm;
+}
+
 function isSameWorkspaceRef(reqPath, reqId) {
   const curPath = getCurrentWsPath();
   const curId = getCurrentWsId();
-  if (reqPath && curPath) return curPath === reqPath;
+  if (reqPath && curPath) return normalizeWsPathForCompare(curPath) === normalizeWsPathForCompare(reqPath);
   if (reqId && curId) return curId === reqId;
   if (!reqPath && !reqId) return true;
-  return curPath === reqPath && curId === reqId;
+  return normalizeWsPathForCompare(curPath) === normalizeWsPathForCompare(reqPath) && curId === reqId;
 }
 
 function saveWorkspaceToMemory(wsPath, wsId) {
@@ -937,6 +949,7 @@ async function loadActiveTab(opts = {}) {
   }
   const reqTab = state.tab;
   const reqWs = getCurrentWsPath();
+  const reqWsId = getCurrentWsId();
   const force = Boolean(opts && opts.force);
   const seq = ++tabLoadSeq;
   const reqExtra = force ? { bypassCache: true } : {};
@@ -952,7 +965,7 @@ async function loadActiveTab(opts = {}) {
         api('GET', '/api/v1/triage', reqExtra),
         api('GET', '/api/v1/wiki/changes', { ...reqExtra, query: { scope: 'project' } }),
       ]);
-      if (seq !== tabLoadSeq || getCurrentWsPath() !== reqWs) return;
+      if (seq !== tabLoadSeq || !isSameWorkspaceRef(reqWs, reqWsId)) return;
       if (triageRes.status === 'rejected') throw triageRes.reason;
       state.data.triage = triageRes.value;
       state.wikiChanges = changesRes.status === 'fulfilled' && Array.isArray(changesRes.value)
@@ -1005,7 +1018,7 @@ async function loadActiveTab(opts = {}) {
               query: { ...kbParams, kind: 'reference', q: state.kbQuery, mode: 'merged', from: 'kb' },
             }),
           ]);
-          if (seq !== tabLoadSeq || getCurrentWsPath() !== reqWs) return;
+          if (seq !== tabLoadSeq || !isSameWorkspaceRef(reqWs, reqWsId)) return;
           if (cRes.status === 'rejected' && rRes.status === 'rejected') throw cRes.reason;
           const cVal = cRes.status === 'fulfilled' ? cRes.value : null;
           const rVal = rRes.status === 'fulfilled' ? rRes.value : null;
@@ -1030,7 +1043,7 @@ async function loadActiveTab(opts = {}) {
               ...(canFilterTiers && kbStorage !== 'wiki' && state.kbExpandFuzzy && !state.kbWithinFuzzyId ? { expandFuzzy: true } : {}),
             },
           });
-          if (seq !== tabLoadSeq || getCurrentWsPath() !== reqWs) return;
+          if (seq !== tabLoadSeq || !isSameWorkspaceRef(reqWs, reqWsId)) return;
           state.kbPagination = null;
           state.kbSearchBackend = (res && res.knowledge_backend && typeof res.knowledge_backend === 'object')
             ? res.knowledge_backend
@@ -1067,7 +1080,7 @@ async function loadActiveTab(opts = {}) {
             query: { ...kbParams, kind: 'reference', status: state.kbStatus || 'active' },
           }),
         ]);
-        if (seq !== tabLoadSeq || getCurrentWsPath() !== reqWs) return;
+        if (seq !== tabLoadSeq || !isSameWorkspaceRef(reqWs, reqWsId)) return;
         if (cRes.status === 'rejected' && rRes.status === 'rejected') throw cRes.reason;
         const cVal = cRes.status === 'fulfilled' ? cRes.value : null;
         const rVal = rRes.status === 'fulfilled' ? rRes.value : null;
@@ -1089,7 +1102,7 @@ async function loadActiveTab(opts = {}) {
           ...reqExtra,
           query: { ...kbParams, status: state.kbStatus || 'active' },
         });
-        if (seq !== tabLoadSeq || getCurrentWsPath() !== reqWs) return;
+        if (seq !== tabLoadSeq || !isSameWorkspaceRef(reqWs, reqWsId)) return;
         state.data.kb = listed;
         state.kbPagination = (listed && listed.pagination) || null;
       }
@@ -1106,7 +1119,7 @@ async function loadActiveTab(opts = {}) {
         }),
         needExporters ? api('GET', '/api/v1/exporters', reqExtra) : Promise.resolve(null),
       ]);
-      if (seq !== tabLoadSeq || getCurrentWsPath() !== reqWs) return;
+      if (seq !== tabLoadSeq || !isSameWorkspaceRef(reqWs, reqWsId)) return;
       if (telRes.status === 'rejected') throw telRes.reason;
       state.data.telemetry = telRes.value;
       if (needExporters && expRes.status === 'fulfilled' && expRes.value) {
@@ -1140,7 +1153,7 @@ async function loadActiveTab(opts = {}) {
           : Promise.resolve(null),
       ];
       const [sessRes, managedRes, hostFilterRes] = await Promise.allSettled(tasks);
-      if (seq !== tabLoadSeq || getCurrentWsPath() !== reqWs) return;
+      if (seq !== tabLoadSeq || !isSameWorkspaceRef(reqWs, reqWsId)) return;
       if (sessRes.status === 'rejected') throw sessRes.reason;
       const mergedSessions = sessRes.value || {};
       if (managedRes.status === 'fulfilled' && managedRes.value) {
@@ -1175,15 +1188,15 @@ async function loadActiveTab(opts = {}) {
           : Promise.resolve([]),
       ];
       const [ovRes, hitsRes] = await Promise.allSettled(tasks);
-      if (seq !== tabLoadSeq || getCurrentWsPath() !== reqWs) return;
+      if (seq !== tabLoadSeq || !isSameWorkspaceRef(reqWs, reqWsId)) return;
       state.codeOverview = ovRes.status === 'fulfilled' ? ovRes.value : state.codeOverview;
       state.data.codegraph = hitsRes.status === 'fulfilled' && Array.isArray(hitsRes.value) ? hitsRes.value : [];
     } else if (reqTab === 'doctor') {
       const doc = await api('GET', '/api/v1/doctor', reqExtra);
-      if (seq !== tabLoadSeq || getCurrentWsPath() !== reqWs) return;
+      if (seq !== tabLoadSeq || !isSameWorkspaceRef(reqWs, reqWsId)) return;
       state.data.doctor = doc;
     }
-    if (seq !== tabLoadSeq || getCurrentWsPath() !== reqWs) return;
+    if (seq !== tabLoadSeq || !isSameWorkspaceRef(reqWs, reqWsId)) return;
     state.tabDirty[reqTab] = false;
     schedulePersistSnapshot();
   } catch (err) {
@@ -1708,6 +1721,9 @@ function beginWorkspaceSwitch(nextWs, opts = {}) {
   tabLoadSeq += 1;
   workspaceTerminalsSeq += 1;
   refreshSeq += 1;
+  if (typeof invalidateWorkflowDetailRequests === 'function') {
+    invalidateWorkflowDetailRequests();
+  }
 
   resetWorkspaceViewState();
 

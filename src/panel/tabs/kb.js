@@ -291,10 +291,13 @@ function renderKbDetailInner(detail, opts = {}) {
           </span>
         </summary>
         <div class="kb-fold-body">
-          ${history.slice(0, 8).map((h) => `<div class="kb-history-item">
-            <div class="muted" style="font-size:11px;"><span class="mono">v${h.version ?? '?'}</span>${h.reason ? ` · ${escapeHtml(h.reason)}` : ''} · <span class="mono">${escapeHtml(h.archivedAt || h.archived_at || h.updated_at || '')}</span></div>
+          ${history.slice(0, 8).map((h) => {
+            const histTime = formatDisplayTime(h.archivedAt || h.archived_at || h.updated_at || '');
+            return `<div class="kb-history-item">
+            <div class="muted" style="font-size:11px;"><span class="mono">v${h.version ?? '?'}</span>${h.reason ? ` · ${escapeHtml(h.reason)}` : ''}${histTime ? ` · <span class="mono">${escapeHtml(histTime)}</span>` : ''}</div>
             ${h.content ? `<div class="muted clamp-2" style="font-size:11px;padding-left:8px;">${escapeHtml(stripMarkdownPreview(h.content, 140))}</div>` : ''}
-          </div>`).join('')}
+          </div>`;
+          }).join('')}
         </div>
       </details>`
     : '';
@@ -542,47 +545,26 @@ function renderKbTopicOptionsHtml(sortedTopics, filterText) {
 }
 
 function buildKbCuratePrompt(visibleItems, kbScopeSummaryText) {
-  const sampleItems = visibleItems.slice(0, 18).map((item) => {
-    const itemId = String(item.rawId || item.id || '');
-    const headline = shortLabel(formatKbTitle(item).replace(/\s+/g, ' '), 72);
-    const storageTag = getKbStorageKind(item) === 'wiki' ? 'wiki' : 'db';
-    const kindTag = String(item.type || item.kind || item.storageKind || 'kb');
-    const tierTag = item.tier ? `/${item.tier}` : '';
-    return `- ${itemId} [${storageTag}:${kindTag}${tierTag}] ${headline}`;
-  });
-  const more = Math.max(0, visibleItems.length - sampleItems.length);
   const storageStr = state.kbStorage && state.kbStorage !== 'all' ? `, storage=${state.kbStorage}` : '';
   const storageStrZh = state.kbStorage && state.kbStorage !== 'all' ? `，storage=${state.kbStorage === 'wiki' ? 'Wiki' : 'DB'}` : '';
   if (state.lang === 'en') {
     return [
-      `Use ew-knowledge / ew-knowledge-curate to govern and clean up the current Knowledge Base view (${kbScopeSummaryText}).`,
-      `Filters: scope=${state.kbScope || 'local'}, status=${state.kbStatus || 'active'}${storageStr}, kind=${state.kbKind || 'all'}, tier=${state.kbTier || 'top'}${state.kbTopic ? `, topic=${state.kbTopic}` : ''}${state.kbQuery ? `, query="${state.kbQuery}"` : ''}${state.kbWithinFuzzyId ? `, withinFuzzy=${state.kbWithinFuzzyId}` : ''}.`,
+      `Use ew-knowledge and ew-knowledge-curate to govern the current Knowledge Base view (${kbScopeSummaryText}).`,
+      `Active filters: scope=${state.kbScope || 'local'}, status=${state.kbStatus || 'active'}${storageStr}, kind=${state.kbKind || 'all'}, tier=${state.kbTier || 'top'}${state.kbTopic ? `, topic=${state.kbTopic}` : ''}${state.kbQuery ? `, query="${state.kbQuery}"` : ''}${state.kbWithinFuzzyId ? `, withinFuzzy=${state.kbWithinFuzzyId}` : ''}.`,
       '',
-      sampleItems.length ? `Current page sample (${visibleItems.length} shown):` : 'No items currently listed under this filter.',
-      ...sampleItems,
-      more ? `- (+${more} more on this page)` : '',
-      '',
-      'Steps:',
-      '1. Inspect the relevant entries (`evolve kb get <id> --resolved` / `evolve search`) and check for stale, duplicate, conflicting, or `needs_review` items.',
-      '2. Propose concrete governance actions: merge/update Wiki entries via `evolve kb propose` (never write `wiki/entries/` directly); supersede/retire only conflicting or invalidated memories; for non-conflicting cold or redundant episodic memories, prefer `evolve kb consolidate --mode auto --dry-run` (fold without deleting originals).',
-      `3. ${workspaceScratchGuardrail()}`,
-      '4. Present a concise review table and wait for my confirmation before applying any changes.',
-    ].filter(Boolean).join('\n');
+      'Guardrails:',
+      `- ${workspaceScratchGuardrail()}`,
+      '- Inspect live entries first and wait for my confirmation before applying any Wiki, memory, or consolidation changes.',
+    ].join('\n');
   }
   return [
     `请按 ew-knowledge 与 ew-knowledge-curate 技能治理当前知识库视图（${kbScopeSummaryText}）。`,
-    `当前筛选条件：scope=${state.kbScope || 'local'}，status=${state.kbStatus || 'active'}${storageStrZh}，kind=${state.kbKind || 'all'}，tier=${state.kbTier || 'top'}${state.kbTopic ? `，topic=${state.kbTopic}` : ''}${state.kbQuery ? `，query="${state.kbQuery}"` : ''}${state.kbWithinFuzzyId ? `，withinFuzzy=${state.kbWithinFuzzyId}` : ''}。`,
+    `当前筛选范围：scope=${state.kbScope || 'local'}，status=${state.kbStatus || 'active'}${storageStrZh}，kind=${state.kbKind || 'all'}，tier=${state.kbTier || 'top'}${state.kbTopic ? `，topic=${state.kbTopic}` : ''}${state.kbQuery ? `，query="${state.kbQuery}"` : ''}${state.kbWithinFuzzyId ? `，withinFuzzy=${state.kbWithinFuzzyId}` : ''}。`,
     '',
-    sampleItems.length ? `当前页条目样本（本页 ${visibleItems.length} 条）：` : '当前筛选下暂无条目。',
-    ...sampleItems,
-    more ? `- （本页另有 ${more} 条）` : '',
-    '',
-    '请按以下步骤执行：',
-    '1. 按需读取相关条目原文（`evolve kb get <id> --resolved` / `evolve search`），识别重复、冲突、过时或待复核（`needs_review`）的内容；',
-    '2. 整理治理建议：Wiki 修订或合并走 `evolve kb propose` 提案（严禁直接写 `wiki/entries/`）；仅对冲突或已证伪记忆做替换退役（`--supersedes`），非冲突冷/冗余记忆优先用 `evolve kb consolidate --mode auto --dry-run` 聚簇折叠而不删除原文；',
-    `3. ${workspaceScratchGuardrail()}`,
-    '4. 先给我输出精简治理清单，等我确认后再执行写入、应用或折叠操作。',
-  ].filter(Boolean).join('\n');
+    '约束：',
+    `- ${workspaceScratchGuardrail()}`,
+    '- 请先基于最新实时状态检查并给出治理方案，等我确认后再执行写入、应用或折叠操作。',
+  ].join('\n');
 }
 
 function renderKbTab(body, d, counts) {

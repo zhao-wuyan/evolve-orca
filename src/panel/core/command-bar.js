@@ -5,46 +5,26 @@ function buildKbExportCompositePrompt(selectedIds) {
   if (!ids.length) return { prompt: '', scopeLabel: '' };
   const has = (id) => ids.includes(id);
   const parts = [];
-  const steps = [];
-  if (has('notion')) {
-    parts.push(tr('Notion 增量同步', 'Notion sync'));
-    steps.push(
-      state.lang === 'en'
-        ? 'Check Notion exporter configuration and run `evolve kb export --target notion --dry-run` first to inspect create/update/archive counts (never hardcode secrets or overwrite remote human edits without explicit confirmation).'
-        : '核对 Notion 导出配置并先执行 `evolve kb export --target notion --dry-run` 预演增删改量（严禁硬编码密钥或在未确认时 `--force` 覆盖远端人工编辑）；',
-    );
-  }
-  if (has('local_bundle')) {
-    parts.push(tr('Markdown / JSON 快照导出', 'Markdown / JSON bundle'));
-    steps.push(
-      state.lang === 'en'
-        ? 'Preview and generate a local read-only snapshot via `evolve kb export --target markdown --dry-run` or `--target json` to the requested output path.'
-        : '按需求预演并导出本地只读快照（`evolve kb export --target markdown --dry-run` 或 `--target json`）；',
-    );
-  }
-  if (has('custom_exporter')) {
-    parts.push(tr('自定义导出适配器脚手架', 'Custom exporter scaffold'));
-    steps.push(
-      state.lang === 'en'
-        ? 'List installed exporters (`evolve kb export --list-targets`) and scaffold or update a zero-dependency `.evolve/exporters/<target>.mjs` adapter following `evolve-kb-export/1.0`.'
-        : '检查现有导出器（`evolve kb export --list-targets`），按 `evolve-kb-export/1.0` 契约编写或调整 `.evolve/exporters/<target>.mjs` 适配器；',
-    );
-  }
-  const scopeLabel = `${parts.join(' · ')}（ew-knowledge-curate）`;
+  if (has('notion')) parts.push(tr('Notion 增量同步', 'Notion sync'));
+  if (has('local_bundle')) parts.push(tr('Markdown / JSON 快照导出', 'Markdown / JSON bundle'));
+  if (has('custom_exporter')) parts.push(tr('自定义导出适配器脚手架', 'Custom exporter scaffold'));
+  const scopeLabel = state.lang === 'en'
+    ? `${parts.join(' · ')} (ew-knowledge-curate)`
+    : `${parts.join(' · ')}（ew-knowledge-curate）`;
   const prompt = state.lang === 'en'
     ? [
-        `Use the ew-knowledge-curate skill to handle knowledge export (${parts.join(', ')}).`,
+        `Use the ew-knowledge-curate skill to handle knowledge export in this workspace.`,
+        `Selected scope: ${parts.join(', ')}.`,
         '',
-        'Steps:',
-        ...steps.map((s, idx) => `${idx + 1}. ${s}`),
-        `${steps.length + 1}. Present the dry-run summary or adapter plan and wait for my confirmation before pushing remote writes.`,
+        'Guardrails:',
+        '- Preview the export plan or dry-run diff first and wait for my confirmation before pushing remote writes or writing files.',
       ].join('\n')
     : [
-        `请按 ew-knowledge-curate 技能处理知识库增量导出任务（${parts.join('、')}）。`,
+        '请按 ew-knowledge-curate 技能处理当前工作区的知识库增量导出任务。',
+        `本次导出范围：${parts.join('、')}。`,
         '',
-        '请按以下步骤执行：',
-        ...steps.map((s, idx) => `${idx + 1}. ${s}`),
-        `${steps.length + 1}. 先汇报 \`--dry-run\` 预演结果或适配器方案，等我确认后再执行远端推送或落盘。`,
+        '约束：',
+        '- 请先汇报预演结果或适配器方案，等我确认后再执行远端推送或落盘写入。',
       ].join('\n');
   return { prompt, scopeLabel };
 }
@@ -179,12 +159,14 @@ function getCmdQuickSkillActions(query) {
             ? [
                 'Use the ew-skill-design skill to help me author, refactor, or validate a Skill package in this workspace.',
                 '',
-                'First inspect `.evolve/skills/` and run `evolve skill status` / `evolve skill validate --all --working-tree` as needed, then confirm the target Skill ID and design plan with me before editing.',
+                'Guardrails:',
+                '- Inspect current workspace Skills first and confirm the target Skill ID and plan with me before editing.',
               ].join('\n')
             : [
                 '请按 ew-skill-design 技能协助我编写、重构或校验当前项目的 Skill 包。',
                 '',
-                '请先检查 `.evolve/skills/` 现状及校验状态（按需运行 `evolve skill status`），与我确认目标 Skill ID 和最小化改动方案后再开始编辑与验证。',
+                '约束：',
+                '- 请先检查项目现有 Skill 状态，与我确认目标 Skill ID 和方案后再开始编辑。',
               ].join('\n'),
         });
       },
@@ -201,16 +183,16 @@ function getCmdQuickSkillActions(query) {
           scopeLabel: tr('跨项目知识分工与同步（ew-openviking）', 'Cross-project knowledge & sync (ew-openviking)'),
           prompt: state.lang === 'en'
             ? [
-                'Use the ew-openviking skill (coordinating with ew-knowledge for local Wiki governance) to inspect current OpenViking backend status, scope boundaries, and cross-project memory/resource sync needs.',
+                'Use the ew-openviking skill (coordinating with ew-knowledge for project Wiki governance) to inspect current OpenViking backend status and cross-project knowledge sync needs.',
                 '',
-                'Keep boundaries explicit: do not conflate local `--scope global` with remote OpenViking storage, and never edit official OpenViking Skills or remote releases directly.',
-                'Summarize current state and propose next actions before writing or syncing any entries.',
+                'Guardrails:',
+                '- Summarize current state and propose next actions first, and wait for my confirmation before writing or syncing.',
               ].join('\n')
             : [
-                '请按 ew-openviking 技能（配合 ew-knowledge 的项目 Wiki 治理边界）检查当前 OpenViking 知识后端状态、项目与全局作用域分工以及待同步的跨项目经验/资料。',
+                '请按 ew-openviking 技能（配合 ew-knowledge）检查当前 OpenViking 知识后端状态与跨项目知识同步需求。',
                 '',
-                '注意边界：不要把本机 `--scope global` 等同于 OpenViking 远端库，不要直接改写官方 OpenViking Skill 或远端 release。',
-                '先汇报现状与同步方案，等我确认后再执行写入或同步。',
+                '约束：',
+                '- 请先汇报现状与同步方案，等我确认后再执行写入或同步。',
               ].join('\n'),
         });
       },

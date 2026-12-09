@@ -36,169 +36,76 @@ function buildTelemetryCompositePrompt(selectedIds, ctx) {
   const findings = Array.isArray(ctx && ctx.findings) ? ctx.findings : [];
   const zeroHitQueries = Array.isArray(ctx && ctx.zeroHitQueries) ? ctx.zeroHitQueries : [];
   const promotionCandidates = Array.isArray(ctx && ctx.promotionCandidates) ? ctx.promotionCandidates : [];
-  const highHitLowRead = Array.isArray(ctx && ctx.highHitLowRead) ? ctx.highHitLowRead : [];
-  const truncatedQueries = Array.isArray(ctx && ctx.truncatedQueries) ? ctx.truncatedQueries : [];
   const openTelConflicts = Array.isArray(ctx && ctx.openTelConflicts) ? ctx.openTelConflicts : [];
-  const lint = ctx && ctx.lint;
-  const telScopeLabel = (ctx && ctx.telScopeLabel) || tScope(state.telemetryScope || 'local');
+  const scopeRaw = state.telemetryScope || 'local';
+  const telScopeLabel = (ctx && ctx.telScopeLabel) || tScope(scopeRaw);
   const telSinceLabel = (ctx && ctx.telSinceLabel) || formatTelemetrySinceLabel(state.telemetrySince);
-  const summaryLine = lint && lint.summary
-    ? `P0:${lint.summary.p0 ?? 0}, P1:${lint.summary.p1 ?? 0}, P2:${lint.summary.p2 ?? 0}`
-    : 'no summary';
-  const findingLines = findings.slice(0, 14).map((f) => {
-    const tgts = Array.isArray(f.targets) && f.targets.length ? ` -> ${f.targets.slice(0, 3).join(', ')}` : '';
-    return `- [${f.severity || 'P2'}/${f.category || 'lint'}] ${shortLabel(String(f.message || f.evidence || '').replace(/\s+/g, ' '), 90)}${tgts}`;
-  });
-  const zeroLines = zeroHitQueries.slice(0, 8).map((q) => `- "${q.query}" (${q.count} hits, ${q.zero_hits} zero-hits)`);
-  const promoLines = promotionCandidates.slice(0, 10).map((item) => {
-    const id = String(item.id || item.item_id || '').slice(0, 16);
-    const title = shortLabel(String(item.title || item.snippet || item.content || id).replace(/\s+/g, ' '), 84);
-    const reads = item.read_count ?? item.reads ?? 0;
-    const hits = item.search_hits ?? item.hits ?? 0;
-    return `- ${id} (reads=${reads}, hits=${hits}) ${title}`;
-  });
-  const lowReadLines = highHitLowRead.slice(0, 6).map((item) => {
-    const id = String(item.id || item.item_id || '').slice(0, 24);
-    const title = shortLabel(String(item.title || item.snippet || id).replace(/\s+/g, ' '), 72);
-    return `- ${id} (hits=${item.search_hits ?? item.hits ?? 0}, reads=${item.read_count ?? item.reads ?? 0}) ${title}`;
-  });
-  const truncLines = truncatedQueries.slice(0, 6).map((q) => `- "${q.query}" (truncated=${q.truncated ?? q.count ?? 1})`);
 
   if (ids.length === 1 && has('lint')) {
     const scopeLabel = tr(`${findings.length} 条 Lint 告警（${telScopeLabel}）`, `${findings.length} lint finding(s) (${telScopeLabel})`);
     const prompt = state.lang === 'en'
       ? [
-          `Use ew-knowledge-curate and ew-knowledge to fix ${findings.length} knowledge Lint finding(s) (${summaryLine}, scope=${state.telemetryScope || 'local'}).`,
+          `Use ew-knowledge-curate (and ew-knowledge where Wiki updates apply) to inspect and fix Lint findings in this workspace (scope=${scopeRaw}, time range=${telSinceLabel}).`,
           '',
-          'Lint findings:',
-          ...findingLines,
-          findings.length > findingLines.length ? `- (+${findings.length - findingLines.length} more; run \`evolve kb lint\`)` : '',
-          '',
-          'Steps:',
-          '1. Inspect each finding target (`evolve kb get <id> --resolved`) prioritizing P0 -> P1 -> P2.',
-          '2. Prepare minimal fixes (Wiki updates via `evolve kb propose`, never direct edits to `wiki/entries/`; stale/broken anchor updates; conflict or consolidation actions).',
-          `3. ${workspaceScratchGuardrail()}`,
-          '4. Present the fix plan for my approval before applying changes.',
-        ].filter(Boolean).join('\n')
+          'Guardrails:',
+          `- ${workspaceScratchGuardrail()}`,
+          '- Run live read-only diagnostics first and wait for my confirmation before applying any Wiki or KB changes.',
+        ].join('\n')
       : [
-          `请按 ew-knowledge-curate 与 ew-knowledge 技能修复当前工作区的 ${findings.length} 条健康告警 Lint（${summaryLine}，作用域：${telScopeLabel}）。`,
+          `请按 ew-knowledge-curate（涉及 Wiki 更新时遵循 ew-knowledge）检查并修复当前工作区的健康告警 Lint（作用域：${telScopeLabel}，时间范围：${telSinceLabel}）。`,
           '',
-          'Lint 告警摘要：',
-          ...findingLines,
-          findings.length > findingLines.length ? `- （另有 ${findings.length - findingLines.length} 条，可运行 \`evolve kb lint\` 查看全集）` : '',
-          '',
-          '请按以下步骤执行：',
-          '1. 按 P0 → P1 → P2 优先级读取相关条目原文（`evolve kb get <id> --resolved`）并对照代码核实；',
-          '2. 整理最小修复方案（涉及 Wiki 改动一律通过 `evolve kb propose`，严禁直接修改 `wiki/entries/`；失效锚点/过时内容更新或退役）；',
-          `3. ${workspaceScratchGuardrail()}`,
-          '4. 先给我输出修复清单，等我确认后再执行应用。',
-        ].filter(Boolean).join('\n');
+          '约束：',
+          `- ${workspaceScratchGuardrail()}`,
+          '- 请先基于最新实时状态完成诊断并给出整理方案，等我确认后再执行写入或应用。',
+        ].join('\n');
     return { prompt, scopeLabel };
   }
 
   const parts = [];
-  const blocks = [];
-  const steps = [];
+  const scopeNames = [];
   if (has('lint')) {
     parts.push(tr(`${findings.length} 条 Lint 告警`, `${findings.length} lint`));
-    blocks.push(
-      state.lang === 'en'
-        ? [findings.length ? `Lint findings (${summaryLine}):` : 'No Lint findings currently reported.', ...findingLines].join('\n')
-        : [findings.length ? `主要 Lint 告警（${summaryLine}）：` : '当前无 Lint 告警。', ...findingLines].join('\n'),
-    );
-    steps.push(
-      state.lang === 'en'
-        ? 'Inspect Lint findings in P0 -> P1 -> P2 order (`evolve kb lint`, `evolve kb get <id> --resolved`) and prepare minimal fixes.'
-        : '按 P0 → P1 → P2 优先级核查 Lint 告警（`evolve kb lint`、`evolve kb get <id> --resolved`），准备最小修复方案；',
-    );
+    scopeNames.push(tr('Lint 健康告警', 'Lint findings'));
   }
   if (has('zero_hits')) {
     parts.push(tr(`${zeroHitQueries.length} 零命中热点`, `${zeroHitQueries.length} zero-hit`));
-    blocks.push(
-      state.lang === 'en'
-        ? [zeroLines.length ? 'Zero-hit query hotspots:' : 'No zero-hit query hotspots.', ...zeroLines].join('\n')
-        : [zeroLines.length ? '零命中查询热点：' : '当前无零命中查询热点。', ...zeroLines].join('\n'),
-    );
-    steps.push(
-      state.lang === 'en'
-        ? 'Review repeated zero-hit queries (`evolve kb analytics`) and propose missing Wiki references or alias keywords via `evolve kb propose`.'
-        : '针对高频零命中查询词（`evolve kb analytics`），补齐缺失的 Wiki 入口或检索关键词（通过 `evolve kb propose`）；',
-    );
+    scopeNames.push(tr('零命中查询热点', 'Zero-hit query hotspots'));
   }
   if (has('promotions')) {
     parts.push(tr(`${promotionCandidates.length} 条待晋升记忆`, `${promotionCandidates.length} promotion candidate(s)`));
-    blocks.push(
-      state.lang === 'en'
-        ? [
-            promotionCandidates.length ? 'Promotion candidates from `kb analytics` (`promotion_candidates`):' : 'No promotion candidates currently reported.',
-            ...promoLines,
-            promotionCandidates.length > promoLines.length ? `- (+${promotionCandidates.length - promoLines.length} more; run \`evolve kb analytics --format compact\`)` : '',
-          ].filter(Boolean).join('\n')
-        : [
-            promotionCandidates.length ? '待晋升高频记忆（来自 `kb analytics` 的 `promotion_candidates`）：' : '当前无待晋升记忆候选。',
-            ...promoLines,
-            promotionCandidates.length > promoLines.length ? `- （另有 ${promotionCandidates.length - promoLines.length} 条，可运行 \`evolve kb analytics --format compact\` 查看）` : '',
-          ].filter(Boolean).join('\n'),
-    );
-    steps.push(
-      state.lang === 'en'
-        ? 'Inspect `promotion_candidates` with `evolve kb get <id>` and `evolve kb sources <id>`; for verified durable lessons, stage Wiki updates via `evolve kb propose` with `promoted_from: ["memory:<id>"]` (prefer folding into existing cohesive Wiki entries over fragmenting into extra pages; never invent rules just to pad counts);'
-        : '用 `evolve kb get <id>` 与 `evolve kb sources <id>` 核对 `promotion_candidates` 原文与证据，对值得长期固化的结论通过 `evolve kb propose` 附 `promoted_from: ["memory:<id>"]` 合并进现有 Wiki 或新建条目（禁止为凑数量硬拆条目）；',
-    );
+    scopeNames.push(tr('高频记忆晋升评估', 'Promotion candidates review'));
   }
   if (has('freshness')) {
     parts.push(tr('遥测信号与冷记忆巡检', 'Signals & consolidation'));
-    if (lowReadLines.length) {
-      blocks.push(
-        state.lang === 'en'
-          ? ['High-hit low-read entries (`high_hit_low_read`):', ...lowReadLines].join('\n')
-          : ['高命中低阅读条目（`high_hit_low_read`）：', ...lowReadLines].join('\n'),
-      );
-    }
-    if (truncLines.length) {
-      blocks.push(
-        state.lang === 'en'
-          ? ['Truncated constraint queries (`truncated_queries`):', ...truncLines].join('\n')
-          : ['高截断约束查询（`truncated_queries`）：', ...truncLines].join('\n'),
-      );
-    }
-    steps.push(
-      state.lang === 'en'
-        ? 'Audit `high_hit_low_read`, `truncated_queries`, `evolve kb lineage`, and non-conflicting cold memory folding via `evolve kb consolidate --mode auto --dry-run` (fold cold memories into `deep`/`fuzzy` without deleting originals; only supersede/retire conflicting or invalidated records);'
-        : '结合 `evolve kb analytics` 与 `evolve kb lineage` 巡检高命中低阅读（`high_hit_low_read`）、约束截断查询（`truncated_queries`）及冷记忆聚合候选（先运行 `evolve kb consolidate --mode auto --dry-run` 预演，非冲突冷记忆折叠不删除，仅对冲突/证伪记录做替换退役）；',
-    );
+    scopeNames.push(tr('遥测信号与冷记忆巡检', 'Telemetry signals & cold-memory consolidation'));
   }
   if (has('conflicts')) {
     parts.push(tr(`${openTelConflicts.length} 条未决冲突`, `${openTelConflicts.length} open conflict(s)`));
-    steps.push(
-      state.lang === 'en'
-        ? `Triage ${openTelConflicts.length} open conflict(s) (\`evolve kb conflicts --status unresolved\`) and fold incremental points into minimal proposals.`
-        : `联动排查 ${openTelConflicts.length} 条未决冲突（\`evolve kb conflicts --status unresolved\`），将增量要点并入提案并清理纯重叠；`,
-    );
+    scopeNames.push(tr('未决知识冲突联动', 'Unresolved knowledge conflicts'));
   }
 
-  const scopeLabel = `${telScopeLabel} · ${telSinceLabel}（${parts.join(' · ')}）`;
+  const scopeLabel = state.lang === 'en'
+    ? `${telScopeLabel} · ${telSinceLabel} (${parts.join(' · ')})`
+    : `${telScopeLabel} · ${telSinceLabel}（${parts.join(' · ')}）`;
   const prompt = state.lang === 'en'
     ? [
-        `Use ew-knowledge-curate (and ew-knowledge where Wiki updates apply) to run a health curation pass (scope=${state.telemetryScope || 'local'}, range=${telSinceLabel}; ${parts.join(', ')}).`,
+        'Use ew-knowledge-curate (and ew-knowledge where Wiki updates apply) to run a knowledge health curation pass in this workspace.',
+        `Scope: ${scopeRaw}, time range: ${telSinceLabel}.`,
+        `Selected areas: ${scopeNames.join(', ')}.`,
         '',
-        ...blocks,
-        '',
-        'Steps:',
-        ...steps.map((s, idx) => `${idx + 1}. ${s}`),
-        `${steps.length + 1}. ${workspaceScratchGuardrail()}`,
-        `${steps.length + 2}. Present a prioritized action plan and wait for my explicit confirmation before mutating Wiki (\`evolve kb propose\` -> \`apply\`, never edit \`wiki/entries/\` directly) or KB records.`,
-      ].filter((line, idx, arr) => !(line === '' && arr[idx - 1] === '')).join('\n')
+        'Guardrails:',
+        `- ${workspaceScratchGuardrail()}`,
+        '- Run live read-only diagnostics first and wait for my confirmation before applying any Wiki or KB changes.',
+      ].join('\n')
     : [
-        `请按 ew-knowledge-curate（涉及 Wiki 更新时遵循 ew-knowledge）对当前知识库做一次健康整理（作用域：${telScopeLabel}，时间范围：${telSinceLabel}；范围：${parts.join('、')}）。`,
+        '请按 ew-knowledge-curate（涉及 Wiki 更新时遵循 ew-knowledge）对当前工作区执行一次知识库健康整理。',
+        `作用域：${telScopeLabel}，时间范围：${telSinceLabel}。`,
+        `本次处理范围：${scopeNames.join('、')}。`,
         '',
-        ...blocks,
-        '',
-        '请按以下步骤执行：',
-        ...steps.map((s, idx) => `${idx + 1}. ${s}`),
-        `${steps.length + 1}. ${workspaceScratchGuardrail()}`,
-        `${steps.length + 2}. 先输出按优先级排序的整理方案，等我确认后再执行写入与应用（Wiki 改动一律走 \`evolve kb propose\` → \`apply\`，严禁直接修改 \`wiki/entries/\`）。`,
-      ].filter((line, idx, arr) => !(line === '' && arr[idx - 1] === '')).join('\n');
+        '约束：',
+        `- ${workspaceScratchGuardrail()}`,
+        '- 请先基于最新实时状态完成诊断并给出整理方案，等我确认后再执行写入或应用。',
+      ].join('\n');
 
   return { prompt, scopeLabel };
 }

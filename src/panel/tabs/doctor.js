@@ -1,21 +1,17 @@
 function buildProjectSkillEvolvePrompt() {
   if (state.lang === 'en') {
     return [
-      'Run /workflow-evolve to review recent run history, reminders, and knowledge signals for this project.',
+      'Run /workflow-evolve to review recent project history, reminders, and signals for confirmed Skill or workflow improvements.',
       '',
-      'Steps:',
-      '1. Start with existing candidate and receipt evidence (`evolve kb closeouts`, `evolve kb candidates show`, `evolve kb reminders`) without repeating model extraction by default; supplement with local `evolve history collect` / `evolve history search --signals-only` only when attribution is unresolved.',
-      '2. Apply Four-Way Triage to separate deterministic repo checks, Wiki updates (`ew-knowledge`), targeted Skill modifications (`patch`/`consolidate`/`retire`), and new Skill creation (`ew-skill-design`).',
-      '3. Present the evolution strategy and wait for my explicit approval before modifying any Skill package; after applying, verify with `evolve skill validate --all --working-tree` and sync via `evolve skill sync`.',
+      'Guardrails:',
+      '- Present the assessment and proposed strategy first, and wait for my explicit approval before modifying any Skill files.',
     ].join('\n');
   }
   return [
     '请运行 /workflow-evolve 对当前项目做一轮 Skill 自我演进评估。',
     '',
-    '请按以下步骤执行：',
-    '1. 优先复用已有收尾与提醒证据（`evolve kb closeouts`、`evolve kb candidates show`、`evolve kb reminders`），默认不重复模型抽取；仅在归因不明时补充纯本地 `evolve history collect` / `evolve history search --signals-only`；',
-    '2. 按四路分流区分确定性代码检查、Wiki 更新（`ew-knowledge`）、Skill 定向修改（`patch`/`consolidate`/`retire`）与新 Skill 创建（`ew-skill-design`）；',
-    '3. 先输出《自进化策略》等我明确批准后再修改任何 Skill 文件，完成后运行 `evolve skill validate --all --working-tree` 校验并按需执行 `evolve skill sync`。',
+    '约束：',
+    '- 请先基于最新证据输出评估结论与演进方案，等我明确批准后再修改任何 Skill 文件。',
   ].join('\n');
 }
 
@@ -25,49 +21,36 @@ function doctorBoolPill(ok, yesText = tr('已就绪', 'Ready'), noText = tr('未
 
 function buildSkillConsolidatePrompt() {
   const entry = (state.skillLearnings && state.skillLearnings.entry) || '';
-  const dLearn = (state.skillLearnings && state.skillLearnings.data) || {};
-  const reasons = Array.isArray(dLearn.reasons) ? dLearn.reasons.join('; ') : '';
   if (state.lang === 'en') {
     return [
-      `Use the ew-skill-design skill to consolidate bloated inline learnings in \`${entry}\`.`,
-      reasons ? `Triggers: ${reasons}` : '',
-      `Stats: total=${dLearn.total ?? 0}, inline=${dLearn.inline ?? 0}, observed_runs=${dLearn.observed_runs ?? 0}.`,
+      `Use the ew-skill-design skill to consolidate inline learnings in \`${entry}\`.`,
       '',
-      'Review inline learnings, fold durable rules cleanly into the Skill instructions/references, bump frontmatter `version`, present the diff plan for my approval, and run `evolve skill validate --all --working-tree` (plus `evolve skill sync` if needed) after applying.',
-    ].filter(Boolean).join('\n');
-  }
-  return [
-    `请按 ew-skill-design 技能整合 \`${entry}\` 中膨胀的内联学习条目。`,
-    reasons ? `触发原因：${reasons}` : '',
-    `统计信息：总条目=${dLearn.total ?? 0}，内联=${dLearn.inline ?? 0}，观测运行=${dLearn.observed_runs ?? 0}。`,
-    '',
-    '请先审查所有内联学习条目，将可复用规则精炼归入 Skill 正文或 references 并递增 frontmatter `version`，输出变更方案等我确认后再落盘，执行 `evolve skill validate --all --working-tree` 校验并按需同步宿主（`evolve skill sync`）。',
-  ].filter(Boolean).join('\n');
-}
-
-function buildSkillValFixPrompt() {
-  const skValNow = state.skillValidate;
-  const failed = Array.isArray(skValNow && skValNow.failedResults)
-    ? skValNow.failedResults
-    : ((skValNow && Array.isArray(skValNow.results)) ? skValNow.results.filter((r) => !r.ok) : []);
-  const lines = failed.slice(0, 12).map((r) => `- ${r.command}: ${r.error || 'validation failed'}`);
-  if (state.lang === 'en') {
-    return [
-      `Use the ew-skill-design skill to fix ${failed.length} failed Skill contract validation check(s).`,
-      '',
-      'Failed checks:',
-      ...lines,
-      '',
-      'Inspect each failing Skill package (`SKILL.md`, frontmatter, required links, contract schema), propose minimal fixes for my approval, and re-run `evolve skill validate --all --working-tree` to verify.',
+      'Guardrails:',
+      '- Inspect live learnings and the target Skill package first, then wait for my confirmation before editing.',
     ].join('\n');
   }
   return [
-    `请按 ew-skill-design 技能修复当前项目的 ${failed.length} 项 Skill 契约校验失败。`,
+    `请按 ew-skill-design 技能整合 \`${entry}\` 中的内联学习条目。`,
     '',
-    '失败项列表：',
-    ...lines,
+    '约束：',
+    '- 请先查看目标 Skill 与学习条目现状并给出整合方案，等我确认后再落盘修改。',
+  ].join('\n');
+}
+
+function buildSkillValFixPrompt() {
+  if (state.lang === 'en') {
+    return [
+      'Use the ew-skill-design skill to inspect and fix Skill validation failures in this workspace.',
+      '',
+      'Guardrails:',
+      '- Run live Skill validation first and wait for my confirmation before modifying any Skill files.',
+    ].join('\n');
+  }
+  return [
+    '请按 ew-skill-design 技能排查并修复当前项目的 Skill 校验失败项。',
     '',
-    '请逐一检查失败的 Skill 包（`SKILL.md`、frontmatter、必读链接、契约字段），先列出修复方案等我确认后再修改，并用 `evolve skill validate --all --working-tree` 复验通过。',
+    '约束：',
+    '- 请先运行实时校验确认失败原因并给出修复方案，等我确认后再修改任何 Skill 文件。',
   ].join('\n');
 }
 
@@ -80,29 +63,20 @@ function buildSkillMergeConflictPrompt() {
     ? state.skillUpdateResult.preserved
     : [];
   const conflictNames = Array.from(new Set([...preservedNames, ...modNames]));
-  const warnLines = Array.isArray(state.skillUpdateResult && state.skillUpdateResult.warnings)
-    ? state.skillUpdateResult.warnings.slice(0, 8)
-    : [];
   if (state.lang === 'en') {
     return [
       `Use the ew-skill-design skill to resolve Skill update conflicts for: ${conflictNames.join(', ') || 'locally modified skills'}.`,
-      warnLines.length ? `\nCLI warnings:\n${warnLines.map((w) => `- ${w}`).join('\n')}` : '',
       '',
-      'Steps:',
-      '1. Inspect `evolve skill status --format json` and compare local modifications against the bundled CLI skill version.',
-      '2. Preserve intentional project customizations while merging upstream improvements cleanly.',
-      '3. Present the diff plan for my approval before modifying `.evolve/skills/`, then run `evolve skill validate --all --working-tree` and `evolve skill link apply`.',
-    ].filter(Boolean).join('\n');
+      'Guardrails:',
+      '- Inspect live diffs between local customizations and upstream versions first, and wait for my confirmation before modifying `.evolve/skills/`.',
+    ].join('\n');
   }
   return [
-    `请按 ew-skill-design 技能协助处理项目 Skill 更新冲突：${conflictNames.join('、') || '本地已修改 Skill'}。`,
-    warnLines.length ? `\nCLI 告警信息：\n${warnLines.map((w) => `- ${w}`).join('\n')}` : '',
+    `请按 ew-skill-design 技能处理项目 Skill 更新冲突：${conflictNames.join('、') || '本地已修改 Skill'}。`,
     '',
-    '请按以下步骤执行：',
-    '1. 运行 `evolve skill status --format json`，对比本地已修改的 Skill 与当前 CLI 内置版本的差异；',
-    '2. 梳理哪些是有意保留的项目定制改动、哪些是上游新版更新，给出安全合并方案；',
-    '3. 先输出变更清单等我确认后再落盘，并运行 `evolve skill validate --all --working-tree` 与 `evolve skill link apply` 验证通过。',
-  ].filter(Boolean).join('\n');
+    '约束：',
+    '- 请先对比本地定制与上游版本差异并给出合并方案，等我确认后再修改 `.evolve/skills/`。',
+  ].join('\n');
 }
 
 function renderDoctorSkillsSection() {

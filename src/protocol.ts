@@ -355,6 +355,7 @@ export interface WorkflowExecutionProgressInput {
   sessionId: string
   planRunId?: string
   executeRunId?: string
+  executeRunIds?: string[]
   executeRunStatus?: string
   executeStartedAt?: string
 }
@@ -370,6 +371,7 @@ export interface WorkflowTaskProgressItem {
   files: string[]
   matchedFiles?: string[]
   summaryPath?: string
+  completedInRunId?: string
   worktreeName?: string
   worktreeBranch?: string
   verification?: string
@@ -385,6 +387,22 @@ export interface WorkflowWaveProgressItem {
   completedCount: number
   totalCount: number
   tasks: WorkflowTaskProgressItem[]
+}
+
+export interface WorkflowPhaseProgressItem {
+  phase: string
+  status: 'completed' | 'partial' | 'running' | 'blocked' | 'pending'
+  completedCount: number
+  totalCount: number
+  waveCount: number
+}
+
+export interface WorkflowRunProgressSummary {
+  runId: string
+  executionStatus?: 'completed' | 'partial' | 'blocked'
+  completedTaskIds: string[]
+  cumulativeCompleted: number
+  totalTasks: number
 }
 
 export interface WorkflowWorktreeActivity {
@@ -405,10 +423,13 @@ export interface WorkflowExecutionProgressResponse {
   sessionId: string
   planRunId: string | null
   executeRunId: string | null
+  executionStatus?: 'completed' | 'partial' | 'blocked' | 'running' | 'pending'
   totalTasks: number
   completedTasks: number
   activeWaveId: string | null
   waves: WorkflowWaveProgressItem[]
+  phases?: WorkflowPhaseProgressItem[]
+  runs?: WorkflowRunProgressSummary[]
   worktrees: WorkflowWorktreeActivity[]
   scannedAt: number
   reason?: string

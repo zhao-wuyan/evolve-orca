@@ -112,281 +112,154 @@ function extractConflictKindFromReason(reason) {
 
 function buildConflictCuratePrompt(list, scopeLabel, candidateLookup) {
   const items = Array.isArray(list) ? list : [];
-  const conflictOnly = items.filter((c) => c.relation === 'conflict');
-  const overlapOnly = items.filter((c) => c.relation !== 'conflict');
-  const targetMap = new Map();
-  for (const c of items) {
-    const rid = c.right_id || '(evidence)';
-    targetMap.set(rid, (targetMap.get(rid) || 0) + 1);
-  }
-  const targetLines = Array.from(targetMap.entries()).map(([rid, cnt]) => {
-    const title = getConflictTargetTitle(rid);
-    if (state.lang === 'en') {
-      return title && title !== rid ? `- ${rid} (${title}): ${cnt}` : `- ${rid}: ${cnt}`;
-    }
-    return title && title !== rid ? `- ${rid}（${title}）：${cnt} 条` : `- ${rid}：${cnt} 条`;
-  });
   const isSingle = items.length === 1;
   if (isSingle) {
     const c = items[0];
     const cid = c.conflict_id || c.id || '';
-    const cand = candidateLookup ? candidateLookup.get(c.left_id) : null;
-    const candText = cand ? String(cand.title || cand.content || '').trim().slice(0, 220) : '';
     const rightTitle = getConflictTargetTitle(c.right_id);
     if (state.lang === 'en') {
       return [
         `Use the ew-knowledge-curate skill to review and resolve knowledge conflict ${cid} (${c.relation || 'conflict'}).`,
-        `- Left: ${c.left_id}${candText ? ` — "${candText}"` : ''}`,
+        `- Left: ${c.left_id}`,
         `- Right: ${c.right_id || 'evidence'}${rightTitle && rightTitle !== c.right_id ? ` (${rightTitle})` : ''}`,
         '',
-        'Steps:',
-        '1. Read both full texts (read closeout candidates via `evolve kb closeouts` + `evolve kb candidates show <receipt-id> --project <project-id>` if `candidate:*`, and read Wiki entries via `evolve kb get <id> --resolved`).',
-        '2. Summarize whether this is a real contradiction, an incremental addition, or a duplicate overlap, and recommend the resolution (`resolved_merged` / `resolved_superseded` / `dismissed`).',
-        '3. If the Wiki needs an update, stage a `evolve kb propose` draft only (never edit `wiki/entries/` directly or apply without confirmation).',
-        `4. ${workspaceScratchGuardrail()}`,
-        '5. Wait for my confirmation before running `evolve kb apply` or `evolve kb conflicts resolve`.',
+        'Guardrails:',
+        `- ${workspaceScratchGuardrail()}`,
+        '- Inspect the live full texts first and wait for my confirmation before applying any Wiki changes or resolving the conflict.',
       ].join('\n');
     }
     return [
-      `请按 ew-knowledge-curate 技能协助审阅并裁决这条知识冲突：${cid}（关系：${c.relation || 'conflict'}）。`,
-      `- 左侧：${c.left_id}${candText ? ` —— 「${candText}」` : ''}`,
+      `请按 ew-knowledge-curate 技能审阅并裁决这条知识冲突：${cid}（关系：${c.relation || 'conflict'}）。`,
+      `- 左侧：${c.left_id}`,
       `- 右侧：${c.right_id || '证据反馈'}${rightTitle && rightTitle !== c.right_id ? `（${rightTitle}）` : ''}`,
       '',
-      '请按以下步骤处理：',
-      '1. 读取两边完整正文（`candidate:*` 通过 `evolve kb closeouts` 与 `evolve kb candidates show <receipt-id> --project <project-id>` 读取，Wiki 条目用 `evolve kb get <id> --resolved` 读取）；',
-      '2. 判断属于真实矛盾、值得吸收的新增要点，还是纯重复重叠，并给出推荐裁决（resolved_merged / resolved_superseded / dismissed）；',
-      '3. 若需要更新 Wiki，仅通过 `evolve kb propose` 暂存变更提案（禁止直接改写 wiki/entries/ 或未经确认执行 apply）；',
-      `4. ${workspaceScratchGuardrail()}`,
-      '5. 呈现简洁结论等我确认后，再执行 `evolve kb apply` 和 `evolve kb conflicts resolve`。',
+      '约束：',
+      `- ${workspaceScratchGuardrail()}`,
+      '- 请先读取最新原文完成评估并给出裁决方案，等我确认后再执行写入或裁决。',
     ].join('\n');
   }
 
-  const sampleIds = items.slice(0, 12).map((c) => c.conflict_id || c.id).filter(Boolean);
-  const moreCount = Math.max(0, items.length - sampleIds.length);
+  const targetIds = Array.from(new Set(items.map((c) => c.right_id).filter(Boolean)));
+  const targetSummary = targetIds.length === 1
+    ? (() => {
+        const rid = targetIds[0];
+        const title = getConflictTargetTitle(rid);
+        return title && title !== rid
+          ? (state.lang === 'en' ? `${rid} (${title})` : `${rid}（${title}）`)
+          : rid;
+      })()
+    : '';
   if (state.lang === 'en') {
     return [
-      `Use the ew-knowledge-curate skill to batch-curate ${items.length} unresolved knowledge conflict(s) (${conflictOnly.length} conflict, ${overlapOnly.length} overlap).`,
+      'Use the ew-knowledge-curate skill to review and resolve unresolved knowledge conflicts in this workspace.',
       scopeLabel ? `Scope: ${scopeLabel}` : '',
-      'Target entries involved:',
-      ...targetLines,
-      sampleIds.length ? `Conflict IDs: ${sampleIds.join(', ')}${moreCount ? ` (+${moreCount} more; run \`evolve kb conflicts --status unresolved\`)` : ''}` : '',
+      targetSummary ? `Target entry: ${targetSummary}` : '',
       '',
-      'Steps:',
-      '1. Read the full texts of the target Wiki entries (`evolve kb get <id> --resolved`) and the associated closeout candidates (`evolve kb closeouts` + `evolve kb candidates show <receipt-id> --project <project-id>`).',
-      '2. Group and deduplicate them, then present a concise triage table:',
-      '   - Real conflicts: highlight exact contradiction & recommended choice;',
-      '   - Valuable incremental points: consolidate into minimal `evolve kb propose` Wiki update draft(s) (do not apply yet, never write `wiki/entries/` directly);',
-      '   - Redundant overlaps already covered by Wiki: list for batch `evolve kb conflicts resolve --status dismissed` or `resolved_superseded`.',
-      `3. ${workspaceScratchGuardrail()}`,
-      '4. Wait for my approval on the table before executing batch `kb apply` and `kb conflicts resolve`.',
+      'Guardrails:',
+      `- ${workspaceScratchGuardrail()}`,
+      '- Inspect live conflicts and full texts first, then wait for my confirmation before applying any Wiki changes or resolving conflicts.',
     ].filter(Boolean).join('\n');
   }
   return [
-    `请按 ew-knowledge-curate 技能批量整理当前工作区的 ${items.length} 条未决知识冲突（其中 ${conflictOnly.length} 条真实冲突 conflict，${overlapOnly.length} 条主题重叠 overlap）。`,
+    '请按 ew-knowledge-curate 技能整理并裁决当前工作区的未决知识冲突。',
     scopeLabel ? `处理范围：${scopeLabel}` : '',
-    '涉及目标条目：',
-    ...targetLines,
-    sampleIds.length ? `冲突 ID：${sampleIds.join(', ')}${moreCount ? `（另有 ${moreCount} 条，可运行 evolve kb conflicts --status unresolved 查看全集）` : ''}` : '',
+    targetSummary ? `目标条目：${targetSummary}` : '',
     '',
-    '请按以下步骤执行：',
-    '1. 读取涉及的目标 Wiki 正文（`evolve kb get <id> --resolved`）及对应收尾候选原文（`evolve kb closeouts` 与 `evolve kb candidates show <receipt-id> --project <project-id>`）；',
-    '2. 去重归类后，先给我输出一张精简裁决汇总表：',
-    '   - 真实冲突（conflict）：标出具体矛盾点与建议取舍；',
-    '   - 值得吸收的新增要点：合并打包成尽量少的 `evolve kb propose` 提案暂存（先不要 apply，严禁直接修改 `wiki/entries/`）；',
-    '   - 已被 Wiki 覆盖的纯重叠（overlap）：列出清单建议批量 `dismissed` 或 `resolved_superseded`；',
-    `3. ${workspaceScratchGuardrail()}`,
-    '4. 等我确认方案后，再批量执行 `evolve kb apply` 和 `evolve kb conflicts resolve`。',
+    '约束：',
+    `- ${workspaceScratchGuardrail()}`,
+    '- 请先基于最新实时状态核对原文并给出裁决方案，等我确认后再执行写入或裁决。',
   ].filter(Boolean).join('\n');
 }
 
 function buildHarvestCandidatesPrompt(candidates) {
-  const list = Array.isArray(candidates) ? candidates : [];
-  const sampleLines = list.slice(0, 18).map((c, idx) => {
-    const cid = String(c.id || c.candidate_id || idx);
-    const kind = String(c.candidate_kind || 'candidate');
-    const rs = c.route_state && c.route_state.route ? ` [${c.route_state.route}/${c.route_state.status || 'routed'}]` : '';
-    const title = shortLabel(String(c.title || c.content || cid).replace(/\s+/g, ' '), 88);
-    return `- ${String(c.closeoutId || '').slice(0, 10)}:${cid.slice(0, 14)} (${kind}${rs}) ${title}`;
-  });
-  const more = Math.max(0, list.length - sampleLines.length);
   if (state.lang === 'en') {
     return [
-      `Use the ew-knowledge skill (closeout & candidate governance protocol) to review ${list.length} pending harvest candidate(s) in this workspace.`,
+      'Use the ew-knowledge skill to review pending harvest candidates in this workspace.',
       '',
-      'Candidate summary:',
-      ...sampleLines,
-      more ? `- (+${more} more; inspect via \`evolve kb closeouts\` and \`evolve kb candidates show <receipt-id> --project <project-id>\`)` : '',
-      '',
-      'Steps:',
-      '1. Inspect candidate details via `evolve kb closeouts` / `evolve kb candidates show` and search existing Wiki & working memory (`evolve search`) to avoid duplicating already-documented rules or facts.',
-      '2. Group and classify each candidate into:',
-      '   - Publish / update Wiki: stage via `evolve kb propose` (never write `wiki/entries/` directly; `kb candidates publish` applies only to brand-new standalone `reference` entries with no related entries);',
-      '   - Route to Skill or deterministic check via `evolve kb candidates route` (`skill-design` / `skill-addition` -> hand off to `/workflow-evolve` / `ew-skill-design`; `deterministic-check` -> repo code/lint/test);',
-      '   - Low-value or already-covered items: defer (leave unpublished; never fabricate `duplicate` verdicts just to clear the backlog).',
-      `3. ${workspaceScratchGuardrail()}`,
-      '4. Present a concise review table with fixed candidate IDs and wait for my explicit confirmation before executing `kb propose` / `kb apply` / `kb candidates publish` / `kb candidates route`.',
-    ].filter(Boolean).join('\n');
+      'Guardrails:',
+      `- ${workspaceScratchGuardrail()}`,
+      '- Inspect live pending candidates first and wait for my confirmation before publishing, staging, or routing any entries.',
+    ].join('\n');
   }
   return [
-    `请按 ew-knowledge 技能（收尾与候选晋升协议）批量审阅当前工作区的 ${list.length} 条提炼候选。`,
+    '请按 ew-knowledge 技能审阅并处理当前工作区的待处理提炼候选。',
     '',
-    '候选摘要：',
-    ...sampleLines,
-    more ? `- （另有 ${more} 条，可通过 \`evolve kb closeouts\` 与 \`evolve kb candidates show <receipt-id> --project <project-id>\` 查看全集）` : '',
-    '',
-    '请按以下步骤执行：',
-    '1. 通过 `evolve kb closeouts` / `evolve kb candidates show` 核对候选详情，并先检索现有 Wiki 与工作记忆（`evolve search`）排查重复覆盖；',
-    '2. 对候选去重归类，输出一张带固定候选 ID 的精简分流表：',
-    '   - 发布或更新 Wiki：合并生成 `evolve kb propose` 草案（严禁直接改写 `wiki/entries/`；`kb candidates publish` 仅限无关联条目的全新 `reference`）；',
-    '   - 路由到 Skill 或确定性检查：通过 `evolve kb candidates route` 标记（`skill-design` / `skill-addition` 交由 `/workflow-evolve` / `ew-skill-design`，`deterministic-check` 落到代码/Lint/测试）；',
-    '   - 重复或低价值噪音：建议延期不发布（defer，不得为清空待办伪造 `duplicate` 裁决）；',
-    `3. ${workspaceScratchGuardrail()}`,
-    '4. 等我对固定 ID 与动作明确确认后，再执行 `kb propose` / `kb apply` / `kb candidates publish` / `kb candidates route`。',
-  ].filter(Boolean).join('\n');
+    '约束：',
+    `- ${workspaceScratchGuardrail()}`,
+    '- 请先基于最新实时状态核对候选并给出分流方案，等我确认后再执行发布、提案或路由操作。',
+  ].join('\n');
 }
 
 function buildPendingChangesPrompt(changes) {
-  const list = Array.isArray(changes) ? changes : [];
-  const sampleLines = list.slice(0, 15).map((ch) => {
-    const id = String(ch.change_id || ch.id || '');
-    const entry = String(ch.entry || ch.path || ch.title || id);
-    const scope = String(ch.scope || 'project');
-    const op = String(ch.op || ch.action || 'update');
-    return `- ${id} [${scope}/${op}] ${shortLabel(entry, 80)}`;
-  });
   if (state.lang === 'en') {
     return [
-      `Use the ew-knowledge skill to review ${list.length} pending Wiki change proposal(s) before applying.`,
+      'Use the ew-knowledge skill to review pending Wiki change proposals in this workspace.',
       '',
-      'Pending proposals:',
-      ...sampleLines,
-      '',
-      'Steps:',
-      '1. Inspect each proposal diff and verify file paths, line anchors, and technical claims against the current repository state.',
-      '2. Check for conflicts with existing Wiki constraints/references.',
-      '3. Present a concise Apply / Revise (new `evolve kb propose`) / Defer (leave unapplied) recommendation table and wait for my explicit approval before running `evolve kb apply` or staging revisions.',
-    ].filter(Boolean).join('\n');
+      'Guardrails:',
+      '- Inspect live proposal diffs against the current repository first and wait for my confirmation before applying or staging revisions.',
+    ].join('\n');
   }
   return [
-    `请按 ew-knowledge 技能复核当前工作区的 ${list.length} 条待应用 Wiki 变更提案。`,
+    '请按 ew-knowledge 技能复核当前工作区的待应用 Wiki 变更提案。',
     '',
-    '待应用提案：',
-    ...sampleLines,
-    '',
-    '请按以下步骤执行：',
-    '1. 逐条核对提案 Diff 与当前代码仓库现状（文件路径、符号、约束是否已漂移或过期）；',
-    '2. 检查是否与现有 Wiki 约束/参考存在矛盾或重复；',
-    '3. 输出「建议应用 / 建议重新 `kb propose` 修订 / 建议暂缓不应用（defer）」清单，等我明确确认后再执行 `evolve kb apply` 或暂存修订提案。',
-  ].filter(Boolean).join('\n');
+    '约束：',
+    '- 请先基于最新实时状态核对提案 Diff 与代码库现状并给出结论，等我确认后再执行应用或修订。',
+  ].join('\n');
 }
 
 function buildRemindersPrompt(reminders, mode) {
-  const list = Array.isArray(reminders) ? reminders : [];
-  const evolveSignals = list.filter((r) => String(r.kind || '').toLowerCase() === 'evolve_signal');
-  const closeoutCands = list.filter((r) => String(r.kind || '').toLowerCase() !== 'evolve_signal');
-  const targetList = mode === 'evolve_signals'
-    ? evolveSignals
-    : (mode === 'closeout_candidates' ? closeoutCands : list);
-  const sampleLines = targetList.slice(0, 18).map((r) => {
-    const id = String(r.id || '').slice(0, 16);
-    const kind = String(r.kind || 'reminder');
-    const host = String(r.host || 'workflow');
-    const sid = String(r.session_id || '').slice(0, 16);
-    const sum = shortLabel(String(r.summary || r.message || id).replace(/\s+/g, ' '), 84);
-    return `- [${kind}] ${id} (${host}:${sid}) ${sum}`;
-  });
-  const more = Math.max(0, targetList.length - sampleLines.length);
-
   if (mode === 'evolve_signals') {
     if (state.lang === 'en') {
       return [
-        `Run /workflow-evolve to investigate ${targetList.length} self-evolution signal reminder(s) in this workspace.`,
+        'Run /workflow-evolve to investigate open self-evolution signal reminders (evolve_signal) in this workspace.',
         '',
-        'Signals:',
-        ...sampleLines,
-        more ? `- (+${more} more; run \`evolve kb reminders --json\`)` : '',
-        '',
-        'Steps:',
-        '1. Inspect the underlying host transcripts and evidence for each signal to distinguish confirmed Skill/process defects from ordinary code/UI adjustments.',
-        '2. For confirmed Skill defects, propose minimal targeted Skill updates (or deterministic checks) following `/workflow-evolve` and `ew-skill-design`; for non-Skill noise, recommend `evolve kb reminders ack`.',
-        '3. Present your findings and wait for my explicit approval before modifying any Skill files or acknowledging reminders.',
-      ].filter(Boolean).join('\n');
+        'Guardrails:',
+        '- Inspect live reminders and supporting evidence first, and wait for my explicit approval before modifying any Skill files or acknowledging reminders.',
+      ].join('\n');
     }
     return [
-      `请按 /workflow-evolve 技能排查当前工作区的 ${targetList.length} 条自演进信号（evolve_signal）提醒。`,
+      '请按 /workflow-evolve 排查当前工作区的自演进信号（evolve_signal）提醒。',
       '',
-      '待排查信号：',
-      ...sampleLines,
-      more ? `- （另有 ${more} 条，可运行 \`evolve kb reminders --json\` 查看全集）` : '',
-      '',
-      '请按以下步骤执行：',
-      '1. 回溯每条信号对应的宿主会话与证据，区分「已确认的 Skill/流程缺陷」与「普通代码/样式微调」；',
-      '2. 对确认的 Skill 缺陷给出最小化修改或新增确定性检查方案（遵循 `/workflow-evolve` 与 `ew-skill-design`），对非 Skill 缺陷建议直接 `evolve kb reminders ack`；',
-      '3. 先输出诊断结论等我明确批准后，再修改任何 Skill 文件或确认提醒。',
-    ].filter(Boolean).join('\n');
+      '约束：',
+      '- 请先基于最新实时状态核查对应会话与证据并给出诊断方案，等我明确批准后再修改 Skill 文件或确认提醒。',
+    ].join('\n');
   }
 
   if (mode === 'closeout_candidates') {
     if (state.lang === 'en') {
       return [
-        `Use the ew-knowledge skill to triage ${targetList.length} closeout reminder(s) in this workspace.`,
+        'Use the ew-knowledge skill to triage open closeout candidate reminders (closeout_candidate) in this workspace.',
         '',
-        'Closeout reminders:',
-        ...sampleLines,
-        more ? `- (+${more} more; run \`evolve kb reminders --json\`)` : '',
-        '',
-        'Steps:',
-        '1. Group reminders by conversation/session and check existing Wiki & working memory first to see what is already recorded.',
-        '2. Note that `evolve kb harvest conversation` performs a full rescan and only produces staged candidates (not Wiki writes). If most conclusions of a session are already in the KB with only 1–2 incremental facts left, prefer `evolve kb reminders ack` + targeted `evolve kb add` instead of full-thread harvest to avoid duplicate candidates/conflicts.',
-        `3. ${workspaceScratchGuardrail()}`,
-        '4. Present a concise triage plan (Harvest / Ack + Incremental kb add / Ack) and wait for my confirmation before running commands.',
-      ].filter(Boolean).join('\n');
+        'Guardrails:',
+        `- ${workspaceScratchGuardrail()}`,
+        '- Inspect live reminders and existing KB coverage first, and wait for my confirmation before harvesting, recording, or acknowledging reminders.',
+      ].join('\n');
     }
     return [
-      `请按 ew-knowledge 技能分诊处理当前工作区的 ${targetList.length} 条收尾候选提醒（closeout_candidate）。`,
+      '请按 ew-knowledge 技能分诊处理当前工作区的收尾候选提醒（closeout_candidate）。',
       '',
-      '收尾提醒摘要：',
-      ...sampleLines,
-      more ? `- （另有 ${more} 条，可运行 \`evolve kb reminders --json\` 查看全集）` : '',
-      '',
-      '请按以下步骤执行：',
-      '1. 按会话归并提醒，先核对现有 Wiki 与记忆库中已沉淀的记录，排查重复项；',
-      '2. 注意 `evolve kb harvest conversation` 会全量重扫会话且仅产出暂存候选（不直接写 Wiki）：若某会话大部分结论已入库、仅剩少量增量，优先走「`evolve kb reminders ack` + 单条 `evolve kb add`」，避免全量重扫制造重复候选与冲突；仅对高净值且尚未提炼的会话执行 `harvest conversation`；',
-      `3. ${workspaceScratchGuardrail()}`,
-      '4. 先输出分诊处理表（全量提炼 / 消除+增量补录 / 确认消除），等我确认后再执行命令。',
-    ].filter(Boolean).join('\n');
+      '约束：',
+      `- ${workspaceScratchGuardrail()}`,
+      '- 请先基于最新实时状态核对提醒与已有知识库并给出分诊方案，等我确认后再执行提炼、补录或确认消除。',
+    ].join('\n');
   }
 
   if (state.lang === 'en') {
     return [
-      `Use ew-knowledge (and /workflow-evolve for confirmed Skill signals) to triage ${list.length} open reminder(s) (${evolveSignals.length} evolve_signal, ${closeoutCands.length} closeout_candidate).`,
+      'Use ew-knowledge and /workflow-evolve to triage all open reminders (closeout_candidate and evolve_signal) in this workspace.',
       '',
-      'Reminders:',
-      ...sampleLines,
-      more ? `- (+${more} more; run \`evolve kb reminders --json\`)` : '',
-      '',
-      'Steps:',
-      '1. Group reminders by conversation/session and check existing Wiki & working memory first to see what is already recorded.',
-      '2. Note that `evolve kb harvest conversation` performs a full rescan and only produces staged candidates (not Wiki writes). If most conclusions of a session are already in the KB with only 1–2 incremental facts left, prefer `evolve kb reminders ack` + targeted `evolve kb add` instead of full-thread harvest to avoid duplicate candidates/conflicts.',
-      '3. Evaluate `evolve_signal` items to see if any reflect real Skill/workflow defects requiring `/workflow-evolve` vs routine fixes safe to `ack`.',
-      `4. ${workspaceScratchGuardrail()}`,
-      '5. Present a concise triage plan (Harvest / Ack + Incremental kb add / Workflow-Evolve / Ack) and wait for my confirmation before running commands.',
-    ].filter(Boolean).join('\n');
+      'Guardrails:',
+      `- ${workspaceScratchGuardrail()}`,
+      '- Inspect live reminders first and wait for my confirmation before running mutations, editing Skill files, or acknowledging reminders.',
+    ].join('\n');
   }
   return [
-    `请结合 ew-knowledge 与 /workflow-evolve 分诊处理当前工作区的 ${list.length} 条待处理提醒（其中 ${evolveSignals.length} 条演进信号，${closeoutCands.length} 条收尾候选）。`,
+    '请结合 ew-knowledge 与 /workflow-evolve 分诊处理当前工作区的全部待处理提醒（收尾候选与演进信号）。',
     '',
-    '提醒摘要：',
-    ...sampleLines,
-    more ? `- （另有 ${more} 条，可运行 \`evolve kb reminders --json\` 查看全集）` : '',
-    '',
-    '请按以下步骤执行：',
-    '1. 按会话归并提醒，先核对现有 Wiki 与记忆库中已沉淀的记录，排查重复项；',
-    '2. 注意 `evolve kb harvest conversation` 会全量重扫会话且仅产出暂存候选（不直接写 Wiki）：若某会话大部分结论已入库、仅剩少量增量，优先走「`evolve kb reminders ack` + 单条 `evolve kb add`」，避免全量重扫制造重复候选与冲突；仅对高净值且尚未提炼的会话执行 `harvest conversation`；',
-    '3. 检查 `evolve_signal` 是否属于真实的 Skill/流程缺陷（若是则走 `/workflow-evolve` 评估），普通排错/样式微调直接建议 `ack`；',
-    `4. ${workspaceScratchGuardrail()}`,
-    '5. 先输出分诊处理表（全量提炼 / 消除+增量补录 / 演进 / 确认消除），等我确认后再执行命令。',
-  ].filter(Boolean).join('\n');
+    '约束：',
+    `- ${workspaceScratchGuardrail()}`,
+    '- 请先基于最新实时状态完成排查并给出分诊方案，等我确认后再执行写入、修改 Skill 或确认提醒。',
+  ].join('\n');
 }
 
 function extractTriageActionBuckets(triageData) {
@@ -476,154 +349,46 @@ function buildTriageCompositePrompt(selectedIds, buckets) {
   if (has('reminders_evolve')) skills.push('/workflow-evolve');
 
   const scopeParts = [];
-  const sections = [];
-  let stepNo = 1;
-
+  const stageNames = [];
   if (has('reminders_closeout') && b.closeoutReminders.length) {
     scopeParts.push(tr(`${b.closeoutReminders.length} 条收尾提醒`, `${b.closeoutReminders.length} closeout reminder(s)`));
-    const lines = b.closeoutReminders.slice(0, 10).map((r) => {
-      const id = String(r.id || '').slice(0, 14);
-      const sum = shortLabel(String(r.summary || r.message || id).replace(/\s+/g, ' '), 72);
-      return `  - ${id} (${r.host || 'workflow'}:${String(r.session_id || '').slice(0, 12)}) ${sum}`;
-    });
-    const more = Math.max(0, b.closeoutReminders.length - lines.length);
-    sections.push(
-      state.lang === 'en'
-        ? [
-            `### ${stepNo++}. Closeout Reminders (${b.closeoutReminders.length} · ew-knowledge)`,
-            ...lines,
-            more ? `  - (+${more} more; run \`evolve kb reminders --json\`)` : '',
-            '  - Group by session and check existing Wiki/memory first. If most facts are already recorded, prefer `evolve kb reminders ack` + incremental `evolve kb add` rather than full-thread `harvest conversation` to avoid duplicate candidates/conflicts.',
-          ].filter(Boolean).join('\n')
-        : [
-            `### ${stepNo++}. 收尾候选提醒（${b.closeoutReminders.length} 条 · ew-knowledge）`,
-            ...lines,
-            more ? `  - （另有 ${more} 条，可运行 \`evolve kb reminders --json\` 查看）` : '',
-            '  - 按会话归并并先核对现有 Wiki/记忆；若大部分结论已入库，优先「`evolve kb reminders ack` + 单条 `evolve kb add`」，避免全量 `harvest conversation` 制造重复候选与冲突。',
-          ].filter(Boolean).join('\n'),
-    );
+    stageNames.push(tr('收尾候选提醒（ew-knowledge）', 'Closeout reminders (ew-knowledge)'));
   }
-
   if (has('candidates') && b.harvestCandidates.length) {
     scopeParts.push(tr(`${b.harvestCandidates.length} 条提炼候选`, `${b.harvestCandidates.length} harvest candidate(s)`));
-    const lines = b.harvestCandidates.slice(0, 10).map((c, idx) => {
-      const cid = String(c.id || c.candidate_id || idx);
-      const title = shortLabel(String(c.title || c.content || cid).replace(/\s+/g, ' '), 72);
-      return `  - ${String(c.closeoutId || '').slice(0, 10)}:${cid.slice(0, 12)} (${c.candidate_kind || 'candidate'}) ${title}`;
-    });
-    const more = Math.max(0, b.harvestCandidates.length - lines.length);
-    sections.push(
-      state.lang === 'en'
-        ? [
-            `### ${stepNo++}. Harvest Candidates (${b.harvestCandidates.length} · ew-knowledge)`,
-            ...lines,
-            more ? `  - (+${more} more; inspect via \`evolve kb closeouts\` and \`evolve kb candidates show <receipt-id> --project <project-id>\`)` : '',
-            '  - Deduplicate against existing Wiki/memory (`evolve search`), then classify into Wiki (`evolve kb propose`, or `kb candidates publish` only for standalone new references), Skill/check route (`evolve kb candidates route`), or defer without fabricating `duplicate` verdicts.',
-          ].filter(Boolean).join('\n')
-        : [
-            `### ${stepNo++}. 提炼候选分流（${b.harvestCandidates.length} 条 · ew-knowledge）`,
-            ...lines,
-            more ? `  - （另有 ${more} 条，可通过 \`evolve kb closeouts\` 与 \`evolve kb candidates show <receipt-id> --project <project-id>\` 查看）` : '',
-            '  - 先用 `evolve search` 去重，再分类为：合并进 `evolve kb propose` 草案（`kb candidates publish` 仅限无关联的全新 reference）/ `evolve kb candidates route` 路由到 Skill 或确定性检查 / 延期不发布（defer，不得伪造 `duplicate`）。',
-          ].filter(Boolean).join('\n'),
-    );
+    stageNames.push(tr('提炼候选分流（ew-knowledge）', 'Harvest candidates (ew-knowledge)'));
   }
 
   if (has('conflicts') && b.conflicts.length) {
-    const realN = b.conflicts.filter((c) => c.relation === 'conflict').length;
-    const ovN = b.conflicts.filter((c) => c.relation === 'overlap').length;
     scopeParts.push(tr(`${b.conflicts.length} 条冲突`, `${b.conflicts.length} conflict(s)`));
-    const targetMap = new Map();
-    for (const c of b.conflicts) {
-      const rid = c.right_id || '(evidence)';
-      targetMap.set(rid, (targetMap.get(rid) || 0) + 1);
-    }
-    const targetLines = Array.from(targetMap.entries()).slice(0, 10).map(([rid, cnt]) => {
-      const title = getConflictTargetTitle(rid);
-      return title && title !== rid ? `  - ${rid} (${title}): ${cnt}` : `  - ${rid}: ${cnt}`;
-    });
-    sections.push(
-      state.lang === 'en'
-        ? [
-            `### ${stepNo++}. Knowledge Conflicts (${b.conflicts.length}: ${realN} conflict, ${ovN} overlap · ew-knowledge-curate)`,
-            ...targetLines,
-            '  - Read target Wiki texts (`evolve kb get <id> --resolved`) and closeout candidates (`evolve kb closeouts` + `evolve kb candidates show <receipt-id> --project <project-id>`). Distinguish real contradictions, incremental points to fold into minimal `evolve kb propose` drafts, and pure overlaps to batch `dismissed`/`resolved_superseded`.',
-          ].join('\n')
-        : [
-            `### ${stepNo++}. 知识冲突裁决（${b.conflicts.length} 条：${realN} 冲突 · ${ovN} 重叠 · ew-knowledge-curate）`,
-            ...targetLines,
-            '  - 读取目标 Wiki 正文（`evolve kb get <id> --resolved`）与候选原文（`evolve kb closeouts` 与 `evolve kb candidates show <receipt-id> --project <project-id>`）；区分真实矛盾、值得吸收的新增要点（合并入最少 `evolve kb propose` 提案）与纯重叠（建议批量 `dismissed`/`resolved_superseded`）。',
-          ].join('\n'),
-    );
+    stageNames.push(tr('知识冲突裁决（ew-knowledge-curate）', 'Knowledge conflicts (ew-knowledge-curate)'));
   }
-
   if (has('changes') && b.changes.length) {
     scopeParts.push(tr(`${b.changes.length} 条 Wiki 变更`, `${b.changes.length} Wiki proposal(s)`));
-    const lines = b.changes.slice(0, 10).map((ch) => {
-      const id = String(ch.change_id || ch.id || '');
-      const entry = String(ch.entry || ch.path || ch.title || id);
-      return `  - ${id} [${ch.scope || 'project'}/${ch.op || ch.action || 'update'}] ${shortLabel(entry, 72)}`;
-    });
-    sections.push(
-      state.lang === 'en'
-        ? [
-            `### ${stepNo++}. Pending Wiki Proposals (${b.changes.length} · ew-knowledge)`,
-            ...lines,
-            '  - Verify proposal diffs against the current repo and reconcile them with any updates from candidates/conflicts above (Apply / Revise via new `kb propose` / Defer).',
-          ].join('\n')
-        : [
-            `### ${stepNo++}. 待应用 Wiki 变更复核（${b.changes.length} 条 · ew-knowledge）`,
-            ...lines,
-            '  - 对照当前代码库核验提案 Diff，并与前面候选/冲突的合并建议对齐，给出「应用 / 重新 `kb propose` 修订 / 暂缓不应用（defer）」结论。',
-          ].join('\n'),
-    );
+    stageNames.push(tr('待应用 Wiki 变更复核（ew-knowledge）', 'Pending Wiki proposals (ew-knowledge)'));
   }
-
   if (has('reminders_evolve') && b.evolveReminders.length) {
     scopeParts.push(tr(`${b.evolveReminders.length} 条演进信号`, `${b.evolveReminders.length} evolve signal(s)`));
-    const lines = b.evolveReminders.slice(0, 10).map((r) => {
-      const id = String(r.id || '').slice(0, 14);
-      const sum = shortLabel(String(r.summary || r.message || id).replace(/\s+/g, ' '), 72);
-      return `  - ${id} (${r.host || 'workflow'}:${String(r.session_id || '').slice(0, 12)}) ${sum}`;
-    });
-    sections.push(
-      state.lang === 'en'
-        ? [
-            `### ${stepNo++}. Self-Evolution Signals (${b.evolveReminders.length} · /workflow-evolve)`,
-            ...lines,
-            '  - Trace host transcripts/evidence to separate confirmed Skill/process defects (propose minimal Skill updates or deterministic checks) from ordinary code/UI adjustments (recommend `evolve kb reminders ack`).',
-          ].join('\n')
-        : [
-            `### ${stepNo++}. 自演进信号排查（${b.evolveReminders.length} 条 · /workflow-evolve）`,
-            ...lines,
-            '  - 回溯对应宿主会话与证据，区分「已确认的 Skill/流程缺陷」（给出最小修改或确定性检查方案）与「普通代码/样式微调」（建议 `evolve kb reminders ack`）。',
-          ].join('\n'),
-    );
+    stageNames.push(tr('自演进信号排查（/workflow-evolve）', 'Self-evolution signals (/workflow-evolve)'));
   }
 
   const scopeLabel = scopeParts.join(' · ');
   const prompt = state.lang === 'en'
     ? [
-        `Run a unified governance pass using ${skills.join(' + ')} across this workspace's selected pending backlog (${scopeLabel}).`,
+        `Run a unified governance pass using ${skills.join(' + ')} for the selected backlog in this workspace.`,
+        `Selected scope: ${stageNames.join('; ')}.`,
         '',
-        ...sections,
-        '',
-        'Guardrails & Output:',
-        '- Process items in pipeline order so overlapping reminders, candidates, conflicts, and Wiki drafts are consolidated once instead of duplicating work.',
-        '- Never edit `wiki/entries/` directly; stage Wiki updates via `evolve kb propose` only.',
+        'Guardrails:',
         `- ${workspaceScratchGuardrail()}`,
-        '- Present one concise combined triage table and wait for my explicit confirmation before running `kb apply`, `kb candidates publish`, `kb candidates route`, `kb conflicts resolve`, `reminders ack`, or any Skill file edits.',
+        '- Inspect live state across the selected areas first, coordinate overlapping items cleanly, and wait for my confirmation before applying any KB, Wiki, or Skill changes.',
       ].join('\n')
     : [
-        `请协同使用 ${skills.join(' + ')} 对当前工作区已勾选的待处理积压做一次统一治理（${scopeLabel}）。`,
+        `请协同使用 ${skills.join(' + ')} 对当前工作区已勾选的待处理积压执行一次统一治理。`,
+        `本次处理范围：${stageNames.join('；')}。`,
         '',
-        ...sections,
-        '',
-        '治理约束与输出要求：',
-        '- 按上下游顺序统一去重合并，避免同一条结论在提醒、候选、冲突和 Wiki 提案间重复处理；',
-        '- 严禁直接改写 `wiki/entries/`，所有 Wiki 改动一律通过 `evolve kb propose` 暂存提案；',
+        '约束：',
         `- ${workspaceScratchGuardrail()}`,
-        '- 先呈现一张精简的综合治理方案汇总表，等我明确确认后，再批量执行 `kb apply`、`kb candidates publish`/`route`、`kb conflicts resolve`、`reminders ack` 或 Skill 文件修改。',
+        '- 请先基于最新实时状态统筹排查、去重归并并输出治理方案，等我确认后再执行写入、应用、裁决或 Skill 修改。',
       ].join('\n');
 
   return { prompt, scopeLabel };
@@ -784,7 +549,7 @@ function buildTriageCloseoutSections(addTriageSection, ctx) {
           <div class="row-main">
             <div class="row-body">
               <span class="row-title mono" style="overflow:hidden;text-overflow:ellipsis;">${escapeHtml(u.id)}</span>
-              <div class="muted">${tr('信号', 'Signals')} ${(u.evolve_signals || []).length} · ${escapeHtml(u.completed_at || '')}</div>
+              <div class="muted">${tr('信号', 'Signals')} ${(u.evolve_signals || []).length}${u.completed_at ? ` · ${escapeHtml(formatDisplayTime(u.completed_at))}` : ''}</div>
               ${Array.isArray(u.evolve_signals) && u.evolve_signals.length ? `<div class="muted mono">${escapeHtml(u.evolve_signals.slice(0, 3).join(', '))}</div>` : ''}
             </div>
             <div class="row-aside">
@@ -1340,7 +1105,7 @@ function buildTriageOpsSections(addTriageSection, ctx) {
         <div class="row-main">
           <div class="row-body">
             <span class="row-title mono">${escapeHtml(j.host)} · ${escapeHtml(j.session)}</span>
-            <div class="muted mono">${tr('尝试', 'attempts')}:${j.attempts ?? 0} · ${escapeHtml(j.updated_at || '')}</div>
+            <div class="muted mono">${tr('尝试', 'attempts')}:${j.attempts ?? 0}${j.updated_at ? ` · ${escapeHtml(formatDisplayTime(j.updated_at))}` : ''}</div>
             ${j.transcript_path ? `<div class="muted mono" style="font-size:10.5px;word-break:break-all;">${escapeHtml(j.transcript_path)}</div>` : ''}
           </div>
           <div class="row-aside">

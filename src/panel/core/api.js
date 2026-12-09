@@ -34,6 +34,15 @@ function stripUndefinedDeep(value) {
   return value;
 }
 
+const DEFAULT_API_TIMEOUT_MS = 35_000;
+const LONG_API_TIMEOUT_MS = 115_000;
+const LONG_API_PATHS = new Set([
+  '/api/v1/sessions/host/harvest',
+  '/api/v1/sessions/host/sync',
+  '/api/v1/sessions/managed/turn',
+  '/api/v1/code/rebuild',
+]);
+
 async function api(method, path, options = {}) {
   const payload = { method, path };
   if (options.query && typeof options.query === 'object') {
@@ -51,10 +60,10 @@ async function api(method, path, options = {}) {
   if (options.bypassCache === true) {
     payload.bypassCache = true;
   }
-  const reqOpts = typeof options.timeoutMs === 'number' ? { timeoutMs: options.timeoutMs } : undefined;
-  const res = reqOpts
-    ? await window.orca.plugin.request('panel.request', payload, reqOpts)
-    : await window.orca.plugin.request('panel.request', payload);
+  const effectiveTimeoutMs = typeof options.timeoutMs === 'number'
+    ? options.timeoutMs
+    : (LONG_API_PATHS.has(path) ? LONG_API_TIMEOUT_MS : DEFAULT_API_TIMEOUT_MS);
+  const res = await window.orca.plugin.request('panel.request', payload, { timeoutMs: effectiveTimeoutMs });
   if (res.status >= 400) {
     const msg = res.data && typeof res.data === 'object' && 'error' in res.data
       ? res.data.error

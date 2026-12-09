@@ -2299,12 +2299,62 @@ if (args[0] === 'config' && args[1] === 'get' && args[2] === 'modelRoles') {
       gemini: 'magpie/agy-cli/gemini-4-neon:high',
     },
   }));
+} else if (args[0] === 'models' && args[1] === '--json') {
+  process.stdout.write(JSON.stringify({
+    models: [
+      { provider: 'deepseek', id: 'deepseek-flash', selector: 'deepseek/deepseek-flash', reasoning: true, thinking: ['high', 'max'] },
+      { provider: 'cch-openai-resp', id: 'gpt-6-astra', selector: 'cch-openai-resp/gpt-6-astra', reasoning: true, thinking: ['low', 'medium', 'high', 'xhigh'] },
+      { provider: 'magpie', id: 'blueneo/gpt-6-luna', selector: 'magpie/blueneo/gpt-6-luna', reasoning: false },
+    ],
+  }));
 } else {
   process.exit(1);
 }
 `,
     'utf8',
   )
+
+  // Verify OMP thinking JSON parser directly (handles leading log noise & deduplication)
+  const parsedThinking = main.parseOmpModelThinkingJson(
+    'warning: proxy initialized\n' +
+      JSON.stringify({
+        models: [
+          {
+            provider: 'magpie',
+            id: 'cch-chat/halogen-qwen4-35b-a3b',
+            selector: 'magpie/cch-chat/halogen-qwen4-35b-a3b',
+            reasoning: true,
+            thinking: ['low', 'high', 'xhigh', 'high'],
+          },
+          {
+            provider: 'magpie',
+            id: 'chat-only',
+            selector: 'magpie/chat-only',
+            reasoning: false,
+          },
+        ],
+      }),
+  )
+  assert.deepEqual(parsedThinking.get('magpie/cch-chat/halogen-qwen4-35b-a3b'), [
+    { value: 'low', label: 'Low' },
+    { value: 'high', label: 'High' },
+    { value: 'xhigh', label: 'XHigh' },
+  ])
+  assert.equal(parsedThinking.has('magpie/chat-only'), false)
+
+  // Verify buildOrcaAgentLaunchArgs strips OMP :thinking suffix when explicit effort overrides it
+  const ompOverrideArgs = main.buildOrcaAgentLaunchArgs(
+    { agent: 'omp', prompt: 'Override thinking', model: 'cch-openai-resp/gpt-6-astra:medium', effort: 'xhigh' },
+    repoRoot,
+  )
+  assert.equal(ompOverrideArgs[ompOverrideArgs.indexOf('--model') + 1], 'cch-openai-resp/gpt-6-astra')
+  assert.equal(ompOverrideArgs[ompOverrideArgs.indexOf('--effort') + 1], 'xhigh')
+  const ompPresetArgs = main.buildOrcaAgentLaunchArgs(
+    { agent: 'omp', prompt: 'Keep role preset', model: 'cch-openai-resp/gpt-6-astra:medium' },
+    repoRoot,
+  )
+  assert.equal(ompPresetArgs[ompPresetArgs.indexOf('--model') + 1], 'cch-openai-resp/gpt-6-astra:medium')
+  assert.equal(ompPresetArgs.includes('--effort'), false)
 
   // Verify YAML fallback parser directly
   const parsedYamlRoles = main.parseOmpModelRolesYaml(`
@@ -2361,25 +2411,49 @@ defaultThinkingLevel: auto
     const ompModels = (await worker.request('panel.listOrcaAgentModels', { agent: 'omp', force: true })) as {
       available: boolean
       reason?: string
-      models: Array<{ id: string; label: string; provider?: string; role?: string; launchModel?: string; targetThinking?: string }>
+      models: Array<{
+        id: string
+        label: string
+        provider?: string
+        role?: string
+        launchModel?: string
+        targetThinking?: string
+        efforts?: Array<{ value: string; label: string }>
+      }>
     }
     assert.equal(ompModels.available, true, `listOrcaAgentModels(omp) failed: ${ompModels.reason ?? ''}`)
-    // Roles prepended with default first
+    // Roles prepended with default first, inheriting thinking efforts from target models
     assert.equal(ompModels.models[0]?.id, 'role:default')
     assert.equal(ompModels.models[0]?.role, 'default')
     assert.equal(ompModels.models[0]?.launchModel, 'deepseek/deepseek-flash:max')
     assert.equal(ompModels.models[0]?.label, 'DeepSeek-V4.1-Flash')
     assert.equal(ompModels.models[0]?.targetThinking, 'max')
+    assert.deepEqual(ompModels.models[0]?.efforts, [
+      { value: 'high', label: 'High' },
+      { value: 'max', label: 'Max' },
+    ])
     assert.equal(ompModels.models[1]?.id, 'role:plan')
     assert.equal(ompModels.models[1]?.provider, 'cch-openai-resp')
     assert.equal(ompModels.models[1]?.targetThinking, 'medium')
+    assert.deepEqual(ompModels.models[1]?.efforts, [
+      { value: 'low', label: 'Low' },
+      { value: 'medium', label: 'Medium' },
+      { value: 'high', label: 'High' },
+      { value: 'xhigh', label: 'XHigh' },
+    ])
     assert.equal(ompModels.models[2]?.id, 'role:gemini')
     assert.equal(ompModels.models[2]?.launchModel, 'magpie/agy-cli/gemini-4-neon:high')
-    // Regular provider-prefixed models follow
+    assert.equal(ompModels.models[2]?.efforts, undefined)
+    // Regular provider-prefixed models follow, with OMP thinking levels populated for reasoning models
     const regularDeepseek = ompModels.models.find((m) => m.id === 'deepseek/deepseek-flash')
     assert.equal(regularDeepseek?.provider, 'deepseek')
+    assert.deepEqual(regularDeepseek?.efforts, [
+      { value: 'high', label: 'High' },
+      { value: 'max', label: 'Max' },
+    ])
     const regularMagpie = ompModels.models.find((m) => m.id === 'magpie/blueneo/gpt-6-luna')
     assert.equal(regularMagpie?.provider, 'magpie')
+    assert.equal(regularMagpie?.efforts, undefined)
 
     // Launching OMP with role:plan resolves to exact selector
     const launchedRole = (await worker.request('panel.launchOrcaAgent', {
@@ -2391,6 +2465,20 @@ defaultThinkingLevel: auto
     assert.equal(launchedRole.launched, true)
     const loggedArgs = JSON.parse(readFileSync(launchArgsLog, 'utf8')) as string[]
     assert.equal(loggedArgs[loggedArgs.indexOf('--model') + 1], 'cch-openai-resp/gpt-6-astra:medium')
+    assert.equal(loggedArgs.includes('--effort'), false)
+
+    // Launching OMP with role:plan + explicit effort strips preset suffix and passes --effort
+    const launchedRoleOverride = (await worker.request('panel.launchOrcaAgent', {
+      agent: 'omp',
+      prompt: 'Curate conflicts with overridden effort',
+      model: 'role:plan',
+      effort: 'xhigh',
+      surface: 'terminal',
+    })) as { launched: boolean }
+    assert.equal(launchedRoleOverride.launched, true)
+    const overrideLoggedArgs = JSON.parse(readFileSync(launchArgsLog, 'utf8')) as string[]
+    assert.equal(overrideLoggedArgs[overrideLoggedArgs.indexOf('--model') + 1], 'cch-openai-resp/gpt-6-astra')
+    assert.equal(overrideLoggedArgs[overrideLoggedArgs.indexOf('--effort') + 1], 'xhigh')
 
     const launched = (await worker.request('panel.launchOrcaAgent', {
       agent: 'antigravity',
@@ -2857,7 +2945,7 @@ test('panel surfaces remote search backend empty warning, telemetry imbalance/ze
   assert.ok(out.kbHtml.includes('data-kb-backend-warn="1"') && out.kbHtml.includes('openviking') && out.kbHtml.includes('229'), 'KB search should warn when non-local backend returns 0 while local KB has entries')
   assert.ok(out.telHtml.includes('data-tel-promotion-warn="1"') && out.telHtml.includes('promotion_candidates') && !out.telHtml.includes('data-tel-imbalance-warn="1"'), 'Telemetry should surface native promotion_candidates signal instead of hardcoded 10:1 ratio warning')
   assert.ok(out.telHtml.includes('data-tel-zero-hit-warn="1"') && out.telHtml.includes('4/4'), 'Telemetry should warn when 100% of queries are zero-hit')
-  assert.ok(out.remPrompt.includes('全量重扫') && out.remPrompt.includes('kb add'), 'Reminder triage prompt should include full-rescan dedup guardrail')
+  assert.ok(out.remPrompt.includes('ew-knowledge') && out.remPrompt.includes('/workflow-evolve') && out.remPrompt.includes('.evolve/tmp/') && !out.remPrompt.includes('fix summary'), 'Reminder triage prompt should specify skills and guardrails without hardcoding stale reminder dumps or CLI micro-steps')
 })
 
 test('P0/P1/P2: multi-scope Agent launch composer, click-only menus, and Cmd+K quick Skill actions', async () => {
@@ -3053,12 +3141,12 @@ test('P0/P1/P2: multi-scope Agent launch composer, click-only menus, and Cmd+K q
   assert.ok(res.closeoutOnlyPrompt.includes('closeout_candidate') && !res.closeoutOnlyPrompt.includes('/workflow-evolve'), 'closeout-only reminder scope should omit /workflow-evolve')
   assert.ok(res.emptyScopeHtml.includes('agent-scope-empty') && res.emptyScopeHtml.includes('id="agent-launch-submit" disabled'), 'deselecting all scopes should show warning and disable launch button')
   assert.deepEqual(Array.from(res.telSelected), ['lint', 'zero_hits', 'freshness'], 'telemetry curate should pre-select lint, zero_hits, and freshness')
-  assert.ok(res.telPrompt.includes('missing-topic') && res.telPrompt.includes('Stale rule'), 'telemetry composite prompt should include selected findings and zero-hit queries')
+  assert.ok(res.telPrompt.includes('ew-knowledge-curate') && res.telPrompt.includes('Lint 健康告警') && res.telPrompt.includes('零命中查询热点') && !res.telPrompt.includes('missing-topic') && !res.telPrompt.includes('Stale rule'), 'telemetry composite prompt should define selected scope areas without dumping stale finding/query snapshots')
   assert.ok(res.telPrompt.includes('.evolve/tmp/') && res.telPrompt.includes('.tmp-*'), 'telemetry composite prompt should include workspace scratch guardrail')
   assert.ok(res.cmdEmptyHtml.includes('data-cmd-action="quick-triage-all"') && res.cmdEmptyHtml.includes('data-cmd-action="quick-kb-export"'), 'Cmd+K empty state should render quick Skill actions')
   assert.ok(res.cmdNotionHtml.includes('data-cmd-action="quick-kb-export"') && !res.cmdNotionHtml.includes('data-cmd-action="quick-openviking"'), 'Cmd+K query should filter quick Skill actions by keywords')
   assert.deepEqual(Array.from(res.exportScopeIds), ['notion', 'local_bundle', 'custom_exporter'], 'selecting Notion export from Cmd+K should open multi-scope export launch modal')
-  assert.ok(res.exportPrompt.includes('--target notion --dry-run'), 'export modal prompt should guide dry-run Notion sync')
+  assert.ok(res.exportPrompt.includes('ew-knowledge-curate') && res.exportPrompt.includes('Notion 增量同步') && !res.exportPrompt.includes('--target notion --dry-run'), 'export modal prompt should pass skill and selected export scope without hardcoding CLI flags')
 
   // P1 check: ensure hover pointerenter auto-open is removed from skill action menus
   const agentLaunchSrc = readFileSync(resolve(repoRoot, 'src/panel/core/agent-launch.js'), 'utf8')
@@ -4220,7 +4308,7 @@ test('Skill prompt alignment, signal-driven telemetry alerts, and triage pending
   assert.ok(!out.telCleanHtml.includes('data-tel-imbalance-warn="1"') && !out.telCleanHtml.includes('data-tel-promotion-warn="1"'), 'Cohesive 2-Wiki project with 0 promotion_candidates should show no false imbalance warning')
   assert.ok(!out.telGlobalScopedHtml.includes('data-tel-imbalance-warn="1"'), 'Scoped 0-entry global view must not leak local counts into cold-start warning')
   assert.ok(out.telColdStartHtml.includes('data-tel-imbalance-warn="1"') && out.telColdStartHtml.includes('Wiki 0'), '0-Wiki project with >=20 memories should show cold-start Wiki hint')
-  assert.ok(out.telPrompt.includes('promoted_from: ["memory:<id>"]') && out.telPrompt.includes('mem-abc123') && out.telPrompt.includes('high_hit_low_read') && out.telPrompt.includes('truncated_queries') && out.telPrompt.includes('consolidate --mode auto --dry-run'), 'Telemetry curate prompt should carry native ew-knowledge-curate signals')
+  assert.ok(out.telPrompt.includes('ew-knowledge-curate') && out.telPrompt.includes('高频记忆晋升评估') && out.telPrompt.includes('遥测信号与冷记忆巡检') && !out.telPrompt.includes('mem-abc123') && !out.telPrompt.includes('promoted_from: ["memory:<id>"]'), 'Telemetry curate prompt should specify selected scopes and let ew-knowledge-curate execute dynamically')
 
   assert.ok(out.triageHtml.includes('全部 (4)'), 'Triage totalPending should be 1 reminder + 1 failed hookJob + 2 pending candidates = 4 (excluding 2 done hookJobs and 1 routed candidate)')
   assert.ok(out.triageHtml.includes('收尾候选 (2/3)'), 'Candidates chip should show pending/total (2/3)')
@@ -4229,15 +4317,15 @@ test('Skill prompt alignment, signal-driven telemetry alerts, and triage pending
   assert.ok(out.triageHtml.includes('data-jump-session="uuid-host-session" data-jump-tier="host"'), 'Host conversation candidate should jump to host tier')
   assert.equal(out.quickTriageBadge, '3', 'Cmd+K triage badge should count 2 pending candidates + 1 reminder = 3')
 
-  assert.ok(!out.conflictPrompt.includes('--memory-backend local') && !out.conflictPrompt.includes('.evolve/closeout.db') && out.conflictPrompt.includes('evolve kb get <id> --resolved') && out.conflictPrompt.includes('kb candidates show'), 'Conflict prompt should use active backend and governed CLI instead of raw closeout.db')
+  assert.ok(out.conflictPrompt.includes('ew-knowledge-curate') && out.conflictPrompt.includes('cf-1') && out.conflictPrompt.includes('entries/entry-22936d9616') && !out.conflictPrompt.includes('--memory-backend local') && !out.conflictPrompt.includes('.evolve/closeout.db') && !out.conflictPrompt.includes('kb candidates show'), 'Single conflict prompt should pass target anchor and skill without prescribing CLI micro-steps')
   assert.ok(!out.enBatchConflictPrompt.includes('条') && !out.enBatchConflictPrompt.includes('（'), 'English conflict prompt must not leak Chinese punctuation or counters')
-  assert.ok(!out.candPrompt.includes('.evolve/closeout.db') && out.candPrompt.includes('kb candidates show') && out.candPrompt.includes('defer'), 'Candidates prompt should align with ew-knowledge closeout protocol')
-  assert.ok(!out.changePrompt.includes('驳回') && out.changePrompt.includes('defer'), 'Pending changes prompt should not ask Agent to run non-existent reject command')
-  assert.ok(out.evolvePrompt.includes('evolve kb closeouts') && out.evolvePrompt.includes('evolve skill validate --all --working-tree') && out.evolvePrompt.includes('evolve skill sync'), 'Project Skill evolve prompt should align with workflow-evolve')
-  assert.ok(out.capturedKbPrompt.includes('consolidate --mode auto --dry-run') && out.capturedKbPrompt.includes('.evolve/tmp/'), 'KB curate prompt should distinguish consolidate from supersede and include scratch guardrail')
-  assert.ok(out.capturedConsolidatePrompt.includes('evolve skill validate --all --working-tree') && out.capturedConsolidatePrompt.includes('version'), 'Doctor consolidate prompt should require working-tree validation and version bump')
+  assert.ok(out.candPrompt.includes('ew-knowledge') && out.candPrompt.includes('.evolve/tmp/') && !out.candPrompt.includes('.evolve/closeout.db') && !out.candPrompt.includes('kb candidates show'), 'Candidates prompt should stay scope-focused and defer procedure details to ew-knowledge')
+  assert.ok(out.changePrompt.includes('ew-knowledge') && !out.changePrompt.includes('驳回') && !out.changePrompt.includes('chg-1'), 'Pending changes prompt should specify ew-knowledge scope without stale proposal dumps or fake reject commands')
+  assert.ok(out.evolvePrompt.includes('/workflow-evolve') && !out.evolvePrompt.includes('evolve kb closeouts') && !out.evolvePrompt.includes('evolve skill validate --all --working-tree'), 'Project Skill evolve prompt should delegate workflow steps to /workflow-evolve')
+  assert.ok(out.capturedKbPrompt.includes('ew-knowledge') && out.capturedKbPrompt.includes('ew-knowledge-curate') && out.capturedKbPrompt.includes('.evolve/tmp/') && !out.capturedKbPrompt.includes('consolidate --mode auto --dry-run'), 'KB curate prompt should pass filter scope and scratch guardrail without hardcoded CLI steps')
+  assert.ok(out.capturedConsolidatePrompt.includes('ew-skill-design') && out.capturedConsolidatePrompt.includes('.evolve/skills/ew-knowledge/SKILL.md') && !out.capturedConsolidatePrompt.includes('evolve skill validate --all --working-tree'), 'Doctor consolidate prompt should pass target entry and skill without prescribing CLI steps')
   assert.ok(out.docConfirmHtml.includes('id="skill-update-confirm-box"'), 'Doctor skill update confirm box should resolve evolve target even when not at index 0')
-  assert.ok(out.capturedOvPrompt.includes('--scope global') && out.capturedOvPrompt.includes('release'), 'OpenViking prompt should preserve ew-openviking scope/release guardrails')
+  assert.ok(out.capturedOvPrompt.includes('ew-openviking') && out.capturedOvPrompt.includes('ew-knowledge') && !out.capturedOvPrompt.includes('--scope global'), 'OpenViking prompt should delegate boundary rules to ew-openviking instead of repeating them')
 
   assert.ok(out.conflictRoutedHtml.includes('Routed workflow rule') && out.conflictRoutedHtml.includes('Routed rule body'), 'Conflict lookup must retain routed/applied candidates')
   assert.ok(out.conflictRoutedHtml.includes('data-jump-session="ew-full-workbench" data-jump-tier="workflow"'), 'Conflict side-card Source Session must jump to workflow tier for workflow closeouts')
@@ -6320,6 +6408,271 @@ test('workflow execution progress scans waves, evidence summaries, and sibling w
   }
 })
 
+test('inspectWorkflowExecutionProgress and sessions UI handle partial phased execution and multi-run cumulative merging', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const vm = await import('node:vm')
+  const workerMod = await import('./worker.ts')
+  const baseTmp = mkdtempSync(join(tmpdir(), 'evolve-orca-wf-partial-'))
+  try {
+    const root = join(baseTmp, 'repo')
+    const planOut = join(root, '.evolve', 'runs', 'ew-phased', 'run-002', 'outputs')
+    const planTasks = join(planOut, 'tasks')
+    const run3Out = join(root, '.evolve', 'runs', 'ew-phased', 'run-003', 'outputs')
+    const run3Sum = join(root, '.evolve', 'runs', 'ew-phased', 'run-003', 'evidence', 'summaries')
+    const run6Out = join(root, '.evolve', 'runs', 'ew-phased', 'run-006', 'outputs')
+    const run6Sum = join(root, '.evolve', 'runs', 'ew-phased', 'run-006', 'evidence', 'summaries')
+    mkdirSync(planTasks, { recursive: true })
+    mkdirSync(run3Out, { recursive: true })
+    mkdirSync(run3Sum, { recursive: true })
+    mkdirSync(run6Out, { recursive: true })
+    mkdirSync(run6Sum, { recursive: true })
+
+    writeFileSync(join(planOut, 'waves.json'), JSON.stringify({
+      waves: [
+        { id: 'W1', order: 1, name: 'R1 Core', phase: 'R1', task_ids: ['TASK-001'], depends_on_waves: [] },
+        { id: 'W2', order: 2, name: 'R1 Verify', phase: 'R1', task_ids: ['TASK-002'], depends_on_waves: ['W1'] },
+        { id: 'W5', order: 5, name: 'R2 Core', phase: 'R2', task_ids: ['TASK-007'], depends_on_waves: [] },
+        { id: 'W6', order: 6, name: 'R2 Verify', phase: 'R2', task_ids: ['TASK-008'], depends_on_waves: ['W5'] },
+      ],
+    }), 'utf8')
+    const writeTask = (id: string, phase: string, wave: string) => {
+      writeFileSync(join(planTasks, `${id}.json`), JSON.stringify({
+        id,
+        title: `${phase} ${id}`,
+        depends_on: [],
+        files: [`src/${id}.ts`],
+        meta: { wave, phase },
+      }), 'utf8')
+    }
+    writeTask('TASK-001', 'R1', 'W1')
+    writeTask('TASK-002', 'R1', 'W2')
+    writeTask('TASK-007', 'R2', 'W5')
+    writeTask('TASK-008', 'R2', 'W6')
+
+    // Phase 1 sealed in run-003: only R1 tasks completed (even if execution.json status is omitted/partial)
+    writeFileSync(join(run3Out, 'execution.json'), JSON.stringify({
+      status: 'partial',
+      completed_tasks: ['TASK-001', 'TASK-002'],
+    }), 'utf8')
+    writeFileSync(join(run3Sum, 'TASK-001.md'), '# TASK-001\n', 'utf8')
+    writeFileSync(join(run3Sum, 'TASK-002.md'), '# TASK-002\n', 'utf8')
+
+    const gitRunner = async (_cwd: string, args: string[]) => {
+      if (args.includes('worktree')) {
+        return { ok: true, stdout: `worktree ${root.replace(/\\/g, '/')}\nHEAD 1111111\nbranch refs/heads/main\n` }
+      }
+      return { ok: true, stdout: '' }
+    }
+
+    // Reject traversal in executeRunIds
+    const badIds = await workerMod.inspectWorkflowExecutionProgress(
+      root,
+      { sessionId: 'ew-phased', planRunId: 'run-002', executeRunIds: ['run-003', '../escape'] },
+      { gitRunner },
+    )
+    assert.equal(badIds.available, false)
+    assert.equal(badIds.reason, 'invalid_execute_run_id')
+
+    // Phase 1 sealed state: 2/4 completed -> partial executionStatus + R1/R2 phase breakdown
+    const partialProg = await workerMod.inspectWorkflowExecutionProgress(
+      root,
+      {
+        sessionId: 'ew-phased',
+        planRunId: 'run-002',
+        executeRunId: 'run-003',
+        executeRunIds: ['run-003'],
+        executeRunStatus: 'sealed',
+      },
+      { gitRunner },
+    )
+    assert.equal(partialProg.available, true)
+    assert.equal(partialProg.executionStatus, 'partial')
+    assert.equal(partialProg.completedTasks, 2)
+    assert.equal(partialProg.totalTasks, 4)
+    assert.deepEqual(
+      partialProg.phases?.map((p) => ({ phase: p.phase, status: p.status, done: p.completedCount, total: p.totalCount })),
+      [
+        { phase: 'R1', status: 'completed', done: 2, total: 2 },
+        { phase: 'R2', status: 'pending', done: 0, total: 2 },
+      ],
+    )
+    assert.equal(partialProg.runs?.length, 1)
+    assert.equal(partialProg.runs?.[0].executionStatus, 'partial')
+    assert.equal(partialProg.runs?.[0].cumulativeCompleted, 2)
+
+    // Phase 2 sealed in run-006: only lists TASK-007 & TASK-008 -> cumulative merge retains run-003 tasks
+    writeFileSync(join(run6Out, 'execution.json'), JSON.stringify({
+      status: 'completed',
+      completed_tasks: ['TASK-007', 'TASK-008'],
+    }), 'utf8')
+    writeFileSync(join(run6Sum, 'TASK-007.md'), '# TASK-007\n', 'utf8')
+    writeFileSync(join(run6Sum, 'TASK-008.md'), '# TASK-008\n', 'utf8')
+
+    const mergedProg = await workerMod.inspectWorkflowExecutionProgress(
+      root,
+      {
+        sessionId: 'ew-phased',
+        planRunId: 'run-002',
+        executeRunId: 'run-006',
+        executeRunIds: ['run-003', 'run-006'],
+        executeRunStatus: 'sealed',
+      },
+      { gitRunner },
+    )
+    assert.equal(mergedProg.available, true)
+    assert.equal(mergedProg.executionStatus, 'completed')
+    assert.equal(mergedProg.completedTasks, 4)
+    assert.equal(mergedProg.totalTasks, 4)
+    assert.equal(mergedProg.waves[0].tasks[0].completedInRunId, 'run-003')
+    assert.equal(mergedProg.waves[2].tasks[0].completedInRunId, 'run-006')
+    assert.deepEqual(
+      mergedProg.phases?.map((p) => ({ phase: p.phase, status: p.status })),
+      [
+        { phase: 'R1', status: 'completed' },
+        { phase: 'R2', status: 'completed' },
+      ],
+    )
+    assert.equal(mergedProg.runs?.length, 2)
+    assert.equal(mergedProg.runs?.[0].runId, 'run-003')
+    assert.equal(mergedProg.runs?.[0].executionStatus, 'partial')
+    assert.equal(mergedProg.runs?.[0].cumulativeCompleted, 2)
+    assert.equal(mergedProg.runs?.[1].runId, 'run-006')
+    assert.equal(mergedProg.runs?.[1].executionStatus, 'completed')
+    assert.deepEqual(mergedProg.runs?.[1].completedTaskIds, ['TASK-007', 'TASK-008'])
+    assert.equal(mergedProg.runs?.[1].cumulativeCompleted, 4)
+
+    // Frontend rendering verification for both partial Phase 1 and merged Phase 2
+    const makeStubEl = () => ({
+      innerHTML: '',
+      textContent: '',
+      hidden: false,
+      style: {},
+      dataset: {},
+      classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+      addEventListener() {},
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    })
+    const files = [
+      'src/panel/core/i18n.js',
+      'src/panel/core/state.js',
+      'src/panel/core/capabilities.js',
+      'src/panel/core/api.js',
+      'src/panel/core/navigation.js',
+      'src/panel/core/agent-launch.js',
+      'src/panel/tabs/sessions.js',
+    ]
+    const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+    const renderWf = (wfData: Record<string, unknown>, progData: unknown, selectedStepId: string) => {
+      const ctx: Record<string, unknown> = {
+        window: { orca: { locale: 'zh-CN' }, addEventListener() {} },
+        document: { documentElement: { lang: 'zh-CN' }, getElementById: () => makeStubEl(), addEventListener() {} },
+        requestAnimationFrame: (fn: () => void) => fn(),
+        setTimeout,
+        clearTimeout,
+        Date,
+        Math,
+        JSON,
+        Map,
+        Set,
+        Array,
+        Object,
+        String,
+        Number,
+        Boolean,
+        RegExp,
+        Error,
+        Promise,
+        console,
+      }
+      return vm.runInNewContext(
+        `(function(data, prog, stepId) {
+          ${combined}
+          function renderBody() {}
+          state.wfSelectedStepId = stepId;
+          state.wfExecProgress = { sessionId: data.id, runId: prog.executeRunId || '', loading: false, error: null, data: prog };
+          return renderSessionWfDetailInner({ loading: false, error: null, id: data.id, data }, null);
+        })`,
+        ctx,
+      )(wfData, progData, selectedStepId) as string
+    }
+
+    const partialHtml = renderWf(
+      {
+        id: 'ew-phased',
+        status: 'open',
+        steps: [
+          { id: 'ew-plan-r1', command: 'ew-plan', status: 'completed' },
+          { id: 'ew-execute-r1', command: 'ew-execute', status: 'completed' },
+          { id: 'ew-verify-r1', command: 'ew-verify', status: 'running' },
+        ],
+        runs: [
+          { id: 'run-002', step_id: 'ew-plan-r1', status: 'sealed', verdict: 'done' },
+          { id: 'run-003', step_id: 'ew-execute-r1', status: 'sealed', verdict: 'done' },
+          { id: 'run-004', step_id: 'ew-verify-r1', status: 'running' },
+        ],
+        artifacts: {},
+      },
+      partialProg,
+      'ew-execute-r1',
+    )
+    assert.ok(partialHtml.includes('wf-step-dot partial'), 'partial execute step should render half-filled partial dot')
+    assert.ok(partialHtml.includes('部分完成'), 'partial execute step badge should render 部分完成 instead of green 已完成')
+    assert.ok(partialHtml.includes('部分交付'), 'sealed partial execute run verdict should render 部分交付')
+    assert.ok(partialHtml.includes('wf-progress-fill partial'), 'partial sealed progress fill should use warn partial styling')
+    assert.ok(partialHtml.includes('wf-phase-bar') && partialHtml.includes('R1') && partialHtml.includes('2/2') && partialHtml.includes('R2') && partialHtml.includes('0/2'), 'phase summary chips should aggregate R1 and R2')
+    assert.doesNotMatch(partialHtml, /\btitle=/, 'partial wave progress UI must not emit native title attributes')
+
+    const mergedHtml = renderWf(
+      {
+        id: 'ew-phased',
+        status: 'open',
+        steps: [
+          { id: 'ew-plan-r1', command: 'ew-plan', status: 'completed' },
+          { id: 'ew-execute-r1', command: 'ew-execute', status: 'completed' },
+          { id: 'ew-execute-r2', command: 'ew-execute', status: 'completed' },
+        ],
+        runs: [
+          { id: 'run-002', step_id: 'ew-plan-r1', status: 'sealed', verdict: 'done' },
+          { id: 'run-003', step_id: 'ew-execute-r1', status: 'sealed', verdict: 'done' },
+          { id: 'run-006', step_id: 'ew-execute-r2', status: 'sealed', verdict: 'done' },
+        ],
+        artifacts: {},
+      },
+      mergedProg,
+      'ew-execute-r2',
+    )
+    assert.ok(mergedHtml.includes('4/4'), 'second execute step should show cumulative 4/4')
+    assert.ok(mergedHtml.includes('data-wf-artifact="evidence/summaries/TASK-001.md" data-wf-run-id="run-003"'), 'Phase 1 task summary chip should open from its original run-003')
+    assert.ok(mergedHtml.includes('data-wf-artifact="evidence/summaries/TASK-007.md" data-wf-run-id="run-006"'), 'Phase 2 task summary chip should open from run-006')
+
+    const histStepHtml = renderWf(
+      {
+        id: 'ew-phased',
+        status: 'open',
+        steps: [
+          { id: 'ew-plan-r1', command: 'ew-plan', status: 'completed' },
+          { id: 'ew-execute-r1', command: 'ew-execute', status: 'completed' },
+          { id: 'ew-execute-r2', command: 'ew-execute', status: 'completed' },
+        ],
+        runs: [
+          { id: 'run-002', step_id: 'ew-plan-r1', status: 'sealed', verdict: 'done' },
+          { id: 'run-003', step_id: 'ew-execute-r1', status: 'sealed', verdict: 'done' },
+          { id: 'run-006', step_id: 'ew-execute-r2', status: 'sealed', verdict: 'done' },
+        ],
+        artifacts: {},
+      },
+      mergedProg,
+      'ew-execute-r1',
+    )
+    assert.ok(histStepHtml.includes('wf-run-delivery-note') && histStepHtml.includes('本轮交付'), 'earlier execute run should render compact delivery summary note')
+  } finally {
+    rmSync(baseTmp, { recursive: true, force: true })
+  }
+})
+
 test('workspace switch preserves expanded workflow session detail, step, wave progress, and avoids reqWs race', async () => {
   const vm = await import('node:vm')
   const makeStubEl = () => ({
@@ -6750,6 +7103,71 @@ test('host failure cache short-circuits repeated probes, persists evolve_missing
     assert.equal(readFileSync(spawnCountPath, 'utf8').trim().split('\n').length, 3)
   } finally {
     await worker3.deactivate()
+  }
+
+  // 6. Transient Orca host consent/reload errors must NOT be cached into hostFailureCache
+  const transientFlag = resolve(tmp, 'transient-once.flag')
+  const transientCli = resolve(tmp, 'mock-transient-cli.cjs')
+  writeFileSync(
+    transientCli,
+    `
+      const fs = require('node:fs');
+      const http = require('node:http');
+      if (!fs.existsSync(${JSON.stringify(transientFlag)})) {
+        fs.writeFileSync(${JSON.stringify(transientFlag)}, '1');
+        process.stderr.write('plugin is not enabled with current consent\\n');
+        process.exit(1);
+      }
+      const token = process.env.EVOLVE_PANEL_TOKEN || '';
+      const srv = http.createServer((req, res) => {
+        if (req.headers['x-evolve-token'] !== token) { res.writeHead(401); res.end('no'); return; }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ version: '0.12.2-recovered', apiVersion: 1, capabilities: ['kb'] }));
+      });
+      srv.listen(0, '127.0.0.1', () => {
+        process.stdout.write(JSON.stringify({ url: 'http://127.0.0.1:' + srv.address().port, root: process.cwd(), apiVersion: 1 }) + '\\n');
+      });
+    `,
+    'utf8',
+  )
+  const transientHost = mockHost({
+    settings: {
+      evolveBin: `"${process.execPath}" "${transientCli}"`,
+      autoFollowWorkspace: true,
+    },
+    results: {
+      'workspace.readContext': {
+        workspaceId: 'ws-local-fail',
+        branch: 'main',
+        displayName: 'local-fail',
+        terminals: [],
+      },
+      'workspace.list': {
+        workspaces: [
+          {
+            id: 'ws-local-fail',
+            kind: 'worktree',
+            name: 'local-fail',
+            path: tmp,
+            branch: 'main',
+            hostId: 'local',
+          },
+        ],
+        truncated: false,
+      },
+    },
+  })
+  const worker4 = await mountWorker(main, { host: transientHost })
+  try {
+    const bootTransient = await worker4.request('panel.bootstrap')
+    assert.equal(bootTransient.status.state, 'error')
+    assert.equal(Boolean(bootTransient.status.errorCached), false)
+    // Next panel.bootstrap immediately retries (NOT cached!) and recovers cleanly
+    const bootRecovered = await worker4.request('panel.bootstrap')
+    assert.equal(bootRecovered.status.state, 'connected')
+    assert.equal(bootRecovered.status.version, '0.12.2-recovered')
+  } finally {
+    await worker4.deactivate()
     try {
       rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 })
     } catch {
@@ -6768,4 +7186,525 @@ test('renderDisconnected displays guided remote evolve_missing steps, cache noti
   assert.ok(mainJs.includes('btn-copy-check-cmd'))
   assert.ok(html.includes('disconnect-steps'))
   assert.ok(html.includes('重新检测'))
+})
+
+test('local GET transient fetch failure never triggers unhandledRejection, retries once, and auto-restarts dead local backend', async () => {
+  assert.equal(main.sameWorkspaceRoot('C:\\Users\\Demo\\Repo\\', 'c:/users/demo/repo'), true)
+  assert.equal(main.sameWorkspaceRoot('/srv/repo-a/', '/srv/repo-a'), true)
+  assert.equal(main.sameWorkspaceRoot('/srv/repo-a', '/srv/repo-b'), false)
+  assert.equal(main.isTransientFetchNetworkError(new TypeError('fetch failed')), true)
+  assert.equal(main.isTransientFetchNetworkError(Object.assign(new Error('timeout'), { name: 'TimeoutError' })), false)
+
+  const tmp = mkdtempSync(resolve(tmpdir(), 'evolve-fetch-resilience-'))
+  const spawnLog = resolve(tmp, 'spawns.log')
+  const dropOnceFlag = resolve(tmp, 'drop-once.flag')
+  const crashOnceFlag = resolve(tmp, 'crash-once.flag')
+  const mockCliPath = resolve(tmp, 'mock-resilience-cli.cjs')
+  writeFileSync(
+    mockCliPath,
+    `
+      const fs = require('node:fs');
+      const http = require('node:http');
+      fs.appendFileSync(${JSON.stringify(spawnLog)}, 'spawn\\n');
+      const token = process.env.EVOLVE_PANEL_TOKEN || '';
+      const srv = http.createServer((req, res) => {
+        if (req.headers['x-evolve-token'] !== token) { res.writeHead(401); res.end('no'); return; }
+        const url = new URL(req.url || '/', 'http://127.0.0.1');
+        if (url.pathname === '/api/v1/health') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ version: '0.12.2-resilient', apiVersion: 1, capabilities: ['sessions'] }));
+          return;
+        }
+        if (url.pathname === '/api/v1/events') {
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write('event: connected\\ndata: {}\\n\\n');
+          return;
+        }
+        if (url.pathname === '/api/v1/sessions/workflow' && url.searchParams.get('id') === 'wf-drop-once') {
+          if (!fs.existsSync(${JSON.stringify(dropOnceFlag)})) {
+            fs.writeFileSync(${JSON.stringify(dropOnceFlag)}, '1');
+            req.socket.destroy();
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ id: 'wf-drop-once', status: 'active', connectionHeader: req.headers.connection || '' }));
+          return;
+        }
+        if (url.pathname === '/api/v1/sessions/workflow' && url.searchParams.get('id') === 'wf-crash-once') {
+          if (!fs.existsSync(${JSON.stringify(crashOnceFlag)})) {
+            fs.writeFileSync(${JSON.stringify(crashOnceFlag)}, '1');
+            req.socket.destroy();
+            srv.close();
+            setTimeout(() => process.exit(1), 5);
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ id: 'wf-crash-once', status: 'active', recovered: true }));
+          return;
+        }
+        if (url.pathname === '/api/v1/sessions/workflow' && url.searchParams.get('id') === 'wf-always-drop') {
+          req.socket.destroy();
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+      });
+      srv.listen(0, '127.0.0.1', () => {
+        process.stdout.write(JSON.stringify({ url: 'http://127.0.0.1:' + srv.address().port, root: process.cwd(), apiVersion: 1 }) + '\\n');
+      });
+    `,
+    'utf8',
+  )
+
+  const unhandled: unknown[] = []
+  const onUnhandled = (reason: unknown) => {
+    unhandled.push(reason)
+  }
+  process.on('unhandledRejection', onUnhandled)
+
+  const host = mockHost({
+    settings: {
+      evolveBin: `"${process.execPath}" "${mockCliPath}"`,
+      autoFollowWorkspace: true,
+    },
+    results: {
+      'workspace.readContext': {
+        workspaceId: 'ws-resilience',
+        branch: 'main',
+        displayName: 'resilience',
+        terminals: [],
+      },
+      'workspace.list': {
+        workspaces: [
+          {
+            id: 'ws-resilience',
+            kind: 'worktree',
+            name: 'resilience',
+            path: tmp,
+            branch: 'main',
+            hostId: 'local',
+          },
+        ],
+        truncated: false,
+      },
+    },
+  })
+
+  const worker = await mountWorker(main, { host })
+  try {
+    const st = await worker.request('panel.status')
+    assert.equal(st.state, 'connected')
+    assert.equal(readFileSync(spawnLog, 'utf8').trim().split('\n').length, 1)
+
+    // 1. Transient socket drop (keep-alive race) -> retries with Connection: close on same backend
+    const r1 = await worker.request('panel.request', {
+      method: 'GET',
+      path: '/api/v1/sessions/workflow',
+      query: { id: 'wf-drop-once' },
+    })
+    assert.equal(r1.status, 200)
+    assert.equal((r1.data as { id?: string }).id, 'wf-drop-once')
+    assert.equal(readFileSync(spawnLog, 'utf8').trim().split('\n').length, 1)
+
+    // 2. Backend dies mid-request -> automatically recycles backend, respawns once, and replays GET cleanly
+    const r2 = await worker.request('panel.request', {
+      method: 'GET',
+      path: '/api/v1/sessions/workflow',
+      query: { id: 'wf-crash-once' },
+    })
+    assert.equal(r2.status, 200)
+    assert.equal((r2.data as { recovered?: boolean }).recovered, true)
+    assert.equal(readFileSync(spawnLog, 'utf8').trim().split('\n').length, 2)
+
+    // 3. Even when a GET persistently fails, inFlightHttpGets cleanup must NEVER emit unhandledRejection
+    await assert.rejects(
+      () =>
+        worker.request('panel.request', {
+          method: 'GET',
+          path: '/api/v1/sessions/workflow',
+          query: { id: 'wf-always-drop' },
+        }),
+      /fetch failed/i,
+    )
+    await new Promise((r) => setTimeout(r, 30))
+    assert.equal(unhandled.length, 0, `expected 0 unhandledRejection events, got ${unhandled.length}`)
+  } finally {
+    process.off('unhandledRejection', onUnhandled)
+    await worker.deactivate()
+    try {
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 })
+    } catch {
+      // ignore transient Windows cleanup lock
+    }
+  }
+})
+
+test('panel api sets default timeoutMs, normalizes Windows paths, avoids silent loadWorkflowDetail race, and renders retry button on error', async () => {
+  const vm = await import('node:vm')
+  const readPart = (rel: string) => readFileSync(resolve(repoRoot, 'src', 'panel', rel), 'utf8')
+  const combined = [
+    readPart('core/i18n.js'),
+    readPart('core/state.js'),
+    readPart('core/capabilities.js'),
+    readPart('core/api.js'),
+    readPart('core/navigation.js'),
+    readPart('core/agent-launch.js'),
+    readPart('tabs/sessions.js'),
+    readPart('main.js'),
+  ].join('\n;\n')
+
+  const elements = new Map<string, Record<string, unknown>>()
+  const getEl = (id: string) => {
+    let el = elements.get(id)
+    if (!el) {
+      el = {
+        id,
+        innerHTML: '',
+        textContent: '',
+        value: '',
+        className: '',
+        hidden: false,
+        disabled: false,
+        dataset: {},
+        style: {},
+        setAttribute() {},
+        removeAttribute() {},
+        addEventListener() {},
+        querySelector: () => null,
+        querySelectorAll: () => [],
+      }
+      elements.set(id, el)
+    }
+    return el
+  }
+
+  const capturedOpts: Array<{ path: string; opts: unknown }> = []
+  let resolveFirstWf: ((val: unknown) => void) | null = null
+  let wfCallCount = 0
+
+  const ctx = {
+    window: {
+      orca: {
+        locale: 'zh-CN',
+        on() {},
+        storage: { get: async () => null, set: async () => {} },
+        settings: { get: async () => null },
+        plugin: {
+          on() {},
+          request: async (method: string, payload?: Record<string, unknown>, opts?: unknown) => {
+            if (method === 'panel.request') {
+              const p = String(payload?.path || '')
+              capturedOpts.push({ path: p, opts })
+              if (p === '/api/v1/sessions/workflow') {
+                wfCallCount += 1
+                const q = (payload?.query || {}) as { id?: string }
+                if (q.id === 'ew-race') {
+                  return new Promise((res) => {
+                    resolveFirstWf = res
+                  })
+                }
+                if (q.id === 'ew-fail') {
+                  return { status: 500, data: { error: 'Temporary backend error' } }
+                }
+              }
+              return { status: 200, data: {} }
+            }
+            return {}
+          },
+        },
+      },
+      addEventListener() {},
+      innerWidth: 480,
+      innerHeight: 800,
+    },
+    document: {
+      documentElement: { lang: 'zh-CN' },
+      getElementById: (id: string) => getEl(id),
+      addEventListener() {},
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    },
+    requestAnimationFrame: (fn: () => void) => fn(),
+    setTimeout: () => 1,
+    clearTimeout() {},
+    Date,
+    Math,
+    JSON,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Error,
+    Promise,
+    console,
+  }
+
+  const apiChecks = await vm.runInNewContext(
+    `(async function() {
+      ${combined}
+      activeWsId = 'ws-win';
+      activeWsPath = 'C:\\\\Users\\\\Demo\\\\zjjg-zbgs';
+      state.tab = 'sessions';
+      state.status = { state: 'connected', version: '0.12.0', apiVersion: 1, capabilities: ['sessions'], workspace: { workspaceId: 'ws-win', path: 'C:\\\\Users\\\\Demo\\\\zjjg-zbgs', name: 'zjjg-zbgs' } };
+
+      const slashMatch = isSameWorkspaceRef('c:/users/demo/zjjg-zbgs/', 'ws-win');
+
+      await api('GET', '/api/v1/overview');
+      await api('POST', '/api/v1/code/rebuild', { body: {} });
+
+      // Start initial detail load; concurrent silent reload must NOT cancel it
+      const firstPromise = loadWorkflowDetail('ew-race');
+      const loadingBeforeSilent = Boolean(state.wfDetail && state.wfDetail.loading);
+      await loadWorkflowDetail('ew-race', { silent: true });
+      return { slashMatch, loadingBeforeSilent, finishFirst: () => firstPromise, getDetail: () => state.wfDetail, runFail: async () => {
+        await loadWorkflowDetail('ew-fail');
+        return { detail: state.wfDetail, html: renderSessionWfDetailInner(state.wfDetail, null) };
+      } };
+    })()`,
+    ctx,
+  )
+
+  assert.equal(apiChecks.slashMatch, true)
+  assert.equal(apiChecks.loadingBeforeSilent, true)
+  assert.equal(wfCallCount, 1, 'concurrent silent reload while loading must not issue duplicate request or invalidate seq')
+
+  const ovCall = capturedOpts.find((c) => c.path === '/api/v1/overview')
+  const rebuildCall = capturedOpts.find((c) => c.path === '/api/v1/code/rebuild')
+  assert.equal((ovCall?.opts as { timeoutMs?: number } | undefined)?.timeoutMs, 35000)
+  assert.equal((rebuildCall?.opts as { timeoutMs?: number } | undefined)?.timeoutMs, 115000)
+
+  // Resolve the first workflow detail request and verify state settles to loading=false
+  resolveFirstWf?.({ status: 200, data: { id: 'ew-race', status: 'active', steps: [], runs: [] } })
+  await apiChecks.finishFirst()
+  const settled = apiChecks.getDetail()
+  assert.equal(settled.loading, false)
+  assert.equal(settled.data.id, 'ew-race')
+
+  // Failure renders error + inline retry button instead of stuck loading
+  const failRes = await apiChecks.runFail()
+  assert.equal(failRes.detail.loading, false)
+  assert.match(failRes.detail.error, /Temporary backend error/)
+  assert.match(failRes.html, /data-wf-retry="ew-fail"/)
+})
+
+test('panel time formatting renders human-readable local timestamps without raw ISO T separators across sessions, triage, and kb', async () => {
+  const vm = await import('node:vm')
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/capabilities.js',
+    'src/panel/core/navigation.js',
+    'src/panel/core/markdown.js',
+    'src/panel/core/agent-launch.js',
+    'src/panel/tabs/triage.js',
+    'src/panel/tabs/kb.js',
+    'src/panel/tabs/sessions.js',
+  ]
+  const combined = files.map((f) => readFileSync(resolve(process.cwd(), f), 'utf8')).join('\n')
+  const makeStubEl = () => ({
+    innerHTML: '',
+    textContent: '',
+    hidden: false,
+    dataset: {},
+    style: {},
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    addEventListener() {},
+    removeAttribute() {},
+    getAttribute: () => null,
+    setAttribute() {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    closest: () => null,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+  })
+  const elements: Record<string, ReturnType<typeof makeStubEl>> = {
+    'floating-tooltip': makeStubEl(),
+  }
+  const ctx = {
+    window: {
+      orca: { locale: 'zh-CN' },
+      addEventListener() {},
+      innerWidth: 800,
+      innerHeight: 600,
+    },
+    navigator: { language: 'zh-CN' },
+    document: {
+      documentElement: { lang: 'zh-CN' },
+      getElementById: (id: string) => elements[id] || makeStubEl(),
+      addEventListener() {},
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    },
+    requestAnimationFrame: (fn: () => void) => fn(),
+    setTimeout,
+    clearTimeout,
+    Date,
+    Math,
+    JSON,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Error,
+    Promise,
+    console,
+  }
+
+  const pad2 = (n: number) => (n < 10 ? `0${n}` : String(n))
+  const expectedLocal = (iso: string) => {
+    const d = new Date(iso)
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
+  }
+
+  const startIso = '2026-12-09T07:10:02.123Z'
+  const sameDayEndIso = '2026-12-09T07:18:45.678Z'
+  const nextDayEndIso = '2026-12-10T09:05:00.000Z'
+
+  const result = vm.runInNewContext(
+    `(function() {
+      ${combined}
+      state.lang = 'zh-CN';
+      state.wfSelectedStepId = 'ew-plan-1';
+
+      const singleFmt = formatDisplayTime(${JSON.stringify(startIso)});
+      const noTzFmt = formatDisplayTime('2026-12-09T15:10:02.987');
+      const pureDateFmt = formatDisplayTime('2026-12-09');
+      const invalidFmt = formatDisplayTime('custom-label');
+      const emptyFmt = formatDisplayTime('');
+      const sameDayRange = formatDisplayTimeRange(${JSON.stringify(startIso)}, ${JSON.stringify(sameDayEndIso)});
+      const crossDayRange = formatDisplayTimeRange(${JSON.stringify(startIso)}, ${JSON.stringify(nextDayEndIso)});
+
+      const wfHtml = renderSessionWfDetailInner({
+        loading: false,
+        error: null,
+        id: 'ew-time-test',
+        data: {
+          id: 'ew-time-test',
+          status: 'active',
+          steps: [{ id: 'ew-plan-1', command: 'ew-plan', status: 'completed' }],
+          runs: [{
+            id: 'run-001',
+            step_id: 'ew-plan-1',
+            status: 'sealed',
+            started_at: ${JSON.stringify(startIso)},
+            finished_at: ${JSON.stringify(sameDayEndIso)},
+          }],
+          artifacts: {},
+        },
+      }, null);
+
+      const hostHtml = renderSessionHostDetailInner({
+        loading: false,
+        error: null,
+        session: 'host-1',
+        host: 'agy',
+        page: 1,
+        data: {
+          total: 1,
+          entries: [{ role: 'user', timestamp: ${JSON.stringify(startIso)}, content: 'hello' }],
+        },
+      });
+
+      const sections = [];
+      const addSection = (id, title, actions, bodyHtml, badgeHtml) => {
+        sections.push({ id, bodyHtml });
+      };
+      buildTriageCloseoutSections(addSection, {
+        showOps: true,
+        showCloseoutsSection: false,
+        unharvested: [{ id: 'ew-unh', evolve_signals: [], completed_at: ${JSON.stringify(startIso)} }],
+        closeoutJobs: [],
+        pendingCloseoutJobs: [],
+        doneCloseoutJobs: [],
+        queuedSessionIds: new Set(),
+        tipJumpWorkflow: 'jump',
+      });
+      buildTriageOpsSections(addSection, {
+        showOps: false,
+        showHookJobsSection: true,
+        reminders: [],
+        hookJobs: [{ id: 'hj-1', host: 'agy', session: 's-1', state: 'failed', attempts: 2, updated_at: ${JSON.stringify(sameDayEndIso)} }],
+        pendingHookJobs: [{ id: 'hj-1', host: 'agy', session: 's-1', state: 'failed', attempts: 2, updated_at: ${JSON.stringify(sameDayEndIso)} }],
+        doneHookJobs: [],
+        failedHookJobs: [{ id: 'hj-1', host: 'agy', session: 's-1', state: 'failed', attempts: 2, updated_at: ${JSON.stringify(sameDayEndIso)} }],
+        tipJumpWorkflow: 'jump',
+        tipJumpHost: 'jump',
+      });
+      const kbHtml = renderKbDetailInner({
+        loading: false,
+        error: null,
+        id: 'mem-1',
+        data: {
+          record: { id: 'mem-1', kind: 'episodic', scope: 'project', status: 'active', content: 'lesson' },
+          history: [{ version: 2, reason: 'update', archivedAt: ${JSON.stringify(startIso)}, content: 'old' }],
+        },
+      }, { inline: true });
+
+      return {
+        singleFmt,
+        noTzFmt,
+        pureDateFmt,
+        invalidFmt,
+        emptyFmt,
+        sameDayRange,
+        crossDayRange,
+        wfHtml,
+        hostHtml,
+        triageHtml: sections.map((s) => s.bodyHtml).join('\\n'),
+        kbHtml,
+      };
+    })()`,
+    ctx,
+  ) as {
+    singleFmt: string
+    noTzFmt: string
+    pureDateFmt: string
+    invalidFmt: string
+    emptyFmt: string
+    sameDayRange: string
+    crossDayRange: string
+    wfHtml: string
+    hostHtml: string
+    triageHtml: string
+    kbHtml: string
+  }
+
+  const expStart = expectedLocal(startIso)
+  const expSameEnd = expectedLocal(sameDayEndIso)
+  const expNextEnd = expectedLocal(nextDayEndIso)
+
+  assert.equal(result.singleFmt, expStart)
+  assert.equal(result.noTzFmt, '2026-12-09 15:10:02')
+  assert.equal(result.pureDateFmt, '2026-12-09')
+  assert.equal(result.invalidFmt, 'custom-label')
+  assert.equal(result.emptyFmt, '')
+  assert.equal(
+    result.sameDayRange,
+    expStart.slice(0, 10) === expSameEnd.slice(0, 10)
+      ? `${expStart} → ${expSameEnd.slice(11)}`
+      : `${expStart} → ${expSameEnd}`,
+  )
+  assert.equal(result.crossDayRange, `${expStart} → ${expNextEnd}`)
+
+  for (const [label, html] of [
+    ['sessions wf', result.wfHtml],
+    ['sessions host', result.hostHtml],
+    ['triage', result.triageHtml],
+    ['kb', result.kbHtml],
+  ]) {
+    assert.doesNotMatch(html, /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/, `${label} should not render raw ISO T timestamp`)
+  }
+  assert.ok(result.wfHtml.includes(result.sameDayRange))
+  assert.ok(result.hostHtml.includes(expStart))
+  assert.ok(result.triageHtml.includes(expStart))
+  assert.ok(result.triageHtml.includes(expSameEnd))
+  assert.ok(result.kbHtml.includes(expStart))
 })

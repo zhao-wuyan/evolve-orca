@@ -32,6 +32,11 @@ let artifactCopyTimer = null;
 let wfProgressSeq = 0;
 let wfDetailSeq = 0;
 
+function invalidateWorkflowDetailRequests() {
+  wfDetailSeq += 1;
+  wfProgressSeq += 1;
+}
+
 function matchesSessionWorkspace(reqPath, reqId) {
   if (typeof isSameWorkspaceRef === 'function') return isSameWorkspaceRef(reqPath, reqId);
   const curPath = typeof getCurrentWsPath === 'function' ? getCurrentWsPath() : '';
@@ -51,11 +56,15 @@ function workflowProgressFingerprint(prog) {
 async function loadWorkflowDetail(id, opts = {}) {
   if (!id) return;
   const silent = Boolean(opts && opts.silent);
+  const forceProgress = Boolean(opts && opts.forceProgress);
   const reqWs = typeof getCurrentWsPath === 'function' ? getCurrentWsPath() : '';
   const reqWsId = typeof getCurrentWsId === 'function' ? getCurrentWsId() : '';
-  const seq = ++wfDetailSeq;
   const cached = (state.wfDetailCache && state.wfDetailCache[id])
     || (state.wfDetail && state.wfDetail.id === id && state.wfDetail.data ? state.wfDetail.data : null);
+  if (silent && !forceProgress && !cached && state.wfDetail && state.wfDetail.id === id && state.wfDetail.loading) {
+    return;
+  }
+  const seq = ++wfDetailSeq;
   const prevSerialized = cached ? (() => { try { return JSON.stringify(cached); } catch { return ''; } })() : '';
 
   if (cached) {
@@ -68,23 +77,25 @@ async function loadWorkflowDetail(id, opts = {}) {
     if (!silent && !wasAlreadyShowing) {
       renderBody();
     }
-  } else if (!silent) {
-    state.wfArtifact = null;
-    state.wfSelectedStepId = null;
-    state.wfExecProgress = null;
+  } else if (!silent || (state.wfDetail && state.wfDetail.id === id && !state.wfDetail.data)) {
+    if (!silent) {
+      state.wfArtifact = null;
+      state.wfSelectedStepId = null;
+      state.wfExecProgress = null;
+    }
     state.wfDetail = { loading: true, error: null, id, data: null };
-    renderBody();
+    if (!silent) renderBody();
   }
 
   let changed = !cached;
   try {
     const data = await api('GET', '/api/v1/sessions/workflow', {
       query: { id },
-      ...(opts && opts.forceProgress ? { bypassCache: true } : {}),
+      ...(forceProgress ? { bypassCache: true } : {}),
     });
     if (seq !== wfDetailSeq || !matchesSessionWorkspace(reqWs, reqWsId) || !state.wfDetail || state.wfDetail.id !== id) return;
     const nextSerialized = (() => { try { return JSON.stringify(data); } catch { return ''; } })();
-    changed = !prevSerialized || !nextSerialized || prevSerialized !== nextSerialized;
+    changed = !prevSerialized || !nextSerialized || prevSerialized !== nextSerialized || Boolean(state.wfDetail.loading);
     if (!state.wfDetailCache || typeof state.wfDetailCache !== 'object') state.wfDetailCache = {};
     state.wfDetailCache[id] = data;
     const cacheKeys = Object.keys(state.wfDetailCache);
@@ -112,7 +123,7 @@ async function loadWorkflowDetail(id, opts = {}) {
 }
 
 function resolveWorkflowProgressRuns(s) {
-  if (!s || typeof s !== 'object') return { planRunId: '', executeRun: null };
+  if (!s || typeof s !== 'object') return { planRunId: '', executeRun: null, executeRunIds: [] };
   const steps = Array.isArray(s.steps) ? s.steps : [];
   const runs = Array.isArray(s.runs) ? s.runs : [];
   const planStepIds = new Set(
@@ -130,9 +141,11 @@ function resolveWorkflowProgressRuns(s) {
   const latestPlanRun = planRuns.length ? planRuns[planRuns.length - 1] : null;
   const activeExecRun = execRuns.find((r) => r.status === 'running' || r.status === 'blocked')
     || (execRuns.length ? execRuns[execRuns.length - 1] : null);
+  const executeRunIds = execRuns.map((r) => String(r.id || '')).filter(Boolean);
   return {
     planRunId: latestPlanRun && latestPlanRun.id ? String(latestPlanRun.id) : '',
     executeRun: activeExecRun || null,
+    executeRunIds,
   };
 }
 
@@ -141,8 +154,9 @@ async function loadWorkflowExecutionProgress(wfData, force = false, opts = {}) {
   if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') return;
   const silent = Boolean(opts && opts.silent);
   const sessionId = String(wfData.id);
-  const { planRunId, executeRun } = resolveWorkflowProgressRuns(wfData);
+  const { planRunId, executeRun, executeRunIds } = resolveWorkflowProgressRuns(wfData);
   const executeRunId = executeRun && executeRun.id ? String(executeRun.id) : '';
+  const runIdsKey = executeRunIds.length ? executeRunIds.join(',') : executeRunId;
   if (!planRunId && !executeRunId) {
     if (state.wfExecProgress && state.wfExecProgress.sessionId === sessionId) {
       state.wfExecProgress = null;
@@ -150,18 +164,20 @@ async function loadWorkflowExecutionProgress(wfData, force = false, opts = {}) {
     return;
   }
   const existing = state.wfExecProgress;
-  if (!force && existing && existing.sessionId === sessionId && existing.runId === executeRunId && existing.loading) {
+  const sameRunSet = Boolean(existing && existing.sessionId === sessionId && existing.runId === executeRunId && (!existing.runIdsKey || existing.runIdsKey === runIdsKey));
+  if (!force && sameRunSet && existing.loading) {
     return;
   }
   const reqWs = typeof getCurrentWsPath === 'function' ? getCurrentWsPath() : '';
   const reqWsId = typeof getCurrentWsId === 'function' ? getCurrentWsId() : '';
   const seq = ++wfProgressSeq;
-  const keepExistingData = (existing && existing.sessionId === sessionId && existing.runId === executeRunId) ? existing.data : null;
+  const keepExistingData = sameRunSet ? existing.data : null;
   const prevFp = keepExistingData ? workflowProgressFingerprint(keepExistingData) : '';
   const showLoadingFlag = !silent || !keepExistingData;
   state.wfExecProgress = {
     sessionId,
     runId: executeRunId,
+    runIdsKey,
     loading: showLoadingFlag,
     error: null,
     data: keepExistingData,
@@ -172,6 +188,7 @@ async function loadWorkflowExecutionProgress(wfData, force = false, opts = {}) {
     const payload = { sessionId };
     if (planRunId) payload.planRunId = planRunId;
     if (executeRunId) payload.executeRunId = executeRunId;
+    if (executeRunIds.length) payload.executeRunIds = executeRunIds;
     if (executeRun && executeRun.status) payload.executeRunStatus = String(executeRun.status);
     if (executeRun && executeRun.started_at) payload.executeStartedAt = String(executeRun.started_at);
     const data = await window.orca.plugin.request('panel.getWorkflowExecutionProgress', payload, { timeoutMs: 12000 });
@@ -187,6 +204,7 @@ async function loadWorkflowExecutionProgress(wfData, force = false, opts = {}) {
     state.wfExecProgress = {
       sessionId,
       runId: executeRunId,
+      runIdsKey,
       loading: false,
       error: null,
       data: nextData,
@@ -201,6 +219,7 @@ async function loadWorkflowExecutionProgress(wfData, force = false, opts = {}) {
     state.wfExecProgress = {
       sessionId,
       runId: executeRunId,
+      runIdsKey,
       loading: false,
       error: err instanceof Error ? err.message : String(err),
       data: keepExistingData,
@@ -877,6 +896,9 @@ function buildTaskProgressTip(task) {
       ? tr('状态：失败', 'Status: Failed')
       : (sourceLabels[task.source] || tStatus(task.status || 'pending'));
   lines.push(statusLine);
+  if (task.completedInRunId) {
+    lines.push(tr(`完成于：${task.completedInRunId}`, `Completed in: ${task.completedInRunId}`));
+  }
   if (task.worktreeName) {
     lines.push(tr(
       `工作树：${task.worktreeName}${task.worktreeBranch ? ` (${task.worktreeBranch})` : ''}`,
@@ -902,6 +924,40 @@ function buildTaskProgressTip(task) {
   return lines.filter(Boolean).join('\n');
 }
 
+function findRunProgressSummary(prog, runId) {
+  if (!prog || !runId || !Array.isArray(prog.runs)) return null;
+  return prog.runs.find((r) => r && r.runId === runId) || null;
+}
+
+function resolveExecuteStepDisplay(st, stepRuns, prog, activeWaveObj) {
+  if (!st || !/execute/i.test(String(st.command || st.id || ''))) return null;
+  if (!prog || !prog.available || !(prog.totalTasks > 0)) return null;
+  const total = prog.totalTasks || 0;
+  const lastStepRun = Array.isArray(stepRuns) && stepRuns.length ? stepRuns[stepRuns.length - 1] : null;
+  const runSummary = lastStepRun ? findRunProgressSummary(prog, lastStepRun.id) : null;
+  const done = runSummary ? (runSummary.cumulativeCompleted || 0) : (prog.completedTasks || 0);
+  const remaining = Math.max(0, total - done);
+  const stNorm = String(st.status || '').toLowerCase();
+  const runExecStatus = runSummary ? runSummary.executionStatus : prog.executionStatus;
+  const isPartial = stNorm === 'completed' && total > 0 && ((done > 0 && done < total) || runExecStatus === 'partial');
+  const lastRunStatus = lastStepRun ? String(lastStepRun.status || '').toLowerCase() : '';
+  const isActiveStep = stNorm === 'running' || stNorm === 'blocked' || lastRunStatus === 'running' || lastRunStatus === 'blocked';
+  const phases = Array.isArray(prog.phases) ? prog.phases : [];
+  const phaseSummaryText = phases.length >= 2
+    ? phases.map((p) => `${p.phase} ${p.completedCount}/${p.totalCount}`).join(' · ')
+    : '';
+  return {
+    total,
+    done,
+    remaining,
+    isPartial,
+    isActiveStep,
+    activeWave: isActiveStep ? activeWaveObj : null,
+    runSummary,
+    phaseSummaryText,
+  };
+}
+
 function renderWorkflowExecutionProgressBlock(progressState, run) {
   if (!progressState || !run) return '';
   if (progressState.loading && !progressState.data) {
@@ -911,7 +967,27 @@ function renderWorkflowExecutionProgressBlock(progressState, run) {
   }
   const prog = progressState.data;
   if (!prog || !prog.available || !Array.isArray(prog.waves) || !prog.waves.length) return '';
-  if (prog.executeRunId && prog.executeRunId !== run.id) return '';
+  if (prog.executeRunId && prog.executeRunId !== run.id) {
+    const histRun = findRunProgressSummary(prog, run.id);
+    if (!histRun) return '';
+    const histDone = histRun.cumulativeCompleted || 0;
+    const histTotal = histRun.totalTasks || prog.totalTasks || 0;
+    const delivered = Array.isArray(histRun.completedTaskIds) ? histRun.completedTaskIds : [];
+    const histCls = histTotal > 0 && histDone >= histTotal ? 'ok' : histDone > 0 ? 'warn' : '';
+    const histTip = delivered.length
+      ? tr(
+          `${run.id} 交付任务 (${delivered.length}): ${delivered.join(', ')}\n截至本轮累计：${histDone}/${histTotal}`,
+          `${run.id} delivered (${delivered.length}): ${delivered.join(', ')}\nCumulative through this run: ${histDone}/${histTotal}`,
+        )
+      : tr(`截至 ${run.id} 累计进度：${histDone}/${histTotal}`, `Cumulative progress through ${run.id}: ${histDone}/${histTotal}`);
+    return `<div class="wf-run-delivery-note" data-tip="${escapeHtml(histTip)}">
+      <span class="muted">${tr('本轮交付', 'Delivered')}</span>
+      <span class="pill ${histCls}">${delivered.length} ${tr('个任务', 'tasks')}</span>
+      <span class="muted">·</span>
+      <span class="muted">${tr('截至本轮累计', 'Cumulative')}</span>
+      <span class="pill ${histCls}">${histDone}/${histTotal}</span>
+    </div>`;
+  }
   const total = prog.totalTasks || 0;
   const done = prog.completedTasks || 0;
   const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
@@ -954,15 +1030,35 @@ function renderWorkflowExecutionProgressBlock(progressState, run) {
     ? state.wfProgressExpanded
     : {};
   const isRunLive = run.status === 'running' || run.status === 'blocked';
+  const isPartialSealed = !isRunLive && total > 0 && ((done > 0 && done < total) || prog.executionStatus === 'partial');
+  const countPillCls = done === total && total > 0
+    ? 'ok'
+    : (activeWave || isPartialSealed || done > 0)
+      ? 'warn'
+      : '';
   const isProgOpen = Object.prototype.hasOwnProperty.call(progExpandedMap, progFoldKey)
     ? Boolean(progExpandedMap[progFoldKey])
-    : (isRunLive || prog.waves.length <= 3);
+    : (isRunLive || isPartialSealed || prog.waves.length <= 3);
+  const phases = Array.isArray(prog.phases) ? prog.phases : [];
+  const phaseBarHtml = phases.length >= 2
+    ? `<div class="wf-phase-bar">
+        ${phases.map((p) => {
+          const pCls = p.status === 'completed' ? 'ok' : (p.status === 'running' || p.status === 'partial') ? 'warn' : p.status === 'blocked' ? 'err' : '';
+          const pMark = p.status === 'completed' ? '✓' : p.status === 'partial' ? '◐' : p.status === 'running' ? '●' : p.status === 'blocked' ? '!' : '○';
+          const pTip = tr(
+            `阶段 ${p.phase} · ${tStatus(p.status)}（${p.completedCount}/${p.totalCount} 任务 · ${p.waveCount} 波次）`,
+            `Phase ${p.phase} · ${tStatus(p.status)} (${p.completedCount}/${p.totalCount} tasks · ${p.waveCount} waves)`,
+          );
+          return `<span class="pill wf-phase-pill ${pCls}" data-tip="${escapeHtml(pTip)}"><span class="wf-phase-mark">${pMark}</span><span>${escapeHtml(p.phase)}</span><span class="mono">${p.completedCount}/${p.totalCount}</span></span>`;
+        }).join('')}
+      </div>`
+    : '';
 
   return `<details class="kb-fold wf-progress-fold" data-wf-progress-fold="${escapeHtml(progFoldKey)}"${isProgOpen ? ' open' : ''}>
     <summary class="kb-fold-summary">
       <span class="kb-fold-left">
         <span class="kb-fold-title">${tr('波次与任务进度', 'Wave & Task Progress')}</span>
-        <span class="pill ${done === total && total > 0 ? 'ok' : activeWave ? 'warn' : ''}">${done}/${total}</span>
+        <span class="pill ${countPillCls}">${done}/${total}</span>
         ${activeWave ? `<span class="pill warn">W${escapeHtml(String(activeWave.order))}/${prog.waves.length}</span>` : `<span class="pill">${prog.waves.length} ${tr('波次', 'waves')}</span>`}
       </span>
       <span class="kb-fold-right">
@@ -970,7 +1066,8 @@ function renderWorkflowExecutionProgressBlock(progressState, run) {
       </span>
     </summary>
     <div class="kb-fold-body wf-progress-body">
-      <div class="wf-progress-track" aria-hidden="true"><div class="wf-progress-fill" style="width:${pct}%;"></div></div>
+      <div class="wf-progress-track" aria-hidden="true"><div class="wf-progress-fill${isPartialSealed ? ' partial' : ''}" style="width:${pct}%;"></div></div>
+      ${phaseBarHtml}
       ${wtHtml}
       <div class="wf-wave-list">
         ${prog.waves.map((w) => {
@@ -998,7 +1095,7 @@ function renderWorkflowExecutionProgressBlock(progressState, run) {
                 const tag = t.source === 'worktree-diff' ? tr('改动中', 'editing') : '';
                 const canOpen = Boolean(t.summaryPath || prog.planRunId);
                 const openArt = t.summaryPath ? t.summaryPath : `outputs/tasks/${t.id}.json`;
-                const openRun = t.summaryPath ? run.id : (prog.planRunId || run.id);
+                const openRun = t.summaryPath ? (t.completedInRunId || run.id) : (prog.planRunId || run.id);
                 const openLabel = `${openRun} / ${t.id}${t.title && t.title !== t.id ? ` · ${shortLabel(t.title, 32)}` : ''}`;
                 return `<button type="button" class="link-chip wf-task-chip ${tCls}"${canOpen ? ` data-wf-artifact="${escapeHtml(openArt)}" data-wf-run-id="${escapeHtml(openRun)}" data-wf-artifact-label="${escapeHtml(openLabel)}"` : ''} data-tip="${escapeHtml(buildTaskProgressTip(t))}"><span class="wf-task-mark">${tMark}</span><span>${escapeHtml(t.id)}</span>${tag ? `<span class="wf-task-tag">${escapeHtml(tag)}</span>` : ''}</button>`;
               }).join('')}
@@ -1017,7 +1114,12 @@ function renderWorkflowExecutionProgressBlock(progressState, run) {
 function renderSessionWfDetailInner(wfDet, wfArt) {
   if (!wfDet) return '';
   if (wfDet.loading) return `<div class="muted">${tr('正在加载会话详情…', 'Loading session details…')}</div>`;
-  if (wfDet.error) return `<div class="muted" style="color:var(--danger);">${escapeHtml(wfDet.error)}</div>`;
+  if (wfDet.error) {
+    return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+      <div class="muted" style="color:var(--danger);flex:1;min-width:0;">${escapeHtml(wfDet.error)}</div>
+      <button type="button" class="btn sm ghost" data-wf-retry="${escapeHtml(wfDet.id || '')}">${tr('重试', 'Retry')}</button>
+    </div>`;
+  }
   if (!wfDet.data) return '';
   const s = wfDet.data;
     const steps = Array.isArray(s.steps) ? s.steps : [];
@@ -1099,7 +1201,24 @@ function renderSessionWfDetailInner(wfDet, wfArt) {
           ${steps.map((st, idx) => {
             const stepRuns = runs.filter((r) => r.step_id === st.id);
             const isStepOpen = state.wfSelectedStepId === st.id;
-            const dotCls = st.status === 'completed' ? 'ok' : st.status === 'running' ? 'warn' : st.status === 'failed' ? 'err' : '';
+            const isExecStep = /execute/i.test(String(st.command || st.id || ''));
+            const execDisplay = resolveExecuteStepDisplay(st, stepRuns, wfProgData, wfActiveWaveObj);
+            const effectiveStepStatus = (execDisplay && execDisplay.isPartial) ? 'partial' : (st.status || '');
+            const dotCls = effectiveStepStatus === 'partial'
+              ? 'partial'
+              : effectiveStepStatus === 'completed'
+                ? 'ok'
+                : effectiveStepStatus === 'running'
+                  ? 'warn'
+                  : effectiveStepStatus === 'failed'
+                    ? 'err'
+                    : '';
+            const stepStatusTip = (execDisplay && execDisplay.isPartial)
+              ? tr(
+                  `引擎步骤状态为「已完成」（本轮 Run 已封存并放行下一步），但计划任务仅完成 ${execDisplay.done}/${execDisplay.total}，剩余 ${execDisplay.remaining} 个待执行`,
+                  `Engine step status is Completed (run sealed to advance), but only ${execDisplay.done}/${execDisplay.total} planned tasks are done (${execDisplay.remaining} remaining)`,
+                )
+              : '';
             const renderRunEvidence = (run) => {
               const kr = run.knowledge_reads;
               const krQueries = (kr && Array.isArray(kr.queries)) ? kr.queries : [];
@@ -1116,18 +1235,35 @@ function renderSessionWfDetailInner(wfDet, wfArt) {
               const runArtLabels = typeof compactDynamicLabels === 'function'
                 ? compactDynamicLabels(runArts.map((a) => a.fullLabel), WF_ARTIFACT_LABEL_MAX_UNITS)
                 : runArts.map((a) => shortLabel(a.fullLabel, WF_ARTIFACT_LABEL_MAX_UNITS));
+              const runSummary = isExecStep ? findRunProgressSummary(wfProgData, run.id) : null;
+              const runTotal = isExecStep && wfProgData ? (wfProgData.totalTasks || 0) : 0;
+              const runDone = runSummary
+                ? (runSummary.cumulativeCompleted || 0)
+                : (isExecStep && wfProgData && wfProgData.executeRunId === run.id ? (wfProgData.completedTasks || 0) : 0);
+              const runStatusNorm = String(run.status || '').toLowerCase();
+              const isRunSealedLike = runStatusNorm === 'sealed' || runStatusNorm === 'completed' || runStatusNorm === 'done';
+              const isRunPartial = isExecStep && isRunSealedLike && runTotal > 0 && (
+                (runDone > 0 && runDone < runTotal)
+                || (runSummary ? runSummary.executionStatus === 'partial' : (wfProgData && wfProgData.executeRunId === run.id && wfProgData.executionStatus === 'partial'))
+              );
+              const runVerdictHtml = isRunPartial
+                ? `<span class="pill warn" data-tip="${escapeHtml(tr(
+                    `本轮 Run 封存 verdict 为「${tStatus(run.verdict || 'done')}」，累计完成 ${runDone}/${runTotal} 个计划任务${runSummary && runSummary.completedTaskIds.length ? `（本轮交付 ${runSummary.completedTaskIds.length} 个）` : ''}，剩余 ${Math.max(0, runTotal - runDone)} 个留待后续阶段`,
+                    `Run sealed with verdict "${tStatus(run.verdict || 'done')}", ${runDone}/${runTotal} planned tasks completed cumulatively${runSummary && runSummary.completedTaskIds.length ? ` (${runSummary.completedTaskIds.length} delivered in this run)` : ''}; ${Math.max(0, runTotal - runDone)} remaining`,
+                  ))}">${escapeHtml(tr('部分交付', 'Partial'))}</span>`
+                : (run.verdict ? `<span class="pill ${run.verdict === 'done' ? 'ok' : 'warn'}">${escapeHtml(tStatus(run.verdict))}</span>` : '');
               return `<div class="wf-run-card">
                 <div class="card-head">
                   <div class="chip-bar">
                     <span class="mono" style="font-weight:600;">${escapeHtml(run.id)}</span>
                     <span class="pill ${statusPillClass(run.status)}">${escapeHtml(tStatus(run.status || ''))}</span>
-                    ${run.verdict ? `<span class="pill ${run.verdict === 'done' ? 'ok' : 'warn'}">${escapeHtml(tStatus(run.verdict))}</span>` : ''}
+                    ${runVerdictHtml}
                   </div>
                   <button type="button" class="link-chip" data-wf-artifact="report.md" data-wf-run-id="${escapeHtml(run.id)}" data-wf-artifact-label="${escapeHtml(`${run.id} / report.md`)}" data-tip="${tr('在阅读器中查看 report.md，支持只读多语言翻译', 'Open report.md in reader with read-only translation')}">report.md</button>
                 </div>
-                ${(run.started_at || run.finished_at) ? `<div class="muted mono" style="font-size:10.5px;">${escapeHtml(run.started_at || '')}${run.finished_at ? ` → ${escapeHtml(run.finished_at)}` : ''}</div>` : ''}
+                ${(run.started_at || run.finished_at) ? `<div class="muted mono" style="font-size:10.5px;">${escapeHtml(formatDisplayTimeRange(run.started_at, run.finished_at))}</div>` : ''}
                 ${run.summary ? `<div class="muted" style="font-size:11.5px;">${escapeHtml(run.summary)}</div>` : ''}
-                ${/execute/i.test(String(st.command || st.id || '')) ? renderWorkflowExecutionProgressBlock(wfProgState, run) : ''}
+                ${isExecStep ? renderWorkflowExecutionProgressBlock(wfProgState, run) : ''}
                 ${(krQueries.length || krReads.length || krFeedback.length || priorsReuse.length) ? `<div class="lineage-grid" style="padding-top:5px;">
                   <div class="muted" style="font-size:11px;">${tr('知识命中溯源', 'Knowledge Reads')}: ${krQueries.length} ${tr('检索', 'queries')} · ${krReads.length} ${tr('精读', 'reads')} · ${krFeedback.length} ${tr('反馈', 'feedback')}${priorsReuse.length ? ` · ${priorsReuse.length} ${tr('先验复用', 'priors')}` : ''}</div>
                   ${krReads.length ? `<div class="chip-bar">
@@ -1151,10 +1287,10 @@ function renderSessionWfDetailInner(wfDet, wfArt) {
                   <span class="muted mono" style="font-size:10.5px;">${escapeHtml(st.id)}</span>
                 </div>
                 <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
-                  ${(/execute/i.test(String(st.command || st.id || '')) && wfProgData && wfProgData.totalTasks > 0) ? `<span class="pill ${wfProgData.completedTasks === wfProgData.totalTasks ? 'ok' : 'warn'}" data-tip="${escapeHtml(tr(`已识别 ${wfProgData.completedTasks}/${wfProgData.totalTasks} 个任务${wfActiveWaveObj ? ` · 当前 Wave ${wfActiveWaveObj.order}/${wfProgData.waves.length}` : ''}`, `${wfProgData.completedTasks}/${wfProgData.totalTasks} tasks${wfActiveWaveObj ? ` · active Wave ${wfActiveWaveObj.order}/${wfProgData.waves.length}` : ''}`))}">${wfProgData.completedTasks}/${wfProgData.totalTasks}${wfActiveWaveObj ? ` · W${wfActiveWaveObj.order}` : ''}</span>` : ''}
+                  ${execDisplay ? `<span class="pill ${execDisplay.done === execDisplay.total ? 'ok' : 'warn'}" data-tip="${escapeHtml(tr(`已识别 ${execDisplay.done}/${execDisplay.total} 个任务${execDisplay.phaseSummaryText ? `（${execDisplay.phaseSummaryText}）` : ''}${execDisplay.activeWave ? ` · 当前 Wave ${execDisplay.activeWave.order}/${wfProgData.waves.length}` : execDisplay.remaining > 0 ? ` · 剩余 ${execDisplay.remaining} 个待执行` : ''}`, `${execDisplay.done}/${execDisplay.total} tasks${execDisplay.phaseSummaryText ? ` (${execDisplay.phaseSummaryText})` : ''}${execDisplay.activeWave ? ` · active Wave ${execDisplay.activeWave.order}/${wfProgData.waves.length}` : execDisplay.remaining > 0 ? ` · ${execDisplay.remaining} remaining` : ''}`))}">${execDisplay.done}/${execDisplay.total}${execDisplay.activeWave ? ` · W${execDisplay.activeWave.order}` : ''}</span>` : ''}
                   ${st.decision ? `<span class="pill">${escapeHtml(tVerdict(st.decision))}${typeof st.confidence === 'number' ? ` ${st.confidence}%` : ''}</span>` : ''}
                   ${stepRuns.length ? `<span class="pill">${stepRuns.length} run</span>` : ''}
-                  <span class="pill ${statusPillClass(st.status)}">${escapeHtml(tStatus(st.status || ''))}</span>
+                  <span class="pill ${statusPillClass(effectiveStepStatus)}"${stepStatusTip ? ` data-tip="${escapeHtml(stepStatusTip)}"` : ''}>${escapeHtml(tStatus(effectiveStepStatus))}</span>
                 </div>
               </div>
               ${isStepOpen ? `<div class="wf-step-body">
@@ -1268,7 +1404,7 @@ function renderSessionHostDetailInner(hostDet) {
     ${hostDet.data.path ? `<div class="muted mono" style="font-size:10.5px;word-break:break-all;">${escapeHtml(hostDet.data.path)}</div>` : ''}
     <div class="detail-body" style="max-height:260px;">
       ${entries.length ? entries.map((ent) => `<div style="margin-bottom:6px;padding-bottom:6px;border-bottom:1px solid var(--border);">
-        <div class="mono muted">${escapeHtml(ent.role || ent.type || 'msg')}${ent.kind ? ` (${escapeHtml(ent.kind)})` : ''} ${ent.timestamp ? `· ${escapeHtml(ent.timestamp)}` : ''}</div>
+        <div class="mono muted">${escapeHtml(ent.role || ent.type || 'msg')}${ent.kind ? ` (${escapeHtml(ent.kind)})` : ''}${ent.timestamp ? ` · ${escapeHtml(formatDisplayTime(ent.timestamp))}` : ''}</div>
         <div>${escapeHtml(String(ent.content || ent.text || '').slice(0, 480))}</div>
       </div>`).join('') : `<div class="muted">${tr('无对话正文', 'No transcript messages')}</div>`}
     </div>
@@ -1284,22 +1420,15 @@ function renderSessionHostDetailInner(hostDet) {
 function buildWfResumePrompt(s) {
   const sid = s && s.id ? String(s.id) : (state.wfDetail ? String(state.wfDetail.id) : '');
   const obj = s && s.objective ? String(s.objective) : '';
-  const step = s && s.current_step ? String(s.current_step) : '';
   if (state.lang === 'en') {
     return [
       `Use /ew-orchestrate --resume ${sid} to inspect and continue this workflow session.`,
       obj ? `Objective: ${obj}` : '',
-      step ? `Current step: ${step}` : '',
-      '',
-      'First check the current session/run state, pending decision gates, and recent artifacts, then summarize next steps before making any destructive changes.',
     ].filter(Boolean).join('\n');
   }
   return [
-    `请使用 /ew-orchestrate --resume ${sid} 接续处理这个未完结的工作流会话。`,
+    `请使用 /ew-orchestrate --resume ${sid} 接续处理这个工作流会话。`,
     obj ? `会话目标：${obj}` : '',
-    step ? `当前步骤：${step}` : '',
-    '',
-    '请先检查当前会话与 Run 状态、待决门禁及最新封存产物，汇报现状与下一步计划后继续推进。',
   ].filter(Boolean).join('\n');
 }
 
@@ -1309,15 +1438,17 @@ function buildHostEvolvePrompt(hd) {
   const hostFlag = hostName ? ` --host ${hostName}` : '';
   if (state.lang === 'en') {
     return [
-      `Run /workflow-evolve --session ${sid}${hostFlag} to analyze this host conversation for Skill/process evolution opportunities.`,
+      `Run /workflow-evolve --session ${sid}${hostFlag} to analyze this host conversation.`,
       '',
-      'Inspect the conversation signals and evidence, distinguish confirmed Skill/process defects from one-off coding fixes, and present any proposed Skill changes for my explicit approval before editing.',
+      'Guardrails:',
+      '- Present the diagnosis first and wait for my explicit approval before editing any Skill files.',
     ].join('\n');
   }
   return [
     `请运行 /workflow-evolve --session ${sid}${hostFlag} 复盘分析这段宿主会话。`,
     '',
-    '请读取该会话的交互信号与证据，区分「可复用的 Skill/流程缺陷」与「一次性代码修改」，先输出分析结论与改进建议，等我明确批准后再修改任何 Skill 文件。',
+    '约束：',
+    '- 请先输出诊断结论与建议，等我明确批准后再修改任何 Skill 文件。',
   ].join('\n');
 }
 
@@ -1641,9 +1772,18 @@ function bindSessionsTabEvents(body) {
       void loadWorkflowDetail(id);
     });
   });
+  body.querySelectorAll('[data-wf-retry]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const id = btn.dataset.wfRetry || (state.wfDetail && state.wfDetail.id) || '';
+      if (!id) return;
+      void loadWorkflowDetail(id, { forceProgress: true });
+    });
+  });
   const wfCloseBtn = $('btn-wf-close');
   if (wfCloseBtn) {
     wfCloseBtn.addEventListener('click', () => {
+      invalidateWorkflowDetailRequests();
       state.wfDetail = null;
       state.wfArtifact = null;
       renderBody();

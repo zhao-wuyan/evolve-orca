@@ -803,7 +803,7 @@ function statusPillClass(status) {
   const s = String(status || '').toLowerCase();
   if (s === 'completed' || s === 'done' || s === 'active' || s === 'ready') return 'ok';
   if (s === 'failed' || s === 'error' || s === 'blocked') return 'err';
-  if (s === 'running' || s === 'pending' || s === 'open' || s === 'needs_review') return 'warn';
+  if (s === 'running' || s === 'pending' || s === 'open' || s === 'needs_review' || s === 'partial') return 'warn';
   return '';
 }
 

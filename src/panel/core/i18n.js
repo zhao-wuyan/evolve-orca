@@ -35,6 +35,7 @@ const ENUM_MAP = {
     all: ['全部', 'All'],
     open: ['进行中', 'Open'],
     completed: ['已完成', 'Completed'],
+    partial: ['部分完成', 'Partial'],
     done: ['完成', 'Done'],
     done_with_concerns: ['完成(有提醒)', 'Done w/ concerns'],
     sealed: ['已封存', 'Sealed'],
@@ -175,3 +176,50 @@ const tVerdict = (v) => tEnum('verdict', v);
 const tMode = (v) => tEnum('mode', v);
 const tTier = (v) => tEnum('tier', v);
 const tLintCat = (v) => tEnum('lintCat', v);
+
+function pad2(n) {
+  return n < 10 ? `0${n}` : String(n);
+}
+
+function formatLocalDateTime(date) {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
+}
+
+function formatDisplayTime(raw) {
+  if (raw === null || raw === undefined || raw === '') return '';
+  if (raw instanceof Date) {
+    return Number.isNaN(raw.getTime()) ? '' : formatLocalDateTime(raw);
+  }
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || raw <= 0) return '';
+    const ms = raw < 1e11 ? raw * 1000 : raw;
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime()) ? '' : formatLocalDateTime(d);
+  }
+  const text = String(raw).trim();
+  if (!text) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
+  const plainMatch = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.\d+)?$/.exec(text);
+  if (plainMatch) return `${plainMatch[1]} ${plainMatch[2]}`;
+  if (/^\d{10,13}$/.test(text)) {
+    const n = Number(text);
+    const ms = text.length <= 10 ? n * 1000 : n;
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime()) ? text : formatLocalDateTime(d);
+  }
+  const parsed = Date.parse(text);
+  if (Number.isNaN(parsed)) return text;
+  return formatLocalDateTime(new Date(parsed));
+}
+
+function formatDisplayTimeRange(startRaw, endRaw) {
+  const start = formatDisplayTime(startRaw);
+  const end = formatDisplayTime(endRaw);
+  if (!start && !end) return '';
+  if (start && !end) return start;
+  if (!start && end) return `→ ${end}`;
+  if (start.length >= 19 && end.length >= 19 && start[10] === ' ' && end[10] === ' ' && start.slice(0, 10) === end.slice(0, 10)) {
+    return `${start} → ${end.slice(11)}`;
+  }
+  return `${start} → ${end}`;
+}
