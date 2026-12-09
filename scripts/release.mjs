@@ -71,7 +71,22 @@ export function insertChangelogSection(changelogText, nextVersion, dateStr) {
   if (extractChangelogNotes(normalized, nextVersion) !== null) {
     return normalized
   }
-  const section = `## [${nextVersion}] - ${dateStr}\n\n### Changed\n- Describe changes for ${nextVersion}.\n`
+  const section = [
+    `## [${nextVersion}] - ${dateStr}`,
+    '',
+    '### 简体中文',
+    '',
+    '#### 优化',
+    `- 请补充 ${nextVersion} 的中文更新说明。`,
+    '',
+    '---',
+    '',
+    '### English',
+    '',
+    '#### Changed',
+    `- Describe changes for ${nextVersion}.`,
+    '',
+  ].join('\n')
   const unreleasedRe = /^## \[Unreleased\]\s*\n?/m
   const match = unreleasedRe.exec(normalized)
   if (match) {

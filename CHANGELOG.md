@@ -8,15 +8,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [0.6.3] - 2026-12-09
 
-### Added
+### 简体中文
+
+#### 新增
+- **分阶段与多轮执行进度汇总（`panel.getWorkflowExecutionProgress`）**：支持汇总多个 `executeRunIds` 的累计任务进度，区分已封存但「部分完成（`partial`）」的状态，展示阶段芯片（如 `R1`/`R2`）、任务完成来源 Run（`completedInRunId`）及每轮交付记录。
+- **OMP 思考强度预设与显式覆盖**：`panel.listOrcaAgentModels` 自动读取 OMP 角色思考强度并在启动弹框显示角色预设提示，同时支持用户显式覆盖推理强度。
+- **可读本地时间格式化（`formatDisplayTime` / `formatDisplayTimeRange`）**：将工作流 Run 起止时间、宿主历史消息、未提炼会话、Hook 后台作业与知识条目修订历史中的原始 ISO 时间（带 `T`/`Z`/毫秒）统一格式化为本机时区的 `YYYY-MM-DD HH:mm:ss`（同天区间自动简写为 `YYYY-MM-DD HH:mm:ss → HH:mm:ss`）。
+
+#### 优化
+- **精简知识治理提示词**：压缩待处理、健康度、知识库、配置与命令栏中的治理提示词模板，减少冗余上下文并强化工作区临时文件目录约束。
+
+#### 修复
+- **本地后端自愈与请求超时保护**：捕获本地 `GET` 瞬断避免 `unhandledRejection`，失败自动重试一次并在后端进程异常退出时自动重启；补充默认/长耗时 RPC 超时（`35s` / `115s`），统一 Windows/POSIX 路径比较（`isSameWorkspaceRef`），修复并发静默刷新取消进行中详情加载的竞态问题，并在加载失败时提供内联重试按钮。
+
+---
+
+### English
+
+#### Added
 - **Phased & Multi-Run Execution Progress (`panel.getWorkflowExecutionProgress`)**: aggregates cumulative task completions across multiple `executeRunIds`, distinguishes `partial` sealed runs from full completion, displays per-phase progress chips (`R1`/`R2`), and tracks each task's originating `completedInRunId` and per-run delivery summary.
 - **OMP Thinking Effort Preset & Override Support**: reads OMP thinking effort levels in `panel.listOrcaAgentModels` and displays role preset labels (`Role preset: ...`) in the Agent launcher while allowing explicit overrides.
 - **Readable Local Time Formatting (`formatDisplayTime` / `formatDisplayTimeRange`)**: converts raw ISO-8601 timestamps (with `T`/`Z`/milliseconds) into local `YYYY-MM-DD HH:mm:ss` format (with same-day range shortening `YYYY-MM-DD HH:mm:ss → HH:mm:ss`) across workflow run intervals, host transcript entries, unharvested sessions, hook jobs, and KB revision history.
 
-### Changed
+#### Changed
 - **Streamlined Knowledge Governance Prompts**: tightened prompt templates across Triage, Telemetry, Knowledge Base, Doctor, and Command Bar while reinforcing workspace scratch-file guardrails.
 
-### Fixed
+#### Fixed
 - **Local Backend Resilience & Request Timeout Guards**: prevents unhandled rejections on transient local `GET` fetch failures, retries once with automatic restart of dead local backends, applies explicit default/long RPC timeouts (`35s` / `115s`), normalizes Windows/POSIX paths in `isSameWorkspaceRef`, prevents concurrent silent refreshes from cancelling in-flight workflow detail loads, and renders inline retry actions on load errors.
 
 ## [0.6.2] - 2026-12-09
