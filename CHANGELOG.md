@@ -6,6 +6,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-09
+
+### 简体中文
+
+#### 新增
+- **内置 Mermaid 图表离线渲染（`src/panel/core/mermaid.js`）**：内置 `beautiful-mermaid`（MIT）零 DOM 纯 SVG 引擎，在隔离帧断网环境下直接渲染 Markdown 中的 `mermaid` 代码块，支持 flowchart/graph、stateDiagram、sequenceDiagram、classDiagram、erDiagram 与 `xychart-beta` 六类图表；提供缩放、图表/源码切换、复制与全屏灯箱（滚轮缩放、拖拽平移），渲染失败时回退为普通代码块。Markdown 阅读器、知识库文档预览与会话产物弹框同步生效。
+- **可扩展图表注册表（`registerDiagramRenderer`）**：新的图表语言可注册到同一套工具栏、缩放、灯箱与源码切换交互，并复用代码块回退逻辑。
+
+#### 优化
+- **多计划工作流进度分组（`WorkflowPlanProgressGroup`）**：`panel.getWorkflowExecutionProgress` 新增 `planRunIds` / `executeRuns` 入参与 `groups` 返回字段，按计划及其执行 Run 分组计算波次、阶段与任务进度；会话页各执行步骤只读取所属分组的进度，多轮执行与 `--gaps` 补丁计划的任务进度不再互相串线。
+
+#### 修复
+- **运行级 `report.md` 按 Run 精确读取**：打开产物弹框时，`report.md` / `knowledge-reads.json` 等运行级文件仅在封存产物的 `runId` 与指定 Run 一致时才匹配，否则经 `panel.readRunFile` 按该 `runId` 读取，不再误读最新一轮 Run 的报告。
+
+---
+
+### English
+
+#### Added
+- **Built-in Offline Mermaid Rendering (`src/panel/core/mermaid.js`)**: vendors `beautiful-mermaid` (MIT), a zero-DOM pure-SVG engine, to render `mermaid` code blocks in Markdown inside the network-isolated panel frame; supports six diagram types (flowchart/graph, stateDiagram, sequenceDiagram, classDiagram, erDiagram, and `xychart-beta`) with zoom, diagram/source toggle, copy, and a full-screen lightbox (wheel zoom & drag pan), falling back to a plain code block when rendering fails. Applies to the Markdown reader, Knowledge Base document preview, and the session artifact modal.
+- **Extensible Diagram Registry (`registerDiagramRenderer`)**: new diagram languages can plug into the same toolbar, zoom, lightbox, and source-toggle interactions and reuse the code-block fallback.
+
+#### Changed
+- **Per-Plan Workflow Progress Grouping (`WorkflowPlanProgressGroup`)**: `panel.getWorkflowExecutionProgress` accepts `planRunIds` / `executeRuns` and returns `groups`, computing waves, phases, and task progress per plan and its execute runs; each execute step on the Sessions tab reads only its own group, so multi-round executions and `--gaps` patch plans no longer cross-contaminate task progress.
+
+#### Fixed
+- **Run-Scoped `report.md` Resolves the Exact Run**: when opening the artifact modal, run-scoped files such as `report.md` / `knowledge-reads.json` only match a sealed artifact whose `runId` equals the requested run; otherwise the content is read via `panel.readRunFile` for that `runId` instead of falling back to the latest run's report.
+
 ## [0.6.3] - 2026-12-09
 
 ### 简体中文
