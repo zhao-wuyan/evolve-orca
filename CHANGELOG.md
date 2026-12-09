@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-09
+
+### Added
+- **Phased & Multi-Run Execution Progress (`panel.getWorkflowExecutionProgress`)**: aggregates cumulative task completions across multiple `executeRunIds`, distinguishes `partial` sealed runs from full completion, displays per-phase progress chips (`R1`/`R2`), and tracks each task's originating `completedInRunId` and per-run delivery summary.
+- **OMP Thinking Effort Preset & Override Support**: reads OMP thinking effort levels in `panel.listOrcaAgentModels` and displays role preset labels (`Role preset: ...`) in the Agent launcher while allowing explicit overrides.
+- **Readable Local Time Formatting (`formatDisplayTime` / `formatDisplayTimeRange`)**: converts raw ISO-8601 timestamps (with `T`/`Z`/milliseconds) into local `YYYY-MM-DD HH:mm:ss` format (with same-day range shortening `YYYY-MM-DD HH:mm:ss → HH:mm:ss`) across workflow run intervals, host transcript entries, unharvested sessions, hook jobs, and KB revision history.
+
+### Changed
+- **Streamlined Knowledge Governance Prompts**: tightened prompt templates across Triage, Telemetry, Knowledge Base, Doctor, and Command Bar while reinforcing workspace scratch-file guardrails.
+
+### Fixed
+- **Local Backend Resilience & Request Timeout Guards**: prevents unhandled rejections on transient local `GET` fetch failures, retries once with automatic restart of dead local backends, applies explicit default/long RPC timeouts (`35s` / `115s`), normalizes Windows/POSIX paths in `isSameWorkspaceRef`, prevents concurrent silent refreshes from cancelling in-flight workflow detail loads, and renders inline retry actions on load errors.
+
 ## [0.6.2] - 2026-12-09
 
 ### Added
