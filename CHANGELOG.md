@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.5] - 2026-12-09
+
+### 简体中文
+
+#### 修复
+- **兼容 mise npm Windows shim（`parseWindowsCmdNodeShim`）**：除 `%~dp0` 外同时识别 mise 生成的 `%dp0%` 写法（`:find_dp0` 模式），正确解析脚本路径、同目录 `node.exe` 与 `NODE_PATH`，经 mise 安装的 `self-evolving-workflow` 可直接解包为 `node + workflow-cli.js` 启动。
+- **清理后端完整进程树**：停止后端时在 Windows 上等待 `taskkill /T /F`（最长 3 秒）终止整棵进程树；启动超时与健康检查失败（HTTP 错误或请求异常）时同样终止进程树，不再残留子进程。
+
+---
+
+### English
+
+#### Fixed
+- **mise npm Windows Shim Compatibility (`parseWindowsCmdNodeShim`)**: recognizes the `%dp0%` form emitted by mise shims (`:find_dp0` pattern) in addition to `%~dp0`, so the script path, a colocated `node.exe`, and `NODE_PATH` resolve correctly and a mise-installed `self-evolving-workflow` unwraps directly to `node + workflow-cli.js`.
+- **Full Process-Tree Cleanup for Backends**: stopping a backend now awaits `taskkill /T /F` (up to 3s) on Windows to terminate the whole tree; startup timeouts and failed health checks (HTTP errors or thrown request errors) also terminate the tree instead of leaving orphaned child processes.
+
 ## [0.6.4] - 2026-12-09
 
 ### 简体中文
