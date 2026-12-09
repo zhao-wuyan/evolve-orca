@@ -1635,6 +1635,71 @@ display: flex;
 flex-direction: column;
 gap: 1px;
 }
+.disconnect-steps {
+margin: 0;
+padding-left: 16px;
+display: flex;
+flex-direction: column;
+gap: 4px;
+font-size: 11.5px;
+line-height: 1.5;
+color: var(--fg);
+}
+.disconnect-steps code {
+font-family: var(--mono);
+font-size: 10.5px;
+padding: 1px 4px;
+border-radius: 3px;
+background: var(--muted);
+}
+.disconnect-cmd-row {
+display: flex;
+align-items: center;
+gap: 6px;
+padding: 5px 8px;
+border-radius: var(--r-ctrl);
+border: 1px solid var(--border);
+background: var(--muted);
+}
+.disconnect-cmd-code {
+flex: 1;
+min-width: 0;
+overflow: hidden;
+text-overflow: ellipsis;
+white-space: nowrap;
+font-family: var(--mono);
+font-size: 10.5px;
+color: var(--fg);
+}
+.disconnect-cache-note {
+font-size: 11px;
+line-height: 1.45;
+color: var(--muted-fg);
+padding: 5px 8px;
+border-radius: var(--r-ctrl);
+border: 1px dashed var(--border);
+}
+.disconnect-details {
+font-size: 11px;
+color: var(--muted-fg);
+}
+.disconnect-details > summary {
+cursor: pointer;
+user-select: none;
+}
+.disconnect-details-pre {
+margin: 6px 0 0;
+padding: 6px 8px;
+border-radius: var(--r-ctrl);
+background: var(--muted);
+border: 1px solid var(--border);
+font-family: var(--mono);
+font-size: 10.5px;
+line-height: 1.45;
+white-space: pre-wrap;
+word-break: break-word;
+color: var(--fg);
+}
 .drawer-card {
 background: var(--card);
 border: 1px solid var(--border);
@@ -17160,25 +17225,144 @@ const st = state.status;
 const ws = st && st.workspace;
 const isRemote = Boolean(ws && ((ws.hostKind && ws.hostKind !== 'local') || (ws.hostId && ws.hostId !== 'local')));
 const hostLabel = (ws && (ws.hostName || ws.hostId)) || '';
+const hostSuffix = hostLabel ? ` (${hostLabel})` : '';
+const errCode = (st && st.errorCode) || '';
+const rawErr = (st && st.error) || '';
+const triedBin = (st && st.remoteBin) || 'evolve';
+const isEnvMissing = errCode === 'evolve_missing' || errCode === 'node_missing' || errCode === 'cli_outdated';
+const retryLabel = isEnvMissing ? tr('重新检测', 'Re-check') : tr('重新连接', 'Reconnect');
 const body = $('body');
-const title = st && st.state === 'error'
-? (isRemote
-? tr(`无法连接远程 Evolve 服务${hostLabel ? ` (${hostLabel})` : ''}`, `Cannot connect to remote Evolve backend${hostLabel ? ` (${hostLabel})` : ''}`)
-: tr('无法连接本机 Evolve 服务', 'Cannot connect to local Evolve backend'))
-: (isRemote
-? tr(`未连接到远程工作区${hostLabel ? ` (${hostLabel})` : ''}`, `Remote workspace disconnected${hostLabel ? ` (${hostLabel})` : ''}`)
-: tr('未连接到本地工作区', 'No local workspace connected'));
-const fallbackMsg = isRemote
-? tr('请确保远程主机已安装 Node.js 与 evolve CLI；若需走静默 SSH 隧道，可在插件设置中配置 remoteSshTargets 或 ~/.ssh/config。', 'Ensure Node.js and evolve CLI are installed on the remote host. For silent SSH tunnels, configure remoteSshTargets in plugin settings or ~/.ssh/config.')
-: tr('请先在 Orca 左侧选择一个本地工作区，并确保本机已安装 self-evolving-workflow（evolve CLI）。', 'Select a local workspace in Orca and ensure self-evolving-workflow (evolve CLI) is installed.');
+let title = '';
+let summary = '';
+let steps = [];
+let checkCmd = '';
+if (errCode === 'evolve_missing') {
+title = isRemote
+? tr(`远端主机${hostSuffix}未检测到 evolve CLI`, `evolve CLI not found on remote host${hostSuffix}`)
+: tr('本机未检测到 evolve CLI', 'evolve CLI not found on this machine');
+summary = isRemote
+? tr(
+`Evolve Studio 需要在目标主机运行 evolve 后端以读取知识库、会话与代码图谱（当前尝试的命令：${triedBin}）。`,
+`Evolve Studio runs the evolve backend on the target host to read KB, sessions, and CodeGraph (tried command: ${triedBin}).`,
+)
+: tr(
+`未能启动本机 evolve CLI（当前尝试的命令：${triedBin}）。`,
+`Could not launch local evolve CLI (tried command: ${triedBin}).`,
+);
+steps = isRemote
+? [
+tr('在远端主机安装 <code>self-evolving-workflow</code>，并确保 <code>evolve</code> 位于默认 <code>PATH</code> 中。', 'Install <code>self-evolving-workflow</code> on the remote host and ensure <code>evolve</code> is on <code>PATH</code>.'),
+tr('若已安装但不在默认 <code>PATH</code>，可在 Orca <code>Settings → Plugins → Evolve Studio</code> 中填写 <code>remoteEvolveBin</code> 绝对路径。', 'If already installed outside default <code>PATH</code>, set <code>remoteEvolveBin</code> to its full path in <code>Settings → Plugins → Evolve Studio</code>.'),
+]
+: [
+tr('在本机安装 <code>self-evolving-workflow</code>，并确保 <code>evolve</code> 位于 <code>PATH</code> 中。', 'Install <code>self-evolving-workflow</code> locally and ensure <code>evolve</code> is on <code>PATH</code>.'),
+tr('若使用自定义路径，可在插件设置 <code>evolveBin</code> 中填写完整启动命令。', 'If installed at a custom location, configure <code>evolveBin</code> in plugin settings.'),
+];
+checkCmd = 'which evolve && evolve --version';
+} else if (errCode === 'node_missing') {
+title = isRemote
+? tr(`远端主机${hostSuffix}未检测到 Node.js`, `Node.js not found on remote host${hostSuffix}`)
+: tr('本机未检测到 Node.js', 'Node.js not found');
+summary = tr(
+'远程桥接与 evolve CLI 依赖远端主机上的 Node.js 运行时，当前未能从远端终端启动 node。',
+'The remote bridge and evolve CLI require Node.js on the remote host, but `node` could not be started.',
+);
+steps = [
+tr('在远端主机安装 Node.js（建议 >= 20），并确保交互式 Shell 的 <code>PATH</code> 可直接执行 <code>node</code>。', 'Install Node.js (>= 20 recommended) on the remote host and ensure <code>node</code> is available in shell <code>PATH</code>.'),
+tr('安装并确认 <code>evolve</code> CLI 可用后，点击下方「重新检测」。', 'Once both <code>node</code> and <code>evolve</code> are ready, click Re-check below.'),
+];
+checkCmd = 'which node && node -v';
+} else if (errCode === 'cli_outdated') {
+title = isRemote
+? tr(`远端主机${hostSuffix} Evolve CLI 版本过旧`, `Outdated Evolve CLI on remote host${hostSuffix}`)
+: tr('本机 Evolve CLI 版本过旧', 'Outdated local Evolve CLI');
+summary = tr(
+'当前目标主机上的 evolve CLI 不支持面板后端协议（evolve kb ui / EVOLVE_PANEL_TOKEN）。',
+'The installed evolve CLI does not support the panel backend protocol (evolve kb ui / EVOLVE_PANEL_TOKEN).',
+);
+steps = [
+tr('请将目标主机上的 <code>self-evolving-workflow</code> 升级到最新版本。', 'Upgrade <code>self-evolving-workflow</code> on the target host to the latest version.'),
+tr('升级完成后点击下方「重新检测」。', 'Click Re-check below once upgraded.'),
+];
+checkCmd = 'evolve --version';
+} else if (errCode === 'ssh_failed') {
+title = tr(`无法通过 SSH 连接远程主机${hostSuffix}`, `SSH connection failed${hostSuffix}`);
+summary = tr(
+'未能使用免密 SSH 连接目标主机。',
+'Could not establish a non-interactive SSH connection to the remote host.',
+);
+steps = [
+tr('在 <code>Settings → Plugins → Evolve Studio</code> 的 <code>remoteSshTargets</code> 或本机 <code>~/.ssh/config</code> 中配置免密 SSH 目标。', 'Configure passwordless SSH in plugin setting <code>remoteSshTargets</code> or <code>~/.ssh/config</code>.'),
+tr('若是 Orca Paired Server，也可将 <code>remoteTransport</code> 设为 <code>auto</code> 或 <code>terminal</code> 走零 SSH 桥接。', 'For Orca Paired Servers, you can also set <code>remoteTransport</code> to <code>auto</code> or <code>terminal</code> for zero-SSH bridging.'),
+];
+} else if (st && st.state === 'error') {
+title = isRemote
+? tr(`无法连接远程 Evolve 服务${hostSuffix}`, `Cannot connect to remote Evolve backend${hostSuffix}`)
+: tr('无法连接本机 Evolve 服务', 'Cannot connect to local Evolve backend');
+summary = isRemote
+? tr('远程主机当前不可达或桥接启动超时。请确认远端服务器在线，以及已安装 Node.js 与 evolve CLI。', 'The remote host is unreachable or bridge startup timed out. Verify the remote server is online and has Node.js and evolve CLI installed.')
+: tr('启动本机 Evolve 后端失败，请检查 evolve CLI 配置或展开下方错误详情。', 'Failed to start local Evolve backend. Check your evolve CLI setup or inspect error details below.');
+} else {
+title = isRemote
+? tr(`未连接到远程工作区${hostSuffix}`, `Remote workspace disconnected${hostSuffix}`)
+: tr('未连接到本地工作区', 'No local workspace connected');
+summary = isRemote
+? tr('请确保远程主机在线并已安装 Node.js 与 evolve CLI；若需静默 SSH 隧道，可在插件设置中配置 remoteSshTargets 或 ~/.ssh/config。', 'Ensure the remote host is online with Node.js and evolve CLI installed. For silent SSH tunnels, configure remoteSshTargets or ~/.ssh/config.')
+: tr('请先在 Orca 左侧选择一个工作区，并确保已安装 self-evolving-workflow（evolve CLI）。', 'Select a workspace in Orca and ensure self-evolving-workflow (evolve CLI) is installed.');
+}
+const cacheNote = st && st.errorCached
+? `<div class="disconnect-cache-note">${escapeHtml(
+        isEnvMissing
+          ? tr(
+              '已缓存此主机检测结果（重启后也保持），切换工作区不会重复探测。安装或修改设置后请点击「重新检测」。',
+              'Cached for this host (persisted across restarts) to avoid repeated probing. Click Re-check after installing or updating settings.',
+            )
+          : tr(
+              '已暂存此主机连接失败状态，切换工作区不会自动重连。确认恢复后请手动点击「重新连接」。',
+              'Failure state is cached for this session so workspace switches will not re-probe automatically. Click Reconnect when ready.',
+            ),
+      )}</div>`
+: '';
+const stepsHtml = steps.length
+? `<ol class="disconnect-steps">${steps.map((s) => `<li>${s}</li>`).join('')}</ol>`
+: '';
+const cmdHtml = checkCmd
+? `<div class="disconnect-cmd-row">
+        <code class="disconnect-cmd-code" data-tip="${escapeHtml(checkCmd)}">${escapeHtml(checkCmd)}</code>
+        <button id="btn-copy-check-cmd" class="btn sm" type="button">${tr('复制排查命令', 'Copy check cmd')}</button>
+      </div>`
+: '';
+const showRawInline = !steps.length && !isEnvMissing && errCode !== 'ssh_failed' && rawErr;
+const detailsHtml = rawErr && !showRawInline
+? `<details class="disconnect-details">
+        <summary>${tr('查看原始错误信息', 'Show raw error details')}</summary>
+        <pre class="disconnect-details-pre">${escapeHtml(rawErr)}</pre>
+      </details>`
+: '';
 body.innerHTML = `<div class="card">
     <div class="card-title">${escapeHtml(title)}</div>
-    <div class="muted">${escapeHtml((st && st.error) || fallbackMsg)}</div>
-    <div style="display:flex;gap:6px;">
-      <button id="btn-retry" class="btn primary" type="button">${tr('重新连接', 'Reconnect')}</button>
+    <div class="muted">${escapeHtml(showRawInline ? rawErr : summary)}</div>
+    ${stepsHtml}
+    ${cmdHtml}
+    ${cacheNote}
+    ${detailsHtml}
+    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+      <button id="btn-retry" class="btn primary" type="button">${escapeHtml(retryLabel)}</button>
     </div>
   </div>`;
 $('btn-retry').addEventListener('click', () => void reconnect());
+const copyCmdBtn = $('btn-copy-check-cmd');
+if (copyCmdBtn && checkCmd) {
+copyCmdBtn.addEventListener('click', () => {
+void copyText(checkCmd).then((ok) => {
+if (!ok) return;
+copyCmdBtn.textContent = tr('已复制', 'Copied');
+setTimeout(() => {
+copyCmdBtn.textContent = tr('复制排查命令', 'Copy check cmd');
+}, 1200);
+});
+});
+}
 }
 const SNAPSHOT_STORAGE_KEY = 'panelSnapshotsV1';
 const SNAPSHOT_TTL_MS = 24 * 60 * 60 * 1000;
@@ -18121,8 +18305,10 @@ renderRefreshButton();
 async function reconnect() {
 const retryBtn = $('btn-retry');
 if (retryBtn) {
+const errCode = (state.status && state.status.errorCode) || '';
+const isEnvMissing = errCode === 'evolve_missing' || errCode === 'node_missing' || errCode === 'cli_outdated';
 retryBtn.disabled = true;
-retryBtn.textContent = tr('重连中…', 'Reconnecting…');
+retryBtn.textContent = isEnvMissing ? tr('检测中…', 'Checking…') : tr('重连中…', 'Reconnecting…');
 }
 markAllTabsDirty();
 try {

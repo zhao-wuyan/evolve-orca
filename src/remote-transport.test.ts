@@ -8,9 +8,11 @@ import {
   buildRemoteWatchdogScript,
   buildTerminalBridgeBootstrapCommand,
   buildTerminalBridgeLaunchCommand,
+  classifyBackendError,
   encodeBridgeFrames,
   encodeTerminalBridgeBootstrapChunks,
   extractEndpointHost,
+  getTerminalBridgeScriptArtifact,
   inferUnixUserFromPaths,
   isPrivateOrTailscaleHost,
   matchRemoteWorktree,
@@ -18,6 +20,12 @@ import {
   parseSshConfig,
   parseWslUncPath,
   posixShellQuote,
+  REMOTE_BRIDGE_DIR_NAME,
+  REMOTE_BRIDGE_FILE_NAME,
+  REMOTE_BRIDGE_META_FILE_NAME,
+  REMOTE_BRIDGE_SCRIPT_VERSION,
+  RemoteBackendError,
+  resolveLocalClientIdentity,
   resolveSshTargetCandidates,
   spawnOrcaTerminalBridgeBackend,
 } from './remote-transport'
@@ -196,9 +204,23 @@ test('terminal bridge executes end-to-end: LAN handshake, token/IP hardening, lo
     'utf8',
   )
   writeFileSync(resolve(tmp, 'sample.txt'), 'hello remote file', 'utf8')
+  const fakeRemoteHome = resolve(tmp, 'fake-home')
+  const clientA = resolveLocalClientIdentity({
+    clientId: 'laptop-alpha-11112222',
+    hostname: 'laptop-alpha',
+    platform: 'win32',
+    arch: 'x64',
+    pluginVersion: '0.6.1',
+  })
 
-  const bootstrapCmd = buildTerminalBridgeBootstrapCommand()
-  assert.ok(bootstrapCmd.length < 700, `bootstrap command too long for PTY: ${bootstrapCmd.length}`)
+  const bootstrapCmd = buildTerminalBridgeBootstrapCommand({
+    root: tmp,
+    remoteBin: `"${process.execPath}" "${mockEvolveJs}"`,
+    enableLanRelay: true,
+    bindHost: '127.0.0.1',
+    client: clientA,
+  })
+  assert.ok(bootstrapCmd.length < 3200, `bootstrap command too long for PTY MAX_CANON: ${bootstrapCmd.length}`)
   const innerMatch = /^node -e "([^"]+)"$/.exec(bootstrapCmd)
   assert.ok(innerMatch, 'bootstrap command must be node -e "..." with no inner double quotes')
   assert.equal(/[!$`%\\]/.test(innerMatch![1]!), false, 'bootstrap command must avoid shell metacharacters')
@@ -211,15 +233,11 @@ test('terminal bridge executes end-to-end: LAN handshake, token/IP hardening, lo
     remoteBin: `"${process.execPath}" "${mockEvolveJs}"`,
     enableLanRelay: true,
     bindHost: '127.0.0.1',
+    client: clientA,
   })
   assert.ok(launchCmd.length < 8192, `compressed launch command should stay compact: ${launchCmd.length}`)
 
-  const chunks = encodeTerminalBridgeBootstrapChunks({
-    root: tmp,
-    remoteBin: `"${process.execPath}" "${mockEvolveJs}"`,
-    enableLanRelay: true,
-    bindHost: '127.0.0.1',
-  })
+  const chunks = encodeTerminalBridgeBootstrapChunks()
   assert.ok(chunks.length >= 2 && chunks.length <= 6)
   for (const ch of chunks) {
     assert.ok(ch.length <= 2048, `bootstrap chunk too long: ${ch.length}`)
@@ -227,6 +245,7 @@ test('terminal bridge executes end-to-end: LAN handshake, token/IP hardening, lo
 
   const child = spawn(process.execPath, ['-e', innerMatch![1]!], {
     cwd: tmp,
+    env: { ...process.env, HOME: fakeRemoteHome, USERPROFILE: fakeRemoteHome },
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   })
@@ -269,7 +288,9 @@ test('terminal bridge executes end-to-end: LAN handshake, token/IP hardening, lo
       })
     }
 
-    await waitForFrame('EVB:BOOT')
+    const bootFrame = (await waitForFrame('EVB:BOOT')) as { needScript?: number; clientId?: string }
+    assert.equal(bootFrame.needScript, 1)
+    assert.equal(bootFrame.clientId, clientA.clientId)
     for (const ch of chunks) {
       child.stdin?.write(`${ch}\n`)
     }
@@ -279,11 +300,32 @@ test('terminal bridge executes end-to-end: LAN handshake, token/IP hardening, lo
       relayPort: number
       relayToken: string
       version: string
+      bridgeCached?: boolean
+      clientId?: string
     }
     assert.equal(ready.ok, true)
     assert.equal(ready.version, '0.12.0-test')
+    assert.equal(ready.bridgeCached, false)
+    assert.equal(ready.clientId, clientA.clientId)
     assert.ok(ready.relayPort > 0)
     assert.equal(ready.relayToken.length, 64)
+
+    // Verify per-device persisted bridge script and client.json metadata under fakeRemoteHome
+    const clientDir = resolve(fakeRemoteHome, '.evolve', REMOTE_BRIDGE_DIR_NAME, clientA.clientId)
+    const persistedBridge = resolve(clientDir, REMOTE_BRIDGE_FILE_NAME)
+    const persistedMeta = resolve(clientDir, REMOTE_BRIDGE_META_FILE_NAME)
+    assert.equal(existsSync(persistedBridge), true)
+    assert.equal(existsSync(persistedMeta), true)
+    const artifact = getTerminalBridgeScriptArtifact()
+    assert.ok(
+      readFileSync(persistedBridge, 'utf8').startsWith(`// EVOLVE_BRIDGE_META:${REMOTE_BRIDGE_SCRIPT_VERSION}:${artifact.hash}\n`),
+    )
+    const metaJson = JSON.parse(readFileSync(persistedMeta, 'utf8')) as Record<string, unknown>
+    assert.equal(metaJson.clientId, clientA.clientId)
+    assert.equal(metaJson.hostname, 'laptop-alpha')
+    assert.equal(metaJson.pluginVersion, '0.6.1')
+    assert.equal(metaJson.scriptVersion, REMOTE_BRIDGE_SCRIPT_VERSION)
+    assert.equal(metaJson.scriptHash, artifact.hash)
 
     const baseUrl = `http://127.0.0.1:${ready.relayPort}`
     // 1. Unauthorized client is rejected with 401
@@ -473,7 +515,7 @@ test('spawnOrcaTerminalBridgeBackend handles string cursors from orca terminal r
       if (cliArgs[0] === 'terminal' && cliArgs[1] === 'create') {
         const cmdIdx = cliArgs.indexOf('--command')
         const cmd = cmdIdx >= 0 ? cliArgs[cmdIdx + 1] ?? '' : ''
-        assert.ok(cmd.length < 700, 'terminal create --command must be short PTY-safe bootstrap')
+        assert.ok(cmd.length < 3200, `terminal create --command must be PTY-safe bootstrap, got ${cmd.length}`)
         return {
           exitCode: 0,
           stdout: JSON.stringify({ ok: true, result: { terminal: { handle: 'term_mock_1' } } }),
@@ -544,4 +586,291 @@ test('spawnOrcaTerminalBridgeBackend handles string cursors from orca terminal r
   assert.ok(sentTexts.some((t) => t.endsWith(':EVBOOT_END')))
   await client.stop()
   assert.equal(closedWithTab, true)
+})
+
+test('remote bridge persists per client device, reuses matching version without upload, updates outdated version, and classifies missing evolve CLI', async () => {
+  const tmp = mkdtempSync(resolve(tmpdir(), 'evolve-bridge-persist-'))
+  const fakeHome = resolve(tmp, 'remote-home')
+  const mockEvolveJs = resolve(tmp, 'mock-evolve.cjs')
+  writeFileSync(
+    mockEvolveJs,
+    `
+      const http = require('node:http');
+      const token = process.env.EVOLVE_PANEL_TOKEN || '';
+      const srv = http.createServer((req, res) => {
+        if (req.headers['x-evolve-token'] !== token) { res.writeHead(401); res.end('no'); return; }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ version: '0.12.1-test', apiVersion: 1, capabilities: ['kb'] }));
+      });
+      srv.listen(0, '127.0.0.1', () => {
+        process.stdout.write(JSON.stringify({ url: 'http://127.0.0.1:' + srv.address().port, root: process.cwd(), apiVersion: 1 }) + '\\n');
+      });
+    `,
+    'utf8',
+  )
+
+  const runBootstrap = async (opts: {
+    clientId: string
+    hostname: string
+    pluginVersion: string
+    remoteBin: string
+    expectUpload: boolean
+    expectErr?: boolean
+  }) => {
+    const cmd = buildTerminalBridgeBootstrapCommand({
+      root: tmp,
+      remoteBin: opts.remoteBin,
+      enableLanRelay: false,
+      client: {
+        clientId: opts.clientId,
+        hostname: opts.hostname,
+        platform: 'linux',
+        arch: 'x64',
+        pluginVersion: opts.pluginVersion,
+      },
+    })
+    const code = /^node -e "([^"]+)"$/.exec(cmd)![1]!
+    const child = spawn(process.execPath, ['-e', code], {
+      cwd: tmp,
+      env: { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome },
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    })
+    try {
+      const assembler = new BridgeFrameAssembler()
+      const frames = new Map<string, unknown>()
+      const waiters = new Map<string, (v: unknown) => void>()
+      let buf = ''
+      child.stdout?.on('data', (c: Buffer) => {
+        buf += c.toString('utf8')
+        let i = buf.indexOf('\n')
+        while (i !== -1) {
+          const line = buf.slice(0, i)
+          buf = buf.slice(i + 1)
+          for (const f of assembler.feedLine(line)) {
+            const k = `${f.prefix}:${f.id}`
+            frames.set(k, f.payload)
+            const w = waiters.get(k)
+            if (w) {
+              waiters.delete(k)
+              w(f.payload)
+            }
+          }
+          i = buf.indexOf('\n')
+        }
+      })
+      const waitFrame = (k: string) =>
+        frames.has(k)
+          ? Promise.resolve(frames.get(k))
+          : new Promise((res, rej) => {
+              const t = setTimeout(() => rej(new Error(`Timeout waiting for ${k}`)), 8000)
+              waiters.set(k, (v) => {
+                clearTimeout(t)
+                res(v)
+              })
+            })
+
+      const boot = (await waitFrame('EVB:BOOT')) as { needScript: number; cur: string; clientId: string }
+      assert.equal(boot.clientId, opts.clientId)
+      assert.equal(boot.needScript, opts.expectUpload ? 1 : 0)
+      if (opts.expectUpload) {
+        for (const ch of encodeTerminalBridgeBootstrapChunks()) {
+          child.stdin?.write(`${ch}\n`)
+        }
+      }
+      if (opts.expectErr) {
+        const errFrame = (await waitFrame('EVB:ERR')) as { code?: string; error?: string; bin?: string }
+        return { boot, err: errFrame }
+      }
+      const ready = (await waitFrame('EVB:READY')) as { ok: boolean; bridgeCached: boolean; clientId: string }
+      for (const f of encodeBridgeFrames('EVQ', 's1', { type: 'shutdown' })) {
+        child.stdin?.write(`${f}\n`)
+      }
+      await new Promise<void>((r) => {
+        if (child.exitCode !== null) return r()
+        const t = setTimeout(r, 1200)
+        child.once('exit', () => {
+          clearTimeout(t)
+          r()
+        })
+      })
+      return { boot, ready }
+    } finally {
+      try {
+        child.kill()
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  try {
+    const validBin = `"${process.execPath}" "${mockEvolveJs}"`
+    // 1. Device A cold start -> uploads & persists under client-a
+    const r1 = await runBootstrap({
+      clientId: 'dev-a-11111111',
+      hostname: 'dev-a',
+      pluginVersion: '0.6.1',
+      remoteBin: validBin,
+      expectUpload: true,
+    })
+    assert.equal(r1.ready?.bridgeCached, false)
+
+    // 2. Device A reconnect -> cache HIT (needScript === 0, zero upload)
+    const r2 = await runBootstrap({
+      clientId: 'dev-a-11111111',
+      hostname: 'dev-a',
+      pluginVersion: '0.6.1',
+      remoteBin: validBin,
+      expectUpload: false,
+    })
+    assert.equal(r2.ready?.bridgeCached, true)
+
+    // 3. Device B connects to same remote host -> isolated partition, does not clobber Device A
+    const r3 = await runBootstrap({
+      clientId: 'dev-b-22222222',
+      hostname: 'dev-b',
+      pluginVersion: '0.6.2',
+      remoteBin: validBin,
+      expectUpload: true,
+    })
+    assert.equal(r3.ready?.bridgeCached, false)
+    const metaA = JSON.parse(
+      readFileSync(resolve(fakeHome, '.evolve', REMOTE_BRIDGE_DIR_NAME, 'dev-a-11111111', REMOTE_BRIDGE_META_FILE_NAME), 'utf8'),
+    ) as { hostname: string; pluginVersion: string }
+    const metaB = JSON.parse(
+      readFileSync(resolve(fakeHome, '.evolve', REMOTE_BRIDGE_DIR_NAME, 'dev-b-22222222', REMOTE_BRIDGE_META_FILE_NAME), 'utf8'),
+    ) as { hostname: string; pluginVersion: string }
+    assert.equal(metaA.hostname, 'dev-a')
+    assert.equal(metaA.pluginVersion, '0.6.1')
+    assert.equal(metaB.hostname, 'dev-b')
+    assert.equal(metaB.pluginVersion, '0.6.2')
+
+    // 4. Outdated bridge script on Device A triggers automatic re-upload & overwrite
+    const bridgePathA = resolve(fakeHome, '.evolve', REMOTE_BRIDGE_DIR_NAME, 'dev-a-11111111', REMOTE_BRIDGE_FILE_NAME)
+    writeFileSync(bridgePathA, '// EVOLVE_BRIDGE_META:0:deadbeef0000\nmodule.exports=()=>{};\n', 'utf8')
+    const r4 = await runBootstrap({
+      clientId: 'dev-a-11111111',
+      hostname: 'dev-a',
+      pluginVersion: '0.6.1',
+      remoteBin: validBin,
+      expectUpload: true,
+    })
+    assert.equal(r4.boot.cur, '0:deadbeef0000')
+    assert.equal(r4.ready?.bridgeCached, false)
+    assert.ok(readFileSync(bridgePathA, 'utf8').startsWith(`// EVOLVE_BRIDGE_META:${REMOTE_BRIDGE_SCRIPT_VERSION}:`))
+
+    // 5. Missing evolve CLI on remote host emits structured evolve_missing error
+    const r5 = await runBootstrap({
+      clientId: 'dev-a-11111111',
+      hostname: 'dev-a',
+      pluginVersion: '0.6.1',
+      remoteBin: 'definitely-nonexistent-evolve-bin-xyz',
+      expectUpload: false,
+      expectErr: true,
+    })
+    assert.equal(r5.err?.code, 'evolve_missing')
+    assert.equal(r5.err?.bin, 'definitely-nonexistent-evolve-bin-xyz')
+  } finally {
+    try {
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 })
+    } catch {
+      // ignore
+    }
+  }
+})
+
+test('spawnOrcaTerminalBridgeBackend skips upload on cache HIT and throws typed RemoteBackendError on evolve_missing', async () => {
+  const sendCalls: string[] = []
+  let readIdx = 0
+  const client = await spawnOrcaTerminalBridgeBackend({
+    environmentId: 'env-cache-hit',
+    hostKey: 'env:env-cache-hit',
+    root: '/srv/demo',
+    remoteEndpointHost: null,
+    runOrcaCli: async (cliArgs) => {
+      if (cliArgs[0] === 'terminal' && cliArgs[1] === 'create') {
+        return { exitCode: 0, stdout: JSON.stringify({ ok: true, result: { terminal: { handle: 'term_hit' } } }), stderr: '' }
+      }
+      if (cliArgs[0] === 'terminal' && cliArgs[1] === 'send') {
+        sendCalls.push(cliArgs.join(' '))
+        return { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' }
+      }
+      if (cliArgs[0] === 'terminal' && cliArgs[1] === 'read') {
+        readIdx += 1
+        const lines = readIdx === 1
+          ? encodeBridgeFrames('EVB', 'BOOT', { needScript: 0, cur: '1:abcdef012345', clientId: 'test-client' })
+          : encodeBridgeFrames('EVB', 'READY', {
+              ok: true,
+              relayPort: 0,
+              relayToken: '',
+              version: '0.12.0',
+              apiVersion: 1,
+              capabilities: ['kb'],
+              root: '/srv/demo',
+              platform: 'linux',
+              bridgeCached: true,
+            })
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: { terminal: { handle: 'term_hit', status: 'running', tail: lines, limited: false, nextCursor: String(readIdx), latestCursor: String(readIdx) } },
+          }),
+          stderr: '',
+        }
+      }
+      if (cliArgs[0] === 'terminal' && cliArgs[1] === 'close') {
+        return { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' }
+      }
+      return { exitCode: 1, stdout: '', stderr: 'unexpected' }
+    },
+  })
+  assert.equal(sendCalls.length, 0, 'cache HIT must not issue any terminal send upload calls')
+  assert.equal(client.bridgeCached, true)
+  await client.stop()
+
+  // Missing evolve error frame propagates as typed RemoteBackendError('evolve_missing')
+  let errReadIdx = 0
+  let caught: unknown = null
+  try {
+    await spawnOrcaTerminalBridgeBackend({
+      environmentId: 'env-missing-cli',
+      hostKey: 'env:env-missing-cli',
+      root: '/srv/demo',
+      remoteEndpointHost: null,
+      runOrcaCli: async (cliArgs) => {
+        if (cliArgs[0] === 'terminal' && cliArgs[1] === 'create') {
+          return { exitCode: 0, stdout: JSON.stringify({ ok: true, result: { terminal: { handle: 'term_err' } } }), stderr: '' }
+        }
+        if (cliArgs[0] === 'terminal' && cliArgs[1] === 'read') {
+          errReadIdx += 1
+          const lines = errReadIdx === 1
+            ? encodeBridgeFrames('EVB', 'BOOT', { needScript: 0, cur: '1:abcdef012345', clientId: 'test-client' })
+            : encodeBridgeFrames('EVB', 'ERR', { code: 'evolve_missing', bin: 'evolve', error: 'Command "evolve" not found (ENOENT)' })
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              ok: true,
+              result: { terminal: { handle: 'term_err', status: 'running', tail: lines, limited: false, nextCursor: String(errReadIdx), latestCursor: String(errReadIdx) } },
+            }),
+            stderr: '',
+          }
+        }
+        return { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' }
+      },
+    })
+  } catch (err) {
+    caught = err
+  }
+  assert.ok(caught instanceof RemoteBackendError)
+  assert.equal((caught as RemoteBackendError).code, 'evolve_missing')
+  assert.equal((caught as RemoteBackendError).bin, 'evolve')
+
+  // Error classifier smoke checks
+  assert.equal(classifyBackendError(new Error('sh: node: command not found')).code, 'node_missing')
+  assert.equal(classifyBackendError(new Error('EVOLVE_ERR_CODE:evolve_missing:spawn evolve ENOENT')).code, 'evolve_missing')
+  assert.equal(classifyBackendError(new Error('Health check returned HTTP 401')).code, 'cli_outdated')
+  assert.equal(classifyBackendError(new Error('Permission denied (publickey)')).code, 'ssh_failed')
+  assert.equal(classifyBackendError(new Error('Failed to create remote bridge terminal')).code, 'host_unreachable')
 })

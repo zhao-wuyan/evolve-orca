@@ -1,11 +1,190 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { homedir, hostname } from 'node:os'
+import { arch, homedir, hostname, platform, userInfo } from 'node:os'
 import { resolve } from 'node:path'
 import { deflateRawSync } from 'node:zlib'
-import type { RemoteTransportKind } from './protocol'
+import type { BackendErrorCode, RemoteTransportKind } from './protocol'
+
+export const REMOTE_BRIDGE_SCRIPT_VERSION = 1
+export const REMOTE_BRIDGE_DIR_NAME = 'orca-bridges'
+export const REMOTE_BRIDGE_FILE_NAME = 'orca-bridge.cjs'
+export const REMOTE_BRIDGE_META_FILE_NAME = 'client.json'
+
+export interface RemoteClientIdentity {
+  clientId: string
+  hostname: string
+  platform: string
+  arch: string
+  pluginVersion: string
+}
+
+export interface TerminalBridgeScriptArtifact {
+  version: number
+  hash: string
+  fullScript: string
+  compressedBase64: string
+}
+
+export class RemoteBackendError extends Error {
+  readonly code: BackendErrorCode
+  readonly bin?: string | null
+
+  constructor(code: BackendErrorCode, message: string, bin?: string | null) {
+    super(message)
+    this.name = 'RemoteBackendError'
+    this.code = code
+    this.bin = bin ?? null
+  }
+}
+
+export function isEnvironmentMissingErrorCode(code: BackendErrorCode | null | undefined): boolean {
+  return code === 'evolve_missing' || code === 'node_missing' || code === 'cli_outdated'
+}
+
+let cachedPluginVersion: string | null = null
+
+export function readOwnPluginVersion(): string {
+  if (cachedPluginVersion) return cachedPluginVersion
+  try {
+    const manifestUrl = new URL('../orca-plugin.json', import.meta.url)
+    const parsed = JSON.parse(readFileSync(manifestUrl, 'utf8')) as { version?: unknown }
+    if (typeof parsed.version === 'string' && parsed.version.trim()) {
+      cachedPluginVersion = parsed.version.trim()
+      return cachedPluginVersion
+    }
+  } catch {
+    // fallback if manifest cannot be read
+  }
+  cachedPluginVersion = '0.0.0'
+  return cachedPluginVersion
+}
+
+export function sanitizeClientIdSegment(raw: string | null | undefined): string {
+  const cleaned = String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^[._-]+|[._-]+$/g, '')
+    .slice(0, 24)
+  return cleaned || 'client'
+}
+
+export function resolveLocalClientIdentity(override?: Partial<RemoteClientIdentity>): RemoteClientIdentity {
+  const host = (override?.hostname ?? hostname() ?? 'client').trim() || 'client'
+  const plat = (override?.platform ?? platform()).trim() || 'unknown'
+  const cpuArch = (override?.arch ?? arch()).trim() || 'unknown'
+  const pluginVersion = (override?.pluginVersion ?? readOwnPluginVersion()).trim() || '0.0.0'
+  if (override?.clientId && /^[a-z0-9][a-z0-9._-]{0,47}$/i.test(override.clientId.trim())) {
+    return {
+      clientId: override.clientId.trim().toLowerCase(),
+      hostname: host,
+      platform: plat,
+      arch: cpuArch,
+      pluginVersion,
+    }
+  }
+  let user = ''
+  try {
+    user = userInfo().username || ''
+  } catch {
+    user = ''
+  }
+  const slug = sanitizeClientIdSegment(host)
+  const suffix = createHash('sha256')
+    .update(`${host}|${plat}|${cpuArch}|${user}`)
+    .digest('hex')
+    .slice(0, 8)
+  return {
+    clientId: `${slug}-${suffix}`,
+    hostname: host,
+    platform: plat,
+    arch: cpuArch,
+    pluginVersion,
+  }
+}
+
+export function classifyBackendError(
+  err: unknown,
+  context?: { isRemote?: boolean; bin?: string | null },
+): { code: BackendErrorCode; message: string; bin?: string | null } {
+  if (err instanceof RemoteBackendError) {
+    return {
+      code: err.code,
+      message: err.message,
+      bin: err.bin ?? context?.bin ?? null,
+    }
+  }
+  const message = err instanceof Error ? err.message : String(err ?? 'Unknown error')
+  const bin = context?.bin ?? null
+
+  const tagged = /EVOLVE_ERR_CODE:(evolve_missing|node_missing|cli_outdated|ssh_failed|host_unreachable)\b/i.exec(message)
+  if (tagged?.[1]) {
+    return { code: tagged[1].toLowerCase() as BackendErrorCode, message, bin }
+  }
+
+  if (
+    /node:\s*(?:command )?not found/i.test(message) ||
+    /'node'\s+is not recognized/i.test(message) ||
+    /spawn\s+node\s+ENOENT/i.test(message) ||
+    /Ensure Node\.js is installed/i.test(message) ||
+    /waiting for Node\.js bootstrap/i.test(message)
+  ) {
+    return { code: 'node_missing', message, bin }
+  }
+
+  if (
+    /\bENOENT\b/i.test(message) ||
+    /evolve(?:\.cmd)?:\s*(?:command )?not found/i.test(message) ||
+    /command not found.*\bevolve\b/i.test(message) ||
+    /'[^']*evolve[^']*'\s+is not recognized/i.test(message) ||
+    /is not recognized as an internal or external command/i.test(message) ||
+    /不是内部或外部命令|系统找不到指定/i.test(message) ||
+    /evolve exited \((?:127|9009)\)/i.test(message) ||
+    /exited before ready \(code (?:127|9009)\)/i.test(message) ||
+    /Failed to launch "[^"]*evolve/i.test(message)
+  ) {
+    return { code: 'evolve_missing', message, bin }
+  }
+
+  if (
+    /EVOLVE_PANEL_TOKEN/i.test(message) ||
+    /Health(?: check returned)? HTTP (?:401|403|404)/i.test(message) ||
+    /unknown (?:command|option|subcommand).*?(?:ui|kb|--format)/i.test(message)
+  ) {
+    return { code: 'cli_outdated', message, bin }
+  }
+
+  if (
+    /No active (?:local )?Orca workspace/i.test(message) ||
+    /Workspace unavailable/i.test(message)
+  ) {
+    return { code: 'workspace_missing', message, bin }
+  }
+
+  if (
+    /via SSH/i.test(message) ||
+    /No SSH target resolved/i.test(message) ||
+    /Permission denied \(publickey/i.test(message) ||
+    /Host key verification failed/i.test(message) ||
+    /SSH \([^)]+\) exited/i.test(message)
+  ) {
+    return { code: 'ssh_failed', message, bin }
+  }
+
+  if (
+    /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EHOSTUNREACH|ENETUNREACH/i.test(message) ||
+    /Failed to create remote bridge terminal/i.test(message) ||
+    /Orca terminal bridge failed/i.test(message) ||
+    /Timed out waiting for remote/i.test(message) ||
+    /environment.*(?:offline|disconnected|not connected)/i.test(message)
+  ) {
+    return { code: 'host_unreachable', message, bin }
+  }
+
+  return { code: 'unknown', message, bin }
+}
 
 export interface SshConfigHostEntry {
   alias: string
@@ -61,6 +240,9 @@ export interface RemoteBackendClient {
   platform?: string | null
   environmentId?: string | null
   sshTarget?: string | null
+  bridgeCached?: boolean
+  bridgePath?: string | null
+  bridgeClientId?: string | null
   request(input: {
     method: 'GET' | 'POST'
     path: string
@@ -511,7 +693,7 @@ export function buildRemoteWatchdogScript(root: string, remoteBin = ''): string 
     `const bin=win?(process.env.ComSpec||'cmd.exe'):cfg.cmd;`,
     `const fa=win?['/d','/s','/c',cfg.cmd,...a]:a;`,
     `child=spawn(bin,fa,{cwd:cfg.root,env:{...process.env,EVOLVE_PANEL_TOKEN:tok},stdio:['ignore','inherit','inherit'],windowsHide:true});`,
-    `child.once('error',e=>{process.stderr.write(String(e&&e.message||e)+'\\n');process.exit(1);});`,
+    `child.once('error',e=>{const tag=e&&e.code==='ENOENT'?'EVOLVE_ERR_CODE:evolve_missing:':'';process.stderr.write(tag+String(e&&e.message||e)+'\\n');process.exit(e&&e.code==='ENOENT'?127:1);});`,
     `child.once('exit',c=>process.exit(c??1));`,
     `}`,
     `process.stdin.setEncoding('utf8');`,
@@ -525,26 +707,17 @@ export function buildRemoteWatchdogScript(root: string, remoteBin = ''): string 
 }
 
 /**
- * Self-contained Node.js bridge launched inside an Orca remote terminal.
+ * Workspace-agnostic CommonJS bridge module persisted per connecting client device at
+ * `~/.evolve/orca-bridges/<clientId>/orca-bridge.cjs`.
+ *
+ * Exports `startBridge(cfg)` which:
+ * - Persists/updates `<bridgeDir>/client.json` with connecting client host & version metadata
  * - Starts local `evolve kb ui --port 0` on remote 127.0.0.1 with internal random EVOLVE_PANEL_TOKEN
  * - Opens an authenticated LAN HTTP relay on 0.0.0.0:0 requiring 256-bit X-Evolve-Relay-Token
  * - Simultaneously serves Base64 framed RPC over stdin/stdout (Tier 3 firewall/relay fallback)
- * - Encoded as base64 so launching via `node -e "eval(Buffer.from(...))"` works across bash/zsh/PowerShell/cmd.
+ * - Classifies `evolve_missing` / `cli_outdated` errors cleanly into structured `EVB:ERR` frames
  */
-export function buildTerminalBridgeScript(options: {
-  root: string
-  remoteBin?: string
-  enableLanRelay?: boolean
-  bindHost?: string | null
-}): string {
-  const { cmd, prefixArgs } = splitRemoteBin(options.remoteBin ?? '')
-  const cfgJson = JSON.stringify({
-    root: options.root,
-    cmd,
-    prefixArgs,
-    enableLanRelay: options.enableLanRelay !== false,
-    bindHost: options.bindHost ?? null,
-  })
+export function buildTerminalBridgeModuleSource(): string {
   return [
     `const{spawn}=require('node:child_process');`,
     `const http=require('node:http');`,
@@ -552,7 +725,7 @@ export function buildTerminalBridgeScript(options: {
     `const fs=require('node:fs');`,
     `const os=require('node:os');`,
     `const path=require('node:path');`,
-    `const cfg=${cfgJson};`,
+    `module.exports=function startBridge(cfg){`,
     `if(process.platform!=='win32'){`,
     `const h=os.homedir(),add=[h+'/.local/share/mise/shims',h+'/.local/bin',h+'/.npm-global/bin',h+'/.nvm/current/bin','/usr/local/bin','/opt/homebrew/bin'];`,
     `process.env.PATH=add.join(':')+':'+(process.env.PATH||'');`,
@@ -566,6 +739,31 @@ export function buildTerminalBridgeScript(options: {
     `const n=Math.max(1,Math.ceil(b.length/56));`,
     `for(let i=0;i<n;i++)process.stdout.write(p+':'+id+':'+(i+1)+':'+n+':'+b.slice(i*56,(i+1)*56)+'\\n');`,
     `}`,
+    `function writeClientMeta(){`,
+    `if(!cfg.bridgeDir||!cfg.client)return;`,
+    `try{`,
+    `fs.mkdirSync(cfg.bridgeDir,{recursive:true});`,
+    `const mp=path.join(cfg.bridgeDir,${JSON.stringify(REMOTE_BRIDGE_META_FILE_NAME)});`,
+    `let prev=null;try{if(fs.existsSync(mp))prev=JSON.parse(fs.readFileSync(mp,'utf8'));}catch{}`,
+    `const now=new Date().toISOString();`,
+    `const meta={`,
+    `clientId:cfg.client.clientId,`,
+    `hostname:cfg.client.hostname,`,
+    `platform:cfg.client.platform,`,
+    `arch:cfg.client.arch,`,
+    `pluginVersion:cfg.client.pluginVersion,`,
+    `scriptVersion:cfg.scriptVersion,`,
+    `scriptHash:cfg.scriptHash,`,
+    `remoteHostname:os.hostname(),`,
+    `remotePlatform:process.platform,`,
+    `updatedAt:cfg.bridgeCached&&prev&&prev.updatedAt?prev.updatedAt:now,`,
+    `lastConnectedAt:now`,
+    `};`,
+    `const tmp=mp+'.tmp.'+process.pid;`,
+    `try{fs.writeFileSync(tmp,JSON.stringify(meta,null,2)+'\\n',{encoding:'utf8',mode:0o600});fs.renameSync(tmp,mp);}`,
+    `catch{fs.writeFileSync(mp,JSON.stringify(meta,null,2)+'\\n',{encoding:'utf8',mode:0o600});}`,
+    `}catch{}`,
+    `}`,
     `function safeTok(cand){`,
     `if(typeof cand!=='string'||cand.length!==relayToken.length)return false;`,
     `return crypto.timingSafeEqual(Buffer.from(cand),Buffer.from(relayToken));`,
@@ -573,7 +771,7 @@ export function buildTerminalBridgeScript(options: {
     `function normIp(ip){return String(ip||'').replace(/^::ffff:/i,'');}`,
     `function hasLocalIp(ip){if(!ip)return false;const nif=os.networkInterfaces();for(const list of Object.values(nif)){for(const a of(list||[])){if(a&&normIp(a.address)===normIp(ip))return true;}}return false;}`,
     `function spawnEv(args,cwd,extraEnv){`,
-    `const fa=[...cfg.prefixArgs,...args];`,
+    `const fa=[...(cfg.prefixArgs||[]),...args];`,
     `const isWin=process.platform==='win32';`,
     `const bin=isWin&&!/\\.(exe|cmd|bat)$/i.test(cfg.cmd)?cfg.cmd+'.cmd':cfg.cmd;`,
     `const useCmd=isWin&&/\\.(cmd|bat)$/i.test(bin);`,
@@ -640,18 +838,34 @@ export function buildTerminalBridgeScript(options: {
     `setTimeout(()=>process.exit(0),120).unref();`,
     `}`,
     `process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);`,
+    `function hasBinOnPath(c){`,
+    `if(!c)return false;`,
+    `const isW=process.platform==='win32';`,
+    `if(path.isAbsolute(c)||/[\\\\/]/.test(c)){if(fs.existsSync(c))return true;if(isW){for(const x of['.exe','.cmd','.bat']){if(fs.existsSync(c+x))return true;}}return false;}`,
+    `const dirs=(process.env.PATH||process.env.Path||'').split(path.delimiter);`,
+    `const exts=isW?['','.exe','.cmd','.bat']:[''];`,
+    `for(const d of dirs){const t=d.trim().replace(/^"|"$/g,'');if(!t)continue;for(const x of exts){if(fs.existsSync(path.join(t,c+x)))return true;}}`,
+    `return false;}`,
+    `function makeCodedErr(code,msg){const e=new Error(msg);e.evCode=code;return e;}`,
     `async function main(){`,
+    `writeClientMeta();`,
     `evolveChild=spawnEv(['kb','ui','--root',cfg.root,'--port','0','--format','json'],cfg.root,{EVOLVE_PANEL_TOKEN:panelToken});`,
     `const st=await new Promise((ok,no)=>{`,
     `let out='',err='';const tm=setTimeout(()=>no(new Error('Timed out starting evolve kb ui: '+err.trim())),15000);`,
-    `evolveChild.once('error',e=>{clearTimeout(tm);no(e);});`,
+    `evolveChild.once('error',e=>{clearTimeout(tm);if(e&&e.code==='ENOENT')no(makeCodedErr('evolve_missing','Command "'+cfg.cmd+'" not found (ENOENT)'));else no(e);});`,
     `evolveChild.stderr.on('data',d=>err+=d.toString('utf8'));`,
     `evolveChild.stdout.on('data',d=>{out+=d.toString('utf8');const i=out.indexOf('{');if(i<0)return;const t=out.slice(i).trim();try{const p=JSON.parse(t);if(p.url){clearTimeout(tm);ok(p);}}catch{}});`,
-    `evolveChild.once('exit',c=>{clearTimeout(tm);no(new Error('evolve exited ('+c+'): '+err.trim()));});`,
+    `evolveChild.once('exit',c=>{`,
+    `clearTimeout(tm);`,
+    `const em=err.trim();`,
+    `if(c===127||c===9009||/not recognized|不是内部或外部命令|command not found|ENOENT|cannot find the path|系统找不到指定/i.test(em)||(!out.trim()&&!hasBinOnPath(cfg.cmd))){no(makeCodedErr('evolve_missing','Command "'+cfg.cmd+'" not found (exit '+c+'): '+em));return;}`,
+    `if(/unknown (?:command|option|subcommand)/i.test(em)){no(makeCodedErr('cli_outdated','evolve CLI does not support kb ui: '+em));return;}`,
+    `no(new Error('evolve exited ('+c+'): '+em));`,
+    `});`,
     `});`,
     `evolveUrl=st.url;evolveRoot=st.root||cfg.root;evolvePort=Number(new URL(evolveUrl).port);`,
     `const hr=await fetch(evolveUrl+'/api/v1/health',{headers:{'X-Evolve-Token':panelToken},signal:AbortSignal.timeout(5000)});`,
-    `if(!hr.ok)throw new Error('Health HTTP '+hr.status);`,
+    `if(!hr.ok){const c=(hr.status===401||hr.status===403||hr.status===404)?'cli_outdated':'';throw makeCodedErr(c,'Health HTTP '+hr.status);}`,
     `const health=await hr.json();`,
     `let relayPort=0;`,
     `if(cfg.enableLanRelay){`,
@@ -714,10 +928,54 @@ export function buildTerminalBridgeScript(options: {
     `e.p.set(seq,ch);if(e.p.size===tot){pend.delete(id);let s='';for(let k=1;k<=tot;k++)s+=e.p.get(k)||'';try{void onReq(id,JSON.parse(Buffer.from(s,'base64').toString('utf8')));}catch{}}`,
     `}}});`,
     `process.stdin.resume();`,
-    `emit('EVB','READY',{ok:true,relayPort,relayToken,version:health.version||null,apiVersion:health.apiVersion||1,capabilities:health.capabilities||[],root:evolveRoot,platform:process.platform});`,
+    `emit('EVB','READY',{ok:true,relayPort,relayToken,version:health.version||null,apiVersion:health.apiVersion||1,capabilities:health.capabilities||[],root:evolveRoot,platform:process.platform,bridgeCached:Boolean(cfg.bridgeCached),bridgePath:cfg.bridgePath||null,clientId:cfg.client&&cfg.client.clientId||null});`,
     `}`,
-    `main().catch(e=>{emit('EVB','ERR',{error:String(e&&e.message||e)});setTimeout(()=>process.exit(1),200);});`,
+    `main().catch(e=>{emit('EVB','ERR',{code:e&&e.evCode||'',bin:cfg.cmd,error:String(e&&e.message||e)});setTimeout(()=>process.exit(1),200);});`,
+    `};`,
   ].join('')
+}
+
+let cachedBridgeArtifact: TerminalBridgeScriptArtifact | null = null
+
+export function getTerminalBridgeScriptArtifact(): TerminalBridgeScriptArtifact {
+  if (cachedBridgeArtifact) return cachedBridgeArtifact
+  const body = buildTerminalBridgeModuleSource()
+  const hash = createHash('sha256').update(body, 'utf8').digest('hex').slice(0, 12)
+  const fullScript = `// EVOLVE_BRIDGE_META:${REMOTE_BRIDGE_SCRIPT_VERSION}:${hash}\n${body}`
+  const compressedBase64 = deflateRawSync(Buffer.from(fullScript, 'utf8')).toString('base64')
+  cachedBridgeArtifact = {
+    version: REMOTE_BRIDGE_SCRIPT_VERSION,
+    hash,
+    fullScript,
+    compressedBase64,
+  }
+  return cachedBridgeArtifact
+}
+
+export function buildTerminalBridgeScript(options: {
+  root: string
+  remoteBin?: string
+  enableLanRelay?: boolean
+  bindHost?: string | null
+  client?: Partial<RemoteClientIdentity>
+}): string {
+  const { cmd, prefixArgs } = splitRemoteBin(options.remoteBin ?? '')
+  const client = resolveLocalClientIdentity(options.client)
+  const artifact = getTerminalBridgeScriptArtifact()
+  const cfgJson = JSON.stringify({
+    root: options.root,
+    cmd,
+    prefixArgs,
+    enableLanRelay: options.enableLanRelay !== false,
+    bindHost: options.bindHost ?? null,
+    client,
+    scriptVersion: artifact.version,
+    scriptHash: artifact.hash,
+    bridgeCached: false,
+    bridgeDir: null,
+    bridgePath: null,
+  })
+  return `const m={exports:{}};((require,module,exports)=>{${buildTerminalBridgeModuleSource()}})(require,m,m.exports);m.exports(${cfgJson});`
 }
 
 export function buildTerminalBridgeLaunchCommand(options: {
@@ -725,6 +983,7 @@ export function buildTerminalBridgeLaunchCommand(options: {
   remoteBin?: string
   enableLanRelay?: boolean
   bindHost?: string | null
+  client?: Partial<RemoteClientIdentity>
 }): string {
   const script = buildTerminalBridgeScript(options)
   const b64 = deflateRawSync(Buffer.from(script, 'utf8')).toString('base64')
@@ -732,47 +991,62 @@ export function buildTerminalBridgeLaunchCommand(options: {
 }
 
 /**
- * Tiny (<550 char), shell-metacharacter-safe Node.js bootstrapper typed into `orca terminal create`.
+ * Compact, shell-metacharacter-safe Node.js bootstrapper typed into `orca terminal create`.
  * Avoids Linux PTY MAX_CANON (4096 B) and Windows cmd.exe (8191 B) single-line limits:
- * 1. Emits `EVB:BOOT:1:1:e30=` once Node is actually listening on stdin (constructed via concatenation
- *    so PTY command echo never triggers a false positive).
- * 2. Collects chunked deflate-compressed base64 payload between `EVBOOT_BEGIN:` and `:EVBOOT_END`,
- *    detaches its stdin listener, inflates, and executes the bridge script.
+ * 1. Checks per-device persisted bridge at `~/.evolve/orca-bridges/<clientId>/orca-bridge.cjs`.
+ *    Verifies both version (`REMOTE_BRIDGE_SCRIPT_VERSION`) and SHA-256 body hash.
+ * 2. Cache HIT: emits `EVB:BOOT` with `{ needScript: 0, cur, clientId }` and immediately executes
+ *    the cached bridge module (zero upload round-trips).
+ * 3. Cache MISS / outdated / corrupted: emits `EVB:BOOT` with `{ needScript: 1, cur, clientId }`,
+ *    receives compressed `orca-bridge.cjs` between `EVBOOT_BEGIN:` and `:EVBOOT_END`, atomically
+ *    persists it to `~/.evolve/orca-bridges/<clientId>/orca-bridge.cjs`, and runs it.
  */
-export function buildTerminalBridgeBootstrapCommand(): string {
+export function buildTerminalBridgeBootstrapCommand(options?: {
+  root?: string
+  remoteBin?: string
+  enableLanRelay?: boolean
+  bindHost?: string | null
+  client?: Partial<RemoteClientIdentity>
+}): string {
+  const artifact = getTerminalBridgeScriptArtifact()
+  const client = resolveLocalClientIdentity(options?.client)
+  const { cmd, prefixArgs } = splitRemoteBin(options?.remoteBin ?? '')
+  const cfgObj = {
+    root: options?.root ?? '',
+    cmd,
+    prefixArgs,
+    enableLanRelay: options?.enableLanRelay !== false,
+    bindHost: options?.bindHost ?? null,
+    client,
+    scriptVersion: artifact.version,
+    scriptHash: artifact.hash,
+  }
+  const cfgB64 = Buffer.from(JSON.stringify(cfgObj), 'utf8').toString('base64')
   const code = [
-    `const z=require('node:zlib'),I=process.stdin,O=process.stdout;`,
-    `let b='',d=0;`,
-    `function h(c){`,
-    `if(d)return;b+=c;`,
-    `const e=b.indexOf(':EVBOOT_'+'END');`,
-    `if(e>=0){`,
-    `d=1;I.removeListener('data',h);`,
-    `const s=b.indexOf('EVBOOT_'+'BEGIN:');`,
-    `const p=b.slice(s>=0?s+13:0,e).replace(/[^A-Za-z0-9+/=]/g,'');`,
-    `try{eval(z.inflateRawSync(Buffer.from(p,'base64')).toString('utf8'));}`,
-    `catch(err){`,
-    `const m=Buffer.from(JSON.stringify({error:String(err&&err.message||err)})).toString('base64');`,
-    `O.write('EVB'+':ERR:1:1:'+m+String.fromCharCode(10));setTimeout(()=>process.exit(1),100);`,
-    `}}}`,
-    `I.setEncoding('utf8');I.on('data',h);I.resume();`,
-    `O.write('EVB'+':BOOT:1:1:e30='+String.fromCharCode(10));`,
+    `const f=require('node:fs'),p=require('node:path'),o=require('node:os'),z=require('node:zlib'),cr=require('node:crypto'),I=process.stdin,O=process.stdout,NL=String.fromCharCode(10);`,
+    `const C=JSON.parse(Buffer.from('${cfgB64}','base64').toString('utf8'));`,
+    `const d=p.join(o.homedir(),'.evolve','${REMOTE_BRIDGE_DIR_NAME}',C.client.clientId),fp=p.join(d,'${REMOTE_BRIDGE_FILE_NAME}'),V=String(C.scriptVersion),H=String(C.scriptHash);`,
+    `function er(e){O.write('EVB'+':ERR:1:1:'+Buffer.from(JSON.stringify({code:e&&e.evCode||'',bin:C.cmd,error:String(e&&e.message||e)})).toString('base64')+NL);setTimeout(()=>process.exit(1),120);}`,
+    `function go(src,ch){try{let sv=0;if(src){try{f.mkdirSync(d,{recursive:true});const t=fp+'.tmp.'+process.pid;f.writeFileSync(t,src,{encoding:'utf8',mode:0o600});f.renameSync(t,fp);sv=1;}catch{try{f.writeFileSync(fp,src,{encoding:'utf8',mode:0o600});sv=1;}catch{}}}const rc={...C,bridgeCached:Boolean(ch),bridgeDir:d,bridgePath:fp};if(ch||sv){delete require.cache[fp];require(fp)(rc);}else{const m={exports:{}};new Function('require','module','exports','__filename','__dirname',src)(require,m,m.exports,fp,d);m.exports(rc);}}catch(e){er(e);}}`,
+    `let ok=0,cur='';try{const s=f.readFileSync(fp,'utf8'),nl=s.indexOf(NL);if(nl>0){const m=/EVOLVE_BRIDGE_META:([0-9]+):([a-f0-9]+)/.exec(s.slice(0,nl));if(m){cur=m[1]+':'+m[2];const bh=cr.createHash('sha256').update(s.slice(nl+1),'utf8').digest('hex').slice(0,12);if(m[1]===V&&m[2]===H&&bh===H)ok=1;}}}catch{}`,
+    `O.write('EVB'+':BOOT:1:1:'+Buffer.from(JSON.stringify({needScript:ok?0:1,cur,clientId:C.client.clientId})).toString('base64')+NL);`,
+    `if(ok){go(null,1);}else{let b='',dn=0;function h(c){if(dn)return;b+=c;const e=b.indexOf(':EVBOOT_'+'END');if(e>=0){dn=1;I.removeListener('data',h);const s=b.indexOf('EVBOOT_'+'BEGIN:');const x=b.slice(s>=0?s+13:0,e).replace(/[^A-Za-z0-9+/=]/g,'');try{go(z.inflateRawSync(Buffer.from(x,'base64')).toString('utf8'),0);}catch(err){er(err);}}}I.setEncoding('utf8');I.on('data',h);I.resume();}`,
   ].join('')
   return `node -e "${code}"`
 }
 
 export function encodeTerminalBridgeBootstrapChunks(
-  options: {
-    root: string
+  _options?: {
+    root?: string
     remoteBin?: string
     enableLanRelay?: boolean
     bindHost?: string | null
+    client?: Partial<RemoteClientIdentity>
   },
   chunkSize = 2048,
 ): string[] {
-  const script = buildTerminalBridgeScript(options)
-  const b64 = deflateRawSync(Buffer.from(script, 'utf8')).toString('base64')
-  const wrapped = `EVBOOT_BEGIN:${b64}:EVBOOT_END`
+  const artifact = getTerminalBridgeScriptArtifact()
+  const wrapped = `EVBOOT_BEGIN:${artifact.compressedBase64}:EVBOOT_END`
   const chunks: string[] = []
   for (let i = 0; i < wrapped.length; i += chunkSize) {
     chunks.push(wrapped.slice(i, i + chunkSize))
@@ -1226,7 +1500,14 @@ export async function spawnSshTunnelBackend(options: {
         }
       })
       serverChild.once('exit', (code) => {
-        fail(new Error(`SSH (${options.sshTarget}) exited before ready (code ${code ?? 'null'}). ${stderrBuf.trim()}`))
+        const msg = `SSH (${options.sshTarget}) exited before ready (code ${code ?? 'null'}). ${stderrBuf.trim()}`.trim()
+        const { cmd } = splitRemoteBin(options.remoteBin ?? '')
+        const classified = classifyBackendError(new Error(msg), { isRemote: true, bin: cmd })
+        if (classified.code !== 'unknown') {
+          fail(new RemoteBackendError(classified.code, msg, classified.bin))
+        } else {
+          fail(new Error(msg))
+        }
       })
     })
   } catch (err) {
@@ -1442,7 +1723,14 @@ export async function spawnWslBackend(options: {
       })
       child.once('exit', (code) => {
         clearTimeout(timer)
-        rejectStart(new Error(`WSL Evolve (${options.distro}) exited (${code ?? 'null'}). ${stderrBuf.trim()}`))
+        const msg = `WSL Evolve (${options.distro}) exited (${code ?? 'null'}). ${stderrBuf.trim()}`.trim()
+        const { cmd } = splitRemoteBin(options.remoteBin ?? '')
+        const classified = classifyBackendError(new Error(msg), { isRemote: true, bin: cmd })
+        if (classified.code !== 'unknown') {
+          rejectStart(new RemoteBackendError(classified.code, msg, classified.bin))
+        } else {
+          rejectStart(new Error(msg))
+        }
       })
     })
   } catch (err) {
@@ -1541,20 +1829,27 @@ export async function spawnOrcaTerminalBridgeBackend(options: {
   root: string
   remoteEndpointHost?: string | null
   remoteBin?: string
+  client?: Partial<RemoteClientIdentity>
   runOrcaCli: OrcaCliRunner
   log?: (msg: string) => void
 }): Promise<RemoteBackendClient> {
   const enableLanRelay = isPrivateOrTailscaleHost(options.remoteEndpointHost)
-  const bootstrapCmd = buildTerminalBridgeBootstrapCommand()
-  const bootstrapChunks = encodeTerminalBridgeBootstrapChunks({
+  const clientIdentity = resolveLocalClientIdentity(options.client)
+  const artifact = getTerminalBridgeScriptArtifact()
+  const { cmd: expectedBin } = splitRemoteBin(options.remoteBin ?? '')
+  const bootstrapCmd = buildTerminalBridgeBootstrapCommand({
     root: options.root,
     remoteBin: options.remoteBin,
     enableLanRelay,
     bindHost: enableLanRelay ? options.remoteEndpointHost : null,
+    client: clientIdentity,
   })
-  options.log?.(`Starting Orca terminal bridge on environment ${options.environmentId} for ${options.root}`)
+  const bootstrapChunks = encodeTerminalBridgeBootstrapChunks()
+  options.log?.(
+    `Starting Orca terminal bridge on environment ${options.environmentId} for ${options.root} (client=${clientIdentity.clientId}, script=v${artifact.version}:${artifact.hash})`,
+  )
 
-  const bridgeTitle = `Evolve Bridge (${hostname() || 'remote'})`
+  const bridgeTitle = `Evolve Bridge (${clientIdentity.hostname || 'remote'})`
   const createRes = await options.runOrcaCli(
     [
       'terminal',
@@ -1689,6 +1984,9 @@ export async function spawnOrcaTerminalBridgeBackend(options: {
     capabilities?: string[]
     root?: string
     platform?: string
+    bridgeCached?: boolean
+    bridgePath?: string | null
+    clientId?: string | null
   } | null = null
 
   const formatTailHint = (): string => {
@@ -1696,8 +1994,28 @@ export async function spawnOrcaTerminalBridgeBackend(options: {
     return snippet ? ` (terminal output: ${snippet})` : ''
   }
 
+  const throwBridgeErrFrame = (payload: unknown): never => {
+    const rec = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
+    const msg = typeof rec.error === 'string' && rec.error.trim() ? rec.error.trim() : 'Remote bridge error'
+    const rawCode = typeof rec.code === 'string' ? rec.code.trim() : ''
+    const bin = typeof rec.bin === 'string' && rec.bin.trim() ? rec.bin.trim() : expectedBin
+    if (
+      rawCode === 'evolve_missing' ||
+      rawCode === 'node_missing' ||
+      rawCode === 'cli_outdated' ||
+      rawCode === 'ssh_failed' ||
+      rawCode === 'host_unreachable'
+    ) {
+      throw new RemoteBackendError(rawCode, msg, bin)
+    }
+    const classified = classifyBackendError(new Error(msg), { isRemote: true, bin })
+    throw new RemoteBackendError(classified.code, msg, classified.bin)
+  }
+
+  let needScriptUpload = true
+  let remoteCachedVersion = ''
   try {
-    // Phase 1: Wait for tiny bootstrapper to start Node and emit EVB:BOOT
+    // Phase 1: Wait for compact bootstrapper to start Node and report EVB:BOOT (cache hit vs needScript)
     let booted = false
     const bootDeadline = Date.now() + 12_000
     while (Date.now() < bootDeadline) {
@@ -1705,33 +2023,54 @@ export async function spawnOrcaTerminalBridgeBackend(options: {
       for (const f of frames) {
         if (f.prefix === 'EVB' && f.id === 'BOOT') {
           booted = true
+          if (f.payload && typeof f.payload === 'object') {
+            const bp = f.payload as { needScript?: unknown; cur?: unknown }
+            if (bp.needScript === 0 || bp.needScript === false) {
+              needScriptUpload = false
+            }
+            if (typeof bp.cur === 'string') {
+              remoteCachedVersion = bp.cur
+            }
+          }
           break
         }
         if (f.prefix === 'EVB' && f.id === 'READY' && f.payload && typeof f.payload === 'object') {
           readyPayload = f.payload as typeof readyPayload
+          needScriptUpload = false
           booted = true
           break
         }
         if (f.prefix === 'EVB' && f.id === 'ERR') {
-          const msg =
-            f.payload && typeof f.payload === 'object' && 'error' in f.payload
-              ? String((f.payload as { error?: unknown }).error ?? 'Bridge error')
-              : 'Remote bridge error'
-          throw new Error(msg)
+          throwBridgeErrFrame(f.payload)
         }
       }
       if (booted) break
       if (status === 'exited') {
-        throw new Error(`Remote Evolve bridge terminal exited before bootstrap ready. Ensure Node.js is installed on the remote host.${formatTailHint()}`)
+        const msg = `Remote Evolve bridge terminal exited before bootstrap ready. Ensure Node.js is installed on the remote host.${formatTailHint()}`
+        const classified = classifyBackendError(new Error(msg), { isRemote: true, bin: expectedBin })
+        throw new RemoteBackendError(
+          classified.code === 'unknown' ? 'node_missing' : classified.code,
+          msg,
+          expectedBin,
+        )
       }
       await new Promise((r) => setTimeout(r, 250))
     }
     if (!booted) {
-      throw new Error(`Timed out waiting for Node.js bootstrap in remote terminal (12s). Ensure \`node\` is on PATH on the remote host.${formatTailHint()}`)
+      throw new RemoteBackendError(
+        'node_missing',
+        `Timed out waiting for Node.js bootstrap in remote terminal (12s). Ensure \`node\` is on PATH on the remote host.${formatTailHint()}`,
+        expectedBin,
+      )
     }
 
-    // Phase 2: Stream compressed bridge payload in PTY-safe chunks
-    if (!readyPayload) {
+    // Phase 2: Stream compressed bridge module only when missing or version/hash differs on remote host
+    if (!readyPayload && needScriptUpload) {
+      options.log?.(
+        remoteCachedVersion
+          ? `Updating remote bridge script (~/.evolve/${REMOTE_BRIDGE_DIR_NAME}/${clientIdentity.clientId}/${REMOTE_BRIDGE_FILE_NAME}: ${remoteCachedVersion} -> ${artifact.version}:${artifact.hash})`
+          : `Installing remote bridge script (~/.evolve/${REMOTE_BRIDGE_DIR_NAME}/${clientIdentity.clientId}/${REMOTE_BRIDGE_FILE_NAME}, v${artifact.version}:${artifact.hash})`,
+      )
       for (const chunk of bootstrapChunks) {
         const sendRes = await options.runOrcaCli(
           [
@@ -1752,6 +2091,10 @@ export async function spawnOrcaTerminalBridgeBackend(options: {
           throw new Error(sendRes.stderr.trim() || 'Failed to upload bridge payload to remote terminal')
         }
       }
+    } else if (!readyPayload) {
+      options.log?.(
+        `Reusing cached remote bridge script (~/.evolve/${REMOTE_BRIDGE_DIR_NAME}/${clientIdentity.clientId}/${REMOTE_BRIDGE_FILE_NAME}, v${artifact.version}:${artifact.hash})`,
+      )
     }
 
     // Phase 3: Wait for bridge to start `evolve kb ui` and emit EVB:READY
@@ -1764,21 +2107,27 @@ export async function spawnOrcaTerminalBridgeBackend(options: {
           break
         }
         if (f.prefix === 'EVB' && f.id === 'ERR') {
-          const msg =
-            f.payload && typeof f.payload === 'object' && 'error' in f.payload
-              ? String((f.payload as { error?: unknown }).error ?? 'Bridge error')
-              : 'Remote bridge error'
-          throw new Error(msg)
+          throwBridgeErrFrame(f.payload)
         }
       }
       if (readyPayload) break
       if (status === 'exited') {
-        throw new Error(`Remote Evolve bridge terminal exited before ready. Ensure Node.js and \`evolve\` CLI are installed on the remote host.${formatTailHint()}`)
+        const msg = `Remote Evolve bridge terminal exited before ready. Ensure Node.js and \`evolve\` CLI are installed on the remote host.${formatTailHint()}`
+        const classified = classifyBackendError(new Error(msg), { isRemote: true, bin: expectedBin })
+        throw new RemoteBackendError(
+          classified.code === 'unknown' ? 'evolve_missing' : classified.code,
+          msg,
+          expectedBin,
+        )
       }
       await new Promise((r) => setTimeout(r, 350))
     }
     if (!readyPayload) {
-      throw new Error(`Timed out waiting for remote Evolve bridge handshake (25s). Ensure \`node\` and \`evolve\` are on PATH on the remote host.${formatTailHint()}`)
+      throw new RemoteBackendError(
+        'host_unreachable',
+        `Timed out waiting for remote Evolve bridge handshake (25s). Ensure \`node\` and \`evolve\` are on PATH on the remote host.${formatTailHint()}`,
+        expectedBin,
+      )
     }
   } catch (err) {
     await closeTerminal()
@@ -1985,6 +2334,9 @@ export async function spawnOrcaTerminalBridgeBackend(options: {
     capabilities: Array.isArray(readyPayload.capabilities) ? readyPayload.capabilities : [],
     platform: readyPayload.platform ?? null,
     environmentId: options.environmentId,
+    bridgeCached: Boolean(readyPayload.bridgeCached ?? !needScriptUpload),
+    bridgePath: readyPayload.bridgePath ?? null,
+    bridgeClientId: readyPayload.clientId ?? clientIdentity.clientId,
     async request(input) {
       if (lanRelayUrl) {
         const res = await fetch(`${lanRelayUrl}${input.path}${input.queryString}`, {

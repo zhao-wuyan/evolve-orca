@@ -1727,10 +1727,58 @@ test('resolveOrcaCliSpec, parseOrcaCliJson, and buildOrcaAgentLaunchArgs validat
     command: 'orca-ide',
     prefixArgs: [],
   })
-  assert.deepEqual(main.resolveOrcaCliSpec({}, 'win32'), {
+  assert.deepEqual(main.resolveOrcaCliSpec({}, 'win32', 'C:\\node\\node.exe', () => false), {
     command: 'orca',
     prefixArgs: [],
   })
+
+  // Windows Electron worker (Orca.exe) resolves bundled resources\bin\orca.exe instead of colliding with Orca.exe
+  const winFiles = new Set([
+    'C:\\Users\\dev\\AppData\\Local\\Programs\\orca\\Orca.exe',
+    'C:\\Users\\dev\\AppData\\Local\\Programs\\orca\\resources\\bin\\orca.exe',
+  ])
+  assert.deepEqual(
+    main.resolveOrcaCliSpec(
+      { PATH: 'C:\\Users\\dev\\AppData\\Local\\Programs\\orca;C:\\Windows\\System32' },
+      'win32',
+      'C:\\Users\\dev\\AppData\\Local\\Programs\\orca\\Orca.exe',
+      (p) => winFiles.has(p),
+    ),
+    {
+      command: 'C:\\Users\\dev\\AppData\\Local\\Programs\\orca\\resources\\bin\\orca.exe',
+      prefixArgs: [],
+    },
+  )
+
+  // macOS Orca.app & Helper app resolve Contents/Resources/bin/orca even with stripped Finder PATH
+  const macFiles = new Set(['/Applications/Orca.app/Contents/Resources/bin/orca'])
+  assert.deepEqual(
+    main.resolveOrcaCliSpec(
+      { PATH: '/usr/bin:/bin' },
+      'darwin',
+      '/Applications/Orca.app/Contents/Frameworks/Orca Helper.app/Contents/MacOS/Orca Helper',
+      (p) => macFiles.has(p),
+    ),
+    {
+      command: '/Applications/Orca.app/Contents/Resources/bin/orca',
+      prefixArgs: [],
+    },
+  )
+
+  // Linux Electron app resolves bundled resources/bin/orca and never self-executes execPath
+  const linuxFiles = new Set(['/opt/Orca/orca', '/opt/Orca/resources/bin/orca'])
+  assert.deepEqual(
+    main.resolveOrcaCliSpec(
+      { PATH: '/opt/Orca:/usr/bin' },
+      'linux',
+      '/opt/Orca/orca',
+      (p) => linuxFiles.has(p),
+    ),
+    {
+      command: '/opt/Orca/resources/bin/orca',
+      prefixArgs: [],
+    },
+  )
 
   assert.deepEqual(
     main.parseOrcaCliJson('WARNING: mise warning\n{"ok":true,"result":{"agents":[{"id":"claude"}]}}\n'),
@@ -6577,4 +6625,147 @@ test('persisted remoteWorkspaceIndexV1 resolves known remote workspaces immediat
       // ignore transient Windows cleanup lock
     }
   }
+})
+
+test('host failure cache short-circuits repeated probes, persists evolve_missing across restart, invalidates on setting change, and clears on panel.reconnect', async () => {
+  const tmp = mkdtempSync(resolve(tmpdir(), 'evolve-fail-cache-'))
+  const spawnCountPath = resolve(tmp, 'spawns.log')
+  const failingMockCli = resolve(tmp, 'mock-missing-cli.cjs')
+  const workingMockCli = resolve(tmp, 'mock-ok-cli.cjs')
+  writeFileSync(
+    failingMockCli,
+    `
+      const fs = require('node:fs');
+      fs.appendFileSync(${JSON.stringify(spawnCountPath)}, 'fail\\n');
+      process.stderr.write('EVOLVE_ERR_CODE:evolve_missing:evolve not found\\n');
+      process.exit(127);
+    `,
+    'utf8',
+  )
+  writeFileSync(
+    workingMockCli,
+    `
+      const fs = require('node:fs');
+      const http = require('node:http');
+      fs.appendFileSync(${JSON.stringify(spawnCountPath)}, 'ok\\n');
+      const token = process.env.EVOLVE_PANEL_TOKEN || '';
+      const srv = http.createServer((req, res) => {
+        if (req.headers['x-evolve-token'] !== token) { res.writeHead(401); res.end('no'); return; }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ version: '0.12.2-ok', apiVersion: 1, capabilities: ['kb'] }));
+      });
+      srv.listen(0, '127.0.0.1', () => {
+        process.stdout.write(JSON.stringify({ url: 'http://127.0.0.1:' + srv.address().port, root: process.cwd(), apiVersion: 1 }) + '\\n');
+      });
+    `,
+    'utf8',
+  )
+
+  const sharedStorage: Record<string, unknown> = {}
+  const makeHost = (binValue: string) =>
+    mockHost({
+      storage: sharedStorage,
+      settings: {
+        evolveBin: binValue,
+        autoFollowWorkspace: true,
+      },
+      results: {
+        'workspace.readContext': {
+          workspaceId: 'ws-local-fail',
+          branch: 'main',
+          displayName: 'local-fail',
+          terminals: [],
+        },
+        'workspace.list': {
+          workspaces: [
+            {
+              id: 'ws-local-fail',
+              kind: 'worktree',
+              name: 'local-fail',
+              path: tmp,
+              branch: 'main',
+              hostId: 'local',
+            },
+          ],
+          truncated: false,
+        },
+      },
+    })
+
+  const failBin = `"${process.execPath}" "${failingMockCli}"`
+  const okBin = `"${process.execPath}" "${workingMockCli}"`
+
+  const host1 = makeHost(failBin)
+  const worker1 = await mountWorker(main, { host: host1 })
+  try {
+    // 1. First probe fails -> spawns once, records evolve_missing, persists to storage
+    const boot1 = await worker1.request('panel.bootstrap')
+    assert.equal(boot1.status.state, 'error')
+    assert.equal(boot1.status.errorCode, 'evolve_missing')
+    assert.equal(Boolean(boot1.status.errorCached), false)
+    assert.equal(readFileSync(spawnCountPath, 'utf8').trim().split('\n').length, 1)
+
+    // 2. Subsequent panel.bootstrap & panel.status hit cache in 0ms without re-spawning!
+    const boot2 = await worker1.request('panel.bootstrap')
+    assert.equal(boot2.status.state, 'error')
+    assert.equal(boot2.status.errorCode, 'evolve_missing')
+    assert.equal(boot2.status.errorCached, true)
+    const st2 = await worker1.request('panel.status')
+    assert.equal(st2.errorCode, 'evolve_missing')
+    assert.equal(st2.errorCached, true)
+    assert.equal(readFileSync(spawnCountPath, 'utf8').trim().split('\n').length, 1)
+
+    // 3. Manual panel.reconnect explicitly clears failure cache and re-probes once
+    const rec1 = await worker1.request('panel.reconnect', {})
+    assert.equal(rec1.state, 'error')
+    assert.equal(rec1.errorCode, 'evolve_missing')
+    assert.equal(readFileSync(spawnCountPath, 'utf8').trim().split('\n').length, 2)
+  } finally {
+    await worker1.deactivate()
+  }
+
+  // Copy persisted hostFailuresV1 from host1 storage into sharedStorage for restart simulation
+  const persistedMap = host1.data().storage.hostFailuresV1
+  assert.ok(persistedMap && typeof persistedMap === 'object', 'evolve_missing must persist to hostFailuresV1')
+  sharedStorage.hostFailuresV1 = persistedMap
+
+  // 4. Fresh worker restart with same settings -> still short-circuits via persisted failure cache!
+  const worker2 = await mountWorker(main, { host: makeHost(failBin) })
+  try {
+    const bootAfterRestart = await worker2.request('panel.bootstrap')
+    assert.equal(bootAfterRestart.status.state, 'error')
+    assert.equal(bootAfterRestart.status.errorCode, 'evolve_missing')
+    assert.equal(bootAfterRestart.status.errorCached, true)
+    assert.equal(readFileSync(spawnCountPath, 'utf8').trim().split('\n').length, 2)
+  } finally {
+    await worker2.deactivate()
+  }
+
+  // 5. Updating evolveBin setting changes configFingerprint -> auto-invalidates failure cache and connects!
+  const worker3 = await mountWorker(main, { host: makeHost(okBin) })
+  try {
+    const bootFixed = await worker3.request('panel.bootstrap')
+    assert.equal(bootFixed.status.state, 'connected')
+    assert.equal(bootFixed.status.version, '0.12.2-ok')
+    assert.equal(readFileSync(spawnCountPath, 'utf8').trim().split('\n').length, 3)
+  } finally {
+    await worker3.deactivate()
+    try {
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 })
+    } catch {
+      // ignore transient Windows cleanup lock
+    }
+  }
+})
+
+test('renderDisconnected displays guided remote evolve_missing steps, cache notice, collapsible raw details, and Re-check button', () => {
+  const mainJs = readFileSync(resolve(repoRoot, 'src', 'panel', 'main.js'), 'utf8')
+  const html = readFileSync(resolve(repoRoot, 'panel.html'), 'utf8')
+  assert.ok(mainJs.includes("errCode === 'evolve_missing'"))
+  assert.ok(mainJs.includes("errCode === 'node_missing'"))
+  assert.ok(mainJs.includes("errCode === 'cli_outdated'"))
+  assert.ok(mainJs.includes('disconnect-cache-note'))
+  assert.ok(mainJs.includes('btn-copy-check-cmd'))
+  assert.ok(html.includes('disconnect-steps'))
+  assert.ok(html.includes('重新检测'))
 })

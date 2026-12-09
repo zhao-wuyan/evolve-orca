@@ -3,9 +3,10 @@ import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { unlink as unlinkAsync } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, posix as posixPath, relative, resolve, win32 as win32Path } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import type {
+  BackendErrorCode,
   BackendStatus,
   ExternalLockSnapshot,
   FocusTerminalResponse,
@@ -45,12 +46,15 @@ import type {
   WorkspaceTerminalsResponse,
 } from './protocol'
 import {
+  classifyBackendError,
   extractEndpointHost,
   inferUnixUserFromPaths,
+  isEnvironmentMissingErrorCode,
   matchRemoteWorktree,
   parseRemoteSshTargetMap,
   parseWslUncPath,
   readLocalSshConfig,
+  RemoteBackendError,
   resolveSshTargetCandidates,
   spawnOrcaTerminalBridgeBackend,
   spawnSshTunnelBackend,
@@ -545,6 +549,8 @@ export function resetWorkerCachesForTest(): void {
   cliActionCache.clear()
   inFlightCliActions.clear()
   resolvedCommandCache.clear()
+  hostFailureCache.clear()
+  persistedHostFailuresLoaded = false
   lastOverviewSyncedAt = 0
   workspaceResolvedAt = 0
 }
@@ -740,6 +746,28 @@ const REMOTE_PREF_MAX_ENTRIES = 20
 const REMOTE_WS_INDEX_STORAGE_KEY = 'remoteWorkspaceIndexV1'
 const REMOTE_WS_INDEX_TTL_MS = 7 * 24 * 60 * 60_000
 const REMOTE_WS_INDEX_MAX_ENTRIES = 40
+const HOST_FAILURES_STORAGE_KEY = 'hostFailuresV1'
+const HOST_FAILURES_MAX_ENTRIES = 24
+
+export interface CachedHostFailure {
+  code: BackendErrorCode
+  message: string
+  bin?: string | null
+  failedAt: number
+  configFingerprint: string
+  persistent: boolean
+}
+
+class CachedHostFailureError extends RemoteBackendError {
+  readonly cached = true
+  readonly failedAt: number
+
+  constructor(entry: CachedHostFailure) {
+    super(entry.code, entry.message, entry.bin)
+    this.name = 'CachedHostFailureError'
+    this.failedAt = entry.failedAt
+  }
+}
 
 export interface PersistedRemoteTransportPref {
   transport: RemoteTransportKind
@@ -771,6 +799,8 @@ let activeWorkspace: WorkspaceSnapshot = emptyWorkspace()
 let activationEpoch = 0
 let remoteTransportPrefsCache: Record<string, PersistedRemoteTransportPref> | null = null
 let remoteWorkspaceIndexCache: Record<string, CachedRemoteWorkspaceEntry> | null = null
+const hostFailureCache = new Map<string, CachedHostFailure>()
+let persistedHostFailuresLoaded = false
 
 function emptyWorkspace(): WorkspaceSnapshot {
   return {
@@ -1420,6 +1450,135 @@ async function evictRemoteWorkspaceIndexEntry(orca: OrcaWorkerApi, workspaceId?:
   }
 }
 
+async function computeHostConfigFingerprint(orca: OrcaWorkerApi, isRemote: boolean): Promise<string> {
+  if (!isRemote) {
+    const rawBin = await orca.settings.get('evolveBin').catch(() => '')
+    return `local:${typeof rawBin === 'string' ? rawBin.trim() : ''}`
+  }
+  const [rawRemoteBin, rawTransport, rawSshTargets] = await Promise.all([
+    orca.settings.get('remoteEvolveBin').catch(() => ''),
+    orca.settings.get('remoteTransport').catch(() => 'auto'),
+    orca.settings.get('remoteSshTargets').catch(() => ''),
+  ])
+  const bin = typeof rawRemoteBin === 'string' ? rawRemoteBin.trim() : ''
+  const tr = rawTransport === 'ssh' || rawTransport === 'terminal' ? rawTransport : 'auto'
+  const ssh = typeof rawSshTargets === 'string' ? rawSshTargets.trim() : ''
+  return `remote:${bin}|${tr}|${ssh}`
+}
+
+async function ensurePersistedHostFailuresLoaded(orca: OrcaWorkerApi): Promise<void> {
+  if (persistedHostFailuresLoaded) return
+  persistedHostFailuresLoaded = true
+  try {
+    const raw = await orca.storage?.get(HOST_FAILURES_STORAGE_KEY)
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return
+    for (const [hostKey, val] of Object.entries(raw as Record<string, unknown>)) {
+      if (!val || typeof val !== 'object' || Array.isArray(val)) continue
+      const rec = val as Record<string, unknown>
+      const code = rec.code
+      const message = typeof rec.message === 'string' ? rec.message : ''
+      const failedAt = typeof rec.failedAt === 'number' ? rec.failedAt : 0
+      const configFingerprint = typeof rec.configFingerprint === 'string' ? rec.configFingerprint : ''
+      if (
+        (code === 'evolve_missing' || code === 'node_missing' || code === 'cli_outdated') &&
+        message &&
+        failedAt > 0 &&
+        !hostFailureCache.has(hostKey)
+      ) {
+        hostFailureCache.set(hostKey, {
+          code,
+          message,
+          bin: typeof rec.bin === 'string' ? rec.bin : null,
+          failedAt,
+          configFingerprint,
+          persistent: true,
+        })
+      }
+    }
+  } catch {
+    // Storage may be unavailable in restricted hosts
+  }
+}
+
+async function persistHostFailures(orca: OrcaWorkerApi): Promise<void> {
+  const entries = Array.from(hostFailureCache.entries())
+    .filter(([, v]) => v.persistent)
+    .sort((a, b) => b[1].failedAt - a[1].failedAt)
+    .slice(0, HOST_FAILURES_MAX_ENTRIES)
+  const payload: Record<string, CachedHostFailure> = {}
+  for (const [k, v] of entries) payload[k] = v
+  try {
+    await orca.storage?.set(HOST_FAILURES_STORAGE_KEY, payload as unknown as never)
+  } catch {
+    // best-effort persistence
+  }
+}
+
+async function getCachedHostFailure(
+  orca: OrcaWorkerApi,
+  hostKey: string,
+  isRemote: boolean,
+): Promise<CachedHostFailure | null> {
+  await ensurePersistedHostFailuresLoaded(orca)
+  const entry = hostFailureCache.get(hostKey)
+  if (!entry) return null
+  const currentFp = await computeHostConfigFingerprint(orca, isRemote)
+  if (entry.configFingerprint !== currentFp) {
+    hostFailureCache.delete(hostKey)
+    if (entry.persistent) {
+      void persistHostFailures(orca)
+    }
+    orca.log(`Cleared cached failure for ${hostKey} because plugin settings changed`)
+    return null
+  }
+  return entry
+}
+
+async function recordHostFailure(
+  orca: OrcaWorkerApi,
+  hostKey: string,
+  isRemote: boolean,
+  err: unknown,
+  explicitBin?: string | null,
+): Promise<CachedHostFailure> {
+  await ensurePersistedHostFailuresLoaded(orca)
+  const classified = classifyBackendError(err, { isRemote, bin: explicitBin })
+  const configFingerprint = await computeHostConfigFingerprint(orca, isRemote)
+  const persistent = isEnvironmentMissingErrorCode(classified.code)
+  const entry: CachedHostFailure = {
+    code: classified.code,
+    message: classified.message,
+    bin: classified.bin ?? null,
+    failedAt: Date.now(),
+    configFingerprint,
+    persistent,
+  }
+  hostFailureCache.set(hostKey, entry)
+  if (persistent) {
+    await persistHostFailures(orca)
+  }
+  return entry
+}
+
+async function clearHostFailure(orca: OrcaWorkerApi, hostKey?: string): Promise<void> {
+  await ensurePersistedHostFailuresLoaded(orca)
+  let changedPersistent = false
+  if (hostKey) {
+    const prev = hostFailureCache.get(hostKey)
+    if (!prev) return
+    changedPersistent = prev.persistent
+    hostFailureCache.delete(hostKey)
+  } else {
+    for (const v of hostFailureCache.values()) {
+      if (v.persistent) changedPersistent = true
+    }
+    hostFailureCache.clear()
+  }
+  if (changedPersistent) {
+    await persistHostFailures(orca)
+  }
+}
+
 export function extractRemoteEnvIdFromContext(input: {
   hostId?: string | null
   workspaceId?: string | null
@@ -1451,6 +1610,7 @@ async function runLocalOrcaCli(
     command: spec.command,
     prefixArgs: spec.prefixArgs,
     extraEnv: spec.extraEnv,
+    unsetEnv: ['ELECTRON_RUN_AS_NODE'],
     cliArgs,
     cwd: process.cwd(),
     signal: combinedSignal,
@@ -2110,7 +2270,16 @@ async function stopBackend(targetHostKey?: string): Promise<void> {
   await Promise.allSettled(Array.from(all, (b) => stopSingleBackend(b)))
 }
 
-function buildStatus(state: BackendStatus['state'], error: string | null = null): BackendStatus {
+function buildStatus(
+  state: BackendStatus['state'],
+  error: string | null = null,
+  extra?: {
+    errorCode?: BackendErrorCode | null
+    errorCached?: boolean
+    errorCachedAt?: number | null
+    remoteBin?: string | null
+  },
+): BackendStatus {
   return {
     state,
     version: activeBackend?.version ?? null,
@@ -2119,7 +2288,28 @@ function buildStatus(state: BackendStatus['state'], error: string | null = null)
     transport: activeBackend?.transport ?? null,
     workspace: activeWorkspace,
     error,
+    ...(extra?.errorCode ? { errorCode: extra.errorCode } : {}),
+    ...(extra?.errorCached ? { errorCached: true } : {}),
+    ...(typeof extra?.errorCachedAt === 'number' ? { errorCachedAt: extra.errorCachedAt } : {}),
+    ...(extra?.remoteBin ? { remoteBin: extra.remoteBin } : {}),
   }
+}
+
+function buildErrorStatus(err: unknown, isRemote: boolean): BackendStatus {
+  if (err instanceof CachedHostFailureError) {
+    return buildStatus('error', err.message, {
+      errorCode: err.code,
+      errorCached: true,
+      errorCachedAt: err.failedAt,
+      remoteBin: err.bin ?? null,
+    })
+  }
+  const classified = classifyBackendError(err, { isRemote })
+  return buildStatus('error', classified.message, {
+    errorCode: classified.code,
+    errorCached: false,
+    remoteBin: classified.bin ?? null,
+  })
 }
 
 async function subscribeSse(orca: OrcaWorkerApi, backend: RunningBackend): Promise<void> {
@@ -2269,7 +2459,13 @@ async function spawnRemoteBackend(
           log: (msg) => orca.log(msg),
         })
       } catch (err) {
-        orca.log(`Remembered terminal bridge failed for ${ws.hostName ?? hostKey}, falling back to auto probe: ${err instanceof Error ? err.message : String(err)}`)
+        const classified = classifyBackendError(err, { isRemote: true, bin: remoteBin || 'evolve' })
+        if (isEnvironmentMissingErrorCode(classified.code)) {
+          throw err instanceof RemoteBackendError
+            ? err
+            : new RemoteBackendError(classified.code, classified.message, classified.bin)
+        }
+        orca.log(`Remembered terminal bridge failed for ${ws.hostName ?? hostKey}, falling back to auto probe: ${classified.message}`)
         void clearRemoteTransportPref(orca, hostKey)
       }
     }
@@ -2299,7 +2495,14 @@ async function spawnRemoteBackend(
           failedAutoSshCandidates.delete(failKey)
           break
         } catch (err) {
-          sshError = err instanceof Error ? err.message : String(err)
+          const classified = classifyBackendError(err, { isRemote: true, bin: remoteBin || 'evolve' })
+          if (isEnvironmentMissingErrorCode(classified.code)) {
+            orca.log(`SSH connected to "${candidate}" but remote runtime is missing (${classified.code}): ${classified.message}`)
+            throw err instanceof RemoteBackendError
+              ? err
+              : new RemoteBackendError(classified.code, classified.message, classified.bin)
+          }
+          sshError = classified.message
           if (!isExplicit && transportMode === 'auto') {
             failedAutoSshCandidates.set(failKey, Date.now())
           }
@@ -2314,10 +2517,12 @@ async function spawnRemoteBackend(
         const hint = ws.remoteEndpointHost
           ? ` Set "${hostLabel}=<user>@${ws.remoteEndpointHost}" in plugin setting "Remote SSH targets" or ~/.ssh/config.`
           : ` Configure "${hostLabel}=<user>@<host>" in plugin setting "Remote SSH targets" or ~/.ssh/config.`
-        throw new Error(
+        throw new RemoteBackendError(
+          'ssh_failed',
           sshError
             ? `Failed to connect to remote host "${hostLabel}" via SSH: ${sshError}.${hint}`
             : `No SSH target resolved for remote host "${hostLabel}".${hint}`,
+          remoteBin || 'evolve',
         )
       }
       client = await spawnOrcaTerminalBridgeBackend({
@@ -2338,6 +2543,7 @@ async function spawnRemoteBackend(
     sshTarget: remoteClient.sshTarget ?? null,
     updatedAt: Date.now(),
   })
+  void clearHostFailure(orca, hostKey)
 
   const backend: RunningBackend = {
     child: null,
@@ -2428,7 +2634,13 @@ async function spawnBackend(orca: OrcaWorkerApi, ws: WorkspaceSnapshot, root: st
     }
 
     child.once('error', (err) => {
-      finishErr(new Error(`Failed to launch "${command}": ${err.message}. Install self-evolving-workflow or set "Evolve CLI command" in plugin settings.`))
+      const errno = (err as NodeJS.ErrnoException)?.code
+      const msg = `Failed to launch "${command}": ${err.message}. Install self-evolving-workflow or set "Evolve CLI command" in plugin settings.`
+      finishErr(
+        errno === 'ENOENT'
+          ? new RemoteBackendError('evolve_missing', msg, command)
+          : new Error(msg),
+      )
     })
 
     child.stderr?.on('data', (chunk: Buffer) => {
@@ -2451,7 +2663,13 @@ async function spawnBackend(orca: OrcaWorkerApi, ws: WorkspaceSnapshot, root: st
     })
 
     child.once('exit', (code) => {
-      finishErr(new Error(`"${command}" exited before ready (code ${code ?? 'null'}). ${stderrBuf.trim()}`))
+      const msg = `"${command}" exited before ready (code ${code ?? 'null'}). ${stderrBuf.trim()}`.trim()
+      const classified = classifyBackendError(new Error(msg), { isRemote: false, bin: command })
+      finishErr(
+        classified.code !== 'unknown'
+          ? new RemoteBackendError(classified.code, msg, classified.bin)
+          : new Error(msg),
+      )
     })
   })
 
@@ -2465,7 +2683,12 @@ async function spawnBackend(orca: OrcaWorkerApi, ws: WorkspaceSnapshot, root: st
     } catch {
       // ignore
     }
-    throw new Error(`Evolve panel health check failed (HTTP ${healthRes.status}) via "${displayCmd}". Make sure your installed self-evolving-workflow supports EVOLVE_PANEL_TOKEN.`)
+    const msg = `Evolve panel health check failed (HTTP ${healthRes.status}) via "${displayCmd}". Make sure your installed self-evolving-workflow supports EVOLVE_PANEL_TOKEN.`
+    throw new RemoteBackendError(
+      healthRes.status === 401 || healthRes.status === 403 || healthRes.status === 404 ? 'cli_outdated' : 'unknown',
+      msg,
+      displayCmd,
+    )
   }
   const health = (await healthRes.json()) as {
     version?: string
@@ -2505,6 +2728,7 @@ async function spawnBackend(orca: OrcaWorkerApi, ws: WorkspaceSnapshot, root: st
   })
 
   backendPool.set('local', backend)
+  void clearHostFailure(orca, 'local')
   if (computeBackendHostKey(activeWorkspace) === 'local') {
     if (activeBackend && activeBackend !== backend) {
       parkActiveBackend((msg) => orca.log(msg))
@@ -2607,6 +2831,12 @@ async function ensureBackend(orca: OrcaWorkerApi, explicitRoot?: string): Promis
     backendPool.delete(desiredHostKey)
   }
 
+  const remoteWs = isRemoteWorkspace(snapshotWs)
+  const cachedFailure = await getCachedHostFailure(orca, desiredHostKey, remoteWs)
+  if (cachedFailure) {
+    throw new CachedHostFailureError(cachedFailure)
+  }
+
   let hostStart = startPromisesByHost.get(desiredHostKey)
   if (!hostStart) {
     const startEpoch = activationEpoch
@@ -2617,6 +2847,13 @@ async function ensureBackend(orca: OrcaWorkerApi, explicitRoot?: string): Promis
           throw new Error('Plugin deactivated while starting backend')
         }
         return b
+      })
+      .catch(async (err) => {
+        if (startEpoch === activationEpoch && !(err instanceof CachedHostFailureError)) {
+          const recorded = await recordHostFailure(orca, desiredHostKey, remoteWs, err)
+          throw new RemoteBackendError(recorded.code, recorded.message, recorded.bin)
+        }
+        throw err
       })
       .finally(() => {
         if (startPromisesByHost.get(desiredHostKey) === hostStart) {
@@ -2878,6 +3115,7 @@ export interface SpawnCliOptions {
   command: string
   prefixArgs?: string[]
   extraEnv?: Record<string, string>
+  unsetEnv?: string[]
   cliArgs: string[]
   cwd: string
   signal: AbortSignal
@@ -2929,6 +3167,7 @@ export function spawnEvolveSubprocess(options: SpawnCliOptions): Promise<SpawnCl
     command,
     prefixArgs = [],
     extraEnv,
+    unsetEnv,
     cliArgs,
     cwd,
     signal,
@@ -2953,9 +3192,13 @@ export function spawnEvolveSubprocess(options: SpawnCliOptions): Promise<SpawnCl
       return
     }
 
+    const childEnv: NodeJS.ProcessEnv = { ...process.env, ...(extraEnv ?? {}) }
+    if (Array.isArray(unsetEnv)) {
+      for (const k of unsetEnv) delete childEnv[k]
+    }
     const child = spawn(spawnBin, spawnArgs, {
       cwd,
-      env: { ...process.env, ...(extraEnv ?? {}) },
+      env: childEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     })
@@ -3770,9 +4013,11 @@ export default function activate(orca: OrcaWorkerApi): void {
       await ensureBackend(orca)
       return buildStatus('connected')
     } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error)
-      orca.log(`panel.status failed: ${msg}`)
-      return buildStatus('error', msg)
+      const status = buildErrorStatus(error, isRemoteWorkspace(ws))
+      if (!status.errorCached) {
+        orca.log(`panel.status failed (${status.errorCode ?? 'unknown'}): ${status.error}`)
+      }
+      return status
     }
   })
 
@@ -3794,10 +4039,12 @@ export default function activate(orca: OrcaWorkerApi): void {
         fresh,
       }
     } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error)
-      orca.log(`panel.bootstrap failed: ${msg}`)
+      const status = buildErrorStatus(error, isRemoteWorkspace(ws))
+      if (!status.errorCached) {
+        orca.log(`panel.bootstrap failed (${status.errorCode ?? 'unknown'}): ${status.error}`)
+      }
       return {
-        status: buildStatus('error', msg),
+        status,
         snapshot: {},
         fresh: {},
       }
@@ -3814,12 +4061,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     orcaRemoteWorktreesCache.clear()
     orcaRemoteWorktreesInFlight.clear()
     failedAutoSshCandidates.clear()
+    await clearHostFailure(orca, prevHostKey)
     await clearRemoteTransportPref(orca, prevHostKey)
     await evictRemoteWorkspaceIndexEntry(orca, prevWsId)
     await stopBackend(prevHostKey)
     activeWorkspace = await resolveFocusedWorkspace(orca)
     const nextHostKey = computeBackendHostKey(activeWorkspace)
     if (nextHostKey !== prevHostKey) {
+      await clearHostFailure(orca, nextHostKey)
       await clearRemoteTransportPref(orca, nextHostKey)
       await stopBackend(nextHostKey)
     }
@@ -3836,9 +4085,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       orca.panels.post('backend.status', status)
       return status
     } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error)
-      orca.log(`panel.reconnect failed: ${msg}`)
-      const status = buildStatus('error', msg)
+      const status = buildErrorStatus(error, isRemoteWorkspace(activeWorkspace))
+      orca.log(`panel.reconnect failed (${status.errorCode ?? 'unknown'}): ${status.error}`)
       orca.panels.post('backend.status', status)
       return status
     }
@@ -4150,15 +4398,32 @@ export default function activate(orca: OrcaWorkerApi): void {
       parkActiveBackend((msg) => orca.log(msg))
       orca.panels.post('backend.status', buildStatus('disconnected', next.remoteReason))
       void syncStatusBar(orca, null)
-    } else if (activeBackend || backendPool.has(computeBackendHostKey(next))) {
-      void ensureBackend(orca, next.path).then(() => {
-        if (seq !== workspaceChangeSeq) return
-        orca.panels.post('backend.status', buildStatus('connected'))
-      }).catch((err) => {
-        if (seq !== workspaceChangeSeq) return
-        const msg = err instanceof Error ? err.message : String(err)
-        orca.panels.post('backend.status', buildStatus('error', msg))
-      })
+    } else {
+      const nextHostKey = computeBackendHostKey(next)
+      const nextIsRemote = isRemoteWorkspace(next)
+      const cachedFail = await getCachedHostFailure(orca, nextHostKey, nextIsRemote)
+      if (seq !== workspaceChangeSeq || myEpoch !== activationEpoch) return
+      if (cachedFail && !backendPool.has(nextHostKey)) {
+        parkActiveBackend((msg) => orca.log(msg))
+        orca.panels.post(
+          'backend.status',
+          buildStatus('error', cachedFail.message, {
+            errorCode: cachedFail.code,
+            errorCached: true,
+            errorCachedAt: cachedFail.failedAt,
+            remoteBin: cachedFail.bin ?? null,
+          }),
+        )
+        void syncStatusBar(orca, null)
+      } else if (activeBackend || backendPool.has(nextHostKey)) {
+        void ensureBackend(orca, next.path).then(() => {
+          if (seq !== workspaceChangeSeq) return
+          orca.panels.post('backend.status', buildStatus('connected'))
+        }).catch((err) => {
+          if (seq !== workspaceChangeSeq) return
+          orca.panels.post('backend.status', buildErrorStatus(err, nextIsRemote))
+        })
+      }
     }
     scheduleStatusBarSync(orca, STATUS_BAR_FALLBACK_DELAY_MS, Date.now())
   })
@@ -4245,15 +4510,27 @@ export async function deactivate(): Promise<void> {
   orcaRemoteWorktreesCache.clear()
   orcaRemoteWorktreesInFlight.clear()
   failedAutoSshCandidates.clear()
+  hostFailureCache.clear()
+  persistedHostFailuresLoaded = false
   remoteTransportPrefsCache = null
   remoteWorkspaceIndexCache = null
   translationCache.clear()
   cachedOwnPluginKey = null
 }
 
+function isSameExecutablePath(a: string, b: string, platform: NodeJS.Platform): boolean {
+  if (!a || !b) return false
+  if (platform === 'win32') {
+    return a.replace(/\//g, '\\').toLowerCase() === b.replace(/\//g, '\\').toLowerCase()
+  }
+  return a === b
+}
+
 export function resolveOrcaCliSpec(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
+  execPath: string = process.execPath,
+  exists: (p: string) => boolean = existsSync,
 ): ResolvedCommandSpec {
   const override = typeof env.ORCA_CLI_COMMAND === 'string' ? env.ORCA_CLI_COMMAND.trim() : ''
   if (override) {
@@ -4261,6 +4538,100 @@ export function resolveOrcaCliSpec(
   }
   if (typeof env.ORCA_DEV_REPO_ROOT === 'string' && env.ORCA_DEV_REPO_ROOT.trim()) {
     return { command: 'orca-dev', prefixArgs: [] }
+  }
+
+  const p = platform === 'win32' ? win32Path : posixPath
+  const execDir = execPath ? p.dirname(execPath) : ''
+  const pathEnv = typeof env.PATH === 'string' ? env.PATH : (typeof env.Path === 'string' ? env.Path : '')
+
+  if (platform === 'win32') {
+    // 1. Inside Orca Desktop trusted-worker (`Orca.exe`), prefer the bundled native CLI launcher
+    //    at `<appDir>\resources\bin\orca.exe` so Windows CreateProcess never hijacks bare `orca`
+    //    back onto `<appDir>\Orca.exe` (which inherits ELECTRON_RUN_AS_NODE=1).
+    if (execDir) {
+      for (const rel of [['resources', 'bin', 'orca.exe'], ['resources', 'bin', 'orca.cmd']]) {
+        const bundled = p.join(execDir, ...rel)
+        if (exists(bundled)) {
+          return { command: bundled, prefixArgs: [] }
+        }
+      }
+    }
+    // 2. Search PATH explicitly, redirecting any Electron Orca.exe hit to its bundled CLI launcher
+    if (pathEnv) {
+      for (const rawDir of pathEnv.split(';')) {
+        const dir = rawDir.trim().replace(/^"|"$/g, '')
+        if (!dir) continue
+        for (const name of ['orca.exe', 'orca.cmd', 'orca.bat']) {
+          const cand = p.join(dir, name)
+          if (!exists(cand)) continue
+          const bundledBeside = p.join(dir, 'resources', 'bin', 'orca.exe')
+          if (exists(bundledBeside)) {
+            return { command: bundledBeside, prefixArgs: [] }
+          }
+          if (isSameExecutablePath(cand, execPath, 'win32')) continue
+          return { command: cand, prefixArgs: [] }
+        }
+      }
+    }
+    return { command: 'orca', prefixArgs: [] }
+  }
+
+  if (platform === 'darwin') {
+    const candidates: string[] = []
+    if (execPath) {
+      const appMatch = /^(.+?\.app)\/Contents\//i.exec(execPath)
+      if (appMatch?.[1]) {
+        candidates.push(p.join(appMatch[1], 'Contents', 'Resources', 'bin', 'orca'))
+      }
+      if (execDir) {
+        candidates.push(p.join(execDir, '..', 'Resources', 'bin', 'orca'))
+      }
+    }
+    for (const rawDir of pathEnv.split(':')) {
+      const dir = rawDir.trim()
+      if (dir) candidates.push(p.join(dir, 'orca'))
+    }
+    // GUI apps launched from Finder/Dock often inherit a minimal PATH without Homebrew/local bins
+    if (pathEnv || execPath.includes('.app/')) {
+      candidates.push('/opt/homebrew/bin/orca', '/usr/local/bin/orca')
+      if (typeof env.HOME === 'string' && env.HOME.trim()) {
+        candidates.push(p.join(env.HOME.trim(), '.local', 'bin', 'orca'))
+      }
+      candidates.push('/Applications/Orca.app/Contents/Resources/bin/orca')
+    }
+    for (const cand of candidates) {
+      if (!isSameExecutablePath(cand, execPath, 'darwin') && exists(cand)) {
+        return { command: cand, prefixArgs: [] }
+      }
+    }
+    return { command: 'orca', prefixArgs: [] }
+  }
+
+  // Linux (and other POSIX): prefer bundled CLI next to Electron app or PATH match,
+  // never invoking `execPath` itself.
+  const preferredNames = !env.ORCA_TERMINAL_HANDLE ? ['orca-ide', 'orca'] : ['orca', 'orca-ide']
+  const linuxCandidates: string[] = []
+  if (execDir) {
+    for (const name of ['orca', 'orca-ide']) {
+      linuxCandidates.push(p.join(execDir, 'resources', 'bin', name))
+    }
+  }
+  for (const rawDir of pathEnv.split(':')) {
+    const dir = rawDir.trim()
+    if (!dir) continue
+    for (const name of preferredNames) {
+      linuxCandidates.push(p.join(dir, name))
+    }
+  }
+  if (typeof env.HOME === 'string' && env.HOME.trim()) {
+    for (const name of preferredNames) {
+      linuxCandidates.push(p.join(env.HOME.trim(), '.local', 'bin', name))
+    }
+  }
+  for (const cand of linuxCandidates) {
+    if (!isSameExecutablePath(cand, execPath, 'linux') && exists(cand)) {
+      return { command: cand, prefixArgs: [] }
+    }
   }
   if (platform === 'linux' && !env.ORCA_TERMINAL_HANDLE) {
     return { command: 'orca-ide', prefixArgs: [] }

@@ -1,6 +1,14 @@
 // Shared panel <-> worker protocol contract.
 export type WorkspaceHostKind = 'local' | 'environment' | 'ssh' | 'wsl'
 export type RemoteTransportKind = 'local' | 'ssh' | 'lan-relay' | 'terminal-relay' | 'wsl'
+export type BackendErrorCode =
+  | 'evolve_missing'
+  | 'node_missing'
+  | 'cli_outdated'
+  | 'ssh_failed'
+  | 'host_unreachable'
+  | 'workspace_missing'
+  | 'unknown'
 
 export interface WorkspaceSnapshot {
   workspaceId: string | null
@@ -25,6 +33,10 @@ export interface BackendStatus {
   transport?: RemoteTransportKind | null
   workspace: WorkspaceSnapshot
   error: string | null
+  errorCode?: BackendErrorCode | null
+  errorCached?: boolean
+  errorCachedAt?: number | null
+  remoteBin?: string | null
 }
 
 export interface PanelBootstrapSnapshot {
