@@ -1021,6 +1021,28 @@ test('parseWindowsCmdNodeShim unwraps npm/mise Node shims directly and falls bac
   assert.equal(withSystemNode?.command, 'node')
   assert.deepEqual(withSystemNode?.prefixArgs, [expectedScript])
 
+  // mise npm shims use :find_dp0 + %dp0% instead of %~dp0
+  const miseDp0Shim = `@GOTO start
+:find_dp0
+@SET "dp0=%~dp0"
+@EXIT /b
+:start
+@SETLOCAL
+@CALL :find_dp0
+@SET NODE_PATH=%dp0%..;%dp0%..\\.mise\\node_modules
+@IF EXIST "%dp0%\\node.exe" (
+  "%dp0%\\node.exe" "%dp0%\\..\\.mise\\self-evolving-workflow@file+abc\\node_modules\\self-evolving-workflow\\dist\\workflow-cli.js" %*
+) ELSE (
+  @SET PATHEXT=%PATHEXT:;.JS;=;%
+  node "%dp0%\\..\\.mise\\self-evolving-workflow@file+abc\\node_modules\\self-evolving-workflow\\dist\\workflow-cli.js" %*
+)`
+  const expectedMiseScript = resolve(repoRoot, '.mise', 'self-evolving-workflow@file+abc', 'node_modules', 'self-evolving-workflow', 'dist', 'workflow-cli.js')
+  const parsedMiseDp0 = main.parseWindowsCmdNodeShim(cmdPath, miseDp0Shim, (p) => p === expectedMiseScript)
+  assert.ok(parsedMiseDp0, 'should unwrap mise %dp0% cmd shim directly to node + workflow-cli.js')
+  assert.equal(parsedMiseDp0?.command, 'node')
+  assert.deepEqual(parsedMiseDp0?.prefixArgs, [expectedMiseScript])
+  assert.match(parsedMiseDp0?.extraEnv?.NODE_PATH ?? '', /\.mise[\\/]node_modules/)
+
   assert.equal(main.parseWindowsCmdNodeShim(cmdPath, shim, () => false), null)
   assert.equal(main.parseWindowsCmdNodeShim(cmdPath, '@echo off\necho hello\n', () => true), null)
 

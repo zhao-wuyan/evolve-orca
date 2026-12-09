@@ -1056,15 +1056,15 @@ export function parseWindowsCmdNodeShim(
 ): ResolvedCommandSpec | null {
   const cmdDir = dirname(cmdPath)
   const expandDp0 = (raw: string): string =>
-    raw.replace(/%~dp0\\?/gi, `${cmdDir}${cmdDir.endsWith('\\') || cmdDir.endsWith('/') ? '' : '\\'}`)
+    raw.replace(/(?:%~dp0|%dp0%)\\?/gi, `${cmdDir}${cmdDir.endsWith('\\') || cmdDir.endsWith('/') ? '' : '\\'}`)
 
-  const scriptMatch = content.match(/"(%~dp0[^"\r\n]+\.(?:c?m?js))"\s+%\*/i)
+  const scriptMatch = content.match(/"((?:%~dp0|%dp0%)[^"\r\n]+\.(?:c?m?js))"\s+%\*/i)
   if (!scriptMatch) return null
   const scriptPath = resolve(expandDp0(scriptMatch[1]!))
   if (!exists(scriptPath)) return null
 
   let nodeBin = 'node'
-  const localNodeMatch = content.match(/"(%~dp0\\?node\.exe)"/i)
+  const localNodeMatch = content.match(/"((?:%~dp0|%dp0%)\\?node\.exe)"/i)
   if (localNodeMatch) {
     const candidateNode = resolve(expandDp0(localNodeMatch[1]!))
     if (exists(candidateNode)) nodeBin = candidateNode
@@ -1077,7 +1077,7 @@ export function parseWindowsCmdNodeShim(
       .split(';')
       .map((part) => part.trim())
       .filter(Boolean)
-      .map((part) => (/^%~dp0/i.test(part) ? resolve(expandDp0(part)) : part))
+      .map((part) => (/^(?:%~dp0|%dp0%)/i.test(part) ? resolve(expandDp0(part)) : part))
       .join(';')
     if (expanded) {
       extraEnv = { NODE_PATH: expanded }
@@ -2253,11 +2253,7 @@ async function stopSingleBackend(backend: RunningBackend | null | undefined): Pr
     await backend.remote.stop().catch(() => undefined)
   }
   if (backend.child && !backend.child.killed && backend.child.exitCode === null) {
-    try {
-      backend.child.kill()
-    } catch {
-      // ignore termination races
-    }
+    await terminateChildTreeAsync(backend.child)
   }
 }
 
@@ -2683,11 +2679,7 @@ async function spawnBackend(orca: OrcaWorkerApi, ws: WorkspaceSnapshot, root: st
     let stdoutBuf = ''
     let stderrBuf = ''
     const timer = setTimeout(() => {
-      try {
-        child.kill()
-      } catch {
-        // ignore
-      }
+      terminateChildTree(child)
       rejectStart(new Error(`Timed out starting "${command}" (${STARTUP_TIMEOUT_MS}ms). ${stderrBuf.trim()}`))
     }, STARTUP_TIMEOUT_MS)
 
@@ -2736,27 +2728,32 @@ async function spawnBackend(orca: OrcaWorkerApi, ws: WorkspaceSnapshot, root: st
     })
   })
 
-  const healthRes = await fetch(`${startup.url}/api/v1/health`, {
-    headers: { 'X-Evolve-Token': token },
-    signal: AbortSignal.timeout(5_000),
-  })
-  if (!healthRes.ok) {
-    try {
-      child.kill()
-    } catch {
-      // ignore
-    }
-    const msg = `Evolve panel health check failed (HTTP ${healthRes.status}) via "${displayCmd}". Make sure your installed self-evolving-workflow supports EVOLVE_PANEL_TOKEN.`
-    throw new RemoteBackendError(
-      healthRes.status === 401 || healthRes.status === 403 || healthRes.status === 404 ? 'cli_outdated' : 'unknown',
-      msg,
-      displayCmd,
-    )
-  }
-  const health = (await healthRes.json()) as {
+  let health: {
     version?: string
     apiVersion?: number
     capabilities?: string[]
+  }
+  try {
+    const healthRes = await fetch(`${startup.url}/api/v1/health`, {
+      headers: { 'X-Evolve-Token': token },
+      signal: AbortSignal.timeout(5_000),
+    })
+    if (!healthRes.ok) {
+      const msg = `Evolve panel health check failed (HTTP ${healthRes.status}) via "${displayCmd}". Make sure your installed self-evolving-workflow supports EVOLVE_PANEL_TOKEN.`
+      throw new RemoteBackendError(
+        healthRes.status === 401 || healthRes.status === 403 || healthRes.status === 404 ? 'cli_outdated' : 'unknown',
+        msg,
+        displayCmd,
+      )
+    }
+    health = (await healthRes.json()) as {
+      version?: string
+      apiVersion?: number
+      capabilities?: string[]
+    }
+  } catch (err) {
+    terminateChildTree(child)
+    throw err
   }
 
   const backend: RunningBackend = {
@@ -3297,6 +3294,51 @@ function terminateChildTree(child: ChildProcess): void {
     } catch {
       // fall through to child.kill()
     }
+  }
+  try {
+    child.kill()
+  } catch {
+    // ignore
+  }
+}
+
+async function terminateChildTreeAsync(child: ChildProcess, timeoutMs = 3_000): Promise<void> {
+  if (child.killed || child.exitCode !== null) return
+  if (process.platform === 'win32' && typeof child.pid === 'number' && child.pid > 0) {
+    await new Promise<void>((resolveKill) => {
+      let settled = false
+      const done = () => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolveKill()
+      }
+      const timer = setTimeout(done, timeoutMs)
+      if (typeof timer.unref === 'function') timer.unref()
+      try {
+        const killer = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+          stdio: 'ignore',
+          windowsHide: true,
+        })
+        killer.once('error', () => {
+          try {
+            child.kill()
+          } catch {
+            // ignore
+          }
+          done()
+        })
+        killer.once('close', done)
+      } catch {
+        try {
+          child.kill()
+        } catch {
+          // ignore
+        }
+        done()
+      }
+    })
+    return
   }
   try {
     child.kill()
