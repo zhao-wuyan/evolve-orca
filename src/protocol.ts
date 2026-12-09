@@ -351,11 +351,21 @@ export interface ReadRunFileResponse {
   error?: string
 }
 
+export interface WorkflowExecuteRunRef {
+  runId: string
+  stepId?: string
+  planRunId?: string
+  status?: string
+  startedAt?: string
+}
+
 export interface WorkflowExecutionProgressInput {
   sessionId: string
   planRunId?: string
+  planRunIds?: string[]
   executeRunId?: string
   executeRunIds?: string[]
+  executeRuns?: WorkflowExecuteRunRef[]
   executeRunStatus?: string
   executeStartedAt?: string
 }
@@ -418,6 +428,20 @@ export interface WorkflowWorktreeActivity {
   mentionedInPlan: boolean
 }
 
+export interface WorkflowPlanProgressGroup {
+  planRunId: string
+  executeRunId: string | null
+  stepIds: string[]
+  executionStatus?: 'completed' | 'partial' | 'blocked' | 'running' | 'pending'
+  totalTasks: number
+  completedTasks: number
+  activeWaveId: string | null
+  waves: WorkflowWaveProgressItem[]
+  phases?: WorkflowPhaseProgressItem[]
+  runs?: WorkflowRunProgressSummary[]
+  worktrees: WorkflowWorktreeActivity[]
+}
+
 export interface WorkflowExecutionProgressResponse {
   available: boolean
   sessionId: string
@@ -430,6 +454,7 @@ export interface WorkflowExecutionProgressResponse {
   waves: WorkflowWaveProgressItem[]
   phases?: WorkflowPhaseProgressItem[]
   runs?: WorkflowRunProgressSummary[]
+  groups?: WorkflowPlanProgressGroup[]
   worktrees: WorkflowWorktreeActivity[]
   scannedAt: number
   reason?: string

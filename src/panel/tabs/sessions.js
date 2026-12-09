@@ -123,29 +123,58 @@ async function loadWorkflowDetail(id, opts = {}) {
 }
 
 function resolveWorkflowProgressRuns(s) {
-  if (!s || typeof s !== 'object') return { planRunId: '', executeRun: null, executeRunIds: [] };
+  if (!s || typeof s !== 'object') {
+    return { planRunId: '', planRunIds: [], executeRun: null, executeRunIds: [], executeRuns: [] };
+  }
   const steps = Array.isArray(s.steps) ? s.steps : [];
   const runs = Array.isArray(s.runs) ? s.runs : [];
-  const planStepIds = new Set(
-    steps
-      .filter((st) => st && /plan/i.test(String(st.command || st.id || '')))
-      .map((st) => String(st.id || '')),
-  );
-  const execStepIds = new Set(
-    steps
-      .filter((st) => st && /execute/i.test(String(st.command || st.id || '')))
-      .map((st) => String(st.id || '')),
-  );
-  const planRuns = runs.filter((r) => r && planStepIds.has(String(r.step_id || '')));
-  const execRuns = runs.filter((r) => r && execStepIds.has(String(r.step_id || '')));
-  const latestPlanRun = planRuns.length ? planRuns[planRuns.length - 1] : null;
-  const activeExecRun = execRuns.find((r) => r.status === 'running' || r.status === 'blocked')
-    || (execRuns.length ? execRuns[execRuns.length - 1] : null);
-  const executeRunIds = execRuns.map((r) => String(r.id || '')).filter(Boolean);
+  const planRunIds = [];
+  const executeRuns = [];
+  const execRunObjs = [];
+  const seenPlanIds = new Set();
+  const seenExecIds = new Set();
+  let lastPlanRunId = '';
+
+  for (const st of steps) {
+    if (!st || !st.id) continue;
+    const stepKey = String(st.command || st.id || '');
+    const stRuns = runs.filter((r) => r && String(r.step_id || '') === String(st.id));
+    if (/plan/i.test(stepKey)) {
+      for (const r of stRuns) {
+        const rid = r && r.id ? String(r.id) : '';
+        if (!rid) continue;
+        lastPlanRunId = rid;
+        if (!seenPlanIds.has(rid)) {
+          seenPlanIds.add(rid);
+          planRunIds.push(rid);
+        }
+      }
+    } else if (/execute/i.test(stepKey)) {
+      for (const r of stRuns) {
+        const rid = r && r.id ? String(r.id) : '';
+        if (!rid || seenExecIds.has(rid)) continue;
+        seenExecIds.add(rid);
+        execRunObjs.push(r);
+        executeRuns.push({
+          runId: rid,
+          stepId: String(st.id),
+          ...(lastPlanRunId ? { planRunId: lastPlanRunId } : {}),
+          ...(r.status ? { status: String(r.status) } : {}),
+          ...(r.started_at ? { startedAt: String(r.started_at) } : {}),
+        });
+      }
+    }
+  }
+
+  const latestPlanRunId = planRunIds.length ? planRunIds[planRunIds.length - 1] : '';
+  const activeExecRun = execRunObjs.find((r) => r.status === 'running' || r.status === 'blocked')
+    || (execRunObjs.length ? execRunObjs[execRunObjs.length - 1] : null);
   return {
-    planRunId: latestPlanRun && latestPlanRun.id ? String(latestPlanRun.id) : '',
+    planRunId: latestPlanRunId,
+    planRunIds,
     executeRun: activeExecRun || null,
-    executeRunIds,
+    executeRunIds: executeRuns.map((e) => e.runId),
+    executeRuns,
   };
 }
 
@@ -154,9 +183,11 @@ async function loadWorkflowExecutionProgress(wfData, force = false, opts = {}) {
   if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') return;
   const silent = Boolean(opts && opts.silent);
   const sessionId = String(wfData.id);
-  const { planRunId, executeRun, executeRunIds } = resolveWorkflowProgressRuns(wfData);
+  const { planRunId, planRunIds, executeRun, executeRunIds, executeRuns } = resolveWorkflowProgressRuns(wfData);
   const executeRunId = executeRun && executeRun.id ? String(executeRun.id) : '';
-  const runIdsKey = executeRunIds.length ? executeRunIds.join(',') : executeRunId;
+  const runIdsKey = (planRunIds.length || executeRuns.length)
+    ? `${planRunIds.join(',')}|${executeRuns.map((e) => `${e.runId}:${e.status || ''}`).join(',')}`
+    : executeRunId;
   if (!planRunId && !executeRunId) {
     if (state.wfExecProgress && state.wfExecProgress.sessionId === sessionId) {
       state.wfExecProgress = null;
@@ -187,8 +218,10 @@ async function loadWorkflowExecutionProgress(wfData, force = false, opts = {}) {
   try {
     const payload = { sessionId };
     if (planRunId) payload.planRunId = planRunId;
+    if (planRunIds.length) payload.planRunIds = planRunIds;
     if (executeRunId) payload.executeRunId = executeRunId;
     if (executeRunIds.length) payload.executeRunIds = executeRunIds;
+    if (executeRuns.length) payload.executeRuns = executeRuns;
     if (executeRun && executeRun.status) payload.executeRunStatus = String(executeRun.status);
     if (executeRun && executeRun.started_at) payload.executeStartedAt = String(executeRun.started_at);
     const data = await window.orca.plugin.request('panel.getWorkflowExecutionProgress', payload, { timeoutMs: 12000 });
@@ -627,19 +660,20 @@ async function openArtifactModal(sessionId, artifactId, displayTitle, explicitRu
   try {
     const cleanTargetRel = String(artifactId || '').replace(/\\/g, '/').replace(/^\.\//, '');
     const isRunRelPath = /^(?:evidence|outputs|work)\//i.test(cleanTargetRel);
-    const matchedSealedByPath = isRunRelPath
-      ? artifactMap.find((a) => a && String(a.path || '').replace(/\\/g, '/').replace(/^\.\//, '') === cleanTargetRel && (!explicitRunId || !a.runId || a.runId === explicitRunId))
+    const isRunScopedFile = isRunRelPath || cleanTargetRel === 'report.md' || cleanTargetRel === 'knowledge-reads.json';
+    const matchedSealedByPath = isRunScopedFile
+      ? artifactMap.find((a) => a && String(a.path || '').replace(/\\/g, '/').replace(/^\.\//, '') === cleanTargetRel && (!explicitRunId || a.runId === explicitRunId))
       : null;
     const queryArtifactId = matchedSealedByPath ? matchedSealedByPath.id : artifactId;
     const canReadRunLocal = Boolean(
       explicitRunId
-      && (isRunRelPath || cleanTargetRel === 'report.md' || cleanTargetRel === 'knowledge-reads.json')
+      && isRunScopedFile
       && window.orca
       && window.orca.plugin
       && typeof window.orca.plugin.request === 'function',
     );
     let res = null;
-    if (isRunRelPath && !matchedSealedByPath && canReadRunLocal) {
+    if (isRunScopedFile && !matchedSealedByPath && canReadRunLocal) {
       const localRes = await window.orca.plugin.request('panel.readRunFile', {
         sessionId,
         runId: String(explicitRunId),
@@ -929,20 +963,58 @@ function findRunProgressSummary(prog, runId) {
   return prog.runs.find((r) => r && r.runId === runId) || null;
 }
 
-function resolveExecuteStepDisplay(st, stepRuns, prog, activeWaveObj) {
+function resolveProgressGroupForRun(prog, runId) {
+  if (!prog || !prog.available) return null;
+  const groups = Array.isArray(prog.groups) ? prog.groups : [];
+  if (groups.length && runId) {
+    const matched = groups.find((g) => g && (
+      g.executeRunId === runId
+      || (Array.isArray(g.runs) && g.runs.some((r) => r && r.runId === runId))
+    ));
+    if (matched) return matched;
+  }
+  return prog;
+}
+
+function resolveProgressGroupForStep(prog, st, stepRuns) {
+  if (!prog || !prog.available || !st) return null;
+  const groups = Array.isArray(prog.groups) ? prog.groups : [];
+  if (!groups.length) return prog;
+  if (Array.isArray(stepRuns) && stepRuns.length) {
+    for (let i = stepRuns.length - 1; i >= 0; i -= 1) {
+      const rid = stepRuns[i] && stepRuns[i].id;
+      if (!rid) continue;
+      const matched = groups.find((g) => g && (
+        g.executeRunId === rid
+        || (Array.isArray(g.runs) && g.runs.some((r) => r && r.runId === rid))
+      ));
+      if (matched) return matched;
+    }
+  }
+  const byStep = groups.find((g) => g && Array.isArray(g.stepIds) && g.stepIds.includes(st.id));
+  if (byStep) return byStep;
+  if (!Array.isArray(stepRuns) || !stepRuns.length) return null;
+  return prog;
+}
+
+function resolveExecuteStepDisplay(st, stepRuns, groupData) {
   if (!st || !/execute/i.test(String(st.command || st.id || ''))) return null;
-  if (!prog || !prog.available || !(prog.totalTasks > 0)) return null;
-  const total = prog.totalTasks || 0;
+  if (!groupData || !(groupData.totalTasks > 0)) return null;
+  const total = groupData.totalTasks || 0;
   const lastStepRun = Array.isArray(stepRuns) && stepRuns.length ? stepRuns[stepRuns.length - 1] : null;
-  const runSummary = lastStepRun ? findRunProgressSummary(prog, lastStepRun.id) : null;
-  const done = runSummary ? (runSummary.cumulativeCompleted || 0) : (prog.completedTasks || 0);
+  const runSummary = lastStepRun ? findRunProgressSummary(groupData, lastStepRun.id) : null;
+  const done = runSummary ? (runSummary.cumulativeCompleted || 0) : (groupData.completedTasks || 0);
   const remaining = Math.max(0, total - done);
   const stNorm = String(st.status || '').toLowerCase();
-  const runExecStatus = runSummary ? runSummary.executionStatus : prog.executionStatus;
+  const runExecStatus = runSummary ? runSummary.executionStatus : groupData.executionStatus;
   const isPartial = stNorm === 'completed' && total > 0 && ((done > 0 && done < total) || runExecStatus === 'partial');
   const lastRunStatus = lastStepRun ? String(lastStepRun.status || '').toLowerCase() : '';
   const isActiveStep = stNorm === 'running' || stNorm === 'blocked' || lastRunStatus === 'running' || lastRunStatus === 'blocked';
-  const phases = Array.isArray(prog.phases) ? prog.phases : [];
+  const groupWaves = Array.isArray(groupData.waves) ? groupData.waves : [];
+  const activeWaveObj = groupWaves.find((w) => w.id === groupData.activeWaveId)
+    || groupWaves.find((w) => w.status === 'running')
+    || null;
+  const phases = Array.isArray(groupData.phases) ? groupData.phases : [];
   const phaseSummaryText = phases.length >= 2
     ? phases.map((p) => `${p.phase} ${p.completedCount}/${p.totalCount}`).join(' · ')
     : '';
@@ -950,6 +1022,7 @@ function resolveExecuteStepDisplay(st, stepRuns, prog, activeWaveObj) {
     total,
     done,
     remaining,
+    waveCount: groupWaves.length,
     isPartial,
     isActiveStep,
     activeWave: isActiveStep ? activeWaveObj : null,
@@ -965,8 +1038,10 @@ function renderWorkflowExecutionProgressBlock(progressState, run) {
       <div class="muted" style="font-size:11px;">${tr('正在扫描波次与任务进度…', 'Scanning wave & task progress…')}</div>
     </div>`;
   }
-  const prog = progressState.data;
-  if (!prog || !prog.available || !Array.isArray(prog.waves) || !prog.waves.length) return '';
+  const rootProg = progressState.data;
+  if (!rootProg || !rootProg.available) return '';
+  const prog = resolveProgressGroupForRun(rootProg, run.id);
+  if (!prog || !Array.isArray(prog.waves) || !prog.waves.length) return '';
   if (prog.executeRunId && prog.executeRunId !== run.id) {
     const histRun = findRunProgressSummary(prog, run.id);
     if (!histRun) return '';
@@ -1202,7 +1277,8 @@ function renderSessionWfDetailInner(wfDet, wfArt) {
             const stepRuns = runs.filter((r) => r.step_id === st.id);
             const isStepOpen = state.wfSelectedStepId === st.id;
             const isExecStep = /execute/i.test(String(st.command || st.id || ''));
-            const execDisplay = resolveExecuteStepDisplay(st, stepRuns, wfProgData, wfActiveWaveObj);
+            const stepProgGroup = isExecStep ? resolveProgressGroupForStep(wfProgData, st, stepRuns) : null;
+            const execDisplay = resolveExecuteStepDisplay(st, stepRuns, stepProgGroup);
             const effectiveStepStatus = (execDisplay && execDisplay.isPartial) ? 'partial' : (st.status || '');
             const dotCls = effectiveStepStatus === 'partial'
               ? 'partial'
@@ -1235,16 +1311,17 @@ function renderSessionWfDetailInner(wfDet, wfArt) {
               const runArtLabels = typeof compactDynamicLabels === 'function'
                 ? compactDynamicLabels(runArts.map((a) => a.fullLabel), WF_ARTIFACT_LABEL_MAX_UNITS)
                 : runArts.map((a) => shortLabel(a.fullLabel, WF_ARTIFACT_LABEL_MAX_UNITS));
-              const runSummary = isExecStep ? findRunProgressSummary(wfProgData, run.id) : null;
-              const runTotal = isExecStep && wfProgData ? (wfProgData.totalTasks || 0) : 0;
+              const runProgGroup = isExecStep ? resolveProgressGroupForRun(wfProgData, run.id) : null;
+              const runSummary = runProgGroup ? findRunProgressSummary(runProgGroup, run.id) : null;
+              const runTotal = runProgGroup ? (runProgGroup.totalTasks || 0) : 0;
               const runDone = runSummary
                 ? (runSummary.cumulativeCompleted || 0)
-                : (isExecStep && wfProgData && wfProgData.executeRunId === run.id ? (wfProgData.completedTasks || 0) : 0);
+                : (runProgGroup && runProgGroup.executeRunId === run.id ? (runProgGroup.completedTasks || 0) : 0);
               const runStatusNorm = String(run.status || '').toLowerCase();
               const isRunSealedLike = runStatusNorm === 'sealed' || runStatusNorm === 'completed' || runStatusNorm === 'done';
               const isRunPartial = isExecStep && isRunSealedLike && runTotal > 0 && (
                 (runDone > 0 && runDone < runTotal)
-                || (runSummary ? runSummary.executionStatus === 'partial' : (wfProgData && wfProgData.executeRunId === run.id && wfProgData.executionStatus === 'partial'))
+                || (runSummary ? runSummary.executionStatus === 'partial' : (runProgGroup && runProgGroup.executeRunId === run.id && runProgGroup.executionStatus === 'partial'))
               );
               const runVerdictHtml = isRunPartial
                 ? `<span class="pill warn" data-tip="${escapeHtml(tr(
@@ -1287,7 +1364,7 @@ function renderSessionWfDetailInner(wfDet, wfArt) {
                   <span class="muted mono" style="font-size:10.5px;">${escapeHtml(st.id)}</span>
                 </div>
                 <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
-                  ${execDisplay ? `<span class="pill ${execDisplay.done === execDisplay.total ? 'ok' : 'warn'}" data-tip="${escapeHtml(tr(`已识别 ${execDisplay.done}/${execDisplay.total} 个任务${execDisplay.phaseSummaryText ? `（${execDisplay.phaseSummaryText}）` : ''}${execDisplay.activeWave ? ` · 当前 Wave ${execDisplay.activeWave.order}/${wfProgData.waves.length}` : execDisplay.remaining > 0 ? ` · 剩余 ${execDisplay.remaining} 个待执行` : ''}`, `${execDisplay.done}/${execDisplay.total} tasks${execDisplay.phaseSummaryText ? ` (${execDisplay.phaseSummaryText})` : ''}${execDisplay.activeWave ? ` · active Wave ${execDisplay.activeWave.order}/${wfProgData.waves.length}` : execDisplay.remaining > 0 ? ` · ${execDisplay.remaining} remaining` : ''}`))}">${execDisplay.done}/${execDisplay.total}${execDisplay.activeWave ? ` · W${execDisplay.activeWave.order}` : ''}</span>` : ''}
+                  ${execDisplay ? `<span class="pill ${execDisplay.done === execDisplay.total ? 'ok' : 'warn'}" data-tip="${escapeHtml(tr(`已识别 ${execDisplay.done}/${execDisplay.total} 个任务${execDisplay.phaseSummaryText ? `（${execDisplay.phaseSummaryText}）` : ''}${execDisplay.activeWave ? ` · 当前 Wave ${execDisplay.activeWave.order}/${execDisplay.waveCount}` : execDisplay.remaining > 0 ? ` · 剩余 ${execDisplay.remaining} 个待执行` : ''}`, `${execDisplay.done}/${execDisplay.total} tasks${execDisplay.phaseSummaryText ? ` (${execDisplay.phaseSummaryText})` : ''}${execDisplay.activeWave ? ` · active Wave ${execDisplay.activeWave.order}/${execDisplay.waveCount}` : execDisplay.remaining > 0 ? ` · ${execDisplay.remaining} remaining` : ''}`))}">${execDisplay.done}/${execDisplay.total}${execDisplay.activeWave ? ` · W${execDisplay.activeWave.order}` : ''}</span>` : ''}
                   ${st.decision ? `<span class="pill">${escapeHtml(tVerdict(st.decision))}${typeof st.confidence === 'number' ? ` ${st.confidence}%` : ''}</span>` : ''}
                   ${stepRuns.length ? `<span class="pill">${stepRuns.length} run</span>` : ''}
                   <span class="pill ${statusPillClass(effectiveStepStatus)}"${stepStatusTip ? ` data-tip="${escapeHtml(stepStatusTip)}"` : ''}>${escapeHtml(tStatus(effectiveStepStatus))}</span>

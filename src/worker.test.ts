@@ -6673,6 +6673,219 @@ test('inspectWorkflowExecutionProgress and sessions UI handle partial phased exe
   }
 })
 
+test('multi-plan session isolates main plan waves from --gaps patch plan and re-binds Phase 2 resume cleanly', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const vm = await import('node:vm')
+  const workerMod = await import('./worker.ts')
+  const baseTmp = mkdtempSync(join(tmpdir(), 'evolve-orca-multi-plan-'))
+  try {
+    const root = join(baseTmp, 'repo')
+    const p1Out = join(root, '.evolve', 'runs', 'ew-supplement-grill', 'run-002', 'outputs')
+    const p1Tasks = join(p1Out, 'tasks')
+    const e1Out = join(root, '.evolve', 'runs', 'ew-supplement-grill', 'run-003', 'outputs')
+    const e1Sum = join(root, '.evolve', 'runs', 'ew-supplement-grill', 'run-003', 'evidence', 'summaries')
+    const p2Out = join(root, '.evolve', 'runs', 'ew-supplement-grill', 'run-006', 'outputs')
+    const p2Tasks = join(p2Out, 'tasks')
+    const e2Out = join(root, '.evolve', 'runs', 'ew-supplement-grill', 'run-007', 'outputs')
+    const e3Out = join(root, '.evolve', 'runs', 'ew-supplement-grill', 'run-009', 'outputs')
+    mkdirSync(p1Tasks, { recursive: true })
+    mkdirSync(e1Out, { recursive: true })
+    mkdirSync(e1Sum, { recursive: true })
+    mkdirSync(p2Tasks, { recursive: true })
+    mkdirSync(e2Out, { recursive: true })
+    mkdirSync(e3Out, { recursive: true })
+
+    // Main plan (run-002): 4 tasks across R1 & R2
+    writeFileSync(join(p1Out, 'waves.json'), JSON.stringify({
+      waves: [
+        { id: 'W1', order: 1, name: 'R1 Core', phase: 'R1', task_ids: ['TASK-001'], depends_on_waves: [] },
+        { id: 'W2', order: 2, name: 'R1 Verify', phase: 'R1', task_ids: ['TASK-002'], depends_on_waves: ['W1'] },
+        { id: 'W5', order: 5, name: 'R2 Core', phase: 'R2', task_ids: ['TASK-007'], depends_on_waves: [] },
+        { id: 'W6', order: 6, name: 'R2 Verify', phase: 'R2', task_ids: ['TASK-008'], depends_on_waves: ['W5'] },
+      ],
+    }), 'utf8')
+    for (const [id, phase, wave] of [['TASK-001', 'R1', 'W1'], ['TASK-002', 'R1', 'W2'], ['TASK-007', 'R2', 'W5'], ['TASK-008', 'R2', 'W6']]) {
+      writeFileSync(join(p1Tasks, `${id}.json`), JSON.stringify({ id, title: `${phase} ${id}`, depends_on: [], files: [`src/${id}.java`], meta: { wave, phase } }), 'utf8')
+    }
+    writeFileSync(join(e1Out, 'execution.json'), JSON.stringify({
+      status: 'partial',
+      completed_tasks: ['TASK-001', 'TASK-002'],
+    }), 'utf8')
+    writeFileSync(join(e1Sum, 'TASK-001.md'), '# TASK-001\n', 'utf8')
+    writeFileSync(join(e1Sum, 'TASK-002.md'), '# TASK-002\n', 'utf8')
+
+    // Patch --gaps plan (run-006): 3 tasks FIX-001..FIX-003
+    writeFileSync(join(p2Out, 'waves.json'), JSON.stringify({
+      waves: [
+        { id: 'W1', order: 1, name: 'Patch Fixes', task_ids: ['FIX-001', 'FIX-002', 'FIX-003'], depends_on_waves: [] },
+      ],
+    }), 'utf8')
+    for (const id of ['FIX-001', 'FIX-002', 'FIX-003']) {
+      writeFileSync(join(p2Tasks, `${id}.json`), JSON.stringify({ id, title: `Patch ${id}`, depends_on: [], files: [`src/${id}.java`], meta: { wave: 'W1' } }), 'utf8')
+    }
+
+    const gitRunner = async (_cwd: string, args: string[]) => {
+      if (args.includes('worktree')) {
+        return { ok: true, stdout: `worktree ${root.replace(/\\/g, '/')}\nHEAD 1111111\nbranch refs/heads/main\n` }
+      }
+      return { ok: true, stdout: '' }
+    }
+
+    const multiProg = await workerMod.inspectWorkflowExecutionProgress(
+      root,
+      {
+        sessionId: 'ew-supplement-grill',
+        planRunId: 'run-006',
+        planRunIds: ['run-002', 'run-006'],
+        executeRunId: 'run-007',
+        executeRunIds: ['run-003', 'run-007'],
+        executeRuns: [
+          { runId: 'run-003', stepId: 'ew-execute-r1', planRunId: 'run-002', status: 'sealed' },
+          { runId: 'run-007', stepId: 'ew-execute-r1-gaps', planRunId: 'run-006', status: 'running' },
+        ],
+        executeRunStatus: 'running',
+      },
+      { gitRunner },
+    )
+
+    assert.equal(multiProg.available, true)
+    assert.equal(multiProg.groups?.length, 2, 'must isolate main plan and --gaps patch plan into separate groups')
+    const mainGroup = multiProg.groups!.find((g) => g.planRunId === 'run-002')
+    const gapsGroup = multiProg.groups!.find((g) => g.planRunId === 'run-006')
+    assert.ok(mainGroup && gapsGroup)
+    assert.equal(mainGroup!.completedTasks, 2)
+    assert.equal(mainGroup!.totalTasks, 4)
+    assert.equal(mainGroup!.executionStatus, 'partial')
+    assert.equal(mainGroup!.waves.length, 4)
+    assert.equal(gapsGroup!.completedTasks, 0)
+    assert.equal(gapsGroup!.totalTasks, 3)
+    assert.equal(gapsGroup!.executionStatus, 'running')
+    assert.equal(gapsGroup!.activeWaveId, 'W1')
+
+    // Frontend rendering: Step 3 preserves full 2/4 R1/R2 wave panel; Step 7 shows 0/3 FIX tasks without crosstalk
+    const makeStubEl = () => ({
+      innerHTML: '',
+      textContent: '',
+      hidden: false,
+      style: {},
+      dataset: {},
+      classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+      addEventListener() {},
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    })
+    const files = [
+      'src/panel/core/i18n.js',
+      'src/panel/core/state.js',
+      'src/panel/core/capabilities.js',
+      'src/panel/core/api.js',
+      'src/panel/core/navigation.js',
+      'src/panel/core/agent-launch.js',
+      'src/panel/tabs/sessions.js',
+    ]
+    const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+    const wfData = {
+      id: 'ew-supplement-grill',
+      status: 'open',
+      steps: [
+        { id: 'ew-plan-1', command: 'ew-plan', status: 'completed' },
+        { id: 'ew-execute-r1', command: 'ew-execute', status: 'completed' },
+        { id: 'ew-plan-r1-gaps', command: 'ew-plan', status: 'completed' },
+        { id: 'ew-execute-r1-gaps', command: 'ew-execute', status: 'running' },
+      ],
+      runs: [
+        { id: 'run-002', step_id: 'ew-plan-1', status: 'sealed', verdict: 'done' },
+        { id: 'run-003', step_id: 'ew-execute-r1', status: 'sealed', verdict: 'done' },
+        { id: 'run-006', step_id: 'ew-plan-r1-gaps', status: 'sealed', verdict: 'done' },
+        { id: 'run-007', step_id: 'ew-execute-r1-gaps', status: 'running' },
+      ],
+      artifacts: {},
+    }
+    const evalPanel = (selectedStepId: string) => {
+      const ctx: Record<string, unknown> = {
+        window: { orca: { locale: 'zh-CN' }, addEventListener() {} },
+        document: { documentElement: { lang: 'zh-CN' }, getElementById: () => makeStubEl(), addEventListener() {} },
+        requestAnimationFrame: (fn: () => void) => fn(),
+        setTimeout,
+        clearTimeout,
+        Date,
+        Math,
+        JSON,
+        Map,
+        Set,
+        Array,
+        Object,
+        String,
+        Number,
+        Boolean,
+        RegExp,
+        Error,
+        Promise,
+        console,
+      }
+      return vm.runInNewContext(
+        `(function(data, prog, stepId) {
+          ${combined}
+          function renderBody() {}
+          const resolved = resolveWorkflowProgressRuns(data);
+          state.wfSelectedStepId = stepId;
+          state.wfExecProgress = { sessionId: data.id, runId: prog.executeRunId || '', loading: false, error: null, data: prog };
+          return {
+            resolved,
+            html: renderSessionWfDetailInner({ loading: false, error: null, id: data.id, data }, null),
+          };
+        })`,
+        ctx,
+      )(wfData, multiProg, selectedStepId) as { resolved: { planRunIds: string[]; executeRuns: Array<{ runId: string; planRunId?: string }> }; html: string }
+    }
+
+    const step3Out = evalPanel('ew-execute-r1')
+    assert.deepEqual(Array.from(step3Out.resolved.planRunIds), ['run-002', 'run-006'])
+    assert.equal(step3Out.resolved.executeRuns.find((r) => r.runId === 'run-003')?.planRunId, 'run-002')
+    assert.equal(step3Out.resolved.executeRuns.find((r) => r.runId === 'run-007')?.planRunId, 'run-006')
+    assert.ok(step3Out.html.includes('2/4') && step3Out.html.includes('部分完成') && step3Out.html.includes('部分交付'), 'step 3 must keep 2/4 partial status')
+    assert.ok(step3Out.html.includes('wf-phase-bar') && step3Out.html.includes('TASK-001') && step3Out.html.includes('TASK-007'), 'step 3 must keep full R1/R2 wave table')
+    assert.ok(!step3Out.html.includes('截至本轮累计 0/3'), 'step 3 must never cross-match against --gaps plan')
+    assert.ok(step3Out.html.includes('0/3 · W1'), 'step 7 header must independently show 0/3 · W1')
+
+    const step7Out = evalPanel('ew-execute-r1-gaps')
+    assert.ok(step7Out.html.includes('FIX-001') && step7Out.html.includes('FIX-002') && step7Out.html.includes('FIX-003'), 'step 7 must show its own --gaps patch tasks')
+    assert.ok(!step7Out.html.includes('TASK-007'), 'step 7 expanded body must not leak main plan tasks')
+
+    // After run-007 finishes FIX-001..003 (3/3), a new Phase 2 run-009 (even with timeline hint=run-006 and 0 artifacts yet) re-binds to incomplete run-002!
+    writeFileSync(join(e2Out, 'execution.json'), JSON.stringify({
+      status: 'completed',
+      completed_tasks: ['FIX-001', 'FIX-002', 'FIX-003'],
+    }), 'utf8')
+    const phase2Prog = await workerMod.inspectWorkflowExecutionProgress(
+      root,
+      {
+        sessionId: 'ew-supplement-grill',
+        planRunId: 'run-006',
+        planRunIds: ['run-002', 'run-006'],
+        executeRunId: 'run-009',
+        executeRuns: [
+          { runId: 'run-003', stepId: 'ew-execute-r1', planRunId: 'run-002', status: 'sealed' },
+          { runId: 'run-007', stepId: 'ew-execute-r1-gaps', planRunId: 'run-006', status: 'sealed' },
+          { runId: 'run-009', stepId: 'ew-execute-r2', planRunId: 'run-006', status: 'running' },
+        ],
+        executeRunStatus: 'running',
+      },
+      { gitRunner },
+    )
+    const p1Resumed = phase2Prog.groups!.find((g) => g.planRunId === 'run-002')
+    const p2Finished = phase2Prog.groups!.find((g) => g.planRunId === 'run-006')
+    assert.equal(p2Finished?.completedTasks, 3)
+    assert.equal(p2Finished?.executionStatus, 'completed')
+    assert.equal(p1Resumed?.executeRunId, 'run-009', 'Phase 2 resume run should bind back to incomplete main plan run-002')
+    assert.deepEqual(p1Resumed?.runs?.map((r) => r.runId), ['run-003', 'run-009'])
+  } finally {
+    rmSync(baseTmp, { recursive: true, force: true })
+  }
+})
+
 test('workspace switch preserves expanded workflow session detail, step, wave progress, and avoids reqWs race', async () => {
   const vm = await import('node:vm')
   const makeStubEl = () => ({
@@ -7707,4 +7920,267 @@ test('panel time formatting renders human-readable local timestamps without raw 
   assert.ok(result.triageHtml.includes(expStart))
   assert.ok(result.triageHtml.includes(expSameEnd))
   assert.ok(result.kbHtml.includes(expStart))
+})
+
+test('vendored beautiful-mermaid SVG renderer covers 6 diagram types, offline theming, ID scoping, extensibility, and graceful fallback', async () => {
+  const vm = await import('node:vm')
+  const panelHtml = readFileSync(resolve(repoRoot, 'panel.html'), 'utf8')
+  const readerHtml = readFileSync(resolve(repoRoot, 'reader.html'), 'utf8')
+  assert.match(panelHtml, /function renderDiagramBlock\(/, 'panel.html must include renderDiagramBlock')
+  assert.match(readerHtml, /function renderDiagramBlock\(/, 'reader.html must include renderDiagramBlock')
+  assert.match(panelHtml, /__evolveMermaidEngine/, 'panel.html must inline beautiful-mermaid engine')
+  assert.match(readerHtml, /__evolveMermaidEngine/, 'reader.html must inline beautiful-mermaid engine')
+
+  const vendorJs = readFileSync(resolve(repoRoot, 'src/panel/vendor/beautiful-mermaid.min.js'), 'utf8')
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/mermaid.js',
+    'src/panel/core/markdown.js',
+  ]
+  const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+
+  const ctx = vm.createContext({
+    document: { getElementById: () => null, addEventListener() {}, documentElement: { lang: 'zh-CN' } },
+    navigator: { language: 'zh-CN' },
+    setTimeout,
+    clearTimeout,
+    atob,
+    btoa,
+    TextEncoder,
+    TextDecoder,
+    console,
+  })
+  vm.runInContext('this.window = this; this.self = this; this.orca = { locale: "zh-CN" }; this.addEventListener = function() {};', ctx)
+  vm.runInContext(vendorJs, ctx)
+
+  const res = vm.runInContext(
+    `(function() {
+      ${combined}
+
+      const screenshotFlow = [
+        '### 跨模块架构影响图',
+        '',
+        '\`\`\`mermaid',
+        'flowchart LR',
+        '  H5["quality-h5 (H5QualityInspectionReportResultsComponentServiceImpl)"] -->|"onSpecialInspectionPassed (缺segmentNo: STD-002)\\\\nreportVerifyUnqualified (误刷任务态: SPEC-004)\\\\ngetSpecialReportInfo/DetailData (漏过滤: SPEC-003/STD-010)"| Common["quality-common (Callback & MapperXML)"]',
+        '  Common -->|"单JVM注入"| Ship["quality-cms (ShippingServiceImpl)"]',
+        '  Ship -->|"多批次State2重复SPECIAL_INS: SPEC-001/STD-001\\\\nloadExisting缺report_result=1: STD-006\\\\n未切SHIPPING_PENDING: SPEC-002"| DB["MySQL (quality_inspection_report_results_component / supplement_item)"]',
+        '  Core["quality-cms (CoreServiceImpl / ServiceImpl / SnapshotServiceImpl)"] -->|"parentUnitId漂移unique_key: STD-003\\\\n快照与幂等冗余SQL: STD-004\\\\nVO口径与兜底: SPEC-005/006 & STD-005/007"| DB',
+        '\`\`\`',
+      ].join('\\n');
+
+      const multiDiagMd = [
+        '\`\`\`mermaid',
+        'flowchart TD',
+        '  subgraph Backend ["Core Services"]',
+        '    A([Start])-->B{Valid?}',
+        '    B -->|Yes| C[(Database)]',
+        '    B -.->|No| D((Retry))',
+        '    D --> B',
+        '  end',
+        '\`\`\`',
+        '',
+        '\`\`\`mermaid',
+        'erDiagram',
+        '  ORDER ||--o{ LINE-ITEM : contains',
+        '\`\`\`',
+      ].join('\\n');
+
+      const seqMd = [
+        '\`\`\`mermaid',
+        'sequenceDiagram',
+        '  autonumber',
+        '  actor User as 用户',
+        '  participant API as Gateway',
+        '  participant DB as Storage',
+        '  User->>API: 提交请求',
+        '  loop 重试检查',
+        '    API->>DB: 查询状态',
+        '    DB-->>API: 返回结果',
+        '  end',
+        '  Note over API,DB: 支持中文与换行<br/>第二行说明',
+        '  API->>API: 本地缓存刷新',
+        '\`\`\`',
+      ].join('\\n');
+
+      const stateMd = [
+        '\`\`\`mermaid',
+        'stateDiagram-v2',
+        '  [*] --> Draft',
+        '  Draft --> Active : approve',
+        '  Active --> Archived : retire',
+        '  Archived --> [*]',
+        '\`\`\`',
+      ].join('\\n');
+
+      const classMd = [
+        '\`\`\`mermaid',
+        'classDiagram',
+        '  class Service {',
+        '    +execute()',
+        '  }',
+        '  class Impl {',
+        '    +run()',
+        '  }',
+        '  Service <|-- Impl : implements',
+        '\`\`\`',
+      ].join('\\n');
+
+      const xyMd = [
+        '\`\`\`mermaid',
+        'xychart-beta',
+        '  x-axis [Q1, Q2, Q3]',
+        '  bar [10, 25, 18]',
+        '\`\`\`',
+      ].join('\\n');
+
+      const fallbackMd = [
+        '\`\`\`mermaid',
+        'gantt',
+        '  title Unsupported Diagram',
+        '  section A',
+        '  Task1 :a1, 2026-01-01, 3d',
+        '\`\`\`',
+      ].join('\\n');
+
+      registerDiagramRenderer('demo-diag', (code) => ({
+        badge: 'demo-diag',
+        svg: '<svg class="mmd-svg" viewBox="0 0 100 40"><text x="10" y="20">' + escapeHtml(code.trim()) + '</text></svg>',
+        width: 100,
+        height: 40,
+      }));
+      const customMd = '\`\`\`demo-diag\\nhello-ext\\n\`\`\`';
+
+      return {
+        screenshotHtml: renderArtifactMarkdown(screenshotFlow),
+        multiHtml: renderArtifactMarkdown(multiDiagMd),
+        seqHtml: renderArtifactMarkdown(seqMd),
+        stateHtml: renderArtifactMarkdown(stateMd),
+        classHtml: renderArtifactMarkdown(classMd),
+        xyHtml: renderArtifactMarkdown(xyMd),
+        fallbackHtml: renderArtifactMarkdown(fallbackMd),
+        customHtml: renderArtifactMarkdown(customMd),
+      };
+    })()`,
+    ctx,
+  ) as Record<string, string>
+
+  // 1. Screenshot flowchart LR (long Java names, multiline Chinese labels, offline Orca theme tokens)
+  assert.match(res.screenshotHtml, /class="md-mermaid-block"/, 'flowchart LR should render mermaid block')
+  assert.match(res.screenshotHtml, /mermaid · flowchart LR/, 'badge should report flowchart LR')
+  assert.match(res.screenshotHtml, /<svg\b[^>]*class="mmd-svg"/, 'should emit inline SVG with mmd-svg class')
+  assert.match(res.screenshotHtml, /--orca-background/, 'should bind Orca CSS theme variables without cyclic --bg')
+  assert.doesNotMatch(res.screenshotHtml, /@import\s+url\(/i, 'must strip external Google Fonts @import for offline frames')
+  assert.match(res.screenshotHtml, /quality-h5/, 'should include H5 node label')
+  assert.match(res.screenshotHtml, /ShippingServiceImpl/, 'should include Ship node label')
+  assert.match(res.screenshotHtml, /SPEC-001\/STD-001/, 'should preserve multiline edge label content')
+  assert.match(res.screenshotHtml, /data-mmd-action="toggle-view"/, 'should include diagram/source toggle')
+  assert.match(res.screenshotHtml, /data-mmd-action="expand"/, 'should include lightbox expand button')
+
+  // 2. Multiple diagrams in one doc get scoped SVG marker IDs & ER diagram works
+  assert.match(res.multiHtml, /Core Services/, 'should render subgraph title')
+  assert.match(res.multiHtml, /mermaid · erDiagram/, 'should render ER diagram')
+  assert.match(res.multiHtml, /-mmd-\d+/, 'should scope SVG internal marker IDs per diagram')
+
+  // 3. Sequence, State, Class, XY Chart
+  assert.match(res.seqHtml, /mermaid · sequenceDiagram/, 'should render sequenceDiagram badge')
+  assert.match(res.seqHtml, /提交请求/, 'should render Chinese sequence message')
+  assert.match(res.stateHtml, /mermaid · stateDiagram-v2/, 'should render stateDiagram-v2 badge')
+  assert.match(res.stateHtml, /Draft/, 'should render Draft state')
+  assert.match(res.classHtml, /mermaid · classDiagram/, 'should render classDiagram badge')
+  assert.match(res.classHtml, /implements/, 'should render class relationship')
+  assert.match(res.xyHtml, /mermaid · xychart-beta/, 'should render xychart-beta badge')
+
+  // 4. Extensible diagram renderer registry works for future non-mermaid languages
+  assert.match(res.customHtml, /data-diagram-lang="demo-diag"/, 'registered custom language should render in shared shell')
+  assert.match(res.customHtml, /hello-ext/, 'custom renderer output should appear')
+
+  // 5. Unsupported Mermaid diagram type gracefully falls back to plain code block
+  assert.match(res.fallbackHtml, /class="md-code-block"/, 'unsupported gantt should fall back to md-code-block')
+  assert.doesNotMatch(res.fallbackHtml, /class="md-mermaid-block"/, 'unsupported diagram must not render broken mermaid block')
+})
+
+test('openArtifactModal resolves run-scoped report.md via panel.readRunFile for exact runId instead of latest run', async () => {
+  const vm = await import('node:vm')
+  const makeStubEl = () => ({
+    innerHTML: '',
+    textContent: '',
+    value: '',
+    hidden: false,
+    disabled: false,
+    dataset: {} as Record<string, string>,
+    style: {} as Record<string, string>,
+    className: '',
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false } },
+    setAttribute() {},
+    removeAttribute() {},
+    addEventListener() {},
+    querySelector() { return null },
+    querySelectorAll() { return [] },
+  })
+  const calls: Array<{ name: string; input: any }> = []
+  let apiCalls = 0
+  const ctx = {
+    document: { getElementById: () => makeStubEl(), addEventListener() {}, documentElement: { lang: 'zh-CN' } },
+    window: {
+      addEventListener() {},
+      orca: {
+        locale: 'zh-CN',
+        plugin: {
+          async request(name: string, input: any) {
+            calls.push({ name, input })
+            if (name === 'panel.readRunFile' && input.runId === 'run-005' && input.relativePath === 'report.md') {
+              return { found: true, content: '# Run 005 Report\n\n```mermaid\nflowchart LR\n  A --> B\n```', path: 'report.md', sizeBytes: 58 }
+            }
+            return { found: false }
+          },
+        },
+      },
+    },
+    navigator: { language: 'zh-CN' },
+    setTimeout,
+    clearTimeout,
+    Map,
+    Set,
+    Array,
+    Object,
+    Number,
+    String,
+    Boolean,
+    Math,
+    JSON,
+    RegExp,
+    Error,
+    Promise,
+    console,
+  }
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/mermaid.js',
+    'src/panel/core/markdown.js',
+    'src/panel/tabs/sessions.js',
+  ]
+  const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+  const out = await vm.runInNewContext(
+    `(async function() {
+      ${combined}
+      state.readerMode = 'modal';
+      state.wfDetail = { id: 'ew-supplement-grill', data: { artifacts: [] } };
+      function getCurrentWsPath() { return '/repo'; }
+      async function api() { return { content: '# Wrong Latest Run 006' }; }
+      await openArtifactModal('ew-supplement-grill', 'report.md', 'run-005 / report.md', 'run-005');
+      return { text: state.artifactModal.text, title: state.artifactModal.title };
+    })()`,
+    ctx,
+  ) as { text: string; title: string }
+
+  assert.equal(out.title, 'run-005 / report.md')
+  assert.match(out.text, /Run 005 Report/, 'must load run-005 report.md via panel.readRunFile instead of latest run')
+  assert.ok(
+    calls.some((c) => c.name === 'panel.readRunFile' && c.input.runId === 'run-005' && c.input.relativePath === 'report.md'),
+    'panel.readRunFile must be called with explicit runId=run-005',
+  )
+  assert.equal(apiCalls, 0)
 })

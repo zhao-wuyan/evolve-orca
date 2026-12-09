@@ -22,6 +22,10 @@ export const STYLE_FILES = [
   'src/panel/styles/widgets.css',
 ]
 
+export const VENDOR_SCRIPT_FILES = [
+  'src/panel/vendor/beautiful-mermaid.min.js',
+]
+
 export const READER_STYLE_FILES = [
   'src/panel/styles/base.css',
   'src/panel/styles/components.css',
@@ -31,6 +35,7 @@ export const READER_STYLE_FILES = [
 
 export const READER_SCRIPT_FILES = [
   'src/panel/core/i18n.js',
+  'src/panel/core/mermaid.js',
   'src/panel/core/markdown.js',
   'src/panel/reader/reader.js',
 ]
@@ -42,6 +47,7 @@ export const SCRIPT_FILES = [
   'src/panel/core/capabilities.js',
   'src/panel/core/api.js',
   'src/panel/core/navigation.js',
+  'src/panel/core/mermaid.js',
   'src/panel/core/markdown.js',
   'src/panel/core/charts.js',
   'src/panel/core/command-bar.js',
@@ -178,9 +184,10 @@ export function buildPanelHtml(repoRoot = DEFAULT_ROOT) {
 
   const styles = STYLE_FILES.map((rel) => compactCss(readNormalized(resolve(repoRoot, rel)))).join('\n')
 
+  const vendorScripts = VENDOR_SCRIPT_FILES.map((rel) => readNormalized(resolve(repoRoot, rel))).join('\n')
   const innerScripts = SCRIPT_FILES.map((rel) => compactJs(readNormalized(resolve(repoRoot, rel)))).join('\n')
 
-  const wrappedScript = `(() => {\n'use strict';\n${innerScripts}\n})();`
+  const wrappedScript = `${vendorScripts}\n(() => {\n'use strict';\n${innerScripts}\n})();`
 
   // Validate compiled JS syntax before emitting panel.html
   new vm.Script(wrappedScript, { filename: 'panel.html' })
@@ -206,8 +213,9 @@ export function buildReaderHtml(repoRoot = DEFAULT_ROOT) {
   }
 
   const styles = READER_STYLE_FILES.map((rel) => compactCss(readNormalized(resolve(repoRoot, rel)))).join('\n')
+  const vendorScripts = VENDOR_SCRIPT_FILES.map((rel) => readNormalized(resolve(repoRoot, rel))).join('\n')
   const innerScripts = READER_SCRIPT_FILES.map((rel) => compactJs(readNormalized(resolve(repoRoot, rel)))).join('\n')
-  const wrappedScript = `(() => {\n'use strict';\n${innerScripts}\n})();`
+  const wrappedScript = `${vendorScripts}\n(() => {\n'use strict';\n${innerScripts}\n})();`
 
   new vm.Script(wrappedScript, { filename: 'reader.html' })
 

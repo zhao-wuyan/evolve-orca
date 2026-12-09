@@ -121,8 +121,22 @@ function renderArtifactMarkdown(rawText, opts = {}) {
         i += 1;
       }
       if (i < lines.length) i += 1;
+      const codeBody = codeLines.join('\n');
+      if (lang && typeof renderDiagramBlock === 'function') {
+        const diagramHtml = renderDiagramBlock(lang, codeBody);
+        if (diagramHtml) {
+          blocks.push(diagramHtml);
+          continue;
+        }
+      } else if (lang.toLowerCase() === 'mermaid' && typeof renderMermaidBlock === 'function') {
+        const diagramHtml = renderMermaidBlock(codeBody);
+        if (diagramHtml) {
+          blocks.push(diagramHtml);
+          continue;
+        }
+      }
       blocks.push(
-        `<div class="md-code-block">${lang ? `<div class="md-code-lang">${escapeHtml(lang)}</div>` : ''}<pre><code>${escapeHtml(codeLines.join('\n'))}</code></pre></div>`,
+        `<div class="md-code-block">${lang ? `<div class="md-code-lang">${escapeHtml(lang)}</div>` : ''}<pre><code>${escapeHtml(codeBody)}</code></pre></div>`,
       );
       continue;
     }

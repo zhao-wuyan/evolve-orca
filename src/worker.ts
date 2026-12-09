@@ -39,6 +39,7 @@ import type {
   WorkflowExecutionProgressInput,
   WorkflowExecutionProgressResponse,
   WorkflowPhaseProgressItem,
+  WorkflowPlanProgressGroup,
   WorkflowRunProgressSummary,
   WorkflowTaskProgressItem,
   WorkflowWaveProgressItem,
@@ -6583,6 +6584,17 @@ export async function inspectWorkflowExecutionProgress(
   if (reqExecuteRunId && (reqExecuteRunId.startsWith('-') || !SAFE_PATH_SEGMENT_RE.test(reqExecuteRunId))) {
     return empty('invalid_execute_run_id')
   }
+  const reqPlanRunIds: string[] = []
+  if (Array.isArray(input?.planRunIds)) {
+    for (const rawPid of input.planRunIds) {
+      const pid = String(rawPid || '').trim()
+      if (!pid) continue
+      if (pid.startsWith('-') || !SAFE_PATH_SEGMENT_RE.test(pid)) {
+        return empty('invalid_plan_run_id')
+      }
+      if (!reqPlanRunIds.includes(pid)) reqPlanRunIds.push(pid)
+    }
+  }
   const reqExecuteRunIds: string[] = []
   if (Array.isArray(input?.executeRunIds)) {
     for (const rawRid of input.executeRunIds) {
@@ -6592,6 +6604,38 @@ export async function inspectWorkflowExecutionProgress(
         return empty('invalid_execute_run_id')
       }
       if (!reqExecuteRunIds.includes(rid)) reqExecuteRunIds.push(rid)
+    }
+  }
+  interface NormalizedExecRunRef {
+    runId: string
+    stepId?: string
+    hintPlanRunId?: string
+    status?: string
+    startedAt?: string
+  }
+  const reqExecuteRunRefs: NormalizedExecRunRef[] = []
+  const seenExecRefIds = new Set<string>()
+  if (Array.isArray(input?.executeRuns)) {
+    for (const item of input.executeRuns) {
+      if (!item || typeof item !== 'object') continue
+      const rid = String(item.runId || '').trim()
+      if (!rid) continue
+      if (rid.startsWith('-') || !SAFE_PATH_SEGMENT_RE.test(rid)) {
+        return empty('invalid_execute_run_id')
+      }
+      const hintPid = String(item.planRunId || '').trim()
+      if (hintPid && (hintPid.startsWith('-') || !SAFE_PATH_SEGMENT_RE.test(hintPid))) {
+        return empty('invalid_plan_run_id')
+      }
+      if (seenExecRefIds.has(rid)) continue
+      seenExecRefIds.add(rid)
+      reqExecuteRunRefs.push({
+        runId: rid,
+        ...(item.stepId ? { stepId: String(item.stepId).trim() } : {}),
+        ...(hintPid ? { hintPlanRunId: hintPid } : {}),
+        ...(item.status ? { status: String(item.status).trim() } : {}),
+        ...(item.startedAt ? { startedAt: String(item.startedAt).trim() } : {}),
+      })
     }
   }
 
@@ -6610,28 +6654,15 @@ export async function inspectWorkflowExecutionProgress(
     )
   }
 
-  let planRunId: string | null = null
-  if (reqPlanRunId && hasPlanArtifacts(reqPlanRunId)) {
-    planRunId = reqPlanRunId
-  } else {
-    planRunId = allRuns.find(hasPlanArtifacts) ?? null
+  const hasExecuteArtifacts = (runId: string): boolean => {
+    const runDir = resolve(sessionRunsDir, runId)
+    return (
+      existsSync(resolve(runDir, 'outputs', 'execution.json')) ||
+      existsSync(resolve(runDir, 'outputs', 'task-results.json')) ||
+      existsSync(resolve(runDir, 'evidence', 'summaries')) ||
+      existsSync(resolve(runDir, 'work', 'progress.json'))
+    )
   }
-  if (!planRunId) return empty('no_plan_waves')
-
-  const planOutputsDir = resolve(sessionRunsDir, planRunId, 'outputs')
-  const wavesDoc = readJsonSafe(resolve(planOutputsDir, 'waves.json'))
-  const planDoc = readJsonSafe(resolve(planOutputsDir, 'plan.json'))
-
-  let planTextForMention = ''
-  try {
-    const rawPlan = existsSync(resolve(planOutputsDir, 'plan.json'))
-      ? readFileSync(resolve(planOutputsDir, 'plan.json'), 'utf8')
-      : ''
-    const rawWaves = existsSync(resolve(planOutputsDir, 'waves.json'))
-      ? readFileSync(resolve(planOutputsDir, 'waves.json'), 'utf8')
-      : ''
-    planTextForMention = `${rawPlan}\n${rawWaves}`.toLowerCase()
-  } catch {}
 
   interface TaskDef {
     id: string
@@ -6642,38 +6673,6 @@ export async function inspectWorkflowExecutionProgress(
     dependsOn: string[]
     files: string[]
     planStatus: WorkflowTaskProgressItem['status'] | null
-  }
-
-  const taskDefs = new Map<string, TaskDef>()
-  const tasksDir = resolve(planOutputsDir, 'tasks')
-  if (existsSync(tasksDir)) {
-    try {
-      const taskFiles = readdirSync(tasksDir)
-        .filter((f) => f.endsWith('.json'))
-        .sort()
-        .slice(0, 160)
-      for (const f of taskFiles) {
-        const doc = readJsonSafe(resolve(tasksDir, f))
-        if (!doc || Array.isArray(doc)) continue
-        const id = String(doc.id || f.replace(/\.json$/i, '')).trim()
-        if (!id) continue
-        const meta = (doc.meta && typeof doc.meta === 'object' ? doc.meta : {}) as Record<string, unknown>
-        const dependsOn = Array.isArray(doc.depends_on)
-          ? doc.depends_on.map((d) => String(d || '').trim()).filter(Boolean)
-          : []
-        const files = extractTaskFiles(doc.files ?? doc.write_files)
-        taskDefs.set(id, {
-          id,
-          title: String(doc.title || doc.name || id).trim(),
-          waveId: String(doc.wave || doc.wave_id || meta.wave || meta.wave_id || '').trim(),
-          phase: String(doc.phase || doc.workstream || meta.phase || meta.workstream || '').trim(),
-          targetWorktree: String(doc.target_worktree || meta.target_worktree || '').trim(),
-          dependsOn,
-          files,
-          planStatus: normalizeTaskStatusToken(doc.status),
-        })
-      }
-    } catch {}
   }
 
   interface RawWaveDef {
@@ -6687,169 +6686,265 @@ export async function inspectWorkflowExecutionProgress(
     writeFiles: string[]
   }
 
-  const rawWaves: RawWaveDef[] = []
-  const wavesArray = Array.isArray(wavesDoc)
-    ? wavesDoc
-    : (wavesDoc && typeof wavesDoc === 'object' && Array.isArray((wavesDoc as Record<string, unknown>).waves)
-        ? ((wavesDoc as Record<string, unknown>).waves as unknown[])
-        : [])
-
-  for (let i = 0; i < wavesArray.length; i += 1) {
-    const w = wavesArray[i]
-    if (!w || typeof w !== 'object') continue
-    const rec = w as Record<string, unknown>
-    const rawId = String(rec.id || rec.wave_id || '').trim()
-    const idOrderMatch = /(\d+)/.exec(rawId)
-    const order = typeof rec.order === 'number' && Number.isFinite(rec.order)
-      ? rec.order
-      : (idOrderMatch ? Number(idOrderMatch[1]) : i + 1)
-    const id = rawId || `wave-${order}`
-    const rawIds = Array.isArray(rec.task_ids)
-      ? rec.task_ids
-      : Array.isArray(rec.tasks)
-        ? rec.tasks
-        : []
-    const taskIds = rawIds
-      .map((item) => (typeof item === 'string' ? item.trim() : (item && typeof item === 'object' ? String((item as { id?: unknown }).id || '').trim() : '')))
-      .filter(Boolean)
-    const dependsOnWaves = Array.isArray(rec.depends_on_waves)
-      ? rec.depends_on_waves.map((d) => String(d || '').trim()).filter(Boolean)
-      : Array.isArray(rec.depends_on)
-        ? rec.depends_on.map((d) => String(d || '').trim()).filter(Boolean)
-        : []
-    const writeFiles = extractTaskFiles(rec.write_files ?? rec.files)
-    rawWaves.push({
-      id,
-      order,
-      name: String(rec.name || rec.title || id).trim(),
-      phase: String(rec.phase || rec.workstream || '').trim(),
-      targetWorktree: String(rec.target_worktree || '').trim(),
-      taskIds,
-      dependsOnWaves,
-      writeFiles,
-    })
+  interface LoadedPlan {
+    planRunId: string
+    rawWaves: RawWaveDef[]
+    taskDefs: Map<string, TaskDef>
+    canonicalTaskId: Map<string, string>
+    plannedWaveTaskIds: string[]
+    planTextForMention: string
   }
 
-  if (!rawWaves.length && taskDefs.size > 0) {
-    const byWave = new Map<string, string[]>()
-    for (const t of taskDefs.values()) {
-      const wid = t.waveId || 'wave-1'
-      if (!byWave.has(wid)) byWave.set(wid, [])
-      byWave.get(wid)!.push(t.id)
+  const loadPlanDefinition = (targetPlanRunId: string): LoadedPlan | null => {
+    const planOutputsDir = resolve(sessionRunsDir, targetPlanRunId, 'outputs')
+    const wavesDoc = readJsonSafe(resolve(planOutputsDir, 'waves.json'))
+    const planDoc = readJsonSafe(resolve(planOutputsDir, 'plan.json'))
+
+    let planTextForMention = ''
+    try {
+      const rawPlan = existsSync(resolve(planOutputsDir, 'plan.json'))
+        ? readFileSync(resolve(planOutputsDir, 'plan.json'), 'utf8')
+        : ''
+      const rawWavesText = existsSync(resolve(planOutputsDir, 'waves.json'))
+        ? readFileSync(resolve(planOutputsDir, 'waves.json'), 'utf8')
+        : ''
+      planTextForMention = `${rawPlan}\n${rawWavesText}`.toLowerCase()
+    } catch {}
+
+    const taskDefs = new Map<string, TaskDef>()
+    const tasksDir = resolve(planOutputsDir, 'tasks')
+    if (existsSync(tasksDir)) {
+      try {
+        const taskFiles = readdirSync(tasksDir)
+          .filter((f) => f.endsWith('.json'))
+          .sort()
+          .slice(0, 160)
+        for (const f of taskFiles) {
+          const doc = readJsonSafe(resolve(tasksDir, f))
+          if (!doc || Array.isArray(doc)) continue
+          const id = String(doc.id || f.replace(/\.json$/i, '')).trim()
+          if (!id) continue
+          const meta = (doc.meta && typeof doc.meta === 'object' ? doc.meta : {}) as Record<string, unknown>
+          const dependsOn = Array.isArray(doc.depends_on)
+            ? doc.depends_on.map((d) => String(d || '').trim()).filter(Boolean)
+            : []
+          const files = extractTaskFiles(doc.files ?? doc.write_files)
+          taskDefs.set(id, {
+            id,
+            title: String(doc.title || doc.name || id).trim(),
+            waveId: String(doc.wave || doc.wave_id || meta.wave || meta.wave_id || '').trim(),
+            phase: String(doc.phase || doc.workstream || meta.phase || meta.workstream || '').trim(),
+            targetWorktree: String(doc.target_worktree || meta.target_worktree || '').trim(),
+            dependsOn,
+            files,
+            planStatus: normalizeTaskStatusToken(doc.status),
+          })
+        }
+      } catch {}
     }
-    let idx = 1
-    for (const [wid, tids] of byWave.entries()) {
-      const numMatch = /(\d+)/.exec(wid)
+
+    const rawWaves: RawWaveDef[] = []
+    const wavesArray = Array.isArray(wavesDoc)
+      ? wavesDoc
+      : (wavesDoc && typeof wavesDoc === 'object' && Array.isArray((wavesDoc as Record<string, unknown>).waves)
+          ? ((wavesDoc as Record<string, unknown>).waves as unknown[])
+          : [])
+
+    for (let i = 0; i < wavesArray.length; i += 1) {
+      const w = wavesArray[i]
+      if (!w || typeof w !== 'object') continue
+      const rec = w as Record<string, unknown>
+      const rawId = String(rec.id || rec.wave_id || '').trim()
+      const idOrderMatch = /(\d+)/.exec(rawId)
+      const order = typeof rec.order === 'number' && Number.isFinite(rec.order)
+        ? rec.order
+        : (idOrderMatch ? Number(idOrderMatch[1]) : i + 1)
+      const id = rawId || `wave-${order}`
+      const rawIds = Array.isArray(rec.task_ids)
+        ? rec.task_ids
+        : Array.isArray(rec.tasks)
+          ? rec.tasks
+          : []
+      const taskIds = rawIds
+        .map((item) => (typeof item === 'string' ? item.trim() : (item && typeof item === 'object' ? String((item as { id?: unknown }).id || '').trim() : '')))
+        .filter(Boolean)
+      const dependsOnWaves = Array.isArray(rec.depends_on_waves)
+        ? rec.depends_on_waves.map((d) => String(d || '').trim()).filter(Boolean)
+        : Array.isArray(rec.depends_on)
+          ? rec.depends_on.map((d) => String(d || '').trim()).filter(Boolean)
+          : []
+      const writeFiles = extractTaskFiles(rec.write_files ?? rec.files)
       rawWaves.push({
-        id: wid,
-        order: numMatch ? Number(numMatch[1]) : idx,
-        name: wid,
-        phase: '',
-        targetWorktree: '',
-        taskIds: tids,
-        dependsOnWaves: [],
-        writeFiles: [],
+        id,
+        order,
+        name: String(rec.name || rec.title || id).trim(),
+        phase: String(rec.phase || rec.workstream || '').trim(),
+        targetWorktree: String(rec.target_worktree || '').trim(),
+        taskIds,
+        dependsOnWaves,
+        writeFiles,
       })
-      idx += 1
     }
-  }
 
-  if (!rawWaves.length && planDoc && !Array.isArray(planDoc)) {
-    const planRec = planDoc as Record<string, unknown>
-    if (typeof planRec.markdown === 'string' && planRec.markdown.trim()) {
-      const parsed = parsePiMarkdownWaves(planRec.markdown)
-      for (const pw of parsed) {
+    if (!rawWaves.length && taskDefs.size > 0) {
+      const byWave = new Map<string, string[]>()
+      for (const t of taskDefs.values()) {
+        const wid = t.waveId || 'wave-1'
+        if (!byWave.has(wid)) byWave.set(wid, [])
+        byWave.get(wid)!.push(t.id)
+      }
+      let idx = 1
+      for (const [wid, tids] of byWave.entries()) {
+        const numMatch = /(\d+)/.exec(wid)
         rawWaves.push({
-          id: pw.id,
-          order: pw.order,
-          name: pw.name,
+          id: wid,
+          order: numMatch ? Number(numMatch[1]) : idx,
+          name: wid,
           phase: '',
           targetWorktree: '',
-          taskIds: pw.taskIds,
+          taskIds: tids,
+          dependsOnWaves: [],
+          writeFiles: [],
+        })
+        idx += 1
+      }
+    }
+
+    if (!rawWaves.length && planDoc && !Array.isArray(planDoc)) {
+      const planRec = planDoc as Record<string, unknown>
+      if (typeof planRec.markdown === 'string' && planRec.markdown.trim()) {
+        const parsed = parsePiMarkdownWaves(planRec.markdown)
+        for (const pw of parsed) {
+          rawWaves.push({
+            id: pw.id,
+            order: pw.order,
+            name: pw.name,
+            phase: '',
+            targetWorktree: '',
+            taskIds: pw.taskIds,
+            dependsOnWaves: [],
+            writeFiles: [],
+          })
+        }
+      } else if (Array.isArray(planRec.task_ids) && planRec.task_ids.length) {
+        rawWaves.push({
+          id: 'wave-1',
+          order: 1,
+          name: 'Wave 1',
+          phase: '',
+          targetWorktree: '',
+          taskIds: planRec.task_ids.map((x) => String(x || '').trim()).filter(Boolean),
           dependsOnWaves: [],
           writeFiles: [],
         })
       }
-    } else if (Array.isArray(planRec.task_ids) && planRec.task_ids.length) {
-      rawWaves.push({
-        id: 'wave-1',
-        order: 1,
-        name: 'Wave 1',
-        phase: '',
-        targetWorktree: '',
-        taskIds: planRec.task_ids.map((x) => String(x || '').trim()).filter(Boolean),
-        dependsOnWaves: [],
-        writeFiles: [],
+    }
+
+    rawWaves.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
+    if (!rawWaves.length) return null
+
+    const canonicalTaskId = new Map<string, string>()
+    const plannedWaveTaskIds: string[] = []
+    const plannedWaveTaskSet = new Set<string>()
+    for (const w of rawWaves) {
+      for (const tid of w.taskIds) {
+        if (!taskDefs.has(tid)) {
+          taskDefs.set(tid, {
+            id: tid,
+            title: tid,
+            waveId: w.id,
+            phase: w.phase,
+            targetWorktree: w.targetWorktree,
+            dependsOn: [],
+            files: w.taskIds.length === 1 ? [...w.writeFiles] : [],
+            planStatus: null,
+          })
+        } else {
+          const td = taskDefs.get(tid)!
+          if (!td.waveId) td.waveId = w.id
+          if (!td.phase && w.phase) td.phase = w.phase
+          if (!td.targetWorktree && w.targetWorktree) td.targetWorktree = w.targetWorktree
+          if (!td.files.length && w.taskIds.length === 1 && w.writeFiles.length) {
+            td.files = [...w.writeFiles]
+          }
+        }
+        canonicalTaskId.set(tid.toLowerCase(), tid)
+        if (!plannedWaveTaskSet.has(tid)) {
+          plannedWaveTaskSet.add(tid)
+          plannedWaveTaskIds.push(tid)
+        }
+      }
+    }
+    for (const tid of taskDefs.keys()) {
+      canonicalTaskId.set(tid.toLowerCase(), tid)
+    }
+
+    return {
+      planRunId: targetPlanRunId,
+      rawWaves,
+      taskDefs,
+      canonicalTaskId,
+      plannedWaveTaskIds,
+      planTextForMention,
+    }
+  }
+
+  // Collect candidate plan runs (oldest -> newest)
+  const candidatePlanIds: string[] = []
+  const addCandidatePlan = (pid: string) => {
+    if (pid && !candidatePlanIds.includes(pid) && hasPlanArtifacts(pid)) {
+      candidatePlanIds.push(pid)
+    }
+  }
+  for (const pid of reqPlanRunIds) addCandidatePlan(pid)
+  for (const er of reqExecuteRunRefs) {
+    if (er.hintPlanRunId) addCandidatePlan(er.hintPlanRunId)
+  }
+  if (reqPlanRunId) addCandidatePlan(reqPlanRunId)
+  if (!candidatePlanIds.length || reqExecuteRunRefs.length > 1 || reqPlanRunIds.length > 1) {
+    for (const pid of allRuns.filter(hasPlanArtifacts).reverse()) {
+      addCandidatePlan(pid)
+    }
+  }
+
+  const loadedPlans: LoadedPlan[] = []
+  const loadedPlanById = new Map<string, LoadedPlan>()
+  for (const pid of candidatePlanIds) {
+    const loaded = loadPlanDefinition(pid)
+    if (loaded) {
+      loadedPlans.push(loaded)
+      loadedPlanById.set(pid, loaded)
+    }
+  }
+  if (!loadedPlans.length) return empty('no_plan_waves')
+
+  // Build ordered execute run references (oldest -> newest)
+  const orderedExecuteRefs: NormalizedExecRunRef[] = [...reqExecuteRunRefs]
+  if (!orderedExecuteRefs.length) {
+    const orderedIds: string[] = [...reqExecuteRunIds]
+    if (reqExecuteRunId && !orderedIds.includes(reqExecuteRunId)) {
+      orderedIds.push(reqExecuteRunId)
+    }
+    if (!orderedIds.length) {
+      const planIdSet = new Set(loadedPlans.map((p) => p.planRunId))
+      const discovered = allRuns.filter((rid) => !planIdSet.has(rid) && hasExecuteArtifacts(rid)).reverse()
+      if (discovered.length) {
+        orderedIds.push(...discovered)
+      } else {
+        const fallback = allRuns.find(hasExecuteArtifacts)
+        if (fallback) orderedIds.push(fallback)
+      }
+    }
+    for (const rid of orderedIds) {
+      orderedExecuteRefs.push({
+        runId: rid,
+        ...(rid === reqExecuteRunId && input?.executeRunStatus ? { status: String(input.executeRunStatus).trim() } : {}),
+        ...(rid === reqExecuteRunId && input?.executeStartedAt ? { startedAt: String(input.executeStartedAt).trim() } : {}),
       })
     }
   }
 
-  rawWaves.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
-  if (!rawWaves.length) return empty('no_plan_waves')
-
-  // Ensure every task referenced in waves has a TaskDef and canonical lookup
-  const canonicalTaskId = new Map<string, string>()
-  for (const w of rawWaves) {
-    for (const tid of w.taskIds) {
-      if (!taskDefs.has(tid)) {
-        taskDefs.set(tid, {
-          id: tid,
-          title: tid,
-          waveId: w.id,
-          phase: w.phase,
-          targetWorktree: w.targetWorktree,
-          dependsOn: [],
-          files: w.taskIds.length === 1 ? [...w.writeFiles] : [],
-          planStatus: null,
-        })
-      } else {
-        const td = taskDefs.get(tid)!
-        if (!td.waveId) td.waveId = w.id
-        if (!td.phase && w.phase) td.phase = w.phase
-        if (!td.targetWorktree && w.targetWorktree) td.targetWorktree = w.targetWorktree
-        if (!td.files.length && w.taskIds.length === 1 && w.writeFiles.length) {
-          td.files = [...w.writeFiles]
-        }
-      }
-      canonicalTaskId.set(tid.toLowerCase(), tid)
-    }
-  }
-  for (const tid of taskDefs.keys()) {
-    canonicalTaskId.set(tid.toLowerCase(), tid)
-  }
-
-  // Locate execute run directory list (ordered oldest -> newest for cumulative multi-run aggregation)
-  const hasExecuteArtifacts = (runId: string): boolean => {
-    const runDir = resolve(sessionRunsDir, runId)
-    return (
-      existsSync(resolve(runDir, 'outputs', 'execution.json')) ||
-      existsSync(resolve(runDir, 'outputs', 'task-results.json')) ||
-      existsSync(resolve(runDir, 'evidence', 'summaries')) ||
-      existsSync(resolve(runDir, 'work', 'progress.json'))
-    )
-  }
-
-  const orderedExecuteRunIds: string[] = [...reqExecuteRunIds]
-  if (reqExecuteRunId && !orderedExecuteRunIds.includes(reqExecuteRunId)) {
-    orderedExecuteRunIds.push(reqExecuteRunId)
-  }
-  if (!orderedExecuteRunIds.length) {
-    const discovered = allRuns.filter((rid) => rid !== planRunId && hasExecuteArtifacts(rid)).reverse()
-    if (discovered.length) {
-      orderedExecuteRunIds.push(...discovered)
-    } else {
-      const fallback = allRuns.find(hasExecuteArtifacts)
-      if (fallback) orderedExecuteRunIds.push(fallback)
-    }
-  }
-
-  const executeRunId: string | null = reqExecuteRunId
-    || (orderedExecuteRunIds.length ? orderedExecuteRunIds[orderedExecuteRunIds.length - 1] : null)
-
-  const executeStatusNorm = String(input?.executeRunStatus || '').trim().toLowerCase()
-  const isLiveRun = executeStatusNorm === 'running' || executeStatusNorm === 'blocked' || executeStatusNorm === 'in_progress'
-
-  // Discover current + sibling git worktrees
+  // Discover current + sibling git worktrees once per inspect call
   const execGit = options.gitRunner ?? ((cwd: string, args: string[]) => runGitCommand(cwd, args, 2500, options.signal))
   const discoveredWorktrees = new Map<string, GitWorktreeEntry & { isCurrent: boolean }>()
   const currentKey = normalizeWorktreeKey(root)
@@ -6882,561 +6977,770 @@ export async function inspectWorkflowExecutionProgress(
 
   const worktreeCandidates = Array.from(discoveredWorktrees.values()).slice(0, 12)
 
-  // Evidence maps collected across execute runs & current + sibling worktrees
-  const explicitResult = new Map<string, { status: WorkflowTaskProgressItem['status']; source: WorkflowTaskProgressItem['source']; runId: string; verification?: string }>()
-  const summaryEvidence = new Map<string, { summaryPath: string; runId: string; worktreeName: string; worktreeBranch?: string }>()
-  const worktreeDiffMatches = new Map<string, { worktreeName: string; worktreeBranch?: string; matchedFiles: string[] }>()
-  const worktreeActivities: WorkflowWorktreeActivity[] = []
-
-  const plannedWaveTaskIds: string[] = []
-  const plannedWaveTaskSet = new Set<string>()
-  for (const w of rawWaves) {
-    for (const tid of w.taskIds) {
-      if (!plannedWaveTaskSet.has(tid)) {
-        plannedWaveTaskSet.add(tid)
-        plannedWaveTaskIds.push(tid)
+  // Lightweight pre-scan per execute run for plan affinity resolution (plan_ref + evidenced task IDs)
+  interface RunAffinityHint {
+    planRefText: string
+    evidencedTaskIdsLower: Set<string>
+    completedTaskIdsLower: Set<string>
+  }
+  const affinityHints = new Map<string, RunAffinityHint>()
+  if (loadedPlans.length > 1) {
+    for (const ref of orderedExecuteRefs) {
+      const evidenced = new Set<string>()
+      const completed = new Set<string>()
+      let planRefText = ''
+      for (const wt of worktreeCandidates) {
+        if (!wt.path || !existsSync(wt.path)) continue
+        const runDir = resolve(wt.path, '.evolve', 'runs', sessionId, ref.runId)
+        if (!existsSync(runDir)) continue
+        const trDoc = readJsonSafe(resolve(runDir, 'outputs', 'task-results.json'))
+        if (trDoc) {
+          const rows = Array.isArray(trDoc)
+            ? trDoc
+            : (Array.isArray((trDoc as Record<string, unknown>).results) ? ((trDoc as Record<string, unknown>).results as unknown[]) : [])
+          for (const row of rows) {
+            if (!row || typeof row !== 'object') continue
+            const r = row as Record<string, unknown>
+            const id = String(r.id || r.task_id || '').trim().toLowerCase()
+            if (!id) continue
+            evidenced.add(id)
+            if (normalizeTaskStatusToken(r.status) === 'completed') completed.add(id)
+          }
+        }
+        const execDoc = readJsonSafe(resolve(runDir, 'outputs', 'execution.json'))
+        if (execDoc && !Array.isArray(execDoc)) {
+          const rec = execDoc as Record<string, unknown>
+          if (!planRefText && rec.plan_ref) {
+            if (typeof rec.plan_ref === 'string') {
+              planRefText = rec.plan_ref.trim()
+            } else if (typeof rec.plan_ref === 'object') {
+              const pr = rec.plan_ref as { run_id?: unknown; path?: unknown; id?: unknown }
+              planRefText = String(pr.run_id || pr.path || pr.id || '').trim()
+            }
+          }
+          const addArr = (arr: unknown, isComp: boolean) => {
+            if (!Array.isArray(arr)) return
+            for (const item of arr) {
+              const id = (typeof item === 'string'
+                ? item
+                : (item && typeof item === 'object' ? String((item as { id?: unknown; task_id?: unknown }).id || (item as { task_id?: unknown }).task_id || '') : '')
+              ).trim().toLowerCase()
+              if (!id) continue
+              evidenced.add(id)
+              if (isComp) completed.add(id)
+            }
+          }
+          addArr(rec.completed_tasks, true)
+          addArr(rec.blocked_tasks, false)
+          addArr(rec.failed_tasks, false)
+        }
+        const progDoc = readJsonSafe(resolve(runDir, 'work', 'progress.json'))
+          ?? readJsonSafe(resolve(runDir, 'outputs', 'progress.json'))
+        if (progDoc && !Array.isArray(progDoc)) {
+          const tasksVal = (progDoc as Record<string, unknown>).tasks
+          if (Array.isArray(tasksVal)) {
+            for (const item of tasksVal) {
+              if (!item || typeof item !== 'object') continue
+              const r = item as Record<string, unknown>
+              const id = String(r.id || r.task_id || '').trim().toLowerCase()
+              if (!id) continue
+              evidenced.add(id)
+              if (normalizeTaskStatusToken(r.status) === 'completed') completed.add(id)
+            }
+          } else if (tasksVal && typeof tasksVal === 'object') {
+            for (const [rawId, val] of Object.entries(tasksVal as Record<string, unknown>)) {
+              const id = rawId.trim().toLowerCase()
+              if (!id) continue
+              evidenced.add(id)
+              const st = typeof val === 'string'
+                ? normalizeTaskStatusToken(val)
+                : (val && typeof val === 'object' ? normalizeTaskStatusToken((val as { status?: unknown }).status) : null)
+              if (st === 'completed') completed.add(id)
+            }
+          }
+        }
+        for (const relDir of [resolve(runDir, 'evidence', 'summaries'), resolve(runDir, 'outputs', 'task-summaries')]) {
+          if (!existsSync(relDir)) continue
+          try {
+            for (const f of readdirSync(relDir)) {
+              if (!f.toLowerCase().endsWith('.md')) continue
+              const id = f.slice(0, -3).trim().toLowerCase()
+              if (!id) continue
+              evidenced.add(id)
+              completed.add(id)
+            }
+          } catch {}
+        }
       }
+      affinityHints.set(ref.runId, { planRefText, evidencedTaskIdsLower: evidenced, completedTaskIdsLower: completed })
     }
   }
 
-  const scanRunArtifactsFromRoot = (
-    targetRunId: string,
-    basePath: string,
-    wtName: string,
-    wtBranch: string | null,
-    runExplicit: Map<string, { status: WorkflowTaskProgressItem['status']; source: WorkflowTaskProgressItem['source']; verification?: string }>,
-    runSummaries: Map<string, { summaryPath: string; worktreeName: string; worktreeBranch?: string }>,
-  ): { evidenceTaskIds: string[]; explicitExecStatus: 'completed' | 'partial' | 'blocked' | null } => {
-    const runDir = resolve(basePath, '.evolve', 'runs', sessionId, targetRunId)
-    if (!existsSync(runDir)) return { evidenceTaskIds: [], explicitExecStatus: null }
+  // Bind each execute run to its owning plan
+  const groupedRefsByPlan = new Map<string, NormalizedExecRunRef[]>()
+  const boundCompletedByPlan = new Map<string, Set<string>>()
+  const fallbackDefaultPlanId = (reqPlanRunId && loadedPlanById.has(reqPlanRunId))
+    ? reqPlanRunId
+    : loadedPlans[loadedPlans.length - 1].planRunId
 
-    const evidenceTaskIds: string[] = []
-    let explicitExecStatus: 'completed' | 'partial' | 'blocked' | null = null
-
-    // 1. outputs/task-results.json
-    const trDoc = readJsonSafe(resolve(runDir, 'outputs', 'task-results.json'))
-    if (trDoc) {
-      const rows = Array.isArray(trDoc)
-        ? trDoc
-        : (Array.isArray((trDoc as Record<string, unknown>).results)
-            ? ((trDoc as Record<string, unknown>).results as unknown[])
-            : [])
-      for (const row of rows) {
-        if (!row || typeof row !== 'object') continue
-        const r = row as Record<string, unknown>
-        const rawId = String(r.id || r.task_id || '').trim()
-        const cid = canonicalTaskId.get(rawId.toLowerCase()) || rawId
-        const st = normalizeTaskStatusToken(r.status)
-        if (cid && st) {
-          runExplicit.set(cid, {
-            status: st,
-            source: 'task-results',
-            verification: typeof r.verification === 'string' ? r.verification.trim() : undefined,
-          })
-        }
-      }
-    }
-
-    // 2. outputs/execution.json
-    const execDoc = readJsonSafe(resolve(runDir, 'outputs', 'execution.json'))
-    if (execDoc && !Array.isArray(execDoc)) {
-      const rec = execDoc as Record<string, unknown>
-      explicitExecStatus = normalizeExecutionStatusToken(rec.status)
-      const markList = (arr: unknown, st: WorkflowTaskProgressItem['status']) => {
-        if (!Array.isArray(arr)) return
-        for (const item of arr) {
-          const rawId = typeof item === 'string'
-            ? item.trim()
-            : (item && typeof item === 'object' ? String((item as { id?: unknown; task_id?: unknown }).id || (item as { task_id?: unknown }).task_id || '').trim() : '')
-          const cid = canonicalTaskId.get(rawId.toLowerCase()) || rawId
-          if (cid && !runExplicit.has(cid)) {
-            runExplicit.set(cid, { status: st, source: 'execution' })
+  for (const ref of orderedExecuteRefs) {
+    let boundPlanId = loadedPlans[0].planRunId
+    if (loadedPlans.length > 1) {
+      const hint = affinityHints.get(ref.runId)
+      let matchedByRef: string | null = null
+      if (hint && hint.planRefText) {
+        const refLower = hint.planRefText.toLowerCase()
+        for (const p of loadedPlans) {
+          const pidLower = p.planRunId.toLowerCase()
+          if (refLower === pidLower || refLower.includes(`/${pidLower}/`) || refLower.includes(`\\${pidLower}\\`) || new RegExp(`\\b${pidLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(refLower)) {
+            matchedByRef = p.planRunId
+            break
           }
         }
       }
-      markList(rec.completed_tasks, 'completed')
-      markList(rec.blocked_tasks, 'blocked')
-      markList(rec.failed_tasks, 'failed')
+      let matchedByOverlap: string | null = null
+      if (!matchedByRef && hint && hint.evidencedTaskIdsLower.size > 0) {
+        let bestCount = 0
+        for (const p of loadedPlans) {
+          let overlap = 0
+          for (const tidLower of hint.evidencedTaskIdsLower) {
+            if (p.canonicalTaskId.has(tidLower)) overlap += 1
+          }
+          if (overlap > bestCount || (overlap > 0 && overlap === bestCount && p.planRunId === ref.hintPlanRunId)) {
+            bestCount = overlap
+            matchedByOverlap = p.planRunId
+          }
+        }
+      }
+      if (matchedByRef) {
+        boundPlanId = matchedByRef
+      } else if (matchedByOverlap) {
+        boundPlanId = matchedByOverlap
+      } else if (ref.hintPlanRunId && loadedPlanById.has(ref.hintPlanRunId)) {
+        const hintPlan = loadedPlanById.get(ref.hintPlanRunId)!
+        const hintDoneCount = boundCompletedByPlan.get(hintPlan.planRunId)?.size ?? 0
+        const hintFullyDone = hintPlan.plannedWaveTaskIds.length > 0 && hintDoneCount >= hintPlan.plannedWaveTaskIds.length
+        const earlierPartialPlan = hintFullyDone
+          ? loadedPlans.find((p) => {
+              if (p.planRunId === hintPlan.planRunId) return false
+              const c = boundCompletedByPlan.get(p.planRunId)?.size ?? 0
+              return c > 0 && c < p.plannedWaveTaskIds.length
+            })
+          : null
+        boundPlanId = earlierPartialPlan ? earlierPartialPlan.planRunId : hintPlan.planRunId
+      } else {
+        boundPlanId = fallbackDefaultPlanId
+      }
+      if (hint && hint.completedTaskIdsLower.size > 0) {
+        const bp = loadedPlanById.get(boundPlanId)
+        if (bp) {
+          if (!boundCompletedByPlan.has(boundPlanId)) boundCompletedByPlan.set(boundPlanId, new Set())
+          const doneSet = boundCompletedByPlan.get(boundPlanId)!
+          for (const tidLower of hint.completedTaskIdsLower) {
+            if (bp.canonicalTaskId.has(tidLower)) doneSet.add(tidLower)
+          }
+        }
+      }
     }
+    if (!groupedRefsByPlan.has(boundPlanId)) groupedRefsByPlan.set(boundPlanId, [])
+    groupedRefsByPlan.get(boundPlanId)!.push(ref)
+  }
 
-    // 3. Optional live progress file: work/progress.json or outputs/progress.json
-    const progDoc = readJsonSafe(resolve(runDir, 'work', 'progress.json'))
-      ?? readJsonSafe(resolve(runDir, 'outputs', 'progress.json'))
-    if (progDoc && !Array.isArray(progDoc)) {
-      const tasksVal = (progDoc as Record<string, unknown>).tasks
-      if (Array.isArray(tasksVal)) {
-        for (const item of tasksVal) {
-          if (!item || typeof item !== 'object') continue
-          const r = item as Record<string, unknown>
+  const evaluatePlanGroup = async (
+    plan: LoadedPlan,
+    groupRefs: NormalizedExecRunRef[],
+  ): Promise<WorkflowPlanProgressGroup> => {
+    const { rawWaves, taskDefs, canonicalTaskId, plannedWaveTaskIds, planTextForMention } = plan
+    const orderedGroupRunIds = groupRefs.map((r) => r.runId)
+    const stepIds = Array.from(new Set(groupRefs.map((r) => r.stepId).filter((s): s is string => Boolean(s))))
+
+    const activeRef = groupRefs.find((r) => {
+      const s = String(r.status || '').toLowerCase()
+      return s === 'running' || s === 'blocked' || s === 'in_progress'
+    })
+      || (reqExecuteRunId ? groupRefs.find((r) => r.runId === reqExecuteRunId) : undefined)
+      || (groupRefs.length ? groupRefs[groupRefs.length - 1] : undefined)
+
+    const groupExecuteRunId: string | null = activeRef?.runId ?? null
+    const rawGroupStatus = activeRef?.status
+      || (groupExecuteRunId && groupExecuteRunId === reqExecuteRunId ? input?.executeRunStatus : '')
+      || ''
+    const groupStatusNorm = String(rawGroupStatus).trim().toLowerCase()
+    const isGroupLive = groupStatusNorm === 'running' || groupStatusNorm === 'blocked' || groupStatusNorm === 'in_progress'
+    const groupStartedAt = activeRef?.startedAt
+      || (groupExecuteRunId && groupExecuteRunId === reqExecuteRunId ? input?.executeStartedAt : '')
+      || ''
+
+    const explicitResult = new Map<string, { status: WorkflowTaskProgressItem['status']; source: WorkflowTaskProgressItem['source']; runId: string; verification?: string }>()
+    const summaryEvidence = new Map<string, { summaryPath: string; runId: string; worktreeName: string; worktreeBranch?: string }>()
+    const worktreeDiffMatches = new Map<string, { worktreeName: string; worktreeBranch?: string; matchedFiles: string[] }>()
+    const worktreeActivities: WorkflowWorktreeActivity[] = []
+
+    const scanRunArtifactsFromRoot = (
+      targetRunId: string,
+      basePath: string,
+      wtName: string,
+      wtBranch: string | null,
+      runExplicit: Map<string, { status: WorkflowTaskProgressItem['status']; source: WorkflowTaskProgressItem['source']; verification?: string }>,
+      runSummaries: Map<string, { summaryPath: string; worktreeName: string; worktreeBranch?: string }>,
+    ): { evidenceTaskIds: string[]; explicitExecStatus: 'completed' | 'partial' | 'blocked' | null } => {
+      const runDir = resolve(basePath, '.evolve', 'runs', sessionId, targetRunId)
+      if (!existsSync(runDir)) return { evidenceTaskIds: [], explicitExecStatus: null }
+
+      const evidenceTaskIds: string[] = []
+      let explicitExecStatus: 'completed' | 'partial' | 'blocked' | null = null
+
+      // 1. outputs/task-results.json
+      const trDoc = readJsonSafe(resolve(runDir, 'outputs', 'task-results.json'))
+      if (trDoc) {
+        const rows = Array.isArray(trDoc)
+          ? trDoc
+          : (Array.isArray((trDoc as Record<string, unknown>).results)
+              ? ((trDoc as Record<string, unknown>).results as unknown[])
+              : [])
+        for (const row of rows) {
+          if (!row || typeof row !== 'object') continue
+          const r = row as Record<string, unknown>
           const rawId = String(r.id || r.task_id || '').trim()
           const cid = canonicalTaskId.get(rawId.toLowerCase()) || rawId
           const st = normalizeTaskStatusToken(r.status)
-          if (cid && st && !runExplicit.has(cid)) {
-            runExplicit.set(cid, { status: st, source: 'progress' })
-          }
-        }
-      } else if (tasksVal && typeof tasksVal === 'object') {
-        for (const [rawId, val] of Object.entries(tasksVal as Record<string, unknown>)) {
-          const cid = canonicalTaskId.get(rawId.toLowerCase()) || rawId
-          const st = typeof val === 'string'
-            ? normalizeTaskStatusToken(val)
-            : (val && typeof val === 'object' ? normalizeTaskStatusToken((val as { status?: unknown }).status) : null)
-          if (cid && st && !runExplicit.has(cid)) {
-            runExplicit.set(cid, { status: st, source: 'progress' })
-          }
-        }
-      }
-    }
-
-    // 4. evidence/summaries/*.md (and legacy outputs/task-summaries/*.md)
-    const summaryDirCandidates = [
-      { dir: resolve(runDir, 'evidence', 'summaries'), relPrefix: 'evidence/summaries/' },
-      { dir: resolve(runDir, 'outputs', 'task-summaries'), relPrefix: 'outputs/task-summaries/' },
-    ]
-    for (const cand of summaryDirCandidates) {
-      if (!existsSync(cand.dir)) continue
-      try {
-        for (const fileName of readdirSync(cand.dir)) {
-          if (!fileName.toLowerCase().endsWith('.md')) continue
-          const base = fileName.slice(0, -3).trim()
-          const cid = canonicalTaskId.get(base.toLowerCase())
-          if (!cid) continue
-          if (!evidenceTaskIds.includes(cid)) evidenceTaskIds.push(cid)
-          if (!runSummaries.has(cid)) {
-            runSummaries.set(cid, {
-              summaryPath: `${cand.relPrefix}${fileName}`,
-              worktreeName: wtName,
-              worktreeBranch: wtBranch || undefined,
+          if (cid && st) {
+            runExplicit.set(cid, {
+              status: st,
+              source: 'task-results',
+              verification: typeof r.verification === 'string' ? r.verification.trim() : undefined,
             })
           }
         }
-      } catch {}
+      }
+
+      // 2. outputs/execution.json
+      const execDoc = readJsonSafe(resolve(runDir, 'outputs', 'execution.json'))
+      if (execDoc && !Array.isArray(execDoc)) {
+        const rec = execDoc as Record<string, unknown>
+        explicitExecStatus = normalizeExecutionStatusToken(rec.status)
+        const markList = (arr: unknown, st: WorkflowTaskProgressItem['status']) => {
+          if (!Array.isArray(arr)) return
+          for (const item of arr) {
+            const rawId = typeof item === 'string'
+              ? item.trim()
+              : (item && typeof item === 'object' ? String((item as { id?: unknown; task_id?: unknown }).id || (item as { task_id?: unknown }).task_id || '').trim() : '')
+            const cid = canonicalTaskId.get(rawId.toLowerCase()) || rawId
+            if (cid && !runExplicit.has(cid)) {
+              runExplicit.set(cid, { status: st, source: 'execution' })
+            }
+          }
+        }
+        markList(rec.completed_tasks, 'completed')
+        markList(rec.blocked_tasks, 'blocked')
+        markList(rec.failed_tasks, 'failed')
+      }
+
+      // 3. Optional live progress file: work/progress.json or outputs/progress.json
+      const progDoc = readJsonSafe(resolve(runDir, 'work', 'progress.json'))
+        ?? readJsonSafe(resolve(runDir, 'outputs', 'progress.json'))
+      if (progDoc && !Array.isArray(progDoc)) {
+        const tasksVal = (progDoc as Record<string, unknown>).tasks
+        if (Array.isArray(tasksVal)) {
+          for (const item of tasksVal) {
+            if (!item || typeof item !== 'object') continue
+            const r = item as Record<string, unknown>
+            const rawId = String(r.id || r.task_id || '').trim()
+            const cid = canonicalTaskId.get(rawId.toLowerCase()) || rawId
+            const st = normalizeTaskStatusToken(r.status)
+            if (cid && st && !runExplicit.has(cid)) {
+              runExplicit.set(cid, { status: st, source: 'progress' })
+            }
+          }
+        } else if (tasksVal && typeof tasksVal === 'object') {
+          for (const [rawId, val] of Object.entries(tasksVal as Record<string, unknown>)) {
+            const cid = canonicalTaskId.get(rawId.toLowerCase()) || rawId
+            const st = typeof val === 'string'
+              ? normalizeTaskStatusToken(val)
+              : (val && typeof val === 'object' ? normalizeTaskStatusToken((val as { status?: unknown }).status) : null)
+            if (cid && st && !runExplicit.has(cid)) {
+              runExplicit.set(cid, { status: st, source: 'progress' })
+            }
+          }
+        }
+      }
+
+      // 4. evidence/summaries/*.md (and legacy outputs/task-summaries/*.md)
+      const summaryDirCandidates = [
+        { dir: resolve(runDir, 'evidence', 'summaries'), relPrefix: 'evidence/summaries/' },
+        { dir: resolve(runDir, 'outputs', 'task-summaries'), relPrefix: 'outputs/task-summaries/' },
+      ]
+      for (const cand of summaryDirCandidates) {
+        if (!existsSync(cand.dir)) continue
+        try {
+          for (const fileName of readdirSync(cand.dir)) {
+            if (!fileName.toLowerCase().endsWith('.md')) continue
+            const base = fileName.slice(0, -3).trim()
+            const cid = canonicalTaskId.get(base.toLowerCase())
+            if (!cid) continue
+            if (!evidenceTaskIds.includes(cid)) evidenceTaskIds.push(cid)
+            if (!runSummaries.has(cid)) {
+              runSummaries.set(cid, {
+                summaryPath: `${cand.relPrefix}${fileName}`,
+                worktreeName: wtName,
+                worktreeBranch: wtBranch || undefined,
+              })
+            }
+          }
+        } catch {}
+      }
+
+      return { evidenceTaskIds, explicitExecStatus }
     }
 
-    return { evidenceTaskIds, explicitExecStatus }
-  }
-
-  let sinceIso = ''
-  if (input?.executeStartedAt) {
-    const ts = Date.parse(input.executeStartedAt)
-    if (Number.isFinite(ts)) {
-      sinceIso = new Date(Math.max(0, ts - 60_000)).toISOString()
+    let sinceIso = ''
+    if (groupStartedAt) {
+      const ts = Date.parse(groupStartedAt)
+      if (Number.isFinite(ts)) {
+        sinceIso = new Date(Math.max(0, ts - 60_000)).toISOString()
+      }
     }
-  }
 
-  const isConfirmedCompleted = (tid: string): boolean => {
-    const exp = explicitResult.get(tid)
-    if (exp) return exp.status === 'completed'
-    if (summaryEvidence.has(tid)) return true
-    const td = taskDefs.get(tid)
-    return Boolean(td && td.planStatus === 'completed')
-  }
+    const isConfirmedCompleted = (tid: string): boolean => {
+      const exp = explicitResult.get(tid)
+      if (exp) return exp.status === 'completed'
+      if (summaryEvidence.has(tid)) return true
+      const td = taskDefs.get(tid)
+      return Boolean(td && td.planStatus === 'completed')
+    }
 
-  // First pass across ordered execute runs & all worktrees: ingest explicit run artifacts & evidence summaries
-  // before evaluating git diffs, so we know cumulative progress and which files completed tasks own.
-  const wtEvidenceMap = new Map<string, string[]>()
-  const runProgressSummaries: WorkflowRunProgressSummary[] = []
-  let latestExplicitExecStatus: 'completed' | 'partial' | 'blocked' | null = null
+    const wtEvidenceMap = new Map<string, string[]>()
+    const runProgressSummaries: WorkflowRunProgressSummary[] = []
+    let latestExplicitExecStatus: 'completed' | 'partial' | 'blocked' | null = null
 
-  for (const targetRunId of orderedExecuteRunIds) {
-    const runExplicit = new Map<string, { status: WorkflowTaskProgressItem['status']; source: WorkflowTaskProgressItem['source']; verification?: string }>()
-    const runSummaries = new Map<string, { summaryPath: string; worktreeName: string; worktreeBranch?: string }>()
-    let runExplicitExecStatus: 'completed' | 'partial' | 'blocked' | null = null
+    for (const targetRunId of orderedGroupRunIds) {
+      const runExplicit = new Map<string, { status: WorkflowTaskProgressItem['status']; source: WorkflowTaskProgressItem['source']; verification?: string }>()
+      const runSummaries = new Map<string, { summaryPath: string; worktreeName: string; worktreeBranch?: string }>()
+      let runExplicitExecStatus: 'completed' | 'partial' | 'blocked' | null = null
+
+      for (const wt of worktreeCandidates) {
+        if (!wt.path || !existsSync(wt.path)) continue
+        const wtKey = normalizeWorktreeKey(wt.path)
+        const wtName = extractPathBasename(wt.path) || wt.branch || wt.path
+        const scanned = scanRunArtifactsFromRoot(targetRunId, wt.path, wtName, wt.branch, runExplicit, runSummaries)
+        if (!runExplicitExecStatus && scanned.explicitExecStatus) {
+          runExplicitExecStatus = scanned.explicitExecStatus
+        }
+        if (scanned.evidenceTaskIds.length) {
+          const existing = wtEvidenceMap.get(wtKey) || []
+          for (const tid of scanned.evidenceTaskIds) {
+            if (!existing.includes(tid)) existing.push(tid)
+          }
+          wtEvidenceMap.set(wtKey, existing)
+        }
+      }
+
+      const newlyCompleted: string[] = []
+      const reportedCompleted: string[] = []
+      let runHasBlocked = false
+
+      for (const [cid, entry] of runExplicit.entries()) {
+        const wasCompleted = isConfirmedCompleted(cid)
+        if (entry.status === 'blocked' || entry.status === 'failed') runHasBlocked = true
+        if (entry.status === 'completed') {
+          if (!reportedCompleted.includes(cid)) reportedCompleted.push(cid)
+          if (!wasCompleted && !newlyCompleted.includes(cid)) newlyCompleted.push(cid)
+          const prev = explicitResult.get(cid)
+          explicitResult.set(cid, {
+            status: 'completed',
+            source: entry.source,
+            runId: prev && prev.status === 'completed' ? prev.runId : targetRunId,
+            verification: entry.verification || prev?.verification,
+          })
+        } else if (!wasCompleted) {
+          explicitResult.set(cid, {
+            status: entry.status,
+            source: entry.source,
+            runId: targetRunId,
+            verification: entry.verification,
+          })
+        }
+      }
+
+      for (const [cid, sum] of runSummaries.entries()) {
+        const wasCompleted = isConfirmedCompleted(cid)
+        if (!reportedCompleted.includes(cid)) reportedCompleted.push(cid)
+        if (!wasCompleted && !newlyCompleted.includes(cid)) newlyCompleted.push(cid)
+        summaryEvidence.set(cid, {
+          summaryPath: sum.summaryPath,
+          runId: targetRunId,
+          worktreeName: sum.worktreeName,
+          worktreeBranch: sum.worktreeBranch,
+        })
+      }
+
+      if (runExplicitExecStatus) {
+        latestExplicitExecStatus = runExplicitExecStatus
+      }
+
+      const cumulativeCompleted = plannedWaveTaskIds.filter((tid) => isConfirmedCompleted(tid)).length
+      const totalPlanned = plannedWaveTaskIds.length
+      const isThisLiveRun = isGroupLive && targetRunId === groupExecuteRunId
+      let derivedRunStatus: 'completed' | 'partial' | 'blocked' | undefined
+      if (totalPlanned > 0 && cumulativeCompleted >= totalPlanned && !runHasBlocked) {
+        derivedRunStatus = 'completed'
+      } else if (runHasBlocked || runExplicitExecStatus === 'blocked') {
+        derivedRunStatus = 'blocked'
+      } else if (!isThisLiveRun && ((cumulativeCompleted > 0 && cumulativeCompleted < totalPlanned) || runExplicitExecStatus === 'partial')) {
+        derivedRunStatus = 'partial'
+      } else if (runExplicitExecStatus) {
+        derivedRunStatus = runExplicitExecStatus
+      }
+
+      runProgressSummaries.push({
+        runId: targetRunId,
+        ...(derivedRunStatus ? { executionStatus: derivedRunStatus } : {}),
+        completedTaskIds: newlyCompleted.length ? newlyCompleted : reportedCompleted,
+        cumulativeCompleted,
+        totalTasks: totalPlanned,
+      })
+    }
+
+    const areTaskDepsCompleted = (td: TaskDef): boolean =>
+      td.dependsOn.every((dep) => {
+        if (!taskDefs.has(dep)) return true
+        return isConfirmedCompleted(dep)
+      })
+
+    const completedFilesByWt = new Map<string, string[]>()
+    for (const td of taskDefs.values()) {
+      if (!isConfirmedCompleted(td.id) || !td.files.length) continue
+      const wtKey = td.targetWorktree ? normalizeWorktreeKey(td.targetWorktree) : '*'
+      if (!completedFilesByWt.has(wtKey)) completedFilesByWt.set(wtKey, [])
+      completedFilesByWt.get(wtKey)!.push(...td.files)
+    }
 
     for (const wt of worktreeCandidates) {
       if (!wt.path || !existsSync(wt.path)) continue
       const wtKey = normalizeWorktreeKey(wt.path)
       const wtName = extractPathBasename(wt.path) || wt.branch || wt.path
-      const scanned = scanRunArtifactsFromRoot(targetRunId, wt.path, wtName, wt.branch, runExplicit, runSummaries)
-      if (!runExplicitExecStatus && scanned.explicitExecStatus) {
-        runExplicitExecStatus = scanned.explicitExecStatus
-      }
-      if (scanned.evidenceTaskIds.length) {
-        const existing = wtEvidenceMap.get(wtKey) || []
-        for (const tid of scanned.evidenceTaskIds) {
-          if (!existing.includes(tid)) existing.push(tid)
+      const evidenceTasks = wtEvidenceMap.get(wtKey) || []
+
+      let dirtyFiles: string[] = []
+      let recentCommits: { subjects: string[]; files: string[] } = { subjects: [], files: [] }
+
+      if (isGroupLive) {
+        const statusRes = await execGit(wt.path, ['-c', 'core.quotepath=false', 'status', '--porcelain=v1'])
+        if (statusRes.ok && statusRes.stdout) {
+          dirtyFiles = parseGitStatusPorcelain(statusRes.stdout)
         }
-        wtEvidenceMap.set(wtKey, existing)
-      }
-    }
-
-    const newlyCompleted: string[] = []
-    const reportedCompleted: string[] = []
-    let runHasBlocked = false
-
-    for (const [cid, entry] of runExplicit.entries()) {
-      const wasCompleted = isConfirmedCompleted(cid)
-      if (entry.status === 'blocked' || entry.status === 'failed') runHasBlocked = true
-      if (entry.status === 'completed') {
-        if (!reportedCompleted.includes(cid)) reportedCompleted.push(cid)
-        if (!wasCompleted && !newlyCompleted.includes(cid)) newlyCompleted.push(cid)
-        const prev = explicitResult.get(cid)
-        explicitResult.set(cid, {
-          status: 'completed',
-          source: entry.source,
-          runId: prev && prev.status === 'completed' ? prev.runId : targetRunId,
-          verification: entry.verification || prev?.verification,
-        })
-      } else if (!wasCompleted) {
-        explicitResult.set(cid, {
-          status: entry.status,
-          source: entry.source,
-          runId: targetRunId,
-          verification: entry.verification,
-        })
-      }
-    }
-
-    for (const [cid, sum] of runSummaries.entries()) {
-      const wasCompleted = isConfirmedCompleted(cid)
-      if (!reportedCompleted.includes(cid)) reportedCompleted.push(cid)
-      if (!wasCompleted && !newlyCompleted.includes(cid)) newlyCompleted.push(cid)
-      summaryEvidence.set(cid, {
-        summaryPath: sum.summaryPath,
-        runId: targetRunId,
-        worktreeName: sum.worktreeName,
-        worktreeBranch: sum.worktreeBranch,
-      })
-    }
-
-    if (runExplicitExecStatus) {
-      latestExplicitExecStatus = runExplicitExecStatus
-    }
-
-    const cumulativeCompleted = plannedWaveTaskIds.filter((tid) => isConfirmedCompleted(tid)).length
-    const totalPlanned = plannedWaveTaskIds.length
-    const isThisLiveRun = isLiveRun && targetRunId === executeRunId
-    let derivedRunStatus: 'completed' | 'partial' | 'blocked' | undefined
-    if (totalPlanned > 0 && cumulativeCompleted >= totalPlanned && !runHasBlocked) {
-      derivedRunStatus = 'completed'
-    } else if (runHasBlocked || runExplicitExecStatus === 'blocked') {
-      derivedRunStatus = 'blocked'
-    } else if (!isThisLiveRun && ((cumulativeCompleted > 0 && cumulativeCompleted < totalPlanned) || runExplicitExecStatus === 'partial')) {
-      derivedRunStatus = 'partial'
-    } else if (runExplicitExecStatus) {
-      derivedRunStatus = runExplicitExecStatus
-    }
-
-    runProgressSummaries.push({
-      runId: targetRunId,
-      ...(derivedRunStatus ? { executionStatus: derivedRunStatus } : {}),
-      completedTaskIds: newlyCompleted.length ? newlyCompleted : reportedCompleted,
-      cumulativeCompleted,
-      totalTasks: totalPlanned,
-    })
-  }
-
-  const areTaskDepsCompleted = (td: TaskDef): boolean =>
-    td.dependsOn.every((dep) => {
-      if (!taskDefs.has(dep)) return true
-      return isConfirmedCompleted(dep)
-    })
-
-  // Files already owned by confirmed-completed tasks (per target worktree or global)
-  const completedFilesByWt = new Map<string, string[]>()
-  for (const td of taskDefs.values()) {
-    if (!isConfirmedCompleted(td.id) || !td.files.length) continue
-    const wtKey = td.targetWorktree ? normalizeWorktreeKey(td.targetWorktree) : '*'
-    if (!completedFilesByWt.has(wtKey)) completedFilesByWt.set(wtKey, [])
-    completedFilesByWt.get(wtKey)!.push(...td.files)
-  }
-
-  for (const wt of worktreeCandidates) {
-    if (!wt.path || !existsSync(wt.path)) continue
-    const wtKey = normalizeWorktreeKey(wt.path)
-    const wtName = extractPathBasename(wt.path) || wt.branch || wt.path
-    const evidenceTasks = wtEvidenceMap.get(wtKey) || []
-
-    let dirtyFiles: string[] = []
-    let recentCommits: { subjects: string[]; files: string[] } = { subjects: [], files: [] }
-
-    if (isLiveRun) {
-      const statusRes = await execGit(wt.path, ['-c', 'core.quotepath=false', 'status', '--porcelain=v1'])
-      if (statusRes.ok && statusRes.stdout) {
-        dirtyFiles = parseGitStatusPorcelain(statusRes.stdout)
-      }
-      if (sinceIso) {
-        const logRes = await execGit(wt.path, [
-          '-c',
-          'core.quotepath=false',
-          'log',
-          `--since=${sinceIso}`,
-          '--name-only',
-          '--pretty=format:__COMMIT__:%h:%s',
-          '-n',
-          '15',
-        ])
-        if (logRes.ok && logRes.stdout) {
-          recentCommits = parseGitRecentCommits(logRes.stdout)
+        if (sinceIso) {
+          const logRes = await execGit(wt.path, [
+            '-c',
+            'core.quotepath=false',
+            'log',
+            `--since=${sinceIso}`,
+            '--name-only',
+            '--pretty=format:__COMMIT__:%h:%s',
+            '-n',
+            '15',
+          ])
+          if (logRes.ok && logRes.stdout) {
+            recentCommits = parseGitRecentCommits(logRes.stdout)
+          }
         }
       }
-    }
 
-    const touchedFiles = Array.from(new Set([...dirtyFiles, ...recentCommits.files]))
-    const matchedTasksSet = new Set<string>()
-    const matchedFilesSet = new Set<string>()
-    const completedOwnedInWt = [
-      ...(completedFilesByWt.get(wtKey) || []),
-      ...(completedFilesByWt.get('*') || []),
-    ]
+      const touchedFiles = Array.from(new Set([...dirtyFiles, ...recentCommits.files]))
+      const matchedTasksSet = new Set<string>()
+      const matchedFilesSet = new Set<string>()
+      const completedOwnedInWt = [
+        ...(completedFilesByWt.get(wtKey) || []),
+        ...(completedFilesByWt.get('*') || []),
+      ]
 
-    if (touchedFiles.length > 0 || recentCommits.subjects.length > 0) {
-      for (const td of taskDefs.values()) {
-        // Guard 1: if task explicitly pins a target_worktree, never match edits from a different worktree
-        if (td.targetWorktree && normalizeWorktreeKey(td.targetWorktree) !== wtKey) {
-          continue
-        }
-        const completed = isConfirmedCompleted(td.id)
-        const hits: string[] = []
-        for (const decl of td.files) {
-          for (const actual of touchedFiles) {
-            if (repoPathsMatch(decl, actual)) {
-              hits.push(actual)
-              matchedFilesSet.add(actual)
+      if (touchedFiles.length > 0 || recentCommits.subjects.length > 0) {
+        for (const td of taskDefs.values()) {
+          if (td.targetWorktree && normalizeWorktreeKey(td.targetWorktree) !== wtKey) {
+            continue
+          }
+          const completed = isConfirmedCompleted(td.id)
+          const hits: string[] = []
+          for (const decl of td.files) {
+            for (const actual of touchedFiles) {
+              if (repoPathsMatch(decl, actual)) {
+                hits.push(actual)
+                matchedFilesSet.add(actual)
+              }
+            }
+          }
+          const mentionedInCommit = recentCommits.subjects.some((subj) =>
+            subj.toLowerCase().includes(td.id.toLowerCase()),
+          )
+          if (!hits.length && !mentionedInCommit) continue
+
+          if (completed) {
+            matchedTasksSet.add(td.id)
+            continue
+          }
+
+          if (!areTaskDepsCompleted(td)) continue
+
+          const freshHits = hits.filter(
+            (actual) => !completedOwnedInWt.some((owned) => repoPathsMatch(owned, actual)),
+          )
+          if (freshHits.length > 0 || mentionedInCommit) {
+            matchedTasksSet.add(td.id)
+            if (!worktreeDiffMatches.has(td.id)) {
+              worktreeDiffMatches.set(td.id, {
+                worktreeName: wtName,
+                worktreeBranch: wt.branch || undefined,
+                matchedFiles: Array.from(new Set(freshHits.length ? freshHits : hits)).slice(0, 8),
+              })
             }
           }
         }
-        const mentionedInCommit = recentCommits.subjects.some((subj) =>
-          subj.toLowerCase().includes(td.id.toLowerCase()),
-        )
-        if (!hits.length && !mentionedInCommit) continue
-
-        if (completed) {
-          matchedTasksSet.add(td.id)
-          continue
-        }
-
-        // Guard 2: a pending task whose depends_on prerequisites are not yet completed cannot be active
-        if (!areTaskDepsCompleted(td)) continue
-
-        // Guard 3: ignore dirty files already accounted for by an earlier completed task in this worktree
-        const freshHits = hits.filter(
-          (actual) => !completedOwnedInWt.some((owned) => repoPathsMatch(owned, actual)),
-        )
-        if (freshHits.length > 0 || mentionedInCommit) {
-          matchedTasksSet.add(td.id)
-          if (!worktreeDiffMatches.has(td.id)) {
-            worktreeDiffMatches.set(td.id, {
-              worktreeName: wtName,
-              worktreeBranch: wt.branch || undefined,
-              matchedFiles: Array.from(new Set(freshHits.length ? freshHits : hits)).slice(0, 8),
-            })
-          }
-        }
-      }
-    }
-
-    const nameLower = wtName.toLowerCase()
-    const branchLower = (wt.branch || '').toLowerCase()
-    const mentionedInPlan = Boolean(
-      !wt.isCurrent &&
-      planTextForMention &&
-      ((nameLower.length >= 2 && !GENERIC_BRANCH_NAMES.has(nameLower) && planTextForMention.includes(nameLower)) ||
-        (branchLower.length >= 2 && !GENERIC_BRANCH_NAMES.has(branchLower) && planTextForMention.includes(branchLower))),
-    )
-
-    const shouldReportWt =
-      matchedTasksSet.size > 0 ||
-      (!wt.isCurrent && (evidenceTasks.length > 0 || mentionedInPlan || recentCommits.subjects.length > 0))
-
-    if (shouldReportWt) {
-      worktreeActivities.push({
-        path: wt.path,
-        name: wtName,
-        branch: wt.branch,
-        isCurrent: wt.isCurrent,
-        dirtyCount: dirtyFiles.length,
-        recentCommitCount: recentCommits.subjects.length,
-        matchedTasks: Array.from(matchedTasksSet),
-        evidenceTasks,
-        matchedFiles: Array.from(matchedFilesSet).slice(0, 12),
-        mentionedInPlan,
-      })
-    }
-  }
-
-  // First pass: determine confirmed statuses for every task
-  const taskStatusMap = new Map<string, WorkflowTaskProgressItem>()
-  for (const w of rawWaves) {
-    for (const tid of w.taskIds) {
-      const td = taskDefs.get(tid)!
-      const exp = explicitResult.get(tid)
-      const sum = summaryEvidence.get(tid)
-      const diff = worktreeDiffMatches.get(tid)
-      let status: WorkflowTaskProgressItem['status'] = 'pending'
-      let source: WorkflowTaskProgressItem['source'] = 'plan'
-      let verification: string | undefined
-
-      if (exp) {
-        status = exp.status
-        source = exp.source
-        verification = exp.verification
-      } else if (sum) {
-        status = 'completed'
-        source = 'evidence-summary'
-      } else if (isLiveRun && diff) {
-        status = 'active'
-        source = 'worktree-diff'
-      } else if (td.planStatus && td.planStatus !== 'pending') {
-        status = td.planStatus
-        source = 'plan'
       }
 
-      const completedInRunId = status === 'completed'
-        ? (sum?.runId || (exp?.status === 'completed' ? exp.runId : undefined))
-        : undefined
-
-      taskStatusMap.set(tid, {
-        id: tid,
-        title: td.title,
-        waveId: w.id,
-        ...(td.phase ? { phase: td.phase } : {}),
-        status,
-        source,
-        dependsOn: td.dependsOn,
-        files: td.files,
-        ...(diff?.matchedFiles?.length ? { matchedFiles: diff.matchedFiles } : {}),
-        ...(sum?.summaryPath ? { summaryPath: sum.summaryPath } : {}),
-        ...(completedInRunId ? { completedInRunId } : {}),
-        ...(diff?.worktreeName ? { worktreeName: diff.worktreeName } : sum?.worktreeName ? { worktreeName: sum.worktreeName } : {}),
-        ...(diff?.worktreeBranch ? { worktreeBranch: diff.worktreeBranch } : sum?.worktreeBranch ? { worktreeBranch: sum.worktreeBranch } : {}),
-        ...(verification ? { verification } : {}),
-      })
-    }
-  }
-
-  // Second pass: if run is live, mark ready frontier tasks in earliest incomplete wave as active (frontier)
-  const waveItems: WorkflowWaveProgressItem[] = []
-  let activeWaveId: string | null = null
-  const waveStatusById = new Map<string, WorkflowWaveProgressItem['status']>()
-
-  for (const w of rawWaves) {
-    const tasks = w.taskIds.map((tid) => taskStatusMap.get(tid)!).filter(Boolean)
-    const completedCount = tasks.filter((t) => t.status === 'completed').length
-    const hasBlocked = tasks.some((t) => t.status === 'blocked' || t.status === 'failed')
-    const hasExplicitActive = tasks.some((t) => t.status === 'active')
-    const prereqWavesDone = w.dependsOnWaves.every((depId) => waveStatusById.get(depId) === 'completed')
-
-    let waveStatus: WorkflowWaveProgressItem['status'] = 'pending'
-    if (tasks.length > 0 && completedCount === tasks.length) {
-      waveStatus = 'completed'
-    } else if (hasBlocked) {
-      waveStatus = 'blocked'
-    } else if (hasExplicitActive) {
-      waveStatus = 'running'
-    } else if (isLiveRun && !activeWaveId && prereqWavesDone) {
-      // Earliest incomplete wave whose prerequisites are satisfied -> frontier wave
-      const hasAnyReady = tasks.some(
-        (t) =>
-          t.status === 'pending' &&
-          t.dependsOn.every((dep) => {
-            const depItem = taskStatusMap.get(dep)
-            return !depItem || depItem.status === 'completed'
-          }),
+      const nameLower = wtName.toLowerCase()
+      const branchLower = (wt.branch || '').toLowerCase()
+      const mentionedInPlan = Boolean(
+        !wt.isCurrent &&
+        planTextForMention &&
+        ((nameLower.length >= 2 && !GENERIC_BRANCH_NAMES.has(nameLower) && planTextForMention.includes(nameLower)) ||
+          (branchLower.length >= 2 && !GENERIC_BRANCH_NAMES.has(branchLower) && planTextForMention.includes(branchLower))),
       )
-      if (hasAnyReady) {
+
+      const shouldReportWt =
+        matchedTasksSet.size > 0 ||
+        (!wt.isCurrent && (evidenceTasks.length > 0 || mentionedInPlan || recentCommits.subjects.length > 0))
+
+      if (shouldReportWt) {
+        worktreeActivities.push({
+          path: wt.path,
+          name: wtName,
+          branch: wt.branch,
+          isCurrent: wt.isCurrent,
+          dirtyCount: dirtyFiles.length,
+          recentCommitCount: recentCommits.subjects.length,
+          matchedTasks: Array.from(matchedTasksSet),
+          evidenceTasks,
+          matchedFiles: Array.from(matchedFilesSet).slice(0, 12),
+          mentionedInPlan,
+        })
+      }
+    }
+
+    const taskStatusMap = new Map<string, WorkflowTaskProgressItem>()
+    for (const w of rawWaves) {
+      for (const tid of w.taskIds) {
+        const td = taskDefs.get(tid)!
+        const exp = explicitResult.get(tid)
+        const sum = summaryEvidence.get(tid)
+        const diff = worktreeDiffMatches.get(tid)
+        let status: WorkflowTaskProgressItem['status'] = 'pending'
+        let source: WorkflowTaskProgressItem['source'] = 'plan'
+        let verification: string | undefined
+
+        if (exp) {
+          status = exp.status
+          source = exp.source
+          verification = exp.verification
+        } else if (sum) {
+          status = 'completed'
+          source = 'evidence-summary'
+        } else if (isGroupLive && diff) {
+          status = 'active'
+          source = 'worktree-diff'
+        } else if (td.planStatus && td.planStatus !== 'pending') {
+          status = td.planStatus
+          source = 'plan'
+        }
+
+        const completedInRunId = status === 'completed'
+          ? (sum?.runId || (exp?.status === 'completed' ? exp.runId : undefined))
+          : undefined
+
+        taskStatusMap.set(tid, {
+          id: tid,
+          title: td.title,
+          waveId: w.id,
+          ...(td.phase ? { phase: td.phase } : {}),
+          status,
+          source,
+          dependsOn: td.dependsOn,
+          files: td.files,
+          ...(diff?.matchedFiles?.length ? { matchedFiles: diff.matchedFiles } : {}),
+          ...(sum?.summaryPath ? { summaryPath: sum.summaryPath } : {}),
+          ...(completedInRunId ? { completedInRunId } : {}),
+          ...(diff?.worktreeName ? { worktreeName: diff.worktreeName } : sum?.worktreeName ? { worktreeName: sum.worktreeName } : {}),
+          ...(diff?.worktreeBranch ? { worktreeBranch: diff.worktreeBranch } : sum?.worktreeBranch ? { worktreeBranch: sum.worktreeBranch } : {}),
+          ...(verification ? { verification } : {}),
+        })
+      }
+    }
+
+    const waveItems: WorkflowWaveProgressItem[] = []
+    let activeWaveId: string | null = null
+    const waveStatusById = new Map<string, WorkflowWaveProgressItem['status']>()
+
+    for (const w of rawWaves) {
+      const tasks = w.taskIds.map((tid) => taskStatusMap.get(tid)!).filter(Boolean)
+      const completedCount = tasks.filter((t) => t.status === 'completed').length
+      const hasBlocked = tasks.some((t) => t.status === 'blocked' || t.status === 'failed')
+      const hasExplicitActive = tasks.some((t) => t.status === 'active')
+      const prereqWavesDone = w.dependsOnWaves.every((depId) => waveStatusById.get(depId) === 'completed')
+
+      let waveStatus: WorkflowWaveProgressItem['status'] = 'pending'
+      if (tasks.length > 0 && completedCount === tasks.length) {
+        waveStatus = 'completed'
+      } else if (hasBlocked) {
+        waveStatus = 'blocked'
+      } else if (hasExplicitActive) {
         waveStatus = 'running'
-        for (const t of tasks) {
-          if (
+      } else if (isGroupLive && !activeWaveId && prereqWavesDone) {
+        const hasAnyReady = tasks.some(
+          (t) =>
             t.status === 'pending' &&
             t.dependsOn.every((dep) => {
               const depItem = taskStatusMap.get(dep)
               return !depItem || depItem.status === 'completed'
-            })
-          ) {
-            t.status = 'active'
-            t.source = 'frontier'
+            }),
+        )
+        if (hasAnyReady) {
+          waveStatus = 'running'
+          for (const t of tasks) {
+            if (
+              t.status === 'pending' &&
+              t.dependsOn.every((dep) => {
+                const depItem = taskStatusMap.get(dep)
+                return !depItem || depItem.status === 'completed'
+              })
+            ) {
+              t.status = 'active'
+              t.source = 'frontier'
+            }
           }
         }
       }
+
+      if (waveStatus === 'running' && !activeWaveId) {
+        activeWaveId = w.id
+      }
+      waveStatusById.set(w.id, waveStatus)
+      waveItems.push({
+        id: w.id,
+        order: w.order,
+        name: w.name,
+        ...(w.phase ? { phase: w.phase } : {}),
+        status: waveStatus,
+        dependsOnWaves: w.dependsOnWaves,
+        completedCount,
+        totalCount: tasks.length,
+        tasks,
+      })
     }
 
-    if (waveStatus === 'running' && !activeWaveId) {
-      activeWaveId = w.id
+    const totalTasks = waveItems.reduce((sum, w) => sum + w.totalCount, 0)
+    const completedTasks = waveItems.reduce((sum, w) => sum + w.completedCount, 0)
+    const hasAnyBlocked = waveItems.some((w) => w.status === 'blocked')
+
+    const phaseOrder: string[] = []
+    const phaseBuckets = new Map<string, { completedCount: number; totalCount: number; waveCount: number; hasBlocked: boolean; hasRunning: boolean }>()
+    for (const w of waveItems) {
+      const ph = String(w.phase || '').trim()
+      if (!ph) continue
+      if (!phaseBuckets.has(ph)) {
+        phaseOrder.push(ph)
+        phaseBuckets.set(ph, { completedCount: 0, totalCount: 0, waveCount: 0, hasBlocked: false, hasRunning: false })
+      }
+      const b = phaseBuckets.get(ph)!
+      b.completedCount += w.completedCount
+      b.totalCount += w.totalCount
+      b.waveCount += 1
+      if (w.status === 'blocked') b.hasBlocked = true
+      if (w.status === 'running') b.hasRunning = true
     }
-    waveStatusById.set(w.id, waveStatus)
-    waveItems.push({
-      id: w.id,
-      order: w.order,
-      name: w.name,
-      ...(w.phase ? { phase: w.phase } : {}),
-      status: waveStatus,
-      dependsOnWaves: w.dependsOnWaves,
-      completedCount,
-      totalCount: tasks.length,
-      tasks,
+    const phases: WorkflowPhaseProgressItem[] = phaseOrder.map((ph) => {
+      const b = phaseBuckets.get(ph)!
+      let status: WorkflowPhaseProgressItem['status'] = 'pending'
+      if (b.totalCount > 0 && b.completedCount >= b.totalCount) {
+        status = 'completed'
+      } else if (b.hasBlocked) {
+        status = 'blocked'
+      } else if (b.hasRunning) {
+        status = 'running'
+      } else if (b.completedCount > 0) {
+        status = 'partial'
+      }
+      return {
+        phase: ph,
+        status,
+        completedCount: b.completedCount,
+        totalCount: b.totalCount,
+        waveCount: b.waveCount,
+      }
     })
-  }
 
-  const totalTasks = waveItems.reduce((sum, w) => sum + w.totalCount, 0)
-  const completedTasks = waveItems.reduce((sum, w) => sum + w.completedCount, 0)
-  const hasAnyBlocked = waveItems.some((w) => w.status === 'blocked')
+    let executionStatus: WorkflowPlanProgressGroup['executionStatus'] = 'pending'
+    if (totalTasks > 0 && completedTasks >= totalTasks && !hasAnyBlocked) {
+      executionStatus = 'completed'
+    } else if (hasAnyBlocked || latestExplicitExecStatus === 'blocked') {
+      executionStatus = 'blocked'
+    } else if (isGroupLive) {
+      executionStatus = 'running'
+    } else if ((completedTasks > 0 && completedTasks < totalTasks) || latestExplicitExecStatus === 'partial') {
+      executionStatus = 'partial'
+    }
 
-  // Aggregate per-phase progress summary when waves declare phase / workstream labels
-  const phaseOrder: string[] = []
-  const phaseBuckets = new Map<string, { completedCount: number; totalCount: number; waveCount: number; hasBlocked: boolean; hasRunning: boolean }>()
-  for (const w of waveItems) {
-    const ph = String(w.phase || '').trim()
-    if (!ph) continue
-    if (!phaseBuckets.has(ph)) {
-      phaseOrder.push(ph)
-      phaseBuckets.set(ph, { completedCount: 0, totalCount: 0, waveCount: 0, hasBlocked: false, hasRunning: false })
-    }
-    const b = phaseBuckets.get(ph)!
-    b.completedCount += w.completedCount
-    b.totalCount += w.totalCount
-    b.waveCount += 1
-    if (w.status === 'blocked') b.hasBlocked = true
-    if (w.status === 'running') b.hasRunning = true
-  }
-  const phases: WorkflowPhaseProgressItem[] = phaseOrder.map((ph) => {
-    const b = phaseBuckets.get(ph)!
-    let status: WorkflowPhaseProgressItem['status'] = 'pending'
-    if (b.totalCount > 0 && b.completedCount >= b.totalCount) {
-      status = 'completed'
-    } else if (b.hasBlocked) {
-      status = 'blocked'
-    } else if (b.hasRunning) {
-      status = 'running'
-    } else if (b.completedCount > 0) {
-      status = 'partial'
-    }
+    worktreeActivities.sort((a, b) => Number(a.isCurrent) - Number(b.isCurrent) || b.matchedTasks.length - a.matchedTasks.length)
+
     return {
-      phase: ph,
-      status,
-      completedCount: b.completedCount,
-      totalCount: b.totalCount,
-      waveCount: b.waveCount,
+      planRunId: plan.planRunId,
+      executeRunId: groupExecuteRunId,
+      stepIds,
+      executionStatus,
+      totalTasks,
+      completedTasks,
+      activeWaveId,
+      waves: waveItems,
+      ...(phases.length ? { phases } : {}),
+      ...(runProgressSummaries.length ? { runs: runProgressSummaries } : {}),
+      worktrees: worktreeActivities,
     }
-  })
-
-  let executionStatus: WorkflowExecutionProgressResponse['executionStatus'] = 'pending'
-  if (totalTasks > 0 && completedTasks >= totalTasks && !hasAnyBlocked) {
-    executionStatus = 'completed'
-  } else if (hasAnyBlocked || latestExplicitExecStatus === 'blocked') {
-    executionStatus = 'blocked'
-  } else if (isLiveRun) {
-    executionStatus = 'running'
-  } else if ((completedTasks > 0 && completedTasks < totalTasks) || latestExplicitExecStatus === 'partial') {
-    executionStatus = 'partial'
   }
 
-  // Prioritize sibling worktrees first in display order
-  worktreeActivities.sort((a, b) => Number(a.isCurrent) - Number(b.isCurrent) || b.matchedTasks.length - a.matchedTasks.length)
+  const plansToEvaluate: LoadedPlan[] = []
+  for (const p of loadedPlans) {
+    if ((groupedRefsByPlan.get(p.planRunId)?.length ?? 0) > 0) {
+      plansToEvaluate.push(p)
+    }
+  }
+  if (!plansToEvaluate.length) {
+    const defPlan = loadedPlanById.get(fallbackDefaultPlanId) || loadedPlans[loadedPlans.length - 1]
+    plansToEvaluate.push(defPlan)
+  }
+
+  const groups: WorkflowPlanProgressGroup[] = []
+  for (const p of plansToEvaluate) {
+    groups.push(await evaluatePlanGroup(p, groupedRefsByPlan.get(p.planRunId) || []))
+  }
+
+  const primaryGroup = (reqExecuteRunId
+    ? groups.find((g) => g.executeRunId === reqExecuteRunId || g.runs?.some((r) => r.runId === reqExecuteRunId))
+    : undefined)
+    || groups.find((g) => g.executionStatus === 'running' || g.activeWaveId !== null)
+    || groups[groups.length - 1]
 
   return {
     available: true,
     sessionId,
-    planRunId,
-    executeRunId,
-    executionStatus,
-    totalTasks,
-    completedTasks,
-    activeWaveId,
-    waves: waveItems,
-    ...(phases.length ? { phases } : {}),
-    ...(runProgressSummaries.length ? { runs: runProgressSummaries } : {}),
-    worktrees: worktreeActivities,
+    planRunId: primaryGroup.planRunId,
+    executeRunId: primaryGroup.executeRunId,
+    executionStatus: primaryGroup.executionStatus,
+    totalTasks: primaryGroup.totalTasks,
+    completedTasks: primaryGroup.completedTasks,
+    activeWaveId: primaryGroup.activeWaveId,
+    waves: primaryGroup.waves,
+    ...(primaryGroup.phases?.length ? { phases: primaryGroup.phases } : {}),
+    ...(primaryGroup.runs?.length ? { runs: primaryGroup.runs } : {}),
+    ...(groups.length ? { groups } : {}),
+    worktrees: primaryGroup.worktrees,
     scannedAt: now,
   }
 }
