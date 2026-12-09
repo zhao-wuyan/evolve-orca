@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-v0.6.1-38bdf8?style=flat-square" />
+  <img alt="Version" src="https://img.shields.io/badge/version-v0.6.2-38bdf8?style=flat-square" />
   <img alt="Orca Engine" src="https://img.shields.io/badge/Orca-%3E%3D1.4.276-6366f1?style=flat-square" />
   <img alt="Zero Dependencies" src="https://img.shields.io/badge/dependencies-zero-22c55e?style=flat-square" />
   <img alt="License" src="https://img.shields.io/badge/license-MIT-94a3b8?style=flat-square" />

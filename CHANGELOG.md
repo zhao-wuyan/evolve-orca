@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-09
+
+### Added
+- **Per-Device Persistent Remote Bridge Script (`~/.evolve/orca-bridges/<clientId>/`)**: stores the reusable `orca-bridge.cjs` and `client.json` host/version metadata per connecting machine on the remote host, verifying both script version and SHA-256 body integrity so matching reconnects skip all terminal chunk uploads while outdated or corrupted scripts auto-update cleanly without multi-client clobbering.
+- **Per-Host Failure Cache Circuit Breaker (`hostFailuresV1`)**: caches environment-missing failures (`evolve_missing`, `node_missing`, `cli_outdated`) persistently in `orca.storage` (and transient connectivity failures for the current session) so switching workspaces or refreshing short-circuits in 0ms without re-probing until the user manually clicks **Re-check / Reconnect** or updates relevant plugin settings (`evolveBin`, `remoteEvolveBin`, `remoteTransport`, `remoteSshTargets`).
+- **Guided Disconnected & Missing-CLI Panel Cards (`src/panel/main.js`)**: classifies errors into structured `BackendErrorCode` states with clear bilingual setup steps, one-click copyable diagnostic commands, cached-state notices, collapsible raw error details, and semantic **Re-check** vs **Reconnect** actions.
+
+### Fixed
+- **Cross-Platform Orca CLI Resolution inside Electron Workers (`resolveOrcaCliSpec`)**: resolved bundled `resources\bin\orca.exe` on Windows, `Contents/Resources/bin/orca` (including Helper apps and minimal Finder `PATH`) on macOS, and `resources/bin/orca` on Linux while skipping `process.execPath` and stripping `ELECTRON_RUN_AS_NODE` — fixing Windows `CreateProcess` hijacking bare `orca` onto `Orca.exe` (`Cannot find module '...\\environment'`).
+- **Locale-Independent Missing CLI Detection**: added remote `PATH` existence fallback in `orca-bridge.cjs` and SSH short-circuiting on `evolve_missing` / `node_missing` / `cli_outdated` so localized Windows `cmd.exe` errors classify reliably without falling back to redundant terminal bridge probes.
+
 ## [0.6.1] - 2026-12-08
 
 ### Added
