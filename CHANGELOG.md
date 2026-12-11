@@ -6,6 +6,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.6] - 2026-12-11
+
+### 简体中文
+
+#### 新增
+- **Hook 后台作业忽略与找回（`hookJobsDismiss` / `hook-jobs-dismiss`）**：待处理或失败的 Hook 提取作业支持单条「忽略」与「一键忽略」，移出待办且不重新执行；新增「已忽略」筛选分组，可单条或「全部找回」并重新入队。能力门控按后端 `hook-jobs-dismiss` 能力启用，旧后端自动隐藏忽略/找回入口。
+- **Doctor 已忽略计数**：环境指标在 `Hook 队列 / 失败` 后追加已忽略作业数量，便于判断积压来源。
+
+#### 优化
+- **待晋升记忆总数与血缘护栏**：Telemetry 优先使用 `promotion_candidates_total` 展示真实待晋升总数（超过默认 20 条返回上限时显示 `20+`），不再只按当前返回条数显示；健康整理提示词新增血缘约束，要求通过 `promoted_from` 登记来源记忆并保留既有血缘，确保应用后写入 `promotes_to` 以消减提示。
+
+#### 修复
+- **Hook 作业状态统计**：已忽略作业不再计入待办与「已完成」分组，徽标与空态文案按待处理、已完成、已忽略分别计数并提示可切换分组。
+
+---
+
+### English
+
+#### Added
+- **Hook Job Dismiss & Restore (`hookJobsDismiss` / `hook-jobs-dismiss`)**: pending or failed hook extraction jobs can be dismissed individually or all at once without re-running, and a new Dismissed filter lists them for per-item or Restore All re-queuing. The feature is gated on the backend `hook-jobs-dismiss` capability, so the dismiss/restore controls stay hidden on older backends.
+- **Doctor Dismissed Count**: the env metrics row now appends the dismissed hook job count after Queue / Failed to show where the backlog comes from.
+
+#### Changed
+- **Promotion Total & Lineage Guardrail**: Telemetry now prefers `promotion_candidates_total` for the real promotion-candidate count (renders `20+` when the default 20-item page truncates it) instead of the fetched array length; the curation prompt adds a lineage guardrail requiring `promoted_from` on new and updated Wiki entries so `promotes_to` edges are recorded on apply and the hint clears.
+
+#### Fixed
+- **Hook Job State Accounting**: dismissed jobs no longer count as pending or completed; badges and empty-state copy now count pending, completed, and dismissed separately and point to the matching filter.
+
 ## [0.6.5] - 2026-12-09
 
 ### 简体中文
