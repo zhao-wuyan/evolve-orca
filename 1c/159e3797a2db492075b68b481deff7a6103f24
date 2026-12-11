@@ -1,0 +1,32 @@
+panel.html
+  h_7f727d5a3fe0e5 4598,4867-4870,5533-5539,10709,10716-10721,10726-10727,10729,10736,10741,10755-10761,10769,10772,10774-10776,10778,10781,10795,10802,10808,10818-10820,10829-10845,10848-10850,11311-11313,11325,11328,11346,11418,11456,11842,11854,11867-11908
+reader.html
+  h_7f727d5a3fe0e5 4694
+src/panel/core/capabilities.js
+  h_7f727d5a3fe0e5 103-109
+src/panel/core/i18n.js
+  h_7f727d5a3fe0e5 143
+src/panel/core/state.js
+  h_7f727d5a3fe0e5 201-205
+src/panel/tabs/triage.js
+  h_7f727d5a3fe0e5 625,632-637,642-646,652,657,671-677,685,688,690-692,694,697,711,718,724,734-736,745-761,764-766,1242-1244,1256,1259,1280,1354,1394,1784,1796,1809-1850
+src/worker.test.ts
+  h_7f727d5a3fe0e5 310-311,1700,1715,1728-1741,1764,8491-8726
+wiki/entries/entry-22936d9616.md
+  h_7f727d5a3fe0e5 36-39,53-56,111-116
+wiki/entries/knowledge-ledger-ops.md
+  h_7f727d5a3fe0e5 1-61
+wiki/entries/studio-ui-design-system.md
+  h_7f727d5a3fe0e5 20-22,27-30,78-85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1c159e3797a2db492075b68b481deff7a6103f24",
+  "prompts": {},
+  "humans": {
+    "h_7f727d5a3fe0e5": {
+      "author": "诏无言 <59789646+zhao-wuyan@users.noreply.github.com>"
+    }
+  }
+}
