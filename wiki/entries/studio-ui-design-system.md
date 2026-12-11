@@ -20,6 +20,11 @@ keywords:
 sources:
   - evolve-orca@e287086:src/panel/core/controls.js
   - evolve-orca@e287086:src/panel/core/mermaid.js
+  - evolve-orca@d708320:src/panel/tabs/kb.js,evolve-orca@d708320:src/panel/core/navigation.js,evolve-orca@d708320:src/panel/core/state.js
+type: other
+promoted_from:
+  - ac30a016549628b0392baf97b660592eedf6f7d0841a30bd8df3fb1e3c78ba87
+  - eb60e89b663db58ec3655fa3640412b0541f8a8fd4170fad135a44130a0cc8df
 ---
 
 2026-12-10 补记（证据：closeout fbb99ef44300 / session 03258b5d；层级护栏测试与 src/panel/core/controls.js 在 evolve-orca@e287086 在案）。
@@ -55,6 +60,13 @@ sources:
 
 ## 平台限制（用户已接受现状）
 Orca Host API 1.10 不支持插件贡献的状态栏项打开 popover：`contributes.statusBarItems` click 只能触发 command；`statusBar.update` 仅支持 text/icon/tone/tooltip/visible（上游跟踪 orca#48088、orca#42749）。不再寻求原生 popover 变通。
+
+## 知识库筛选栏与主题选择器纪律
+
+- 「层级 + 主题」合并为单行次级子筛选栏 `.kb-subbar`（行距 12px→7px）；层级用 `.tier-pills` 轻量分段、无边框，仅 hover/active 显底色，不与顶部「全部/约束/参考/记忆」描边胶囊撞衫。
+- 主题墙收口为单个 Combobox Popover（`#kb-topic-trigger`）：本地即时搜索全部主题（不硬截前 12 条）、键盘上下选择、Esc/点击外部关闭、按条目数降序、只显示非零层级分布；选中截断展示 + 一键清除 ×，hover 显示完整 topic；窄屏自动左对齐防裁切。
+- **下拉态保护**：弹层打开期间后台 SSE/prefetch 刷新不得将其关闭（state.js/api.js/main.js 三处协同护住 open 态）。
+- 展示层用 `formatTopicLabel()` 自动清洗 slug 中嵌入的 36 位 UUID；查询与 API 传参仍严格使用原始 topic。
 
 ## 相关条目
 - [[entry-20b81f3571]] — 手册 §四 UI 模式与移动端适配

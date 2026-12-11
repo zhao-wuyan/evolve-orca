@@ -190,8 +190,12 @@ function helpIcon(tipText) {
 
 const EPISODIC_MEMORY_TYPES = ['work_fact', 'verified_fix', 'work_method', 'decision', 'error', 'correction', 'preference'];
 
+function isJobDismissed(job) {
+  return Boolean(job && job.state === 'dismissed');
+}
+
 function isJobDone(job) {
-  return Boolean(job && (job.state === 'done' || job.state === 'completed'));
+  return Boolean(job && (job.state === 'done' || job.state === 'completed' || job.state === 'dismissed'));
 }
 
 function isHarvestCandidatePending(cand) {

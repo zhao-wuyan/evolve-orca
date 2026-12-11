@@ -4857,8 +4857,11 @@ function helpIcon(tipText) {
 return `<button type="button" class="help-tip" aria-label="${escapeHtml(tipText)}" data-tip="${escapeHtml(tipText)}">?</button>`;
 }
 const EPISODIC_MEMORY_TYPES = ['work_fact', 'verified_fix', 'work_method', 'decision', 'error', 'correction', 'preference'];
+function isJobDismissed(job) {
+return Boolean(job && job.state === 'dismissed');
+}
 function isJobDone(job) {
-return Boolean(job && (job.state === 'done' || job.state === 'completed'));
+return Boolean(job && (job.state === 'done' || job.state === 'completed' || job.state === 'dismissed'));
 }
 function isHarvestCandidatePending(cand) {
 const rs = cand && cand.route_state;
@@ -5513,6 +5516,13 @@ label: ['代码图总览与核心 Hub', 'CodeGraph Overview & Hubs'],
 desc: ['展示索引文件数、符号数与高扇入热点符号总览。', 'Shows indexed file/symbol stats and top caller hub overview.'],
 requirement: ['需 CLI v0.12+（API v1）', 'Requires CLI v0.12+ (API v1)'],
 check: () => hasBackendCapability('codegraph') && (getBackendApiVersion() >= 1 || isCliVersionAtLeast('0.12.0')),
+},
+{
+id: 'hookJobsDismiss',
+label: ['Hook 作业忽略与找回', 'Hook Jobs Dismiss & Restore'],
+desc: ['一键忽略或单条忽略待处理/失败的 Hook 后台作业，并可在「已忽略」分组中随时找回重跑。', 'Dismiss individual or all pending/failed hook jobs and restore them later from the Dismissed tab.'],
+requirement: ['需 Panel 能力 hook-jobs-dismiss（PR #14）', 'Requires panel capability hook-jobs-dismiss (PR #14)'],
+check: () => hasBackendCapability('hook-jobs-dismiss'),
 },
 {
 id: 'panelEvents',
@@ -11096,6 +11106,7 @@ reminders,
 hookJobs,
 pendingHookJobs,
 doneHookJobs,
+dismissedHookJobs = [],
 failedHookJobs,
 formatRecommendedCmd,
 tipJumpWorkflow,
@@ -11133,51 +11144,98 @@ reminders.map((r) => `<div class="row-item">
 );
 }
 if (showHookJobsSection) {
-const hookJobFilter = state.hookJobFilter === 'done' || state.hookJobFilter === 'all' ? state.hookJobFilter : 'pending';
+const canDismissHooks = typeof isFeatureSupported === 'function' && isFeatureSupported('hookJobsDismiss');
+const showDismissedFilter = canDismissHooks || dismissedHookJobs.length > 0;
+const hookJobFilter = state.hookJobFilter === 'done'
+|| state.hookJobFilter === 'all'
+|| (state.hookJobFilter === 'dismissed' && showDismissedFilter)
+? state.hookJobFilter
+: 'pending';
 const filteredHookJobs = hookJobFilter === 'done'
 ? doneHookJobs
+: hookJobFilter === 'dismissed'
+? dismissedHookJobs
 : hookJobFilter === 'all'
-? [...pendingHookJobs, ...doneHookJobs]
+? [...pendingHookJobs, ...dismissedHookJobs, ...doneHookJobs]
 : pendingHookJobs;
 const hookFilterBarHtml = `<div class="conflict-filter-bar">
       <div class="chip-bar" style="gap:5px;" role="group" aria-label="${tr('Hook 作业状态过滤', 'Hook job status filter')}">
         ${[
           { id: 'pending', label: `${tr('待处理/失败', 'Pending/Failed')} (${pendingHookJobs.length})` },
+          ...(showDismissedFilter ? [{ id: 'dismissed', label: `${tr('已忽略', 'Dismissed')} (${dismissedHookJobs.length})` }] : []),
           { id: 'done', label: `${tr('已完成', 'Completed')} (${doneHookJobs.length})` },
           { id: 'all', label: `${tr('全部', 'All')} (${hookJobs.length})` },
         ].map((f) => `<button type="button" class="chip ${hookJobFilter === f.id ? 'active' : ''}" data-hook-job-filter="${f.id}">${escapeHtml(f.label)}</button>`).join('')}
       </div>
     </div>`;
 const hookRowsHtml = filteredHookJobs.length
-? filteredHookJobs.map((j) => `<div class="row-item">
+? filteredHookJobs.map((j) => {
+const dismissed = isJobDismissed(j);
+const done = isJobDone(j);
+const pillClass = j.state === 'failed' ? 'err' : dismissed ? '' : done ? 'ok' : 'warn';
+const timeLabel = dismissed && j.dismissed_at
+? `${tr('已忽略于', 'dismissed')} ${escapeHtml(formatDisplayTime(j.dismissed_at))}`
+: (j.updated_at ? escapeHtml(formatDisplayTime(j.updated_at)) : '');
+return `<div class="row-item">
         <div class="row-main">
           <div class="row-body">
             <span class="row-title mono">${escapeHtml(j.host)} · ${escapeHtml(j.session)}</span>
-            <div class="muted mono">${tr('尝试', 'attempts')}:${j.attempts ?? 0}${j.updated_at ? ` · ${escapeHtml(formatDisplayTime(j.updated_at))}` : ''}</div>
+            <div class="muted mono">${tr('尝试', 'attempts')}:${j.attempts ?? 0}${timeLabel ? ` · ${timeLabel}` : ''}</div>
             ${j.transcript_path ? `<div class="muted mono" style="font-size:10.5px;word-break:break-all;">${escapeHtml(j.transcript_path)}</div>` : ''}
           </div>
           <div class="row-aside">
             ${j.session ? `<button class="btn sm ghost" type="button" data-jump-session="${escapeHtml(j.session)}" data-jump-tier="host" data-jump-host="${escapeHtml(j.host || '')}" data-tip="${escapeHtml(tipJumpHost)}">${tr('会话', 'Session')}</button>` : ''}
             ${j.state === 'failed' ? `<button class="btn sm" type="button" data-retry-hook-id="${escapeHtml(j.id)}" data-tip="${tr('重新入队执行这条失败的 Hook 提取作业', 'Retry this failed hook job')}">${tr('重试', 'Retry')}</button>` : ''}
-            <span class="pill ${j.state === 'failed' ? 'err' : isJobDone(j) ? 'ok' : 'warn'}">${escapeHtml(tStatus(j.state))}</span>
+            ${canDismissHooks && !done ? `<button class="btn sm ghost" type="button" data-dismiss-hook-id="${escapeHtml(j.id)}" data-tip="${tr('忽略这条 Hook 作业并移出待办，后续可在「已忽略」分组中找回', 'Dismiss this hook job; restore it later from the Dismissed tab')}">${tr('忽略', 'Dismiss')}</button>` : ''}
+            ${canDismissHooks && dismissed ? `<button class="btn sm" type="button" data-restore-hook-id="${escapeHtml(j.id)}" data-tip="${tr('找回这条已忽略的 Hook 作业并重新入队执行', 'Restore and re-queue this dismissed hook job')}">${tr('找回', 'Restore')}</button>` : ''}
+            <span class="pill ${pillClass}">${escapeHtml(tStatus(j.state))}</span>
           </div>
         </div>
         ${j.last_error ? `<div class="err-box">${escapeHtml(j.last_error)}</div>` : ''}
-      </div>`).join('')
+      </div>`;
+}).join('')
 : `<div class="empty">${hookJobFilter === 'pending'
-        ? (doneHookJobs.length
-          ? tr(`当前暂无失败或排队中的 Hook 作业，可切换到「已完成」查看 ${doneHookJobs.length} 条历史记录`, `No failed or pending hook jobs — switch to Completed to view ${doneHookJobs.length} finished item(s)`)
-          : tr('当前暂无待处理的 Hook 作业', 'No pending hook jobs'))
-        : hookJobFilter === 'done'
-          ? tr('当前暂无已完成的 Hook 作业', 'No completed hook jobs')
-          : tr('当前暂无 Hook 作业', 'No hook jobs')}</div>`;
-const hookBadgeHtml = pendingHookJobs.length > 0
-? `<span class="pill ${failedHookJobs.length ? 'err' : 'warn'}">${pendingHookJobs.length}</span>${doneHookJobs.length ? `<span class="pill ok">${doneHookJobs.length} ${tr('已完成', 'done')}</span>` : ''}`
-: `<span class="pill ok">${doneHookJobs.length} ${tr('已完成', 'done')}</span>`;
+        ? (dismissedHookJobs.length && doneHookJobs.length
+          ? tr(`当前暂无失败或排队中的 Hook 作业，可切换到「已忽略」找回 ${dismissedHookJobs.length} 条记录，或切换到「已完成」查看 ${doneHookJobs.length} 条历史`, `No failed or pending hook jobs — switch to Dismissed (${dismissedHookJobs.length}) to restore or Completed (${doneHookJobs.length}) for history`)
+          : dismissedHookJobs.length
+            ? tr(`当前暂无失败或排队中的 Hook 作业，可切换到「已忽略」查看或找回 ${dismissedHookJobs.length} 条记录`, `No failed or pending hook jobs — switch to Dismissed to inspect or restore ${dismissedHookJobs.length} item(s)`)
+            : doneHookJobs.length
+              ? tr(`当前暂无失败或排队中的 Hook 作业，可切换到「已完成」查看 ${doneHookJobs.length} 条历史记录`, `No failed or pending hook jobs — switch to Completed to view ${doneHookJobs.length} finished item(s)`)
+              : tr('当前暂无待处理的 Hook 作业', 'No pending hook jobs'))
+        : hookJobFilter === 'dismissed'
+          ? tr('当前暂无已忽略的 Hook 作业', 'No dismissed hook jobs')
+          : hookJobFilter === 'done'
+            ? tr('当前暂无已完成的 Hook 作业', 'No completed hook jobs')
+            : tr('当前暂无 Hook 作业', 'No hook jobs')}</div>`;
+const badgeParts = [];
+if (pendingHookJobs.length > 0) {
+badgeParts.push(`<span class="pill ${failedHookJobs.length ? 'err' : 'warn'}">${pendingHookJobs.length}</span>`);
+}
+if (doneHookJobs.length > 0) {
+badgeParts.push(`<span class="pill ok">${doneHookJobs.length} ${tr('已完成', 'done')}</span>`);
+}
+if (dismissedHookJobs.length > 0) {
+badgeParts.push(`<span class="pill">${dismissedHookJobs.length} ${tr('已忽略', 'dismissed')}</span>`);
+}
+const hookBadgeHtml = badgeParts.length
+? badgeParts.join('')
+: `<span class="pill ok">0 ${tr('已完成', 'done')}</span>`;
+const dismissAllTip = pendingHookJobs.length === 0
+? tr('当前没有待处理或失败的 Hook 作业需要忽略', 'No pending or failed hook jobs to dismiss')
+: tr('一键忽略当前所有待处理和失败的 Hook 作业，移出待办且不重新执行；后续可在「已忽略」中找回', 'Dismiss all pending and failed hook jobs without re-running; restore them anytime from Dismissed');
+const restoreAllBtnHtml = canDismissHooks && dismissedHookJobs.length > 0
+? `<button class="btn sm ghost" type="button" id="btn-restore-hooks" data-tip="${tr('将所有已忽略的 Hook 作业找回并重新入队执行', 'Restore and re-queue all dismissed hook jobs')}">${tr('全部找回', 'Restore All')}</button>`
+: '';
+const dismissAllBtnHtml = canDismissHooks
+? `<button class="btn sm ghost" type="button" id="btn-dismiss-hooks" ${pendingHookJobs.length === 0 ? 'disabled' : ''} data-tip="${escapeHtml(dismissAllTip)}">${tr('一键忽略', 'Dismiss All')}</button>`
+: '';
+const hookControlsHtml = `${restoreAllBtnHtml}${dismissAllBtnHtml}<button class="btn sm" type="button" id="btn-retry-hooks" ${failedHookJobs.length === 0 ? 'disabled' : ''} data-tip="${failedHookJobs.length === 0 ? tr('当前没有失败的 Hook 作业需要重试', 'No failed hook jobs to retry') : tr('将所有失败的 Hook 后台提取任务重新入队执行', 'Re-queue all failed Hook background jobs')}">${tr('重试全部失败', 'Retry Failed')}</button>`;
 addTriageSection(
 'hookJobs',
-`${tr('Hook 后台作业', 'Hook Jobs')} ${helpIcon(tr('各 AI 宿主会话结束 Hook 排队的异步提取任务。默认仅统计失败或执行中的作业，可切换查看已完成历史。', 'Async extraction jobs queued by host Stop hooks. Pending count excludes completed jobs; toggle Completed to inspect history.'))}`,
-`<button class="btn sm" type="button" id="btn-retry-hooks" ${failedHookJobs.length === 0 ? 'disabled' : ''} data-tip="${failedHookJobs.length === 0 ? tr('当前没有失败的 Hook 作业需要重试', 'No failed hook jobs to retry') : tr('将所有失败的 Hook 后台提取任务重新入队执行', 'Re-queue all failed Hook background jobs')}">${tr('重试全部失败', 'Retry Failed')}</button>`,
+`${tr('Hook 后台作业', 'Hook Jobs')} ${helpIcon(canDismissHooks
+        ? tr('各 AI 宿主会话结束 Hook 排队的异步提取任务。可重试失败作业，也可一键忽略移出待办，并随时在「已忽略」中找回。', 'Async extraction jobs queued by host Stop hooks. Retry failures, dismiss unwanted jobs, and restore dismissed jobs anytime.')
+        : tr('各 AI 宿主会话结束 Hook 排队的异步提取任务。默认仅统计失败或执行中的作业，可切换查看已完成历史。', 'Async extraction jobs queued by host Stop hooks. Pending count excludes completed jobs; toggle Completed to inspect history.'))}`,
+hookControlsHtml,
 `${hookFilterBarHtml}${hookRowsHtml}`,
 hookBadgeHtml,
 );
@@ -11194,8 +11252,9 @@ const closeoutJobs = (d && d.closeoutJobs) || [];
 const pendingCloseoutJobs = closeoutJobs.filter((j) => !isJobDone(j));
 const doneCloseoutJobs = closeoutJobs.filter(isJobDone);
 const hookJobs = (d && d.hookJobs) || [];
+const dismissedHookJobs = hookJobs.filter(isJobDismissed);
 const pendingHookJobs = hookJobs.filter((j) => !isJobDone(j));
-const doneHookJobs = hookJobs.filter(isJobDone);
+const doneHookJobs = hookJobs.filter((j) => isJobDone(j) && !isJobDismissed(j));
 const failedHookJobs = pendingHookJobs.filter((j) => j.state === 'failed');
 const allHarvestCandidates = ((d && d.harvests) || []).flatMap((h) =>
 (h.candidates || []).map((c) => ({ closeoutId: h.closeoutId, sessionId: h.sessionId, ...c })),
@@ -11206,7 +11265,7 @@ const workflowCloseoutSessionIds = new Set(closeoutJobs.map((j) => j.session_id)
 const queuedSessionIds = new Set(pendingCloseoutJobs.map((j) => j.session_id));
 const totalPending = changes.length + conflicts.length + reminders.length + unharvested.length + pendingCloseoutJobs.length + pendingHookJobs.length + harvestCandidates.length;
 const opsCount = reminders.length + unharvested.length + pendingCloseoutJobs.length + pendingHookJobs.length;
-const doneOpsCount = doneCloseoutJobs.length + doneHookJobs.length;
+const doneOpsCount = doneCloseoutJobs.length + doneHookJobs.length + dismissedHookJobs.length;
 const tf = state.triageFilter || 'all';
 const showChanges = tf === 'all' || tf === 'changes';
 const showHarvests = tf === 'all' || tf === 'harvests';
@@ -11214,7 +11273,7 @@ const showConflicts = tf === 'all' || tf === 'conflicts';
 const showOps = tf === 'all' || tf === 'ops';
 const showCloseoutsSection = showOps && (pendingCloseoutJobs.length > 0 || (tf === 'ops' && doneCloseoutJobs.length > 0));
 const showCandidatesSection = showHarvests && (harvestCandidates.length > 0 || (tf === 'harvests' && handledHarvestCandidates.length > 0));
-const showHookJobsSection = showOps && (pendingHookJobs.length > 0 || (tf === 'ops' && doneHookJobs.length > 0));
+const showHookJobsSection = showOps && (pendingHookJobs.length > 0 || (tf === 'ops' && (doneHookJobs.length > 0 || dismissedHookJobs.length > 0)));
 const visibleCount = (showChanges ? changes.length + (tf === 'changes' ? appliedChanges.length : 0) : 0)
 + (showHarvests ? harvestCandidates.length + (tf === 'harvests' ? handledHarvestCandidates.length : 0) : 0)
 + (showConflicts ? conflicts.length : 0)
@@ -11263,7 +11322,7 @@ buildTriageConflictsSection(addTriageSection, {
 showConflicts, conflicts, allWikiChanges, allCandidateLookup, workflowCloseoutSessionIds, tipJumpWorkflow, tipJumpHost,
 });
 buildTriageOpsSections(addTriageSection, {
-showOps, showHookJobsSection, reminders, hookJobs, pendingHookJobs, doneHookJobs, failedHookJobs, formatRecommendedCmd, tipJumpWorkflow, tipJumpHost,
+showOps, showHookJobsSection, reminders, hookJobs, pendingHookJobs, doneHookJobs, dismissedHookJobs, failedHookJobs, formatRecommendedCmd, tipJumpWorkflow, tipJumpHost,
 });
 const { visibleIds: visibleSectionIds, html: sectionsHtml } = renderReorderableModules(modDefs, state.triageLayout, {
 modAttr: 'triage-sec',
@@ -11315,10 +11374,10 @@ body.innerHTML = `
     </div>
     ${sectionsHtml}
     ${visibleCount === 0 ? `<div class="empty">${tf === 'all' ? tr('当前工作区一切整洁，暂无待处理条目', 'Workspace is all clear — no pending items') : tr('当前分类下暂无条目', 'No items in this category')}</div>` : ''}`;
-bindTriageTabEvents(body, { d, visibleSectionIds, changes, conflicts, failedHookJobs, allCandidateLookup });
+bindTriageTabEvents(body, { d, visibleSectionIds, changes, conflicts, pendingHookJobs, dismissedHookJobs, failedHookJobs, allCandidateLookup });
 }
 function bindTriageTabEvents(body, ctx) {
-const { d, visibleSectionIds, changes, conflicts, failedHookJobs, allCandidateLookup } = ctx;
+const { d, visibleSectionIds, changes, conflicts, pendingHookJobs = [], dismissedHookJobs = [], failedHookJobs, allCandidateLookup } = ctx;
 bindNoticeClose();
 bindReorderableModules(body, visibleSectionIds, state.triageLayout, {
 modAttr: 'triage-sec',
@@ -11351,7 +11410,7 @@ renderBody();
 body.querySelectorAll('[data-hook-job-filter]').forEach((btn) => {
 btn.addEventListener('click', () => {
 const next = btn.dataset.hookJobFilter;
-state.hookJobFilter = next === 'done' || next === 'all' ? next : 'pending';
+state.hookJobFilter = next === 'done' || next === 'dismissed' || next === 'all' ? next : 'pending';
 renderBody();
 });
 });
@@ -11782,6 +11841,80 @@ await refreshAll();
 }
 });
 });
+body.querySelectorAll('[data-dismiss-hook-id]').forEach((btn) => {
+btn.addEventListener('click', async () => {
+btn.disabled = true;
+try {
+const res = await api('POST', '/api/v1/hook-jobs/dismiss', { body: { id: btn.dataset.dismissHookId } });
+state.notice = {
+tone: 'ok',
+title: tr(`已忽略 ${(res && res.dismissed) ?? 1} 个 Hook 作业`, `Dismissed ${(res && res.dismissed) ?? 1} hook job(s)`),
+detail: tr('可在「提醒/作业 → 已忽略」中随时找回', 'Restore anytime from Ops & Jobs → Dismissed'),
+};
+await refreshAll();
+} catch (err) {
+btn.disabled = false;
+state.notice = { tone: 'err', title: tr('忽略 Hook 作业失败', 'Failed to dismiss hook job'), detail: err instanceof Error ? err.message : String(err) };
+renderBody();
+}
+});
+});
+const dismissBtn = $('btn-dismiss-hooks');
+if (dismissBtn) {
+dismissBtn.addEventListener('click', async () => {
+dismissBtn.disabled = true;
+try {
+const res = await api('POST', '/api/v1/hook-jobs/dismiss', { body: {} });
+state.notice = {
+tone: 'ok',
+title: tr(`已一键忽略 ${(res && res.dismissed) ?? pendingHookJobs.length} 个 Hook 作业`, `Dismissed ${(res && res.dismissed) ?? pendingHookJobs.length} hook job(s)`),
+detail: tr('可在「提醒/作业 → 已忽略」中随时找回', 'Restore anytime from Ops & Jobs → Dismissed'),
+};
+await refreshAll();
+} catch (err) {
+dismissBtn.disabled = false;
+state.notice = { tone: 'err', title: tr('一键忽略 Hook 作业失败', 'Failed to dismiss hook jobs'), detail: err instanceof Error ? err.message : String(err) };
+renderBody();
+}
+});
+}
+body.querySelectorAll('[data-restore-hook-id]').forEach((btn) => {
+btn.addEventListener('click', async () => {
+btn.disabled = true;
+try {
+const res = await api('POST', '/api/v1/hook-jobs/restore', { body: { id: btn.dataset.restoreHookId } });
+state.notice = {
+tone: 'ok',
+title: tr(`已找回并重新入队 ${(res && res.restored) ?? 1} 个 Hook 作业`, `Restored and re-queued ${(res && res.restored) ?? 1} hook job(s)`),
+detail: btn.dataset.restoreHookId,
+};
+await refreshAll();
+} catch (err) {
+btn.disabled = false;
+state.notice = { tone: 'err', title: tr('找回 Hook 作业失败', 'Failed to restore hook job'), detail: err instanceof Error ? err.message : String(err) };
+renderBody();
+}
+});
+});
+const restoreBtn = $('btn-restore-hooks');
+if (restoreBtn) {
+restoreBtn.addEventListener('click', async () => {
+restoreBtn.disabled = true;
+try {
+const res = await api('POST', '/api/v1/hook-jobs/restore', { body: {} });
+state.notice = {
+tone: 'ok',
+title: tr(`已找回并重新入队 ${(res && res.restored) ?? dismissedHookJobs.length} 个 Hook 作业`, `Restored and re-queued ${(res && res.restored) ?? dismissedHookJobs.length} hook job(s)`),
+detail: '',
+};
+await refreshAll();
+} catch (err) {
+restoreBtn.disabled = false;
+state.notice = { tone: 'err', title: tr('找回 Hook 作业失败', 'Failed to restore hook jobs'), detail: err instanceof Error ? err.message : String(err) };
+renderBody();
+}
+});
+}
 body.querySelectorAll('[data-retry-hook-id]').forEach((btn) => {
 btn.addEventListener('click', async () => {
 btn.disabled = true;
@@ -13276,6 +13409,15 @@ renderBody();
 });
 return;
 }
+const TELEMETRY_PROMOTION_DEFAULT_LIMIT = 20;
+function formatPromotionCountLabel(analytics, promotionCandidates) {
+const explicitTotal = analytics && analytics.items && typeof analytics.items.promotion_candidates_total === 'number'
+? analytics.items.promotion_candidates_total
+: null;
+if (explicitTotal !== null) return String(explicitTotal);
+const len = Array.isArray(promotionCandidates) ? promotionCandidates.length : 0;
+return len >= TELEMETRY_PROMOTION_DEFAULT_LIMIT ? `${TELEMETRY_PROMOTION_DEFAULT_LIMIT}+` : String(len);
+}
 function isTelemetryConflictUnresolved(c) {
 const st = String((c && c.status) || '').toLowerCase();
 return !st || st === 'open' || st === 'contested';
@@ -13288,6 +13430,7 @@ const topQ = (analytics && analytics.queries && Array.isArray(analytics.queries.
 const zeroHitQueries = topQ.filter((q) => (q.zero_hits || 0) > 0);
 const truncatedQueries = (analytics && analytics.queries && Array.isArray(analytics.queries.truncated_queries)) ? analytics.queries.truncated_queries : [];
 const promotionCandidates = (analytics && analytics.items && Array.isArray(analytics.items.promotion_candidates)) ? analytics.items.promotion_candidates : [];
+const promotionCountLabel = formatPromotionCountLabel(analytics, promotionCandidates);
 const highHitLowRead = (analytics && analytics.items && Array.isArray(analytics.items.high_hit_low_read)) ? analytics.items.high_hit_low_read : [];
 const findings = (lint && Array.isArray(lint.findings)) ? lint.findings : [];
 const rawTelConflicts = Array.isArray(d.conflicts) ? d.conflicts : [];
@@ -13299,6 +13442,7 @@ topQ,
 zeroHitQueries,
 truncatedQueries,
 promotionCandidates,
+promotionCountLabel,
 highHitLowRead,
 findings,
 rawTelConflicts,
@@ -13312,6 +13456,7 @@ const has = (id) => ids.includes(id);
 const findings = Array.isArray(ctx && ctx.findings) ? ctx.findings : [];
 const zeroHitQueries = Array.isArray(ctx && ctx.zeroHitQueries) ? ctx.zeroHitQueries : [];
 const promotionCandidates = Array.isArray(ctx && ctx.promotionCandidates) ? ctx.promotionCandidates : [];
+const promotionCountLabel = (ctx && ctx.promotionCountLabel) || formatPromotionCountLabel(ctx && ctx.analytics, promotionCandidates);
 const openTelConflicts = Array.isArray(ctx && ctx.openTelConflicts) ? ctx.openTelConflicts : [];
 const scopeRaw = state.telemetryScope || 'local';
 const telScopeLabel = (ctx && ctx.telScopeLabel) || tScope(scopeRaw);
@@ -13346,7 +13491,7 @@ parts.push(tr(`${zeroHitQueries.length} 零命中热点`, `${zeroHitQueries.leng
 scopeNames.push(tr('零命中查询热点', 'Zero-hit query hotspots'));
 }
 if (has('promotions')) {
-parts.push(tr(`${promotionCandidates.length} 条待晋升记忆`, `${promotionCandidates.length} promotion candidate(s)`));
+parts.push(tr(`${promotionCountLabel} 条待晋升记忆`, `${promotionCountLabel} promotion candidate(s)`));
 scopeNames.push(tr('高频记忆晋升评估', 'Promotion candidates review'));
 }
 if (has('freshness')) {
@@ -13360,6 +13505,11 @@ scopeNames.push(tr('未决知识冲突联动', 'Unresolved knowledge conflicts')
 const scopeLabel = state.lang === 'en'
 ? `${telScopeLabel} · ${telSinceLabel} (${parts.join(' · ')})`
 : `${telScopeLabel} · ${telSinceLabel}（${parts.join(' · ')}）`;
+const promotionGuardrail = has('promotions')
+? (state.lang === 'en'
+? '- When handling promotion candidates, declare source memories via promoted_from on both new and updated Wiki entries (preserving existing lineage) and deprecate/supersede noise memories so promotes_to edges are recorded on apply; re-check afterward in case additional candidates were truncated by the default limit.'
+: '- 处理待晋升记忆时，无论是新建还是合并更新现有 Wiki，都必须通过 promoted_from 登记来源记忆并保留既有血缘（纯噪音记忆标注弃用或替换），确保应用后写入 promotes_to 血缘以消减提示；完成后再复查一次，确认没有被默认返回上限截断的后续候选。')
+: '';
 const prompt = state.lang === 'en'
 ? [
 'Use ew-knowledge-curate (and ew-knowledge where Wiki updates apply) to run a knowledge health curation pass in this workspace.',
@@ -13368,6 +13518,7 @@ const prompt = state.lang === 'en'
 '',
 'Guardrails:',
 `- ${workspaceScratchGuardrail()}`,
+...(promotionGuardrail ? [promotionGuardrail] : []),
 '- Run live read-only diagnostics first and wait for my confirmation before applying any Wiki or KB changes.',
 ].join('\n')
 : [
@@ -13377,6 +13528,7 @@ const prompt = state.lang === 'en'
 '',
 '约束：',
 `- ${workspaceScratchGuardrail()}`,
+...(promotionGuardrail ? [promotionGuardrail] : []),
 '- 请先基于最新实时状态完成诊断并给出整理方案，等我确认后再执行写入或应用。',
 ].join('\n');
 return { prompt, scopeLabel };
@@ -13385,9 +13537,11 @@ function openTelemetryCurateLaunchModal(telData, preset) {
 const d = telData || (state.data && state.data.telemetry) || {};
 const {
 lint,
+analytics,
 zeroHitQueries,
 truncatedQueries,
 promotionCandidates,
+promotionCountLabel,
 highHitLowRead,
 findings,
 openTelConflicts,
@@ -13419,7 +13573,7 @@ if (promotionCandidates.length) {
 options.push({
 id: 'promotions',
 label: tr('待晋升记忆', 'Promotion Candidates'),
-count: promotionCandidates.length,
+count: promotionCountLabel,
 badgeTone: 'warn',
 skills: ['ew-knowledge-curate', 'ew-knowledge'],
 desc: tr('核对 kb analytics 识别的高频记忆，决定是否通过 promoted_from 合并或晋升到 Wiki', 'Review high-use episodic memories from kb analytics for promoted_from Wiki promotion or merge'),
@@ -13453,9 +13607,11 @@ if (promotionCandidates.length) defaultSelected.add('promotions');
 defaultSelected.add('freshness');
 }
 const ctx = {
+analytics,
 findings,
 zeroHitQueries,
 promotionCandidates,
+promotionCountLabel,
 highHitLowRead,
 truncatedQueries,
 openTelConflicts,
@@ -13477,6 +13633,7 @@ lint,
 analytics,
 topQ,
 promotionCandidates,
+promotionCountLabel,
 findings,
 rawTelConflicts,
 openTelConflicts,
@@ -13627,7 +13784,7 @@ const episodicTotalCount = hasScopedLintCounts
 const promotionHintHtml = promotionCandidates.length > 0
 ? `<div class="notice warn" style="margin-top:6px;" data-tel-promotion-warn="1">
         <div style="min-width:0;flex:1;font-size:11.5px;">
-          <strong>${tr(`发现 ${promotionCandidates.length} 条高频记忆可评估晋升为 Wiki`, `${promotionCandidates.length} high-use episodic memor${promotionCandidates.length === 1 ? 'y' : 'ies'} ready for Wiki promotion review`)}</strong>
+          <strong>${tr(`发现 ${promotionCountLabel} 条高频记忆可评估晋升为 Wiki`, `${promotionCountLabel} high-use episodic memor${promotionCandidates.length === 1 && promotionCountLabel === '1' ? 'y' : 'ies'} ready for Wiki promotion review`)}</strong>
           <div class="muted">${tr('来自 kb analytics（promotion_candidates）；建议通过右上角「健康整理」核对证据后合并进现有 Wiki 或新建条目（晋升建立 promotes_to 血缘后自动消除）。', 'Detected via kb analytics (promotion_candidates). Use "Curate" above to fold verified lessons into existing or new Wiki entries via promoted_from.')}</div>
         </div>
       </div>`
@@ -17147,7 +17304,7 @@ bodyHtml: `<div class="metrics">
           <div class="metric"><div class="metric-label">${tr('未提炼会话', 'Unharvested')}</div><div class="metric-val">${backlog.unharvestedSessions ?? 0}</div></div>
           <div class="metric"><div class="metric-label">${tr('待处理收尾', 'Pending Closeouts')}</div><div class="metric-val">${backlog.pendingCloseouts ?? 0}</div></div>
           <div class="metric"><div class="metric-label">${tr('开放提醒', 'Open Reminders')}</div><div class="metric-val">${backlog.openReminders ?? 0}</div></div>
-          <div class="metric"><div class="metric-label">${tr('Hook 队列 / 失败', 'Hook Queue / Failed')}</div><div class="metric-val">${backlog.pendingHookJobs ?? 0} / ${backlog.failedHookJobs ?? 0}</div></div>
+          <div class="metric"><div class="metric-label">${tr('Hook 队列 / 失败', 'Hook Queue / Failed')}</div><div class="metric-val">${backlog.pendingHookJobs ?? 0} / ${backlog.failedHookJobs ?? 0}${backlog.dismissedHookJobs ? ` (${tr(`已忽略 ${backlog.dismissedHookJobs}`, `${backlog.dismissedHookJobs} dismissed`)})` : ''}</div></div>
         </div>`,
 };
 }

@@ -1048,6 +1048,7 @@ function buildTriageOpsSections(addTriageSection, ctx) {
     hookJobs,
     pendingHookJobs,
     doneHookJobs,
+    dismissedHookJobs = [],
     failedHookJobs,
     formatRecommendedCmd,
     tipJumpWorkflow,
@@ -1085,51 +1086,98 @@ function buildTriageOpsSections(addTriageSection, ctx) {
     );
   }
   if (showHookJobsSection) {
-    const hookJobFilter = state.hookJobFilter === 'done' || state.hookJobFilter === 'all' ? state.hookJobFilter : 'pending';
+    const canDismissHooks = typeof isFeatureSupported === 'function' && isFeatureSupported('hookJobsDismiss');
+    const showDismissedFilter = canDismissHooks || dismissedHookJobs.length > 0;
+    const hookJobFilter = state.hookJobFilter === 'done'
+      || state.hookJobFilter === 'all'
+      || (state.hookJobFilter === 'dismissed' && showDismissedFilter)
+      ? state.hookJobFilter
+      : 'pending';
     const filteredHookJobs = hookJobFilter === 'done'
       ? doneHookJobs
-      : hookJobFilter === 'all'
-        ? [...pendingHookJobs, ...doneHookJobs]
-        : pendingHookJobs;
+      : hookJobFilter === 'dismissed'
+        ? dismissedHookJobs
+        : hookJobFilter === 'all'
+          ? [...pendingHookJobs, ...dismissedHookJobs, ...doneHookJobs]
+          : pendingHookJobs;
     const hookFilterBarHtml = `<div class="conflict-filter-bar">
       <div class="chip-bar" style="gap:5px;" role="group" aria-label="${tr('Hook 作业状态过滤', 'Hook job status filter')}">
         ${[
           { id: 'pending', label: `${tr('待处理/失败', 'Pending/Failed')} (${pendingHookJobs.length})` },
+          ...(showDismissedFilter ? [{ id: 'dismissed', label: `${tr('已忽略', 'Dismissed')} (${dismissedHookJobs.length})` }] : []),
           { id: 'done', label: `${tr('已完成', 'Completed')} (${doneHookJobs.length})` },
           { id: 'all', label: `${tr('全部', 'All')} (${hookJobs.length})` },
         ].map((f) => `<button type="button" class="chip ${hookJobFilter === f.id ? 'active' : ''}" data-hook-job-filter="${f.id}">${escapeHtml(f.label)}</button>`).join('')}
       </div>
     </div>`;
     const hookRowsHtml = filteredHookJobs.length
-      ? filteredHookJobs.map((j) => `<div class="row-item">
+      ? filteredHookJobs.map((j) => {
+        const dismissed = isJobDismissed(j);
+        const done = isJobDone(j);
+        const pillClass = j.state === 'failed' ? 'err' : dismissed ? '' : done ? 'ok' : 'warn';
+        const timeLabel = dismissed && j.dismissed_at
+          ? `${tr('已忽略于', 'dismissed')} ${escapeHtml(formatDisplayTime(j.dismissed_at))}`
+          : (j.updated_at ? escapeHtml(formatDisplayTime(j.updated_at)) : '');
+        return `<div class="row-item">
         <div class="row-main">
           <div class="row-body">
             <span class="row-title mono">${escapeHtml(j.host)} · ${escapeHtml(j.session)}</span>
-            <div class="muted mono">${tr('尝试', 'attempts')}:${j.attempts ?? 0}${j.updated_at ? ` · ${escapeHtml(formatDisplayTime(j.updated_at))}` : ''}</div>
+            <div class="muted mono">${tr('尝试', 'attempts')}:${j.attempts ?? 0}${timeLabel ? ` · ${timeLabel}` : ''}</div>
             ${j.transcript_path ? `<div class="muted mono" style="font-size:10.5px;word-break:break-all;">${escapeHtml(j.transcript_path)}</div>` : ''}
           </div>
           <div class="row-aside">
             ${j.session ? `<button class="btn sm ghost" type="button" data-jump-session="${escapeHtml(j.session)}" data-jump-tier="host" data-jump-host="${escapeHtml(j.host || '')}" data-tip="${escapeHtml(tipJumpHost)}">${tr('会话', 'Session')}</button>` : ''}
             ${j.state === 'failed' ? `<button class="btn sm" type="button" data-retry-hook-id="${escapeHtml(j.id)}" data-tip="${tr('重新入队执行这条失败的 Hook 提取作业', 'Retry this failed hook job')}">${tr('重试', 'Retry')}</button>` : ''}
-            <span class="pill ${j.state === 'failed' ? 'err' : isJobDone(j) ? 'ok' : 'warn'}">${escapeHtml(tStatus(j.state))}</span>
+            ${canDismissHooks && !done ? `<button class="btn sm ghost" type="button" data-dismiss-hook-id="${escapeHtml(j.id)}" data-tip="${tr('忽略这条 Hook 作业并移出待办，后续可在「已忽略」分组中找回', 'Dismiss this hook job; restore it later from the Dismissed tab')}">${tr('忽略', 'Dismiss')}</button>` : ''}
+            ${canDismissHooks && dismissed ? `<button class="btn sm" type="button" data-restore-hook-id="${escapeHtml(j.id)}" data-tip="${tr('找回这条已忽略的 Hook 作业并重新入队执行', 'Restore and re-queue this dismissed hook job')}">${tr('找回', 'Restore')}</button>` : ''}
+            <span class="pill ${pillClass}">${escapeHtml(tStatus(j.state))}</span>
           </div>
         </div>
         ${j.last_error ? `<div class="err-box">${escapeHtml(j.last_error)}</div>` : ''}
-      </div>`).join('')
+      </div>`;
+      }).join('')
       : `<div class="empty">${hookJobFilter === 'pending'
-        ? (doneHookJobs.length
-          ? tr(`当前暂无失败或排队中的 Hook 作业，可切换到「已完成」查看 ${doneHookJobs.length} 条历史记录`, `No failed or pending hook jobs — switch to Completed to view ${doneHookJobs.length} finished item(s)`)
-          : tr('当前暂无待处理的 Hook 作业', 'No pending hook jobs'))
-        : hookJobFilter === 'done'
-          ? tr('当前暂无已完成的 Hook 作业', 'No completed hook jobs')
-          : tr('当前暂无 Hook 作业', 'No hook jobs')}</div>`;
-    const hookBadgeHtml = pendingHookJobs.length > 0
-      ? `<span class="pill ${failedHookJobs.length ? 'err' : 'warn'}">${pendingHookJobs.length}</span>${doneHookJobs.length ? `<span class="pill ok">${doneHookJobs.length} ${tr('已完成', 'done')}</span>` : ''}`
-      : `<span class="pill ok">${doneHookJobs.length} ${tr('已完成', 'done')}</span>`;
+        ? (dismissedHookJobs.length && doneHookJobs.length
+          ? tr(`当前暂无失败或排队中的 Hook 作业，可切换到「已忽略」找回 ${dismissedHookJobs.length} 条记录，或切换到「已完成」查看 ${doneHookJobs.length} 条历史`, `No failed or pending hook jobs — switch to Dismissed (${dismissedHookJobs.length}) to restore or Completed (${doneHookJobs.length}) for history`)
+          : dismissedHookJobs.length
+            ? tr(`当前暂无失败或排队中的 Hook 作业，可切换到「已忽略」查看或找回 ${dismissedHookJobs.length} 条记录`, `No failed or pending hook jobs — switch to Dismissed to inspect or restore ${dismissedHookJobs.length} item(s)`)
+            : doneHookJobs.length
+              ? tr(`当前暂无失败或排队中的 Hook 作业，可切换到「已完成」查看 ${doneHookJobs.length} 条历史记录`, `No failed or pending hook jobs — switch to Completed to view ${doneHookJobs.length} finished item(s)`)
+              : tr('当前暂无待处理的 Hook 作业', 'No pending hook jobs'))
+        : hookJobFilter === 'dismissed'
+          ? tr('当前暂无已忽略的 Hook 作业', 'No dismissed hook jobs')
+          : hookJobFilter === 'done'
+            ? tr('当前暂无已完成的 Hook 作业', 'No completed hook jobs')
+            : tr('当前暂无 Hook 作业', 'No hook jobs')}</div>`;
+    const badgeParts = [];
+    if (pendingHookJobs.length > 0) {
+      badgeParts.push(`<span class="pill ${failedHookJobs.length ? 'err' : 'warn'}">${pendingHookJobs.length}</span>`);
+    }
+    if (doneHookJobs.length > 0) {
+      badgeParts.push(`<span class="pill ok">${doneHookJobs.length} ${tr('已完成', 'done')}</span>`);
+    }
+    if (dismissedHookJobs.length > 0) {
+      badgeParts.push(`<span class="pill">${dismissedHookJobs.length} ${tr('已忽略', 'dismissed')}</span>`);
+    }
+    const hookBadgeHtml = badgeParts.length
+      ? badgeParts.join('')
+      : `<span class="pill ok">0 ${tr('已完成', 'done')}</span>`;
+    const dismissAllTip = pendingHookJobs.length === 0
+      ? tr('当前没有待处理或失败的 Hook 作业需要忽略', 'No pending or failed hook jobs to dismiss')
+      : tr('一键忽略当前所有待处理和失败的 Hook 作业，移出待办且不重新执行；后续可在「已忽略」中找回', 'Dismiss all pending and failed hook jobs without re-running; restore them anytime from Dismissed');
+    const restoreAllBtnHtml = canDismissHooks && dismissedHookJobs.length > 0
+      ? `<button class="btn sm ghost" type="button" id="btn-restore-hooks" data-tip="${tr('将所有已忽略的 Hook 作业找回并重新入队执行', 'Restore and re-queue all dismissed hook jobs')}">${tr('全部找回', 'Restore All')}</button>`
+      : '';
+    const dismissAllBtnHtml = canDismissHooks
+      ? `<button class="btn sm ghost" type="button" id="btn-dismiss-hooks" ${pendingHookJobs.length === 0 ? 'disabled' : ''} data-tip="${escapeHtml(dismissAllTip)}">${tr('一键忽略', 'Dismiss All')}</button>`
+      : '';
+    const hookControlsHtml = `${restoreAllBtnHtml}${dismissAllBtnHtml}<button class="btn sm" type="button" id="btn-retry-hooks" ${failedHookJobs.length === 0 ? 'disabled' : ''} data-tip="${failedHookJobs.length === 0 ? tr('当前没有失败的 Hook 作业需要重试', 'No failed hook jobs to retry') : tr('将所有失败的 Hook 后台提取任务重新入队执行', 'Re-queue all failed Hook background jobs')}">${tr('重试全部失败', 'Retry Failed')}</button>`;
     addTriageSection(
       'hookJobs',
-      `${tr('Hook 后台作业', 'Hook Jobs')} ${helpIcon(tr('各 AI 宿主会话结束 Hook 排队的异步提取任务。默认仅统计失败或执行中的作业，可切换查看已完成历史。', 'Async extraction jobs queued by host Stop hooks. Pending count excludes completed jobs; toggle Completed to inspect history.'))}`,
-      `<button class="btn sm" type="button" id="btn-retry-hooks" ${failedHookJobs.length === 0 ? 'disabled' : ''} data-tip="${failedHookJobs.length === 0 ? tr('当前没有失败的 Hook 作业需要重试', 'No failed hook jobs to retry') : tr('将所有失败的 Hook 后台提取任务重新入队执行', 'Re-queue all failed Hook background jobs')}">${tr('重试全部失败', 'Retry Failed')}</button>`,
+      `${tr('Hook 后台作业', 'Hook Jobs')} ${helpIcon(canDismissHooks
+        ? tr('各 AI 宿主会话结束 Hook 排队的异步提取任务。可重试失败作业，也可一键忽略移出待办，并随时在「已忽略」中找回。', 'Async extraction jobs queued by host Stop hooks. Retry failures, dismiss unwanted jobs, and restore dismissed jobs anytime.')
+        : tr('各 AI 宿主会话结束 Hook 排队的异步提取任务。默认仅统计失败或执行中的作业，可切换查看已完成历史。', 'Async extraction jobs queued by host Stop hooks. Pending count excludes completed jobs; toggle Completed to inspect history.'))}`,
+      hookControlsHtml,
       `${hookFilterBarHtml}${hookRowsHtml}`,
       hookBadgeHtml,
     );
@@ -1147,8 +1195,9 @@ function renderTriageTab(body, d, counts) {
   const pendingCloseoutJobs = closeoutJobs.filter((j) => !isJobDone(j));
   const doneCloseoutJobs = closeoutJobs.filter(isJobDone);
   const hookJobs = (d && d.hookJobs) || [];
+  const dismissedHookJobs = hookJobs.filter(isJobDismissed);
   const pendingHookJobs = hookJobs.filter((j) => !isJobDone(j));
-  const doneHookJobs = hookJobs.filter(isJobDone);
+  const doneHookJobs = hookJobs.filter((j) => isJobDone(j) && !isJobDismissed(j));
   const failedHookJobs = pendingHookJobs.filter((j) => j.state === 'failed');
   const allHarvestCandidates = ((d && d.harvests) || []).flatMap((h) =>
     (h.candidates || []).map((c) => ({ closeoutId: h.closeoutId, sessionId: h.sessionId, ...c })),
@@ -1159,7 +1208,7 @@ function renderTriageTab(body, d, counts) {
   const queuedSessionIds = new Set(pendingCloseoutJobs.map((j) => j.session_id));
   const totalPending = changes.length + conflicts.length + reminders.length + unharvested.length + pendingCloseoutJobs.length + pendingHookJobs.length + harvestCandidates.length;
   const opsCount = reminders.length + unharvested.length + pendingCloseoutJobs.length + pendingHookJobs.length;
-  const doneOpsCount = doneCloseoutJobs.length + doneHookJobs.length;
+  const doneOpsCount = doneCloseoutJobs.length + doneHookJobs.length + dismissedHookJobs.length;
   const tf = state.triageFilter || 'all';
   const showChanges = tf === 'all' || tf === 'changes';
   const showHarvests = tf === 'all' || tf === 'harvests';
@@ -1167,7 +1216,7 @@ function renderTriageTab(body, d, counts) {
   const showOps = tf === 'all' || tf === 'ops';
   const showCloseoutsSection = showOps && (pendingCloseoutJobs.length > 0 || (tf === 'ops' && doneCloseoutJobs.length > 0));
   const showCandidatesSection = showHarvests && (harvestCandidates.length > 0 || (tf === 'harvests' && handledHarvestCandidates.length > 0));
-  const showHookJobsSection = showOps && (pendingHookJobs.length > 0 || (tf === 'ops' && doneHookJobs.length > 0));
+  const showHookJobsSection = showOps && (pendingHookJobs.length > 0 || (tf === 'ops' && (doneHookJobs.length > 0 || dismissedHookJobs.length > 0)));
   const visibleCount = (showChanges ? changes.length + (tf === 'changes' ? appliedChanges.length : 0) : 0)
     + (showHarvests ? harvestCandidates.length + (tf === 'harvests' ? handledHarvestCandidates.length : 0) : 0)
     + (showConflicts ? conflicts.length : 0)
@@ -1219,7 +1268,7 @@ function renderTriageTab(body, d, counts) {
     showConflicts, conflicts, allWikiChanges, allCandidateLookup, workflowCloseoutSessionIds, tipJumpWorkflow, tipJumpHost,
   });
   buildTriageOpsSections(addTriageSection, {
-    showOps, showHookJobsSection, reminders, hookJobs, pendingHookJobs, doneHookJobs, failedHookJobs, formatRecommendedCmd, tipJumpWorkflow, tipJumpHost,
+    showOps, showHookJobsSection, reminders, hookJobs, pendingHookJobs, doneHookJobs, dismissedHookJobs, failedHookJobs, formatRecommendedCmd, tipJumpWorkflow, tipJumpHost,
   });
 
   const { visibleIds: visibleSectionIds, html: sectionsHtml } = renderReorderableModules(modDefs, state.triageLayout, {
@@ -1274,11 +1323,11 @@ function renderTriageTab(body, d, counts) {
     ${sectionsHtml}
     ${visibleCount === 0 ? `<div class="empty">${tf === 'all' ? tr('当前工作区一切整洁，暂无待处理条目', 'Workspace is all clear — no pending items') : tr('当前分类下暂无条目', 'No items in this category')}</div>` : ''}`;
 
-  bindTriageTabEvents(body, { d, visibleSectionIds, changes, conflicts, failedHookJobs, allCandidateLookup });
+  bindTriageTabEvents(body, { d, visibleSectionIds, changes, conflicts, pendingHookJobs, dismissedHookJobs, failedHookJobs, allCandidateLookup });
 }
 
 function bindTriageTabEvents(body, ctx) {
-  const { d, visibleSectionIds, changes, conflicts, failedHookJobs, allCandidateLookup } = ctx;
+  const { d, visibleSectionIds, changes, conflicts, pendingHookJobs = [], dismissedHookJobs = [], failedHookJobs, allCandidateLookup } = ctx;
   bindNoticeClose();
   bindReorderableModules(body, visibleSectionIds, state.triageLayout, {
     modAttr: 'triage-sec',
@@ -1311,7 +1360,7 @@ function bindTriageTabEvents(body, ctx) {
   body.querySelectorAll('[data-hook-job-filter]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const next = btn.dataset.hookJobFilter;
-      state.hookJobFilter = next === 'done' || next === 'all' ? next : 'pending';
+      state.hookJobFilter = next === 'done' || next === 'dismissed' || next === 'all' ? next : 'pending';
       renderBody();
     });
   });
@@ -1746,6 +1795,80 @@ function bindTriageTabEvents(body, ctx) {
       }
     });
   });
+  body.querySelectorAll('[data-dismiss-hook-id]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try {
+        const res = await api('POST', '/api/v1/hook-jobs/dismiss', { body: { id: btn.dataset.dismissHookId } });
+        state.notice = {
+          tone: 'ok',
+          title: tr(`已忽略 ${(res && res.dismissed) ?? 1} 个 Hook 作业`, `Dismissed ${(res && res.dismissed) ?? 1} hook job(s)`),
+          detail: tr('可在「提醒/作业 → 已忽略」中随时找回', 'Restore anytime from Ops & Jobs → Dismissed'),
+        };
+        await refreshAll();
+      } catch (err) {
+        btn.disabled = false;
+        state.notice = { tone: 'err', title: tr('忽略 Hook 作业失败', 'Failed to dismiss hook job'), detail: err instanceof Error ? err.message : String(err) };
+        renderBody();
+      }
+    });
+  });
+  const dismissBtn = $('btn-dismiss-hooks');
+  if (dismissBtn) {
+    dismissBtn.addEventListener('click', async () => {
+      dismissBtn.disabled = true;
+      try {
+        const res = await api('POST', '/api/v1/hook-jobs/dismiss', { body: {} });
+        state.notice = {
+          tone: 'ok',
+          title: tr(`已一键忽略 ${(res && res.dismissed) ?? pendingHookJobs.length} 个 Hook 作业`, `Dismissed ${(res && res.dismissed) ?? pendingHookJobs.length} hook job(s)`),
+          detail: tr('可在「提醒/作业 → 已忽略」中随时找回', 'Restore anytime from Ops & Jobs → Dismissed'),
+        };
+        await refreshAll();
+      } catch (err) {
+        dismissBtn.disabled = false;
+        state.notice = { tone: 'err', title: tr('一键忽略 Hook 作业失败', 'Failed to dismiss hook jobs'), detail: err instanceof Error ? err.message : String(err) };
+        renderBody();
+      }
+    });
+  }
+  body.querySelectorAll('[data-restore-hook-id]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try {
+        const res = await api('POST', '/api/v1/hook-jobs/restore', { body: { id: btn.dataset.restoreHookId } });
+        state.notice = {
+          tone: 'ok',
+          title: tr(`已找回并重新入队 ${(res && res.restored) ?? 1} 个 Hook 作业`, `Restored and re-queued ${(res && res.restored) ?? 1} hook job(s)`),
+          detail: btn.dataset.restoreHookId,
+        };
+        await refreshAll();
+      } catch (err) {
+        btn.disabled = false;
+        state.notice = { tone: 'err', title: tr('找回 Hook 作业失败', 'Failed to restore hook job'), detail: err instanceof Error ? err.message : String(err) };
+        renderBody();
+      }
+    });
+  });
+  const restoreBtn = $('btn-restore-hooks');
+  if (restoreBtn) {
+    restoreBtn.addEventListener('click', async () => {
+      restoreBtn.disabled = true;
+      try {
+        const res = await api('POST', '/api/v1/hook-jobs/restore', { body: {} });
+        state.notice = {
+          tone: 'ok',
+          title: tr(`已找回并重新入队 ${(res && res.restored) ?? dismissedHookJobs.length} 个 Hook 作业`, `Restored and re-queued ${(res && res.restored) ?? dismissedHookJobs.length} hook job(s)`),
+          detail: '',
+        };
+        await refreshAll();
+      } catch (err) {
+        restoreBtn.disabled = false;
+        state.notice = { tone: 'err', title: tr('找回 Hook 作业失败', 'Failed to restore hook jobs'), detail: err instanceof Error ? err.message : String(err) };
+        renderBody();
+      }
+    });
+  }
   body.querySelectorAll('[data-retry-hook-id]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       btn.disabled = true;

@@ -94,6 +94,13 @@ const CLI_FEATURE_SPECS = [
     check: () => hasBackendCapability('codegraph') && (getBackendApiVersion() >= 1 || isCliVersionAtLeast('0.12.0')),
   },
   {
+    id: 'hookJobsDismiss',
+    label: ['Hook 作业忽略与找回', 'Hook Jobs Dismiss & Restore'],
+    desc: ['一键忽略或单条忽略待处理/失败的 Hook 后台作业，并可在「已忽略」分组中随时找回重跑。', 'Dismiss individual or all pending/failed hook jobs and restore them later from the Dismissed tab.'],
+    requirement: ['需 Panel 能力 hook-jobs-dismiss（PR #14）', 'Requires panel capability hook-jobs-dismiss (PR #14)'],
+    check: () => hasBackendCapability('hook-jobs-dismiss'),
+  },
+  {
     id: 'panelEvents',
     label: ['实时事件流（SSE）', 'Live Event Stream (SSE)'],
     desc: ['后端状态变化时通过 SSE 实时推送刷新信号。', 'Pushes live refresh signals via SSE when backend state changes.'],

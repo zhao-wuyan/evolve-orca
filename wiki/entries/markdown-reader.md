@@ -17,6 +17,10 @@ keywords:
   - 相对链接
 sources:
   - evolve-orca@e287086:src/panel/core/markdown.js
+type: other
+promoted_from:
+  - cf2b5fe0b0f9fc1e0347480998565b141ac71afac82999c1cc407a4707967c48
+  - a76d38967fc7a2538b53c0da3bafa41225013c3a747a17a03409d9db4dd41928
 ---
 
 2026-12-10 补记（证据：closeout a024b09a1903 / session b68584bc；normalizeOpenFilePath、resolveSafePreviewFilePath、markdown.js 在 evolve-orca@e287086 在案）。

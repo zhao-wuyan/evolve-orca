@@ -1695,7 +1695,7 @@ test('CLI capability matrix dynamically enables/disables features across v0.10, 
   assert.equal(plainV12.kbHtml.includes('data-kb-tier='), false, 'plain v0.12.0 must hide tier filter chips')
   assert.equal(plainV12.kbHtml.includes('id="kb-topic-trigger"'), false, 'plain v0.12.0 must hide topic dropdown')
   assert.ok(plainV12.telHtml.includes('id="btn-consolidate-run"'), 'plain v0.12.0 keeps CLI consolidate controls in Telemetry')
-  assert.ok(plainV12.docHtml.includes('id="doctor-feature-support-card"') && plainV12.docHtml.includes('5/6'), 'Doctor card should show 5/6 enabled on plain v0.12.0')
+  assert.ok(plainV12.docHtml.includes('id="doctor-feature-support-card"') && plainV12.docHtml.includes('5/7'), 'Doctor card should show 5/7 enabled on plain v0.12.0')
 
   // 2) v0.12.0 + PR #6 (with kb-tiers and kb-consolidate)
   const pr6V12 = evalScenario(
@@ -1710,7 +1710,20 @@ test('CLI capability matrix dynamically enables/disables features across v0.10, 
   )
   assert.equal(pr6V12.flags.kbTierFilter, true)
   assert.equal(pr6V12.sanitizedState.kbTier, 'fuzzy')
-  assert.ok(pr6V12.docHtml.includes('6/6'), 'Doctor card should show 6/6 enabled when kb-tiers is present')
+  assert.ok(pr6V12.docHtml.includes('6/7'), 'Doctor card should show 6/7 enabled when kb-tiers is present without hook-jobs-dismiss')
+
+  // 2b) v0.12.0 + PR #6 + PR #14 (with hook-jobs-dismiss)
+  const pr14V12 = evalScenario(
+    {
+      state: 'connected',
+      version: '0.12.0',
+      apiVersion: 1,
+      capabilities: ['triage', 'hook-jobs-dismiss', 'kb', 'kb-tiers', 'kb-consolidate', 'telemetry', 'sessions', 'codegraph', 'doctor', 'events'],
+      workspace: { path: '/repo' },
+    },
+    { makeEl: makeStubEl, withLintTiers: true },
+  )
+  assert.ok(pr14V12.docHtml.includes('7/7'), 'Doctor card should show 7/7 enabled when hook-jobs-dismiss is also present')
 
   // 3) Legacy v0.10.0 (no capabilities, no apiVersion)
   const legacyV10 = evalScenario(
@@ -1733,7 +1746,7 @@ test('CLI capability matrix dynamically enables/disables features across v0.10, 
   })
   assert.equal(legacyV10.telHtml.includes('id="btn-consolidate-run"'), false, 'legacy v0.10.0 must hide consolidate controls')
   assert.equal(legacyV10.docHtml.includes('name="batchCompare"'), false, 'legacy v0.10.0 must hide batchCompare setting')
-  assert.ok(legacyV10.docHtml.includes('0/6'), 'Doctor card should report 0/6 enabled on legacy v0.10.0')
+  assert.ok(legacyV10.docHtml.includes('0/7'), 'Doctor card should report 0/7 enabled on legacy v0.10.0')
 })
 
 test('resolveOrcaCliSpec, parseOrcaCliJson, and buildOrcaAgentLaunchArgs validate safely', () => {
@@ -4169,8 +4182,26 @@ test('Skill prompt alignment, signal-driven telemetry alerts, and triage pending
       }, { constraints: 0, references: 0, episodic: 25 });
       const telColdStartHtml = String(telBody.innerHTML);
 
+      // 3b. Telemetry: 20 promotion_candidates shows 20+ when total omitted, and exact total when provided
+      const twentyPromos = Array.from({ length: 20 }, (_, i) => ({ id: 'mem-' + i, title: 'Item ' + i, read_count: 3 }));
+      renderTelemetryTab(telBody, {
+        analytics: { queries: { total: 10, zero_hit_total: 0, top_queries: [] }, items: { promotion_candidates: twentyPromos } },
+        lint: { freshness: { wiki_avg: 1, episodic_avg: 0.9 }, summary: { p0: 0, p1: 0, p2: 0, wiki_total: 2, wiki_active: 2, episodic_total: 30 }, findings: [] },
+        conflicts: [],
+        lineage: [],
+      }, { constraints: 1, references: 1, episodic: 30 });
+      const telPromoCappedHtml = String(telBody.innerHTML);
+
+      renderTelemetryTab(telBody, {
+        analytics: { queries: { total: 10, zero_hit_total: 0, top_queries: [] }, items: { promotion_candidates: twentyPromos, promotion_candidates_total: 24 } },
+        lint: { freshness: { wiki_avg: 1, episodic_avg: 0.9 }, summary: { p0: 0, p1: 0, p2: 0, wiki_total: 2, wiki_active: 2, episodic_total: 30 }, findings: [] },
+        conflicts: [],
+        lineage: [],
+      }, { constraints: 1, references: 1, episodic: 30 });
+      const telPromoExactHtml = String(telBody.innerHTML);
+
       // 4. Telemetry curate prompt includes promotion_candidates + high_hit_low_read + truncated_queries + consolidate
-      const telPrompt = buildTelemetryCompositePrompt(['promotions', 'freshness'], {
+      const telPromptCtx = {
         findings: [],
         zeroHitQueries: [],
         promotionCandidates: [{ id: 'mem-abc123', title: 'Reuse panel builder', read_count: 5, search_hits: 3 }],
@@ -4180,7 +4211,16 @@ test('Skill prompt alignment, signal-driven telemetry alerts, and triage pending
         lint: { summary: { p0: 0, p1: 0, p2: 0 } },
         telScopeLabel: '项目',
         telSinceLabel: '全部时间',
+      };
+      const telPrompt = buildTelemetryCompositePrompt(['promotions', 'freshness'], telPromptCtx).prompt;
+      const telNoPromoPrompt = buildTelemetryCompositePrompt(['freshness'], telPromptCtx).prompt;
+      state.lang = 'en';
+      const enTelPrompt = buildTelemetryCompositePrompt(['promotions', 'freshness'], {
+        ...telPromptCtx,
+        telScopeLabel: 'Project',
+        telSinceLabel: 'All time',
       }).prompt;
+      state.lang = 'zh-CN';
 
       // 5. Triage: done hookJobs and routed candidates excluded from pending counts; workflow session jumps to workflow tier
       const triagePayload = {
@@ -4307,7 +4347,11 @@ test('Skill prompt alignment, signal-driven telemetry alerts, and triage pending
         telCleanHtml,
         telGlobalScopedHtml,
         telColdStartHtml,
+        telPromoCappedHtml,
+        telPromoExactHtml,
         telPrompt,
+        telNoPromoPrompt,
+        enTelPrompt,
         triageHtml,
         quickTriageBadge: quickTriageAction ? quickTriageAction.badge : '',
         conflictPrompt,
@@ -4330,7 +4374,11 @@ test('Skill prompt alignment, signal-driven telemetry alerts, and triage pending
   assert.ok(!out.telCleanHtml.includes('data-tel-imbalance-warn="1"') && !out.telCleanHtml.includes('data-tel-promotion-warn="1"'), 'Cohesive 2-Wiki project with 0 promotion_candidates should show no false imbalance warning')
   assert.ok(!out.telGlobalScopedHtml.includes('data-tel-imbalance-warn="1"'), 'Scoped 0-entry global view must not leak local counts into cold-start warning')
   assert.ok(out.telColdStartHtml.includes('data-tel-imbalance-warn="1"') && out.telColdStartHtml.includes('Wiki 0'), '0-Wiki project with >=20 memories should show cold-start Wiki hint')
-  assert.ok(out.telPrompt.includes('ew-knowledge-curate') && out.telPrompt.includes('高频记忆晋升评估') && out.telPrompt.includes('遥测信号与冷记忆巡检') && !out.telPrompt.includes('mem-abc123') && !out.telPrompt.includes('promoted_from: ["memory:<id>"]'), 'Telemetry curate prompt should specify selected scopes and let ew-knowledge-curate execute dynamically')
+  assert.ok(out.telPromoCappedHtml.includes('发现 20+ 条高频记忆可评估晋升为 Wiki'), '20 promotion_candidates without explicit total should display 20+')
+  assert.ok(out.telPromoExactHtml.includes('发现 24 条高频记忆可评估晋升为 Wiki'), 'Explicit promotion_candidates_total should take precedence over 20+ cap')
+  assert.ok(out.telPrompt.includes('ew-knowledge-curate') && out.telPrompt.includes('高频记忆晋升评估') && out.telPrompt.includes('遥测信号与冷记忆巡检') && out.telPrompt.includes('promoted_from') && out.telPrompt.includes('promotes_to') && out.telPrompt.includes('默认返回上限截断') && !out.telPrompt.includes('mem-abc123') && !out.telPrompt.includes('promoted_from: ["memory:<id>"]'), 'Telemetry curate prompt should specify selected scopes, remind promoted_from lineage and truncation re-check, and let ew-knowledge-curate execute dynamically')
+  assert.ok(!out.telNoPromoPrompt.includes('promoted_from'), 'Telemetry curate prompt without promotions selected should omit promoted_from guardrail')
+  assert.ok(out.enTelPrompt.includes('promoted_from') && out.enTelPrompt.includes('promotes_to') && out.enTelPrompt.includes('default limit') && !/[\u4e00-\u9fff]/.test(out.enTelPrompt), 'English telemetry curate prompt should include promoted_from guardrail and truncation re-check without Chinese text')
 
   assert.ok(out.triageHtml.includes('全部 (4)'), 'Triage totalPending should be 1 reminder + 1 failed hookJob + 2 pending candidates = 4 (excluding 2 done hookJobs and 1 routed candidate)')
   assert.ok(out.triageHtml.includes('收尾候选 (2/3)'), 'Candidates chip should show pending/total (2/3)')
@@ -8205,4 +8253,223 @@ test('openArtifactModal resolves run-scoped report.md via panel.readRunFile for 
     'panel.readRunFile must be called with explicit runId=run-005',
   )
   assert.equal(apiCalls, 0)
+})
+
+test('triage hook jobs support dismiss-all, per-row dismiss, dismissed filter tab, and restore with capability gating', async () => {
+  const vm = await import('node:vm')
+  const { readFileSync } = await import('node:fs')
+  const repoRoot = resolve(import.meta.dirname, '..')
+  const apiCalls: Array<{ method: string; path: string; body?: unknown }> = []
+
+  const makeEl = (id = '') => {
+    const listeners = new Map<string, Array<(e?: unknown) => unknown>>()
+    return {
+      id,
+      innerHTML: '',
+      textContent: '',
+      disabled: false,
+      dataset: {} as Record<string, string>,
+      style: {} as Record<string, string>,
+      classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+      addEventListener(ev: string, fn: (e?: unknown) => unknown) {
+        const list = listeners.get(ev) || []
+        list.push(fn)
+        listeners.set(ev, list)
+      },
+      async click() {
+        for (const fn of [...(listeners.get('click') || [])]) {
+          await fn({ preventDefault() {}, stopPropagation() {} })
+        }
+      },
+      setAttribute() {},
+      removeAttribute() {},
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      closest: () => null,
+    }
+  }
+
+  const byId = new Map<string, ReturnType<typeof makeEl>>()
+  const getEl = (id: string) => {
+    let el = byId.get(id)
+    if (!el) {
+      el = makeEl(id)
+      byId.set(id, el)
+    }
+    return el
+  }
+
+  const ctx: Record<string, unknown> = {
+    document: {
+      getElementById: getEl,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+      body: makeEl('body'),
+      documentElement: makeEl('html'),
+    },
+    window: {
+      orca: { locale: 'zh-CN', plugin: { request: async () => ({}) } },
+      localStorage: { getItem: () => null, setItem() {} },
+      addEventListener() {},
+    },
+    navigator: { language: 'zh-CN' },
+    localStorage: { getItem: () => null, setItem() {} },
+    setTimeout,
+    clearTimeout,
+    Map,
+    Set,
+    Array,
+    Object,
+    Number,
+    String,
+    Boolean,
+    Math,
+    JSON,
+    RegExp,
+    Error,
+    Promise,
+    console,
+    apiCalls,
+    byId,
+  }
+
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/capabilities.js',
+    'src/panel/tabs/triage.js',
+  ]
+  const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+
+  const out = await vm.runInNewContext(
+    `(async function() {
+      ${combined}
+      state.lang = 'zh-CN';
+      function renderNoticeBanner() { return ''; }
+      function bindNoticeClose() {}
+      function bindReorderableModules() {}
+      function bindSkillActionButtons() {}
+      function bindSkillActionMenus() {}
+      function renderSkillActionButton() { return ''; }
+      function renderReorderableModules(modDefs) {
+        const ids = Object.keys(modDefs);
+        return {
+          visibleIds: ids,
+          html: ids.map((k) => modDefs[k].controlsHtml + '\\n' + modDefs[k].badgeHtml + '\\n' + modDefs[k].bodyHtml).join('\\n'),
+        };
+      }
+      async function api(method, path, opts) {
+        apiCalls.push({ method, path, body: opts && opts.body });
+        if (path === '/api/v1/hook-jobs/dismiss') return { dismissed: opts && opts.body && opts.body.id ? 1 : 2 };
+        if (path === '/api/v1/hook-jobs/restore') return { restored: 1 };
+        return {};
+      }
+      let refreshCount = 0;
+      async function refreshAll() { refreshCount += 1; }
+      function renderBody() {}
+
+      const pendingId = 'a'.repeat(64);
+      const dismissedId = 'b'.repeat(64);
+      const doneId = 'c'.repeat(64);
+      const triageData = {
+        pendingChanges: [],
+        conflicts: [],
+        reminders: [],
+        unharvested: [],
+        closeoutJobs: [],
+        harvests: [],
+        hookJobs: [
+          { id: pendingId, host: 'agy', session: 'sess-pending', state: 'pending', attempts: 4, last_error: 'Missing baseUrl', updated_at: '2026-12-11T01:52:00Z' },
+          { id: dismissedId, host: 'claude', session: 'sess-dismissed', state: 'dismissed', attempts: 2, dismissed_at: '2026-12-11T01:55:00Z', updated_at: '2026-12-11T01:55:00Z' },
+          { id: doneId, host: 'codex', session: 'sess-done', state: 'done', attempts: 1, updated_at: '2026-12-11T01:50:00Z' },
+        ],
+      };
+
+      // 1. Unsupported CLI hides dismiss/restore buttons and dismissed filter chip (when no dismissed jobs)
+      state.status = { capabilities: ['triage', 'kb'] };
+      state.triageFilter = 'ops';
+      state.hookJobFilter = 'pending';
+      const bodyUnsupported = document.getElementById('triage-body-unsupported');
+      renderTriageTab(bodyUnsupported, { ...triageData, hookJobs: [triageData.hookJobs[0], triageData.hookJobs[2]] }, null);
+      const unsupportedHtml = bodyUnsupported.innerHTML;
+
+      // 2. Supported CLI enables dismiss-all & per-row dismiss on pending jobs
+      byId.clear();
+      state.status = { capabilities: ['triage', 'hook-jobs-dismiss'] };
+      const bodyPending = document.getElementById('triage-body-pending');
+      const dismissRowBtn = { disabled: false, dataset: { dismissHookId: pendingId }, _fn: null, addEventListener(_e, fn) { this._fn = fn; } };
+      const restoreRowBtn = { disabled: false, dataset: { restoreHookId: dismissedId }, _fn: null, addEventListener(_e, fn) { this._fn = fn; } };
+      bodyPending.querySelectorAll = (sel) => {
+        if (sel === '[data-dismiss-hook-id]') return [dismissRowBtn];
+        if (sel === '[data-restore-hook-id]') return [restoreRowBtn];
+        return [];
+      };
+      renderTriageTab(bodyPending, triageData, null);
+      const pendingHtml = bodyPending.innerHTML;
+
+      await document.getElementById('btn-dismiss-hooks').click();
+      await dismissRowBtn._fn();
+      await document.getElementById('btn-restore-hooks').click();
+      await restoreRowBtn._fn();
+
+      // 3. Switching to dismissed filter renders dismissed row + restore button
+      state.hookJobFilter = 'dismissed';
+      const bodyDismissed = document.getElementById('triage-body-dismissed');
+      renderTriageTab(bodyDismissed, triageData, null);
+      const dismissedHtml = bodyDismissed.innerHTML;
+
+      // 4. Only dismissed jobs remaining still keeps card visible under ops tab
+      const onlyDismissedData = { ...triageData, hookJobs: [triageData.hookJobs[1]] };
+      const bodyOnlyDismissed = document.getElementById('triage-body-only-dismissed');
+      renderTriageTab(bodyOnlyDismissed, onlyDismissedData, null);
+      const onlyDismissedHtml = bodyOnlyDismissed.innerHTML;
+
+      return {
+        unsupportedHtml,
+        pendingHtml,
+        dismissedHtml,
+        onlyDismissedHtml,
+        refreshCount,
+        isPendingDone: isJobDone(triageData.hookJobs[0]),
+        isDismissedDone: isJobDone(triageData.hookJobs[1]),
+        isDismissedFlag: isJobDismissed(triageData.hookJobs[1]),
+      };
+    })()`,
+    ctx,
+  ) as {
+    unsupportedHtml: string
+    pendingHtml: string
+    dismissedHtml: string
+    onlyDismissedHtml: string
+    refreshCount: number
+    isPendingDone: boolean
+    isDismissedDone: boolean
+    isDismissedFlag: boolean
+  }
+
+  assert.equal(out.isPendingDone, false)
+  assert.equal(out.isDismissedDone, true, 'dismissed hook job must be excluded from pending counts')
+  assert.equal(out.isDismissedFlag, true)
+  assert.equal(out.unsupportedHtml.includes('id="btn-dismiss-hooks"'), false, 'dismiss-all must be hidden when CLI lacks hook-jobs-dismiss capability')
+  assert.equal(out.unsupportedHtml.includes('data-dismiss-hook-id='), false, 'per-row dismiss must be hidden when CLI lacks hook-jobs-dismiss capability')
+  assert.equal(out.unsupportedHtml.includes('id="btn-restore-hooks"'), false, 'restore-all must be hidden when CLI lacks hook-jobs-dismiss capability')
+  assert.equal(out.unsupportedHtml.includes('data-hook-job-filter="dismissed"'), false, 'dismissed filter chip must be hidden when unsupported and no dismissed jobs exist')
+  assert.match(out.pendingHtml, /id="btn-dismiss-hooks"\s+data-tip=/, 'dismiss-all must be enabled for pending hook jobs when capability is present')
+  assert.match(out.pendingHtml, /id="btn-restore-hooks"/, 'restore-all button should render when dismissed hook jobs exist')
+  assert.match(out.pendingHtml, /已忽略 \(1\)/, 'dismissed filter chip should display count')
+  assert.match(out.pendingHtml, /data-dismiss-hook-id="/, 'pending hook job row should show per-row dismiss button')
+  assert.match(out.dismissedHtml, /sess-dismissed/, 'dismissed filter should display dismissed hook job')
+  assert.match(out.dismissedHtml, /data-restore-hook-id="/, 'dismissed hook job row should show restore button')
+  assert.match(out.onlyDismissedHtml, /sess-dismissed/, 'ops view must still display hook jobs card when only dismissed jobs exist')
+  assert.equal(out.refreshCount, 4)
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(apiCalls)),
+    [
+      { method: 'POST', path: '/api/v1/hook-jobs/dismiss', body: {} },
+      { method: 'POST', path: '/api/v1/hook-jobs/dismiss', body: { id: 'a'.repeat(64) } },
+      { method: 'POST', path: '/api/v1/hook-jobs/restore', body: {} },
+      { method: 'POST', path: '/api/v1/hook-jobs/restore', body: { id: 'b'.repeat(64) } },
+    ],
+  )
 })

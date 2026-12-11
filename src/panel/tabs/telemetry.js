@@ -1,3 +1,14 @@
+const TELEMETRY_PROMOTION_DEFAULT_LIMIT = 20;
+
+function formatPromotionCountLabel(analytics, promotionCandidates) {
+  const explicitTotal = analytics && analytics.items && typeof analytics.items.promotion_candidates_total === 'number'
+    ? analytics.items.promotion_candidates_total
+    : null;
+  if (explicitTotal !== null) return String(explicitTotal);
+  const len = Array.isArray(promotionCandidates) ? promotionCandidates.length : 0;
+  return len >= TELEMETRY_PROMOTION_DEFAULT_LIMIT ? `${TELEMETRY_PROMOTION_DEFAULT_LIMIT}+` : String(len);
+}
+
 function isTelemetryConflictUnresolved(c) {
   const st = String((c && c.status) || '').toLowerCase();
   return !st || st === 'open' || st === 'contested';
@@ -11,6 +22,7 @@ function extractTelemetryCurateSignals(telData) {
   const zeroHitQueries = topQ.filter((q) => (q.zero_hits || 0) > 0);
   const truncatedQueries = (analytics && analytics.queries && Array.isArray(analytics.queries.truncated_queries)) ? analytics.queries.truncated_queries : [];
   const promotionCandidates = (analytics && analytics.items && Array.isArray(analytics.items.promotion_candidates)) ? analytics.items.promotion_candidates : [];
+  const promotionCountLabel = formatPromotionCountLabel(analytics, promotionCandidates);
   const highHitLowRead = (analytics && analytics.items && Array.isArray(analytics.items.high_hit_low_read)) ? analytics.items.high_hit_low_read : [];
   const findings = (lint && Array.isArray(lint.findings)) ? lint.findings : [];
   const rawTelConflicts = Array.isArray(d.conflicts) ? d.conflicts : [];
@@ -22,6 +34,7 @@ function extractTelemetryCurateSignals(telData) {
     zeroHitQueries,
     truncatedQueries,
     promotionCandidates,
+    promotionCountLabel,
     highHitLowRead,
     findings,
     rawTelConflicts,
@@ -36,6 +49,7 @@ function buildTelemetryCompositePrompt(selectedIds, ctx) {
   const findings = Array.isArray(ctx && ctx.findings) ? ctx.findings : [];
   const zeroHitQueries = Array.isArray(ctx && ctx.zeroHitQueries) ? ctx.zeroHitQueries : [];
   const promotionCandidates = Array.isArray(ctx && ctx.promotionCandidates) ? ctx.promotionCandidates : [];
+  const promotionCountLabel = (ctx && ctx.promotionCountLabel) || formatPromotionCountLabel(ctx && ctx.analytics, promotionCandidates);
   const openTelConflicts = Array.isArray(ctx && ctx.openTelConflicts) ? ctx.openTelConflicts : [];
   const scopeRaw = state.telemetryScope || 'local';
   const telScopeLabel = (ctx && ctx.telScopeLabel) || tScope(scopeRaw);
@@ -72,7 +86,7 @@ function buildTelemetryCompositePrompt(selectedIds, ctx) {
     scopeNames.push(tr('零命中查询热点', 'Zero-hit query hotspots'));
   }
   if (has('promotions')) {
-    parts.push(tr(`${promotionCandidates.length} 条待晋升记忆`, `${promotionCandidates.length} promotion candidate(s)`));
+    parts.push(tr(`${promotionCountLabel} 条待晋升记忆`, `${promotionCountLabel} promotion candidate(s)`));
     scopeNames.push(tr('高频记忆晋升评估', 'Promotion candidates review'));
   }
   if (has('freshness')) {
@@ -87,6 +101,11 @@ function buildTelemetryCompositePrompt(selectedIds, ctx) {
   const scopeLabel = state.lang === 'en'
     ? `${telScopeLabel} · ${telSinceLabel} (${parts.join(' · ')})`
     : `${telScopeLabel} · ${telSinceLabel}（${parts.join(' · ')}）`;
+  const promotionGuardrail = has('promotions')
+    ? (state.lang === 'en'
+        ? '- When handling promotion candidates, declare source memories via promoted_from on both new and updated Wiki entries (preserving existing lineage) and deprecate/supersede noise memories so promotes_to edges are recorded on apply; re-check afterward in case additional candidates were truncated by the default limit.'
+        : '- 处理待晋升记忆时，无论是新建还是合并更新现有 Wiki，都必须通过 promoted_from 登记来源记忆并保留既有血缘（纯噪音记忆标注弃用或替换），确保应用后写入 promotes_to 血缘以消减提示；完成后再复查一次，确认没有被默认返回上限截断的后续候选。')
+    : '';
   const prompt = state.lang === 'en'
     ? [
         'Use ew-knowledge-curate (and ew-knowledge where Wiki updates apply) to run a knowledge health curation pass in this workspace.',
@@ -95,6 +114,7 @@ function buildTelemetryCompositePrompt(selectedIds, ctx) {
         '',
         'Guardrails:',
         `- ${workspaceScratchGuardrail()}`,
+        ...(promotionGuardrail ? [promotionGuardrail] : []),
         '- Run live read-only diagnostics first and wait for my confirmation before applying any Wiki or KB changes.',
       ].join('\n')
     : [
@@ -104,6 +124,7 @@ function buildTelemetryCompositePrompt(selectedIds, ctx) {
         '',
         '约束：',
         `- ${workspaceScratchGuardrail()}`,
+        ...(promotionGuardrail ? [promotionGuardrail] : []),
         '- 请先基于最新实时状态完成诊断并给出整理方案，等我确认后再执行写入或应用。',
       ].join('\n');
 
@@ -114,9 +135,11 @@ function openTelemetryCurateLaunchModal(telData, preset) {
   const d = telData || (state.data && state.data.telemetry) || {};
   const {
     lint,
+    analytics,
     zeroHitQueries,
     truncatedQueries,
     promotionCandidates,
+    promotionCountLabel,
     highHitLowRead,
     findings,
     openTelConflicts,
@@ -149,7 +172,7 @@ function openTelemetryCurateLaunchModal(telData, preset) {
     options.push({
       id: 'promotions',
       label: tr('待晋升记忆', 'Promotion Candidates'),
-      count: promotionCandidates.length,
+      count: promotionCountLabel,
       badgeTone: 'warn',
       skills: ['ew-knowledge-curate', 'ew-knowledge'],
       desc: tr('核对 kb analytics 识别的高频记忆，决定是否通过 promoted_from 合并或晋升到 Wiki', 'Review high-use episodic memories from kb analytics for promoted_from Wiki promotion or merge'),
@@ -185,9 +208,11 @@ function openTelemetryCurateLaunchModal(telData, preset) {
   }
 
   const ctx = {
+    analytics,
     findings,
     zeroHitQueries,
     promotionCandidates,
+    promotionCountLabel,
     highHitLowRead,
     truncatedQueries,
     openTelConflicts,
@@ -210,6 +235,7 @@ function renderTelemetryTab(body, d, counts) {
     analytics,
     topQ,
     promotionCandidates,
+    promotionCountLabel,
     findings,
     rawTelConflicts,
     openTelConflicts,
@@ -360,7 +386,7 @@ function renderTelemetryTab(body, d, counts) {
   const promotionHintHtml = promotionCandidates.length > 0
     ? `<div class="notice warn" style="margin-top:6px;" data-tel-promotion-warn="1">
         <div style="min-width:0;flex:1;font-size:11.5px;">
-          <strong>${tr(`发现 ${promotionCandidates.length} 条高频记忆可评估晋升为 Wiki`, `${promotionCandidates.length} high-use episodic memor${promotionCandidates.length === 1 ? 'y' : 'ies'} ready for Wiki promotion review`)}</strong>
+          <strong>${tr(`发现 ${promotionCountLabel} 条高频记忆可评估晋升为 Wiki`, `${promotionCountLabel} high-use episodic memor${promotionCandidates.length === 1 && promotionCountLabel === '1' ? 'y' : 'ies'} ready for Wiki promotion review`)}</strong>
           <div class="muted">${tr('来自 kb analytics（promotion_candidates）；建议通过右上角「健康整理」核对证据后合并进现有 Wiki 或新建条目（晋升建立 promotes_to 血缘后自动消除）。', 'Detected via kb analytics (promotion_candidates). Use "Curate" above to fold verified lessons into existing or new Wiki entries via promoted_from.')}</div>
         </div>
       </div>`

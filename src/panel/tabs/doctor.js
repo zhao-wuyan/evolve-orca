@@ -553,7 +553,7 @@ function buildDoctorEnvMods(d, ctx) {
           <div class="metric"><div class="metric-label">${tr('未提炼会话', 'Unharvested')}</div><div class="metric-val">${backlog.unharvestedSessions ?? 0}</div></div>
           <div class="metric"><div class="metric-label">${tr('待处理收尾', 'Pending Closeouts')}</div><div class="metric-val">${backlog.pendingCloseouts ?? 0}</div></div>
           <div class="metric"><div class="metric-label">${tr('开放提醒', 'Open Reminders')}</div><div class="metric-val">${backlog.openReminders ?? 0}</div></div>
-          <div class="metric"><div class="metric-label">${tr('Hook 队列 / 失败', 'Hook Queue / Failed')}</div><div class="metric-val">${backlog.pendingHookJobs ?? 0} / ${backlog.failedHookJobs ?? 0}</div></div>
+          <div class="metric"><div class="metric-label">${tr('Hook 队列 / 失败', 'Hook Queue / Failed')}</div><div class="metric-val">${backlog.pendingHookJobs ?? 0} / ${backlog.failedHookJobs ?? 0}${backlog.dismissedHookJobs ? ` (${tr(`已忽略 ${backlog.dismissedHookJobs}`, `${backlog.dismissedHookJobs} dismissed`)})` : ''}</div></div>
         </div>`,
       };
     }

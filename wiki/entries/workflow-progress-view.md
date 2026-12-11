@@ -17,6 +17,9 @@ keywords:
 sources:
   - evolve-orca@e287086:src/panel/tabs/sessions.js
   - evolve-orca@e287086:src/worker.ts
+type: other
+promoted_from:
+  - ca022cda44cd9f1c8381434cc0535dd931df0354f565490dfb9b3d89f57ea62c
 ---
 
 2026-12-10 补记（证据：closeout f211e24d673f / session 6947c9f8；compactDynamicLabels、readRunFile 在 evolve-orca@e287086 在案）。
