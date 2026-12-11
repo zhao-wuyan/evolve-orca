@@ -1,0 +1,36 @@
+panel.html
+  h_7f727d5a3fe0e5 4860-4862,4864,5521-5527,11109,11147-11153,11156-11157,11159,11165,11172-11179,11183,11189-11191,11195-11196,11198-11232,11235-11238,11255,11257,11268,11276,11325,11377,11380,11413,11844-11917,13412-13420,13433,13445,13459,13494,13508-13512,13521,13531,13540,13544,13576,13610,13614,13636,13787,17307
+src/panel/core/capabilities.js
+  h_7f727d5a3fe0e5 96-102
+src/panel/core/state.js
+  h_7f727d5a3fe0e5 193-196,198
+src/panel/tabs/doctor.js
+  h_7f727d5a3fe0e5 556
+src/panel/tabs/telemetry.js
+  h_7f727d5a3fe0e5 1-11,25,37,52,89,104-108,117,127,138,142,175,211,215,238,389
+src/panel/tabs/triage.js
+  h_7f727d5a3fe0e5 1051,1089-1095,1098-1102,1107,1114-1121,1125,1131-1133,1137-1138,1140-1174,1177-1180,1198,1200,1211,1219,1271,1326,1330,1363,1798-1871
+src/worker.test.ts
+  h_7f727d5a3fe0e5 1698,1713-1726,1749,4185-4202,4204,4214-4221,4223,4350-4351,4353-4354,4377-4381,8257-8475
+wiki/entries/entry-20b81f3571.md
+  h_7f727d5a3fe0e5 30,45-52,116-121
+wiki/entries/entry-22936d9616.md
+  h_7f727d5a3fe0e5 35,51-55,97-102
+wiki/entries/markdown-reader.md
+  h_7f727d5a3fe0e5 20-23
+wiki/entries/studio-ui-design-system.md
+  h_7f727d5a3fe0e5 23-27,64-70
+wiki/entries/workflow-progress-view.md
+  h_7f727d5a3fe0e5 20-22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ec27692836688bb620ab53d7d211a112f2441923",
+  "prompts": {},
+  "humans": {
+    "h_7f727d5a3fe0e5": {
+      "author": "诏无言 <59789646+zhao-wuyan@users.noreply.github.com>"
+    }
+  }
+}
