@@ -6,6 +6,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.7] - 2026-12-11
+
+### 简体中文
+
+#### 新增
+- **提炼候选忽略与找回（`candidatesDismiss` / `candidates-dismiss`）**：待处理提炼候选支持单条「忽略」（`/api/v1/candidates/dismiss`）或通过路由表单以 `dismissed` 状态并附带原因忽略；新增「已忽略」筛选分组，展示忽略原因并支持随时「找回」（`/api/v1/candidates/restore`）回待处理队列。能力门控按后端 `candidates-dismiss` 能力启用，旧后端自动隐藏忽略/找回入口。
+
+#### 修复
+- **提炼候选状态统计**：已忽略候选不再计入「未处理」与「已路由」分组，徽标、收尾候选计数与空态提示按未处理、已路由、已忽略分别统计并引导切换对应筛选分组。
+
+---
+
+### English
+
+#### Added
+- **Harvest Candidates Dismiss & Restore (`candidatesDismiss` / `candidates-dismiss`)**: pending harvest candidates can be dismissed individually (`/api/v1/candidates/dismiss`) or via the route form with `dismissed` status and an optional reason; a new Dismissed filter shows the dismiss reason and supports restoring items back to pending (`/api/v1/candidates/restore`). The feature is gated on the backend `candidates-dismiss` capability, keeping dismiss/restore controls hidden on older backends.
+
+#### Fixed
+- **Harvest Candidate State Accounting**: dismissed candidates no longer count toward Pending or Handled; badges, section counters, and empty-state copy now track pending, handled, and dismissed separately and point to the matching filter.
+
 ## [0.6.6] - 2026-12-11
 
 ### 简体中文
