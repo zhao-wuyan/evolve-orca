@@ -1,0 +1,24 @@
+wiki/entries/entry-20b81f3571.md
+  h_7f727d5a3fe0e5 28-29,46,56,59,64,74,85-94,105,110-113
+wiki/entries/entry-22936d9616.md
+  h_7f727d5a3fe0e5 33-34,52,59,62-68,71-75,78-80,83-89
+wiki/entries/markdown-reader.md
+  h_7f727d5a3fe0e5 1-51
+wiki/entries/mise-hook-paths.md
+  h_7f727d5a3fe0e5 1-48
+wiki/entries/studio-ui-design-system.md
+  h_7f727d5a3fe0e5 1-61
+wiki/entries/workflow-progress-view.md
+  h_7f727d5a3fe0e5 1-42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d7083200cc88ef2898a34676acdaf4882c346c09",
+  "prompts": {},
+  "humans": {
+    "h_7f727d5a3fe0e5": {
+      "author": "诏无言 <59789646+zhao-wuyan@users.noreply.github.com>"
+    }
+  }
+}
