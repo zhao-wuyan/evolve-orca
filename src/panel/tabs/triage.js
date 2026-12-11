@@ -622,30 +622,39 @@ function buildTriageCandidatesSection(addTriageSection, ctx) {
     showCandidatesSection,
     harvestCandidates,
     handledHarvestCandidates,
+    dismissedHarvestCandidates = [],
     allHarvestCandidates,
     workflowCloseoutSessionIds,
     tipJumpWorkflow,
     tipJumpHost,
   } = ctx;
   if (!showCandidatesSection) return;
-  const candidateFilter = handledHarvestCandidates.length > 0 && (state.candidateFilter === 'done' || state.candidateFilter === 'all')
+  const canDismissCandidates = typeof isFeatureSupported === 'function' && isFeatureSupported('candidatesDismiss');
+  const showDismissedFilter = canDismissCandidates || dismissedHarvestCandidates.length > 0;
+  const resolvedCount = handledHarvestCandidates.length + dismissedHarvestCandidates.length;
+  const candidateFilter = (state.candidateFilter === 'done' && (handledHarvestCandidates.length > 0 || showDismissedFilter))
+    || (state.candidateFilter === 'dismissed' && showDismissedFilter)
+    || (state.candidateFilter === 'all' && (resolvedCount > 0 || showDismissedFilter))
     ? state.candidateFilter
     : 'pending';
     const filteredCandidates = candidateFilter === 'done'
       ? handledHarvestCandidates
-      : candidateFilter === 'all'
-        ? [...harvestCandidates, ...handledHarvestCandidates]
-        : harvestCandidates;
+      : candidateFilter === 'dismissed'
+        ? dismissedHarvestCandidates
+        : candidateFilter === 'all'
+          ? [...harvestCandidates, ...handledHarvestCandidates, ...dismissedHarvestCandidates]
+          : harvestCandidates;
     const candidatesBtnHtml = harvestCandidates.length ? renderSkillActionButton({
       id: 'triage-candidates',
       label: tr('整理候选', 'Review'),
       tip: tr('拉起 Agent 按 ew-knowledge 分流待处理候选，也可在弹框内顺手勾选冲突、变更或提醒一次处理', 'Launch Agent to triage pending candidates via ew-knowledge (can combine other inbox scopes in modal)'),
     }) : '';
-    const candidateFilterBarHtml = handledHarvestCandidates.length ? `<div class="conflict-filter-bar">
+    const candidateFilterBarHtml = (resolvedCount > 0 || showDismissedFilter) ? `<div class="conflict-filter-bar">
       <div class="chip-bar" style="gap:5px;" role="group" aria-label="${tr('提炼候选状态过滤', 'Harvest candidate status filter')}">
         ${[
           { id: 'pending', label: `${tr('未处理', 'Pending')} (${harvestCandidates.length})` },
           { id: 'done', label: `${tr('已路由', 'Handled')} (${handledHarvestCandidates.length})` },
+          ...(showDismissedFilter ? [{ id: 'dismissed', label: `${tr('已忽略', 'Dismissed')} (${dismissedHarvestCandidates.length})` }] : []),
           { id: 'all', label: `${tr('全部', 'All')} (${allHarvestCandidates.length})` },
         ].map((f) => `<button type="button" class="chip ${candidateFilter === f.id ? 'active' : ''}" data-candidate-filter="${f.id}">${escapeHtml(f.label)}</button>`).join('')}
       </div>
@@ -659,7 +668,13 @@ function buildTriageCandidatesSection(addTriageSection, ctx) {
         const openRoute = state.triageOpen.routeKey === cKey;
         const busyCand = state.runningKey === `cand:${cKey}`;
         const rs = cand.route_state;
-        const routeBadge = rs && rs.route ? `${tRoute(rs.route)} · ${tStatus(rs.status || 'routed')}` : tKind(String(cand.candidate_kind || 'candidate'));
+        const dismissed = isHarvestCandidateDismissed(cand);
+        const dismissible = isHarvestCandidatePending(cand);
+        const routeBadge = dismissed
+          ? tStatus('dismissed')
+          : rs && rs.route
+            ? `${tRoute(rs.route)} · ${tStatus(rs.status || 'routed')}`
+            : tKind(String(cand.candidate_kind || 'candidate'));
         const { tier: candJumpTier, tip: candJumpTip } = resolveTriageCandidateJump(cand.sessionId, workflowCloseoutSessionIds, tipJumpWorkflow, tipJumpHost);
         return `<div class="row-item">
           <div class="row-main">
@@ -667,15 +682,19 @@ function buildTriageCandidatesSection(addTriageSection, ctx) {
               <span class="row-title clamp-2">${escapeHtml(defaultTitle)}</span>
               <div class="muted mono">${tr('收尾', 'closeout')}:${escapeHtml(String(cand.closeoutId || '').slice(0, 10))} · id:${escapeHtml(cid.slice(0, 14))}</div>
               ${cand.content && cand.title ? `<div class="muted">${escapeHtml(String(cand.content).slice(0, 180))}</div>` : ''}
+              ${dismissed && rs && rs.reason ? `<div class="muted">${tr('忽略原因', 'Reason')}: ${escapeHtml(String(rs.reason))}</div>` : ''}
             </div>
             <div class="row-aside">
-              <span class="pill ${rs && (rs.status === 'applied' || rs.status === 'routed') ? 'ok' : ''}">${escapeHtml(routeBadge)}</span>
+              <span class="pill ${!dismissed && rs && (rs.status === 'applied' || rs.status === 'routed') ? 'ok' : ''}">${escapeHtml(routeBadge)}</span>
               ${cand.sessionId ? `<button class="btn sm ghost" type="button" data-jump-session="${escapeHtml(cand.sessionId)}" data-jump-tier="${candJumpTier}" data-tip="${escapeHtml(candJumpTip)}">${tr('会话', 'Session')}</button>` : ''}
-              <button class="btn sm ok" type="button" data-toggle-publish="${escapeHtml(cKey)}" ${busyCand ? 'disabled' : ''} data-tip="${tr('展开表单将该候选发布为正式 Wiki 条目', 'Open form to publish this candidate to Wiki')}">${openPub ? tr('收起', 'Close') : tr('发布', 'Publish')}</button>
+              ${dismissed
+                ? (canDismissCandidates ? `<button class="btn sm" type="button" data-restore-candidate-id="${escapeHtml(cid)}" data-restore-candidate-closeout="${escapeHtml(cand.closeoutId || '')}" ${busyCand ? 'disabled' : ''} data-tip="${tr('将这条已忽略候选恢复回待处理队列', 'Restore this dismissed candidate back to pending')}">${tr('找回', 'Restore')}</button>` : '')
+                : `<button class="btn sm ok" type="button" data-toggle-publish="${escapeHtml(cKey)}" ${busyCand ? 'disabled' : ''} data-tip="${tr('展开表单将该候选发布为正式 Wiki 条目', 'Open form to publish this candidate to Wiki')}">${openPub ? tr('收起', 'Close') : tr('发布', 'Publish')}</button>
               <button class="btn sm" type="button" data-toggle-route="${escapeHtml(cKey)}" ${busyCand ? 'disabled' : ''} data-tip="${tr('将该候选分流至 Wiki、Skill 设计或确定性检查并记录状态', 'Route this candidate to Wiki, Skill design, or deterministic check')}">${openRoute ? tr('收起', 'Close') : tr('路由', 'Route')}</button>
+              ${canDismissCandidates && dismissible ? `<button class="btn sm ghost" type="button" data-dismiss-candidate-id="${escapeHtml(cid)}" data-dismiss-candidate-closeout="${escapeHtml(cand.closeoutId || '')}" ${busyCand ? 'disabled' : ''} data-tip="${tr('忽略这条提炼候选并移出待处理，后续可在「已忽略」分组中找回', 'Dismiss this harvest candidate; restore it later from the Dismissed tab')}">${tr('忽略', 'Dismiss')}</button>` : ''}`}
             </div>
           </div>
-          ${openPub ? `<form class="inline-form" data-publish-form="${escapeHtml(cKey)}" data-closeout-id="${escapeHtml(cand.closeoutId || '')}" data-candidate-id="${escapeHtml(cid)}">
+          ${!dismissed && openPub ? `<form class="inline-form" data-publish-form="${escapeHtml(cKey)}" data-closeout-id="${escapeHtml(cand.closeoutId || '')}" data-candidate-id="${escapeHtml(cid)}">
             <div><label class="field-label">${tr('Wiki 标题', 'Wiki Title')}</label><input class="input" name="title" value="${escapeHtml(defaultTitle)}" required /></div>
             <div class="field-row">
               <input class="input" name="entry" placeholder="${tr('可选条目路径（如 entries/my-guide）', 'Optional entry path (e.g. entries/my-guide)')}" value="${escapeHtml(cand.entry || '')}" />
@@ -689,18 +708,20 @@ function buildTriageCandidatesSection(addTriageSection, ctx) {
               <button class="btn sm primary" type="submit" ${busyCand ? 'disabled' : ''}>${tr('确认发布', 'Publish')}</button>
             </div>
           </form>` : ''}
-          ${openRoute ? `<form class="inline-form" data-route-form="${escapeHtml(cKey)}" data-closeout-id="${escapeHtml(cand.closeoutId || '')}" data-candidate-id="${escapeHtml(cid)}">
+          ${!dismissed && openRoute ? `<form class="inline-form" data-route-form="${escapeHtml(cKey)}" data-closeout-id="${escapeHtml(cand.closeoutId || '')}" data-candidate-id="${escapeHtml(cid)}">
             <div class="field-row">
               <select class="select" name="route" style="flex:1;">
                 <option value="wiki" ${rs && rs.route === 'wiki' ? 'selected' : ''}>${tRoute('wiki')}</option>
                 <option value="skill-design" ${rs && rs.route === 'skill-design' ? 'selected' : ''}>${tRoute('skill-design')}</option>
                 <option value="skill-addition" ${rs && rs.route === 'skill-addition' ? 'selected' : ''}>${tRoute('skill-addition')}</option>
                 <option value="deterministic-check" ${rs && rs.route === 'deterministic-check' ? 'selected' : ''}>${tRoute('deterministic-check')}</option>
+                ${canDismissCandidates && dismissible ? `<option value="dismissed" ${rs && rs.route === 'dismissed' ? 'selected' : ''}>${tRoute('dismissed')}</option>` : ''}
               </select>
               <select class="select" name="status" style="flex:1;">
                 <option value="routed" ${!rs || rs.status === 'routed' ? 'selected' : ''}>${tStatus('routed')}</option>
                 <option value="applied" ${rs && rs.status === 'applied' ? 'selected' : ''}>${tStatus('applied')}</option>
                 <option value="rolled_back" ${rs && rs.status === 'rolled_back' ? 'selected' : ''}>${tStatus('rolled_back')}</option>
+                ${canDismissCandidates && dismissible ? `<option value="dismissed" ${rs && rs.status === 'dismissed' ? 'selected' : ''}>${tStatus('dismissed')}</option>` : ''}
               </select>
               <select class="select" name="scope" style="width:96px;">
                 <option value="project">${tScope('project')}</option>
@@ -710,6 +731,9 @@ function buildTriageCandidatesSection(addTriageSection, ctx) {
             <div class="field-row">
               <input class="input" name="skillId" placeholder="${tr('可选目标 Skill ID（如 ew-orchestrate）', 'Optional target Skill ID (e.g. ew-orchestrate)')}" value="${escapeHtml((rs && rs.skill_id) || '')}" />
             </div>
+            ${canDismissCandidates ? `<div class="field-row">
+              <input class="input" name="reason" placeholder="${tr('可选原因（如：重复 / 已被现有条目覆盖）', 'Optional reason (e.g. duplicate / covered by existing entry)')}" value="${escapeHtml((rs && rs.reason) || '')}" />
+            </div>` : ''}
             <div class="field-row" style="justify-content:flex-end;">
               <button class="btn sm ghost" type="button" data-cancel-triage-form>${tr('取消', 'Cancel')}</button>
               <button class="btn sm primary" type="submit" ${busyCand ? 'disabled' : ''}>${tr('确认路由', 'Save Route')}</button>
@@ -718,16 +742,28 @@ function buildTriageCandidatesSection(addTriageSection, ctx) {
         </div>`;
       }).join('')
       : `<div class="empty">${candidateFilter === 'pending'
-        ? (handledHarvestCandidates.length
-          ? tr(`当前暂无未处理候选，可切换到「已路由」查看 ${handledHarvestCandidates.length} 条记录`, `No pending candidates — switch to Handled to view ${handledHarvestCandidates.length} routed item(s)`)
-          : tr('当前暂无提炼候选', 'No harvest candidates'))
-        : tr('当前筛选下暂无候选记录', 'No candidates in this filter')}</div>`;
-    const candBadgeHtml = harvestCandidates.length > 0
-      ? `<span class="pill">${harvestCandidates.length}</span>${handledHarvestCandidates.length ? `<span class="pill ok">${handledHarvestCandidates.length} ${tr('已路由', 'handled')}</span>` : ''}`
-      : `<span class="pill ok">${handledHarvestCandidates.length} ${tr('已路由', 'handled')}</span>`;
+        ? (handledHarvestCandidates.length && dismissedHarvestCandidates.length
+          ? tr(`当前暂无未处理候选，可切换到「已路由」查看 ${handledHarvestCandidates.length} 条记录，或切换到「已忽略」找回 ${dismissedHarvestCandidates.length} 条记录`, `No pending candidates — switch to Handled (${handledHarvestCandidates.length}) or Dismissed (${dismissedHarvestCandidates.length})`)
+          : handledHarvestCandidates.length
+            ? tr(`当前暂无未处理候选，可切换到「已路由」查看 ${handledHarvestCandidates.length} 条记录`, `No pending candidates — switch to Handled to view ${handledHarvestCandidates.length} routed item(s)`)
+            : dismissedHarvestCandidates.length
+              ? tr(`当前暂无未处理候选，可切换到「已忽略」查看或找回 ${dismissedHarvestCandidates.length} 条记录`, `No pending candidates — switch to Dismissed to inspect or restore ${dismissedHarvestCandidates.length} item(s)`)
+              : tr('当前暂无提炼候选', 'No harvest candidates'))
+        : candidateFilter === 'dismissed'
+          ? tr('当前暂无已忽略候选', 'No dismissed candidates')
+          : tr('当前筛选下暂无候选记录', 'No candidates in this filter')}</div>`;
+    const candBadgeParts = [];
+    if (harvestCandidates.length > 0) candBadgeParts.push(`<span class="pill">${harvestCandidates.length}</span>`);
+    if (handledHarvestCandidates.length > 0) candBadgeParts.push(`<span class="pill ok">${handledHarvestCandidates.length} ${tr('已路由', 'handled')}</span>`);
+    if (dismissedHarvestCandidates.length > 0) candBadgeParts.push(`<span class="pill">${dismissedHarvestCandidates.length} ${tr('已忽略', 'dismissed')}</span>`);
+    const candBadgeHtml = candBadgeParts.length
+      ? candBadgeParts.join('')
+      : `<span class="pill ok">0 ${tr('已路由', 'handled')}</span>`;
     addTriageSection(
       'candidates',
-      `${tr('提炼候选', 'Harvest Candidates')} ${helpIcon(tr('从已完成会话中提炼出的经验、规则或 Wiki 建议草案，经审核决定发布到 Wiki 或路由至 Skill 改进。默认仅统计未处理候选，已路由项可切换查看。', 'Candidates extracted from completed sessions ready to publish or route. Pending count excludes already-routed/applied candidates.'))}`,
+      `${tr('提炼候选', 'Harvest Candidates')} ${helpIcon(canDismissCandidates
+        ? tr('从已完成会话中提炼出的经验、规则或 Wiki 建议草案，经审核可发布到 Wiki、路由至 Skill 改进，或忽略移出待办并随时在「已忽略」中找回。', 'Candidates extracted from completed sessions ready to publish, route, or dismiss (restorable anytime from Dismissed).')
+        : tr('从已完成会话中提炼出的经验、规则或 Wiki 建议草案，经审核决定发布到 Wiki 或路由至 Skill 改进。默认仅统计未处理候选，已路由项可切换查看。', 'Candidates extracted from completed sessions ready to publish or route. Pending count excludes already-routed/applied candidates.'))}`,
       candidatesBtnHtml,
       `${candidateFilterBarHtml}${candidateRowsHtml}`,
       candBadgeHtml,
@@ -1203,7 +1239,9 @@ function renderTriageTab(body, d, counts) {
     (h.candidates || []).map((c) => ({ closeoutId: h.closeoutId, sessionId: h.sessionId, ...c })),
   );
   const harvestCandidates = allHarvestCandidates.filter(isHarvestCandidatePending);
-  const handledHarvestCandidates = allHarvestCandidates.filter((c) => !isHarvestCandidatePending(c));
+  const dismissedHarvestCandidates = allHarvestCandidates.filter(isHarvestCandidateDismissed);
+  const handledHarvestCandidates = allHarvestCandidates.filter((c) => !isHarvestCandidatePending(c) && !isHarvestCandidateDismissed(c));
+  const resolvedHarvestCount = handledHarvestCandidates.length + dismissedHarvestCandidates.length;
   const workflowCloseoutSessionIds = new Set(closeoutJobs.map((j) => j.session_id).filter(Boolean));
   const queuedSessionIds = new Set(pendingCloseoutJobs.map((j) => j.session_id));
   const totalPending = changes.length + conflicts.length + reminders.length + unharvested.length + pendingCloseoutJobs.length + pendingHookJobs.length + harvestCandidates.length;
@@ -1215,10 +1253,10 @@ function renderTriageTab(body, d, counts) {
   const showConflicts = tf === 'all' || tf === 'conflicts';
   const showOps = tf === 'all' || tf === 'ops';
   const showCloseoutsSection = showOps && (pendingCloseoutJobs.length > 0 || (tf === 'ops' && doneCloseoutJobs.length > 0));
-  const showCandidatesSection = showHarvests && (harvestCandidates.length > 0 || (tf === 'harvests' && handledHarvestCandidates.length > 0));
+  const showCandidatesSection = showHarvests && (harvestCandidates.length > 0 || (tf === 'harvests' && resolvedHarvestCount > 0));
   const showHookJobsSection = showOps && (pendingHookJobs.length > 0 || (tf === 'ops' && (doneHookJobs.length > 0 || dismissedHookJobs.length > 0)));
   const visibleCount = (showChanges ? changes.length + (tf === 'changes' ? appliedChanges.length : 0) : 0)
-    + (showHarvests ? harvestCandidates.length + (tf === 'harvests' ? handledHarvestCandidates.length : 0) : 0)
+    + (showHarvests ? harvestCandidates.length + (tf === 'harvests' ? resolvedHarvestCount : 0) : 0)
     + (showConflicts ? conflicts.length : 0)
     + (showOps ? opsCount + (tf === 'ops' ? doneOpsCount : 0) : 0);
 
@@ -1239,7 +1277,7 @@ function renderTriageTab(body, d, counts) {
     showOps, showCloseoutsSection, unharvested, closeoutJobs, pendingCloseoutJobs, doneCloseoutJobs, queuedSessionIds, tipJumpWorkflow,
   });
   buildTriageCandidatesSection(addTriageSection, {
-    showCandidatesSection, harvestCandidates, handledHarvestCandidates, allHarvestCandidates, workflowCloseoutSessionIds, tipJumpWorkflow, tipJumpHost,
+    showCandidatesSection, harvestCandidates, handledHarvestCandidates, dismissedHarvestCandidates, allHarvestCandidates, workflowCloseoutSessionIds, tipJumpWorkflow, tipJumpHost,
   });
   if (showChanges && changes.length) {
     const changesBtnHtml = renderSkillActionButton({
@@ -1313,7 +1351,7 @@ function renderTriageTab(body, d, counts) {
         ${[
           { id: 'all', label: `${tr('全部', 'All')} (${totalPending})` },
           { id: 'changes', label: `${tr('Wiki 草案', 'Wiki Proposals')} (${changes.length}${appliedChanges.length ? `/${allWikiChanges.length}` : ''})` },
-          { id: 'harvests', label: `${tr('收尾候选', 'Candidates')} (${harvestCandidates.length}${handledHarvestCandidates.length ? `/${allHarvestCandidates.length}` : ''})` },
+          { id: 'harvests', label: `${tr('收尾候选', 'Candidates')} (${harvestCandidates.length}${resolvedHarvestCount ? `/${allHarvestCandidates.length}` : ''})` },
           { id: 'conflicts', label: `${tr('冲突', 'Conflicts')} (${conflicts.length})` },
           { id: 'ops', label: `${tr('提醒/作业', 'Ops & Jobs')} (${opsCount}${doneOpsCount ? `/${opsCount + doneOpsCount}` : ''})` },
         ].map((f) => `<button type="button" class="chip ${tf === f.id ? 'active' : ''}" data-triage-filter="${f.id}">${escapeHtml(f.label)}</button>`).join('')}
@@ -1353,7 +1391,7 @@ function bindTriageTabEvents(body, ctx) {
   body.querySelectorAll('[data-candidate-filter]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const next = btn.dataset.candidateFilter;
-      state.candidateFilter = next === 'done' || next === 'all' ? next : 'pending';
+      state.candidateFilter = next === 'done' || next === 'dismissed' || next === 'all' ? next : 'pending';
       renderBody();
     });
   });
@@ -1743,6 +1781,7 @@ function bindTriageTabEvents(body, ctx) {
       const status = String(fd.get('status') || 'routed');
       const scope = String(fd.get('scope') || 'project') === 'global' ? 'global' : 'project';
       const skillId = String(fd.get('skillId') || '').trim();
+      const reason = String(fd.get('reason') || '').trim();
       state.runningKey = `cand:${key}`;
       state.notice = null;
       renderBody();
@@ -1754,6 +1793,7 @@ function bindTriageTabEvents(body, ctx) {
           status,
           scope,
           ...(skillId ? { skillId } : {}),
+          ...(reason ? { reason } : {}),
         };
         await api('POST', '/api/v1/candidates/route', { body: payload });
         state.triageOpen.routeKey = null;
@@ -1763,6 +1803,48 @@ function bindTriageTabEvents(body, ctx) {
       } finally {
         state.runningKey = null;
         await refreshAll();
+      }
+    });
+  });
+  body.querySelectorAll('[data-dismiss-candidate-id]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const closeoutId = btn.dataset.dismissCandidateCloseout || '';
+      const candidateId = btn.dataset.dismissCandidateId || '';
+      if (!closeoutId || !candidateId) return;
+      btn.disabled = true;
+      try {
+        const res = await api('POST', '/api/v1/candidates/dismiss', { body: { closeoutId, candidateId } });
+        state.notice = {
+          tone: 'ok',
+          title: tr(`已忽略 ${(res && res.dismissed) ?? 1} 条提炼候选`, `Dismissed ${(res && res.dismissed) ?? 1} harvest candidate(s)`),
+          detail: tr('可在「收尾候选 → 已忽略」中随时找回', 'Restore anytime from Candidates → Dismissed'),
+        };
+        await refreshAll();
+      } catch (err) {
+        btn.disabled = false;
+        state.notice = { tone: 'err', title: tr('忽略候选失败', 'Failed to dismiss candidate'), detail: err instanceof Error ? err.message : String(err) };
+        renderBody();
+      }
+    });
+  });
+  body.querySelectorAll('[data-restore-candidate-id]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const closeoutId = btn.dataset.restoreCandidateCloseout || '';
+      const candidateId = btn.dataset.restoreCandidateId || '';
+      if (!closeoutId || !candidateId) return;
+      btn.disabled = true;
+      try {
+        const res = await api('POST', '/api/v1/candidates/restore', { body: { closeoutId, candidateId } });
+        state.notice = {
+          tone: 'ok',
+          title: tr(`已找回 ${(res && res.restored) ?? 1} 条提炼候选`, `Restored ${(res && res.restored) ?? 1} harvest candidate(s)`),
+          detail: candidateId.slice(0, 14),
+        };
+        await refreshAll();
+      } catch (err) {
+        btn.disabled = false;
+        state.notice = { tone: 'err', title: tr('找回候选失败', 'Failed to restore candidate'), detail: err instanceof Error ? err.message : String(err) };
+        renderBody();
       }
     });
   });

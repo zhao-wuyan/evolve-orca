@@ -101,6 +101,13 @@ const CLI_FEATURE_SPECS = [
     check: () => hasBackendCapability('hook-jobs-dismiss'),
   },
   {
+    id: 'candidatesDismiss',
+    label: ['提炼候选忽略与找回', 'Harvest Candidates Dismiss & Restore'],
+    desc: ['支持单条忽略（可附原因）或通过路由忽略提炼候选，并可在「已忽略」分组中随时找回。', 'Dismiss harvest candidates individually (or with a reason via route) and restore them anytime from the Dismissed tab.'],
+    requirement: ['需 Panel 能力 candidates-dismiss（PR #15）', 'Requires panel capability candidates-dismiss (PR #15)'],
+    check: () => hasBackendCapability('candidates-dismiss'),
+  },
+  {
     id: 'panelEvents',
     label: ['实时事件流（SSE）', 'Live Event Stream (SSE)'],
     desc: ['后端状态变化时通过 SSE 实时推送刷新信号。', 'Pushes live refresh signals via SSE when backend state changes.'],

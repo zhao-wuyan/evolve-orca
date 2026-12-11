@@ -198,6 +198,11 @@ function isJobDone(job) {
   return Boolean(job && (job.state === 'done' || job.state === 'completed' || job.state === 'dismissed'));
 }
 
+function isHarvestCandidateDismissed(cand) {
+  const rs = cand && cand.route_state;
+  return Boolean(rs && String(rs.status || '').toLowerCase() === 'dismissed');
+}
+
 function isHarvestCandidatePending(cand) {
   const rs = cand && cand.route_state;
   if (!rs || !rs.route) return true;

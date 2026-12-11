@@ -17,10 +17,17 @@ keywords:
   - statusBar
   - popover
   - controls
+  - 折叠
+  - 拖拽排序
+  - scrollbar-gutter
 sources:
   - evolve-orca@e287086:src/panel/core/controls.js
   - evolve-orca@e287086:src/panel/core/mermaid.js
   - evolve-orca@d708320:src/panel/tabs/kb.js,evolve-orca@d708320:src/panel/core/navigation.js,evolve-orca@d708320:src/panel/core/state.js
+  - evolve-orca@37e3df8:src/panel/core/navigation.js,evolve-orca@37e3df8:src/panel/styles/widgets.css
+  - receipt:evolve-orca:conv-agy-07491277-a214-4a4d-9f0b-73d5d69830f0-3cfcc5e65d25#agy:07491277-a214-4a4d-9f0b-73d5d69830f0:133
+  - receipt:evolve-orca:conv-agy-07491277-a214-4a4d-9f0b-73d5d69830f0-3cfcc5e65d25#agy:07491277-a214-4a4d-9f0b-73d5d69830f0:137
+  - receipt:evolve-orca:conv-agy-07491277-a214-4a4d-9f0b-73d5d69830f0-3cfcc5e65d25#agy:07491277-a214-4a4d-9f0b-73d5d69830f0:161
 type: other
 promoted_from:
   - ac30a016549628b0392baf97b660592eedf6f7d0841a30bd8df3fb1e3c78ba87
@@ -67,6 +74,14 @@ Orca Host API 1.10 不支持插件贡献的状态栏项打开 popover：`contrib
 - 主题墙收口为单个 Combobox Popover（`#kb-topic-trigger`）：本地即时搜索全部主题（不硬截前 12 条）、键盘上下选择、Esc/点击外部关闭、按条目数降序、只显示非零层级分布；选中截断展示 + 一键清除 ×，hover 显示完整 topic；窄屏自动左对齐防裁切。
 - **下拉态保护**：弹层打开期间后台 SSE/prefetch 刷新不得将其关闭（state.js/api.js/main.js 三处协同护住 open 态）。
 - 展示层用 `formatTopicLabel()` 自动清洗 slug 中嵌入的 36 位 UUID；查询与 API 传参仍严格使用原始 topic。
+
+## 可折叠与可排序模块引擎（用户偏好，2026-12-11）
+
+- 多模块页（待处理 / 健康度 / 代码图）统一用共享模块引擎：拖拽把手 + 上/下移按钮 + 折叠箭头；拖拽只从标题栏触发，避免选中文本或表单输入时误拖。
+- 折叠状态与模块顺序按 session/workspace 持久化到 `orca.storage`，旧 key 平滑迁移；首次加载用启发式默认（进行中展开、已完成且条目多则折叠）。
+- 折叠就地切换 DOM 可见性，禁止整页 `renderBody()` / `innerHTML` 重建；长列表详情用原生 `<details>` 默认折叠 + 计数摘要，按 ID 去重后显示 `xN`。
+- 可滚动容器加 `scrollbar-gutter: stable`，flex 列子项加 `flex-shrink: 0`，避免滚动条出现/消失导致横向跳动。
+- 长列表同时提供顶部和底部分页控件，避免用户滚回顶部翻页。
 
 ## 相关条目
 - [[entry-20b81f3571]] — 手册 §四 UI 模式与移动端适配

@@ -140,6 +140,7 @@ const ENUM_MAP = {
     'skill-design': ['Skill 设计', 'Skill design'],
     'skill-addition': ['Skill 增补', 'Skill addition'],
     'deterministic-check': ['确定性检查', 'Deterministic check'],
+    dismissed: ['已忽略', 'Dismissed'],
   },
   verdict: {
     proceed: ['继续 (proceed)', 'Proceed'],

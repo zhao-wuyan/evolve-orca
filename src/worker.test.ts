@@ -307,6 +307,8 @@ test('orca-plugin.json and panel.html satisfy G1-G5 workbench contracts', () => 
     '/api/v1/wiki/apply',
     '/api/v1/candidates/publish',
     '/api/v1/candidates/route',
+    '/api/v1/candidates/dismiss',
+    '/api/v1/candidates/restore',
     '/api/v1/conflicts/resolve',
     '/api/v1/kb/item',
     '/api/v1/kb/feedback',
@@ -1695,7 +1697,7 @@ test('CLI capability matrix dynamically enables/disables features across v0.10, 
   assert.equal(plainV12.kbHtml.includes('data-kb-tier='), false, 'plain v0.12.0 must hide tier filter chips')
   assert.equal(plainV12.kbHtml.includes('id="kb-topic-trigger"'), false, 'plain v0.12.0 must hide topic dropdown')
   assert.ok(plainV12.telHtml.includes('id="btn-consolidate-run"'), 'plain v0.12.0 keeps CLI consolidate controls in Telemetry')
-  assert.ok(plainV12.docHtml.includes('id="doctor-feature-support-card"') && plainV12.docHtml.includes('5/7'), 'Doctor card should show 5/7 enabled on plain v0.12.0')
+  assert.ok(plainV12.docHtml.includes('id="doctor-feature-support-card"') && plainV12.docHtml.includes('5/8'), 'Doctor card should show 5/8 enabled on plain v0.12.0')
 
   // 2) v0.12.0 + PR #6 (with kb-tiers and kb-consolidate)
   const pr6V12 = evalScenario(
@@ -1710,7 +1712,7 @@ test('CLI capability matrix dynamically enables/disables features across v0.10, 
   )
   assert.equal(pr6V12.flags.kbTierFilter, true)
   assert.equal(pr6V12.sanitizedState.kbTier, 'fuzzy')
-  assert.ok(pr6V12.docHtml.includes('6/7'), 'Doctor card should show 6/7 enabled when kb-tiers is present without hook-jobs-dismiss')
+  assert.ok(pr6V12.docHtml.includes('6/8'), 'Doctor card should show 6/8 enabled when kb-tiers is present without hook/candidate dismiss')
 
   // 2b) v0.12.0 + PR #6 + PR #14 (with hook-jobs-dismiss)
   const pr14V12 = evalScenario(
@@ -1723,7 +1725,20 @@ test('CLI capability matrix dynamically enables/disables features across v0.10, 
     },
     { makeEl: makeStubEl, withLintTiers: true },
   )
-  assert.ok(pr14V12.docHtml.includes('7/7'), 'Doctor card should show 7/7 enabled when hook-jobs-dismiss is also present')
+  assert.ok(pr14V12.docHtml.includes('7/8'), 'Doctor card should show 7/8 enabled when hook-jobs-dismiss is present without candidates-dismiss')
+
+  // 2c) v0.12.0 + PR #6 + PR #14 + PR #15 (with candidates-dismiss)
+  const pr15V12 = evalScenario(
+    {
+      state: 'connected',
+      version: '0.12.0',
+      apiVersion: 1,
+      capabilities: ['triage', 'hook-jobs-dismiss', 'candidates-dismiss', 'kb', 'kb-tiers', 'kb-consolidate', 'telemetry', 'sessions', 'codegraph', 'doctor', 'events'],
+      workspace: { path: '/repo' },
+    },
+    { makeEl: makeStubEl, withLintTiers: true },
+  )
+  assert.ok(pr15V12.docHtml.includes('8/8'), 'Doctor card should show 8/8 enabled when candidates-dismiss is also present')
 
   // 3) Legacy v0.10.0 (no capabilities, no apiVersion)
   const legacyV10 = evalScenario(
@@ -1746,7 +1761,7 @@ test('CLI capability matrix dynamically enables/disables features across v0.10, 
   })
   assert.equal(legacyV10.telHtml.includes('id="btn-consolidate-run"'), false, 'legacy v0.10.0 must hide consolidate controls')
   assert.equal(legacyV10.docHtml.includes('name="batchCompare"'), false, 'legacy v0.10.0 must hide batchCompare setting')
-  assert.ok(legacyV10.docHtml.includes('0/7'), 'Doctor card should report 0/7 enabled on legacy v0.10.0')
+  assert.ok(legacyV10.docHtml.includes('0/8'), 'Doctor card should report 0/8 enabled on legacy v0.10.0')
 })
 
 test('resolveOrcaCliSpec, parseOrcaCliJson, and buildOrcaAgentLaunchArgs validate safely', () => {
@@ -8470,6 +8485,242 @@ test('triage hook jobs support dismiss-all, per-row dismiss, dismissed filter ta
       { method: 'POST', path: '/api/v1/hook-jobs/dismiss', body: { id: 'a'.repeat(64) } },
       { method: 'POST', path: '/api/v1/hook-jobs/restore', body: {} },
       { method: 'POST', path: '/api/v1/hook-jobs/restore', body: { id: 'b'.repeat(64) } },
+    ],
+  )
+})
+
+test('triage harvest candidates support capability-gated dismiss/restore, reason display, and dismissed filter', async () => {
+  const vm = await import('node:vm')
+  const apiCalls: Array<{ method: string; path: string; body: unknown }> = []
+
+  const makeEl = (id = '') => {
+    const listeners = new Map<string, Array<(e?: unknown) => unknown>>()
+    return {
+      id,
+      innerHTML: '',
+      textContent: '',
+      disabled: false,
+      dataset: {} as Record<string, string>,
+      style: {} as Record<string, string>,
+      classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+      addEventListener(ev: string, fn: (e?: unknown) => unknown) {
+        const list = listeners.get(ev) || []
+        list.push(fn)
+        listeners.set(ev, list)
+      },
+      async click() {
+        for (const fn of [...(listeners.get('click') || [])]) {
+          await fn({ preventDefault() {}, stopPropagation() {} })
+        }
+      },
+      setAttribute() {},
+      removeAttribute() {},
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      closest: () => null,
+    }
+  }
+
+  const byId = new Map<string, ReturnType<typeof makeEl>>()
+  const getEl = (id: string) => {
+    let el = byId.get(id)
+    if (!el) {
+      el = makeEl(id)
+      byId.set(id, el)
+    }
+    return el
+  }
+
+  const ctx: Record<string, unknown> = {
+    document: {
+      getElementById: getEl,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+      body: makeEl('body'),
+      documentElement: makeEl('html'),
+    },
+    window: {
+      orca: { locale: 'zh-CN', plugin: { request: async () => ({}) } },
+      localStorage: { getItem: () => null, setItem() {} },
+      addEventListener() {},
+    },
+    navigator: { language: 'zh-CN' },
+    localStorage: { getItem: () => null, setItem() {} },
+    setTimeout,
+    clearTimeout,
+    Map,
+    Set,
+    Array,
+    Object,
+    Number,
+    String,
+    Boolean,
+    Math,
+    JSON,
+    RegExp,
+    Error,
+    Promise,
+    console,
+    apiCalls,
+    byId,
+  }
+
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/capabilities.js',
+    'src/panel/tabs/triage.js',
+  ]
+  const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+
+  const out = await vm.runInNewContext(
+    `(async function() {
+      ${combined}
+      state.lang = 'zh-CN';
+      function renderNoticeBanner() { return ''; }
+      function bindNoticeClose() {}
+      function bindReorderableModules() {}
+      function bindSkillActionButtons() {}
+      function bindSkillActionMenus() {}
+      function renderSkillActionButton() { return ''; }
+      function renderReorderableModules(modDefs) {
+        const ids = Object.keys(modDefs);
+        return {
+          visibleIds: ids,
+          html: ids.map((k) => modDefs[k].controlsHtml + '\\n' + modDefs[k].badgeHtml + '\\n' + modDefs[k].bodyHtml).join('\\n'),
+        };
+      }
+      async function api(method, path, opts) {
+        apiCalls.push({ method, path, body: opts && opts.body });
+        if (path === '/api/v1/candidates/dismiss') return { dismissed: 1 };
+        if (path === '/api/v1/candidates/restore') return { restored: 1 };
+        return {};
+      }
+      let refreshCount = 0;
+      async function refreshAll() { refreshCount += 1; }
+      function renderBody() {}
+
+      const closeoutId = '1'.repeat(64);
+      const pendingCandId = 'a'.repeat(64);
+      const dismissedCandId = 'b'.repeat(64);
+      const routedCandId = 'c'.repeat(64);
+      const triageData = {
+        pendingChanges: [],
+        conflicts: [],
+        reminders: [],
+        unharvested: [],
+        closeoutJobs: [],
+        hookJobs: [],
+        harvests: [{
+          closeoutId,
+          sessionId: 'sess-cand-1',
+          candidates: [
+            { id: pendingCandId, title: 'Pending candidate', content: 'Needs triage' },
+            { id: dismissedCandId, title: 'Dismissed candidate', content: 'Duplicate detail', route_state: { route: 'dismissed', status: 'dismissed', reason: 'covered by existing wiki' } },
+            { id: routedCandId, title: 'Routed candidate', content: 'Already handled', route_state: { route: 'wiki', status: 'applied' } },
+          ],
+        }],
+      };
+
+      // 1. Unsupported CLI hides dismiss/restore buttons and dismissed filter chip (when no dismissed candidates)
+      state.status = { capabilities: ['triage', 'kb'] };
+      state.triageFilter = 'harvests';
+      state.candidateFilter = 'pending';
+      const bodyUnsupported = document.getElementById('cand-body-unsupported');
+      renderTriageTab(bodyUnsupported, {
+        ...triageData,
+        harvests: [{ ...triageData.harvests[0], candidates: [triageData.harvests[0].candidates[0], triageData.harvests[0].candidates[2]] }],
+      }, null);
+      const unsupportedHtml = bodyUnsupported.innerHTML;
+
+      // 2. Supported CLI renders per-row dismiss button and dismissed filter chip
+      byId.clear();
+      state.status = { capabilities: ['triage', 'candidates-dismiss'] };
+      state.candidateFilter = 'pending';
+      const bodyPending = document.getElementById('cand-body-pending');
+      const dismissBtn = { disabled: false, dataset: { dismissCandidateId: pendingCandId, dismissCandidateCloseout: closeoutId }, _fn: null, addEventListener(_e, fn) { this._fn = fn; } };
+      const restoreBtn = { disabled: false, dataset: { restoreCandidateId: dismissedCandId, restoreCandidateCloseout: closeoutId }, _fn: null, addEventListener(_e, fn) { this._fn = fn; } };
+      bodyPending.querySelectorAll = (sel) => {
+        if (sel === '[data-dismiss-candidate-id]') return [dismissBtn];
+        if (sel === '[data-restore-candidate-id]') return [restoreBtn];
+        return [];
+      };
+      renderTriageTab(bodyPending, triageData, null);
+      const pendingHtml = bodyPending.innerHTML;
+
+      await dismissBtn._fn();
+      await restoreBtn._fn();
+
+      // 3. Switching to dismissed filter renders dismissed candidate + reason + restore button
+      state.candidateFilter = 'dismissed';
+      const bodyDismissed = document.getElementById('cand-body-dismissed');
+      renderTriageTab(bodyDismissed, triageData, null);
+      const dismissedHtml = bodyDismissed.innerHTML;
+
+      // 3b. Switching to handled (done) filter hides per-row dismiss button on already routed/applied rows
+      state.candidateFilter = 'done';
+      const bodyDone = document.getElementById('cand-body-done');
+      renderTriageTab(bodyDone, triageData, null);
+      const doneHtml = bodyDone.innerHTML;
+
+      // 4. Only dismissed candidates remaining still keeps card visible under harvests tab
+      state.candidateFilter = 'dismissed';
+      const onlyDismissedData = {
+        ...triageData,
+        harvests: [{ ...triageData.harvests[0], candidates: [triageData.harvests[0].candidates[1]] }],
+      };
+      const bodyOnlyDismissed = document.getElementById('cand-body-only-dismissed');
+      renderTriageTab(bodyOnlyDismissed, onlyDismissedData, null);
+      const onlyDismissedHtml = bodyOnlyDismissed.innerHTML;
+
+      return {
+        unsupportedHtml,
+        pendingHtml,
+        dismissedHtml,
+        doneHtml,
+        onlyDismissedHtml,
+        refreshCount,
+        isPending: isHarvestCandidatePending(triageData.harvests[0].candidates[0]),
+        isDismissedPending: isHarvestCandidatePending(triageData.harvests[0].candidates[1]),
+        isDismissedFlag: isHarvestCandidateDismissed(triageData.harvests[0].candidates[1]),
+        routeLabel: tRoute('dismissed'),
+      };
+    })()`,
+    ctx,
+  ) as {
+    unsupportedHtml: string
+    pendingHtml: string
+    dismissedHtml: string
+    doneHtml: string
+    onlyDismissedHtml: string
+    refreshCount: number
+    isPending: boolean
+    isDismissedPending: boolean
+    isDismissedFlag: boolean
+    routeLabel: string
+  }
+
+  assert.equal(out.isPending, true)
+  assert.equal(out.isDismissedPending, false, 'dismissed candidate must be excluded from pending counts')
+  assert.equal(out.isDismissedFlag, true)
+  assert.equal(out.routeLabel, '已忽略')
+  assert.equal(out.unsupportedHtml.includes('data-dismiss-candidate-id='), false, 'per-row dismiss must be hidden when CLI lacks candidates-dismiss capability')
+  assert.equal(out.unsupportedHtml.includes('data-candidate-filter="dismissed"'), false, 'dismissed filter chip must be hidden when unsupported and no dismissed candidates exist')
+  assert.match(out.pendingHtml, /已忽略 \(1\)/, 'dismissed filter chip should display count')
+  assert.match(out.pendingHtml, /data-dismiss-candidate-id="/, 'pending candidate row should show per-row dismiss button')
+  assert.match(out.dismissedHtml, /Dismissed candidate/, 'dismissed filter should display dismissed candidate')
+  assert.match(out.dismissedHtml, /covered by existing wiki/, 'dismissed candidate row should display dismiss reason')
+  assert.match(out.dismissedHtml, /data-restore-candidate-id="/, 'dismissed candidate row should show restore button')
+  assert.match(out.doneHtml, /Routed candidate/, 'handled filter should display applied/routed candidate')
+  assert.equal(out.doneHtml.includes('data-dismiss-candidate-id='), false, 'already applied/routed candidates must not expose per-row dismiss button')
+  assert.match(out.onlyDismissedHtml, /Dismissed candidate/, 'harvests view must keep candidates card visible when only dismissed candidates exist')
+  assert.equal(out.refreshCount, 2)
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(apiCalls)),
+    [
+      { method: 'POST', path: '/api/v1/candidates/dismiss', body: { closeoutId: '1'.repeat(64), candidateId: 'a'.repeat(64) } },
+      { method: 'POST', path: '/api/v1/candidates/restore', body: { closeoutId: '1'.repeat(64), candidateId: 'b'.repeat(64) } },
     ],
   )
 })
