@@ -1,0 +1,16 @@
+src/worker.test.ts
+  h_7f727d5a3fe0e5 1024-1045
+src/worker.ts
+  h_7f727d5a3fe0e5 1059,1061,1067,1080,2256,2682,2731,2736-2757,3305-3349
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "41f713712e709555a386cc5aedc05c84802e76d6",
+  "prompts": {},
+  "humans": {
+    "h_7f727d5a3fe0e5": {
+      "author": "诏无言 <59789646+zhao-wuyan@users.noreply.github.com>"
+    }
+  }
+}
