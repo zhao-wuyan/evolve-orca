@@ -673,17 +673,26 @@ async function openArtifactModal(sessionId, artifactId, displayTitle, explicitRu
       && typeof window.orca.plugin.request === 'function',
     );
     let res = null;
-    if (isRunScopedFile && !matchedSealedByPath && canReadRunLocal) {
+    if (explicitRunId && isRunScopedFile && !matchedSealedByPath) {
+      // A bare path on the session API can resolve to a different Run.
+      if (!canReadRunLocal) {
+        throw new Error(tr('无法读取本轮 Run 文件', 'Cannot read files for this Run'));
+      }
       const localRes = await window.orca.plugin.request('panel.readRunFile', {
         sessionId,
         runId: String(explicitRunId),
         relativePath: cleanTargetRel,
       }, { timeoutMs: 12000 });
-      if (localRes && localRes.found && typeof localRes.content === 'string') {
-        res = localRes;
+      if (!localRes || !localRes.found || typeof localRes.content !== 'string') {
+        if (localRes && localRes.error && localRes.error !== `Run file not found: ${cleanTargetRel}`) {
+          throw new Error(localRes.error);
+        }
+        throw new Error(cleanTargetRel === 'report.md'
+          ? tr('本轮报告尚未生成', 'This Run has not generated a report yet')
+          : tr(`本轮文件不存在：${cleanTargetRel}`, `File not found in this Run: ${cleanTargetRel}`));
       }
-    }
-    if (!res) {
+      res = localRes;
+    } else {
       try {
         res = await api('GET', '/api/v1/sessions/artifact', {
           query: { sessionId, artifactId: queryArtifactId },

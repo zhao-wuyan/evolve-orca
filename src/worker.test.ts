@@ -8186,7 +8186,7 @@ test('vendored beautiful-mermaid SVG renderer covers 6 diagram types, offline th
   assert.doesNotMatch(res.fallbackHtml, /class="md-mermaid-block"/, 'unsupported diagram must not render broken mermaid block')
 })
 
-test('openArtifactModal resolves run-scoped report.md via panel.readRunFile for exact runId instead of latest run', async () => {
+async function renderRunReportForTest(runId: string, found: boolean) {
   const vm = await import('node:vm')
   const makeStubEl = () => ({
     innerHTML: '',
@@ -8205,20 +8205,27 @@ test('openArtifactModal resolves run-scoped report.md via panel.readRunFile for 
     querySelectorAll() { return [] },
   })
   const calls: Array<{ name: string; input: any }> = []
-  let apiCalls = 0
+  const apiCalls: string[] = []
+  const modalBody = makeStubEl()
   const ctx = {
-    document: { getElementById: () => makeStubEl(), addEventListener() {}, documentElement: { lang: 'zh-CN' } },
+    document: {
+      getElementById: (id: string) => id === 'artifact-modal-body' ? modalBody : makeStubEl(),
+      addEventListener() {},
+      documentElement: { lang: 'zh-CN' },
+    },
+    apiCalls,
+    runId,
     window: {
       addEventListener() {},
       orca: {
         locale: 'zh-CN',
         plugin: {
           async request(name: string, input: any) {
-            calls.push({ name, input })
-            if (name === 'panel.readRunFile' && input.runId === 'run-005' && input.relativePath === 'report.md') {
-              return { found: true, content: '# Run 005 Report\n\n```mermaid\nflowchart LR\n  A --> B\n```', path: 'report.md', sizeBytes: 58 }
+            calls.push({ name, input: { ...input } })
+            if (found && name === 'panel.readRunFile' && input.runId === 'run-010' && input.relativePath === 'report.md') {
+              return { found: true, content: '# Run 010 Report', path: 'report.md' }
             }
-            return { found: false }
+            return { found: false, error: 'Run file not found: report.md' }
           },
         },
       },
@@ -8248,26 +8255,48 @@ test('openArtifactModal resolves run-scoped report.md via panel.readRunFile for 
     'src/panel/tabs/sessions.js',
   ]
   const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
-  const out = await vm.runInNewContext(
+  await vm.runInNewContext(
     `(async function() {
       ${combined}
-      state.readerMode = 'modal';
-      state.wfDetail = { id: 'ew-supplement-grill', data: { artifacts: [] } };
+      state.lang = 'zh-CN';
+      state.readerMode = ${JSON.stringify(found ? 'modal' : 'editor')};
+      state.wfDetail = { id: 'session-1', data: { artifacts: [
+        { id: 'run-009-report', run_id: 'run-009', path: 'report.md' },
+      ] } };
       function getCurrentWsPath() { return '/repo'; }
-      async function api() { return { content: '# Wrong Latest Run 006' }; }
-      await openArtifactModal('ew-supplement-grill', 'report.md', 'run-005 / report.md', 'run-005');
-      return { text: state.artifactModal.text, title: state.artifactModal.title };
+      async function api(_method, _path, { query }) {
+        apiCalls.push(query.artifactId);
+        return { content: '# Run 009 Report', path: 'report.md' };
+      }
+      await openArtifactModal('session-1', 'report.md', runId + ' / report.md', runId);
     })()`,
     ctx,
-  ) as { text: string; title: string }
-
-  assert.equal(out.title, 'run-005 / report.md')
-  assert.match(out.text, /Run 005 Report/, 'must load run-005 report.md via panel.readRunFile instead of latest run')
-  assert.ok(
-    calls.some((c) => c.name === 'panel.readRunFile' && c.input.runId === 'run-005' && c.input.relativePath === 'report.md'),
-    'panel.readRunFile must be called with explicit runId=run-005',
   )
-  assert.equal(apiCalls, 0)
+
+  return { calls, apiCalls, html: modalBody.innerHTML }
+}
+
+test('openArtifactModal loads the exact Run report', async () => {
+  const { calls, apiCalls, html } = await renderRunReportForTest('run-010', true)
+  assert.deepEqual(calls, [{
+    name: 'panel.readRunFile',
+    input: { sessionId: 'session-1', runId: 'run-010', relativePath: 'report.md' },
+  }])
+  assert.deepEqual(apiCalls, [])
+  assert.match(html, /<h1>Run 010 Report<\/h1>/)
+})
+
+test('openArtifactModal reports a missing Run report without showing the previous one', async () => {
+  const { apiCalls, html } = await renderRunReportForTest('run-010', false)
+  assert.match(html, /本轮报告尚未生成/)
+  assert.doesNotMatch(html, /Run 009 Report/)
+  assert.deepEqual(apiCalls, [])
+})
+
+test('openArtifactModal uses the sealed artifact ID for a report belonging to the selected Run', async () => {
+  const { apiCalls, html } = await renderRunReportForTest('run-009', true)
+  assert.deepEqual(apiCalls, ['run-009-report'])
+  assert.match(html, /<h1>Run 009 Report<\/h1>/)
 })
 
 test('triage hook jobs support dismiss-all, per-row dismiss, dismissed filter tab, and restore with capability gating', async () => {
