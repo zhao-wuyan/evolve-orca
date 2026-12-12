@@ -1,0 +1,18 @@
+panel.html
+  h_7f727d5a3fe0e5 14894-14897,14903-14905,14907-14909,14911-14912
+src/panel/tabs/sessions.js
+  h_7f727d5a3fe0e5 676-680,686-692,694-695
+src/worker.test.ts
+  h_7f727d5a3fe0e5 8189,8208-8209,8211-8217,8224-8226,8228,8258,8261-8265,8267-8271,8275-8299
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7b441b37de6c6f86ea29be73b57b95a7fde14a08",
+  "prompts": {},
+  "humans": {
+    "h_7f727d5a3fe0e5": {
+      "author": "诏无言 <59789646+zhao-wuyan@users.noreply.github.com>"
+    }
+  }
+}
