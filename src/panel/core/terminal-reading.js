@@ -17,7 +17,7 @@ function rememberTerminalReading(map, key, value, limit) {
 }
 
 function terminalReadingSessionId(row) {
-  return row.omp?.sessionId || row.term?.orcaSessionId || '';
+  return row.omp?.sessionId || row.agy?.sessionId || row.term?.orcaSessionId || '';
 }
 
 function terminalReadingPrefs(row, scope = terminalScope()) {

@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process'
+import { agyHooks, listAgySessions } from './agy'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -84,12 +86,120 @@ test('terminal agent reads use the listed workspace identity and ignore older pr
     assert.equal((await worker.request('panel.readAgentConversation', { scope: other, sessionId: 'orca-123' })).available, false)
     assert.equal((await worker.request('panel.readAgentConversation', { scope, sessionId: 'provider-123' })).available, false)
     assert.equal((await worker.request('panel.installOmpBridge', { scope: other })).installed, false)
+    assert.equal((await worker.request('panel.configureAgyHooks', { scope: other, enable: true })).error, 'workspace')
+    assert.equal(existsSync(join(project, '.agents')), false)
+    assert.equal((await worker.request('panel.configureAgyHooks', { scope, enable: true })).installed, true)
+    assert.equal((await worker.request('panel.listAgySessions', { scope })).install?.installed, true)
+    assert.equal((await worker.request('panel.listAgySessions', { scope: other })).install, undefined)
+    assert.equal((await worker.request('panel.configureAgyHooks', { scope, enable: false })).installed, false)
     assert.equal(existsSync(join(project, '.omp')), false)
     await worker.emit('agent.status.changed', { ...events, state: 'done', receivedAt: events.receivedAt + 1 })
     const payload = worker.posts.filter(p => p.event === 'workspace.agent').at(-1)?.payload
     assert.ok(payload && typeof payload === 'object' && 'state' in payload)
     assert.equal(payload.state, 'done')
   } finally { await worker.deactivate() }
+}))
+
+test('AGY observes only this CLI project and preserves other hook groups', () => isolated(async (dir, project) => {
+  const agents = join(project, '.agents')
+  const file = join(agents, 'hooks.json')
+  const script = join(agents, 'evolve-studio-agy.cjs')
+  const original = { custom: { Stop: [{ command: 'custom' }] } }
+  mkdirSync(agents)
+  writeFileSync(file, JSON.stringify(original))
+  assert.deepEqual(agyHooks(project, true), { installed: true })
+  const installed = readFileSync(file, 'utf8')
+  assert.deepEqual(JSON.parse(installed).custom, original.custom)
+  const group = JSON.parse(installed)['evolve-studio-agy']
+  assert.deepEqual(group.PreToolUse, [{ matcher: '*', hooks: group.SessionStart }])
+  const oldHandler = { type: 'command', command: `node "${script}"`, timeout: 5 }
+  const oldGroup = { enabled: true, SessionStart: [oldHandler], Stop: [oldHandler], PreInvocation: [oldHandler], PreToolUse: [oldHandler] }
+  writeFileSync(file, JSON.stringify({ ...original, 'evolve-studio-agy': oldGroup }))
+  assert.deepEqual(agyHooks(project), { installed: true, needsUpdate: true })
+  assert.equal(agyHooks(project, true).installed, true)
+  assert.equal(readFileSync(file, 'utf8'), installed)
+  const id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+  const child = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+  const log = join(dir, '.gemini', 'antigravity-cli', 'brain', id, '.system_generated', 'logs')
+  mkdirSync(log, { recursive: true })
+  const transcriptPath = join(log, 'transcript.jsonl')
+  writeFileSync(transcriptPath, [
+    { type: 'USER_INPUT', source: 'USER_EXPLICIT', content: '<USER_REQUEST>hello</USER_REQUEST>excluded' },
+    { type: 'GENERIC', source: 'MODEL', content: 'excluded' },
+    { type: 'PLANNER_RESPONSE', source: 'MODEL', thinking: 'excluded', content: 'reply'.repeat(100) },
+  ].map((step, step_index) => JSON.stringify({ ...step, step_index, status: 'DONE' })).join('\n') + '\n{')
+  function emit(data: object) {
+    const input = JSON.stringify({ conversationId: id, rootConversationId: id, workspacePaths: [project], transcriptPath,
+      hookEventName: 'PreToolUse', toolCall: { name: 'ask_permission', args: { text: 'excluded' } }, ...data })
+    return JSON.parse(execFileSync(process.execPath, [script], { input, encoding: 'utf8', cwd: dir }))
+  }
+  const full = join(log, 'transcript_full.jsonl')
+  emit({ workspacePaths: [dir] })
+  emit({ conversationId: child })
+  emit({ conversationId: child, transcriptPath: full })
+  emit({ transcriptPath: join(log, 'other.jsonl') })
+  assert.deepEqual(listAgySessions(project), [])
+  emit({ hookEventName: 'SessionStart', transcriptPath: full })
+  const started = listAgySessions(project)[0]
+  assert.equal(started.state, 'running')
+  assert.equal(started.terminalHandle, 'term_fixture')
+  assert.deepEqual(started.messages, [])
+  writeFileSync(full, readFileSync(transcriptPath))
+  emit({ hookEventName: 'PreInvocation', transcriptPath: full })
+  assert.equal(listAgySessions(project)[0].messages[0].text, 'hello')
+  assert.deepEqual(emit({}), { decision: 'allow' })
+  const row = listAgySessions(project)[0]
+  assert.equal(row.state, 'waiting')
+  assert.equal(row.messages[0].text, 'hello')
+  assert.equal(row.messages[1].truncated, true)
+  assert.doesNotMatch(JSON.stringify(row), /excluded/)
+  assert.equal(listAgySessions(project, row.sessionId)[0].messages[1].text, 'reply'.repeat(100))
+  assert.deepEqual(listAgySessions(dir), [])
+  assert.deepEqual(emit({ hookEventName: 'Stop', fullyIdle: false }), { decision: 'stop' })
+  assert.equal(listAgySessions(project)[0].state, 'running')
+  emit({ hookEventName: 'Stop', fullyIdle: true })
+  assert.equal(listAgySessions(project)[0].state, 'idle')
+  writeFileSync(transcriptPath, '{')
+  emit({ hookEventName: 'PreInvocation' })
+  assert.deepEqual(listAgySessions(project)[0].messages, row.messages)
+  const childLog = full.replace(id, child)
+  mkdirSync(log.replace(id, child), { recursive: true })
+  emit({ hookEventName: 'SessionStart', conversationId: child, transcriptPath: '' })
+  writeFileSync(childLog, JSON.stringify({ type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', content: 'child only', step_index: 0 }))
+  emit({ hookEventName: 'Stop', conversationId: child, transcriptPath: childLog, rootConversationId: undefined })
+  const next = JSON.stringify({ type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', content: 'main summary', step_index: 5 })
+  writeFileSync(transcriptPath, 'x'.repeat(270000) + '\n' + next + '\n{')
+  emit({ hookEventName: 'Stop' })
+  const sessions = listAgySessions(project, row.sessionId)
+  assert.deepEqual(sessions.find(s => s.kind === 'main')?.messages.map(msg => msg.text), ['hello', 'reply'.repeat(100), 'main summary'])
+  assert.deepEqual(sessions.find(s => s.kind === 'sub')?.messages.map(msg => msg.text), ['child only'])
+  assert.equal(sessions.find(s => s.kind === 'sub')?.parentSessionId, row.sessionId)
+  const result = runInNewContext(`(() => {
+    ${terminalPanelSource()}
+    const state = { workspaceTerminals: [{ terminalHandle: 'term_fixture', agent: 'agy' }] };
+    terminalMonitor.agy = { sessions };
+    const rows = terminalRows(terminalMonitor);
+    const sub = [...rows.values()].find(row => row.agy?.kind === 'sub');
+    return [rows.size, sub.depth, sub.parent.term.terminalHandle, terminalComposer(sub), terminalReadingSessionId(sub)];
+  })()`, { sessions })
+  assert.deepEqual(Array.from(result), [2, 1, 'term_fixture', '', `agy:${child}`])
+  writeFileSync(transcriptPath, Array.from({ length: 10 }, (_, i) => JSON.stringify({ type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', content: String(i), step_index: i + 6 })).join('\n'))
+  emit({ hookEventName: 'Stop' })
+  assert.deepEqual(listAgySessions(project).find(s => s.kind === 'main')?.messages.map(msg => msg.text), ['2','3','4','5','6','7','8','9'])
+  assert.deepEqual(agyHooks(project, false), { installed: false })
+  assert.equal(existsSync(script), false)
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), original)
+  for (const invalid of ['{', '[]', '{"evolve-studio-agy":{"enabled":true}}']) {
+    writeFileSync(file, invalid)
+    assert.ok(agyHooks(project, true).error)
+    assert.ok(agyHooks(project, false).error)
+    assert.equal(readFileSync(file, 'utf8'), invalid)
+  }
+  writeFileSync(file, '{}')
+  writeFileSync(script, 'custom')
+  assert.equal(agyHooks(project, true).error, 'conflict')
+  assert.equal(agyHooks(project, false).error, 'conflict')
+  assert.equal(readFileSync(script, 'utf8'), 'custom')
 }))
 
 test('rich file reads stay in the focused workspace and fence chunk revisions', () => isolated(async (dir, project) => {
@@ -450,6 +560,109 @@ test('installed OMP extension links a worker child even when Windows temporarily
 function terminalPanelSource() {
   return ['core/terminal-reading', 'tabs/terminals'].map(file => readFileSync(join(root, `src/panel/${file}.js`), 'utf8')).join('\n')
 }
+
+test('AGY keeps observed replies through an empty turn and switches from Orca to the correct family', async () => {
+  const term = { terminalHandle: 'one', orcaSessionId: 'orca-a', agent: 'antigravity', lastAssistantMessage: 'first reply', state: 'done' }
+  const history: string[] = []
+  const api = runInNewContext(`(() => {
+    ${terminalPanelSource()}
+    const tr = (_, en) => en, getCurrentWsId = () => 'ws', getCurrentWsPath = () => '/project', escapeHtml = String;
+    const m = terminalMonitor;
+    updateTerminalCard = () => terminalRows(m);
+    return { m, refresh: updateTerminalCard, read: readTerminalReplies, family: agyFamily, setup: agySetup };
+  })()`, {
+    state: { tab: 'sessions', sessionTier: 'terminals', status: { state: 'connected' }, workspaceTerminals: [term] },
+    document: { hidden: false },
+    window: { orca: { plugin: { async request() {
+      return history.length ? { available: true, sessionId: term.orcaSessionId, entries: history.map(text => ({ role: 'assistant', text })) }
+        : { available: false, reason: 'agent_no_transcript' }
+    } } } },
+  })
+  const m = api.m
+  const [initial] = api.refresh().values()
+  m.selected = initial.key
+  term.state = 'working'
+  term.lastAssistantMessage = ''
+  await api.read(initial)
+  assert.equal(m.rows.get(initial.key).reply, 'first reply')
+  term.state = 'done'
+  term.lastAssistantMessage = 'main reports child result'
+  api.refresh()
+  api.refresh()
+  const messages: { text: string }[] = m.rows.get(initial.key).observed
+  assert.deepEqual(Array.from(messages, msg => msg.text), ['first reply', 'main reports child result'])
+  history.push('first reply', 'main reports child result')
+  await api.read(m.rows.get(initial.key))
+  history.push('next reply')
+  await api.read(m.rows.get(initial.key))
+  api.refresh()
+  const combined: { text: string }[] = m.rows.get(initial.key).observed
+  assert.deepEqual(Array.from(combined, msg => msg.text), history)
+  term.orcaSessionId = 'orca-b'
+  term.lastAssistantMessage = ''
+  assert.equal(api.refresh().values().next().value.observed, undefined)
+  term.orcaSessionId = 'orca-a'
+  api.refresh()
+  m.selected = initial.key
+  const child = { sessionId: 'agy:child', parentSessionId: 'agy:root', kind: 'sub', state: 'idle', messages: [{ role: 'assistant', text: 'child reply' }] }
+  m.agy = { install: { installed: true, needsUpdate: true }, sessions: [child] }
+  assert.match(api.setup(m), /Update project monitor/)
+  assert.equal(api.refresh().get(child.sessionId).parent, null)
+  m.agy.sessions.push({ sessionId: 'agy:root', terminalHandle: 'one', kind: 'main', state: 'running', messages: [{ role: 'assistant', text: 'main reply' }] })
+  api.refresh()
+  assert.equal(m.selected, 'agy:root')
+  const parent = m.rows.get(m.selected)
+  assert.equal(parent.reply, 'main reply')
+  assert.equal(parent.children[0].reply, 'child reply')
+  assert.match(api.family(parent), /Subagent child/)
+  assert.match(api.family(parent.children[0]), /Main · Working/)
+})
+
+test('AGY setup recovers from a failed initial read alongside OMP and sends only JSON values', async () => {
+  const requests: Array<{ selected?: string }> = []
+  const sessions: Array<{ sessionId: string; kind: string; messages: never[] }> = []
+  const api = runInNewContext(`(() => {
+    ${terminalPanelSource()}
+    const tr = (_, en) => en, getCurrentWsId = () => 'ws', getCurrentWsPath = () => '/project';
+    const escapeHtml = String, formatDisplayTime = () => '', SESSIONS_CHEVRON_SVG = '';
+    const m = terminalMonitor;
+    m.bridge = { supported: true, install: { installed: false }, sessions: [] };
+    const frames = [];
+    updateTerminalCard = () => frames.push(renderTerminalCard());
+    return { m, frames, load: loadAgySessions, setup: agySetup, initial: renderTerminalCard() };
+  })()`, {
+    state: { tab: 'sessions', sessionTier: 'terminals', status: { state: 'connected' }, workspaceTerminals: [] },
+    document: { hidden: false },
+    window: { orca: { plugin: { async request(name: string, input: { selected?: string }) {
+      assert.equal(name, 'panel.listAgySessions')
+      requests.push(input)
+      if (requests.length === 1) throw Object.assign(new Error('timeout'), { code: 'timeout' })
+      return { install: { installed: sessions.length > 0 }, sessions }
+    } } } },
+  })
+  assert.match(api.initial, /AGY · Check status/)
+  await api.load()
+  assert.equal(Object.hasOwn(requests[0], 'selected'), false)
+  assert.match(api.frames[0], /AGY · Checking/)
+  const failure = api.frames.at(-1)
+  assert.match(failure, /Reading AGY settings timed out/)
+  assert.match(failure, /Retry check/)
+  assert.match(failure, /Enable OMP subagents/)
+  assert.doesNotMatch(failure, /data-agy-hooks/)
+  await api.load()
+  assert.match(api.frames.at(-1), /Enable AGY monitoring/)
+  assert.doesNotMatch(api.frames.at(-1), /Retry check/)
+  assert.match(api.setup(api.m), /Install in this project/)
+  sessions.push({ sessionId: 'agy:one', kind: 'main', messages: [] })
+  api.m.selected = 'agy:one'
+  api.m.rows.set('agy:one', { agy: sessions[0] })
+  await api.load()
+  assert.equal(requests.at(-1)?.selected, 'agy:one')
+  assert.match(api.frames.at(-1), /Remove project monitor/)
+  assert.match(api.setup({ agy: { install: { error: 'conflict' } } }), /Nothing was overwritten/)
+  assert.match(api.setup({ agy: { install: { error: 'config' } } }), /project permissions/)
+  assert.match(api.setup({ agy: { sessions: [] }, bridge: { supported: false } }), /Local workspaces only/)
+})
 
 test('terminal reading drops superseded translations, separates sessions and never translates inline media', async () => {
   const calls: Array<{

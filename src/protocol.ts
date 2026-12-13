@@ -304,6 +304,23 @@ export interface OmpBridgeSession {
   messages: OmpBridgeMessage[]
 }
 
+export interface AgyInstall {
+  installed: boolean
+  needsUpdate?: boolean
+  error?: 'config' | 'conflict' | 'workspace'
+}
+
+export interface AgySession {
+  sessionId: string
+  parentSessionId?: string
+  terminalHandle?: string
+  kind: 'main' | 'sub' | 'unknown'
+  state: OmpBridgeSession['state']
+  currentTool?: string
+  updatedAt: number
+  messages: Array<{ role: 'user' | 'assistant'; text: string; timestamp?: number; truncated?: true }>
+}
+
 export type OmpTarget = Pick<OmpBridgeSession, 'bridgeId' | 'sessionId' | 'agentId'>
 export type TerminalScope = { workspaceId: string; path: string }
 
@@ -559,6 +576,11 @@ declare module 'orca' {
     'panel.listWorkspaceTerminals': { input?: { force?: boolean; scope?: TerminalScope }; output: WorkspaceTerminalsResponse }
     'panel.readAgentConversation': { input: { scope: TerminalScope; sessionId: string }; output: AgentConversationResponse }
     'panel.readRichAsset': { input: ReadRichAssetInput; output: ReadRichAssetResponse }
+    'panel.listAgySessions': {
+      input: { scope: TerminalScope; selected?: string }
+      output: { sessions: AgySession[]; install?: AgyInstall }
+    }
+    'panel.configureAgyHooks': { input: { scope: TerminalScope; enable: boolean }; output: AgyInstall }
     'panel.listOmpSessions': {
       input: { scope: TerminalScope; selected?: OmpTarget }
       output: { supported: boolean; sessions: OmpBridgeSession[]; install?: OmpBridgeInstallResponse }

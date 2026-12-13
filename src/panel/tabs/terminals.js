@@ -6,6 +6,8 @@ function newTerminalMonitor() {
     selected: '', conversation: null, bridge: null, bridgeSelected: '', installing: false, agentListUnavailable: false,
     running: false, timer: null, eventTimer: null, listAt: 0, bridgeAt: 0, bridgePending: false,
     focusError: '', installError: '', bridgeError: '', waitingForRestart: false,
+    agy: null, agyAt: 0, agyPending: false, agyInstalling: false, agyError: '',
+    agyReplies: new Map(),
   };
 }
 let terminalMonitor = newTerminalMonitor();
@@ -47,7 +49,7 @@ function startTerminalMonitor() {
   m.running = true;
   updateTerminalCard();
   const row = m.rows.get(m.selected);
-  if (row?.term?.orcaSessionId && !row.omp && !m.conversation) void readTerminalReplies(row);
+  if (row?.term?.orcaSessionId && !row.omp && !row.agy && !m.conversation) void readTerminalReplies(row);
   function tick() {
     if (m !== terminalMonitor || !m.running) return;
     if (!terminalViewVisible() || !$('terminal-monitor')) return stopTerminalMonitor();
@@ -58,9 +60,12 @@ function startTerminalMonitor() {
     for (const [key, delivery] of m.deliveries) {
       if (delivery.busy && delivery.receipt && !delivery.checking) void checkTerminalReceipt(m, key, delivery);
     }
-    m.timer = setTimeout(tick, installed ? 2000 : 4000);
+    const agyInstalled = m.agy?.install?.installed;
+    if (now - m.agyAt >= (agyInstalled ? 1800 : 12000)) void loadAgySessions();
+    m.timer = setTimeout(tick, installed || agyInstalled ? 2000 : 4000);
   }
   m.bridgeAt = 0;
+  m.agyAt = 0;
   tick();
 }
 
@@ -132,7 +137,7 @@ async function loadWorkspaceTerminals(force = false) {
       if (state.tab === 'sessions') {
         updateTerminalCard();
         const row = m.rows.get(m.selected);
-        if (terminalViewVisible() && row?.term?.orcaSessionId && !row.omp && state.workspaceTerminalsAvailable) {
+        if (terminalViewVisible() && row?.term?.orcaSessionId && !row.omp && !row.agy && state.workspaceTerminalsAvailable) {
           const old = m.conversation;
           if (force || !old || (old.failed && old.failed !== 'agent_no_transcript') || old.activity !== row.term.updatedAt || old.reply !== row.term.lastAssistantMessage) {
             void readTerminalReplies(row);
@@ -141,6 +146,33 @@ async function loadWorkspaceTerminals(force = false) {
       }
     }
   }
+}
+
+const AGY_AGENT = /^(agy|antigravity)(-cli)?$/i;
+
+// Orca may publish just the last assistant preview, then clear it during the next request.
+// Keep observed text in this workspace only. Never infer a child from preview text.
+function rememberAgyReplies(m, key, entries) {
+  const previous = m.agyReplies.get(key) || [];
+  if (!entries.length) return previous;
+  const incoming = entries.map(({ text, truncated }) => ({ role: 'assistant', text: text.slice(0, 4000), truncated: truncated || text.length > 4000 }));
+  // The terminal list may already contain the last line of a longer history response.
+  const last = incoming.at(-1).text;
+  const tail = previous.at(-1)?.text;
+  const end = tail === last || (tail?.length === 420 && last.startsWith(tail)) ? previous.length - 1 : previous.length;
+  const prefix = incoming.length - (end < previous.length ? 1 : 0);
+  let overlap = Math.min(end, prefix);
+  while (overlap) {
+    let i = 0;
+    for (; i < overlap; i++) {
+      const old = previous[end - overlap + i].text;
+      if (old !== incoming[i].text && !(old.length === 420 && incoming[i].text.startsWith(old))) break;
+    }
+    if (i === overlap) break;
+    overlap--;
+  }
+  const merged = previous.slice(0, end - overlap).concat(incoming).slice(-8);
+  return rememberTerminalReading(m.agyReplies, key, merged, 64);
 }
 
 async function readTerminalReplies(row) {
@@ -152,10 +184,18 @@ async function readTerminalReplies(row) {
   updateTerminalCard();
   try {
     const res = await window.orca.plugin.request('panel.readAgentConversation', { scope: terminalScope(), sessionId }, { timeoutMs: 12000 });
-    if (res?.available && res.sessionId === sessionId) view.entries = res.entries;
-    else {
+    if (m !== terminalMonitor || m.conversation !== view || m.selected !== row.key) return;
+    if (res?.available && res.sessionId === sessionId) {
+      if (row.agyFallback) {
+        const entries = res.entries.filter(entry => entry.text);
+        if (entries.length && m.rows.get(row.key)?.term.updatedAt === view.activity) {
+          rememberAgyReplies(m, row.key, entries);
+          view.entries = entries;
+        }
+      } else view.entries = res.entries;
+    } else {
       view.failed = res?.reason || 'transcript_unavailable';
-      if (view.failed === 'agent_no_transcript') view.entries = [];
+      if (view.failed === 'agent_no_transcript' && !row.agyFallback) view.entries = [];
     }
   } catch { view.failed = 'transcript_unavailable'; }
   view.loading = false;
@@ -212,6 +252,58 @@ async function enableOmpBridge() {
   }
 }
 
+async function loadAgySessions() {
+  const m = terminalMonitor;
+  if (!terminalViewVisible() || m.agyPending || m.agyInstalling) return;
+  const selected = m.rows.get(m.selected)?.agy?.sessionId;
+  const revision = m.agyRevision;
+  const input = { scope: terminalScope() };
+  if (selected) input.selected = selected;
+  m.agyPending = true;
+  try {
+    if (!m.agy?.install || m.agyError || m.agy.install.error) updateTerminalCard();
+    const result = await window.orca.plugin.request('panel.listAgySessions', input, { timeoutMs: 5000 });
+    if (m !== terminalMonitor || revision !== m.agyRevision) return;
+    m.agy = result;
+    m.agySelected = selected;
+    m.agyError = '';
+  } catch (error) {
+    if (m !== terminalMonitor || revision !== m.agyRevision) return;
+    m.agyError = error?.code === 'unknown_method'
+      ? tr('当前插件未提供 AGY 接口。请更新并重新加载 Evolve Studio。', 'AGY support is unavailable. Update and reload Evolve Studio.')
+      : error?.code === 'timeout'
+        ? tr('读取 AGY 设置超时，请重试。', 'Reading AGY settings timed out. Try again.')
+        : tr('无法读取 AGY 设置，请重试。', 'Could not read AGY settings. Try again.');
+  } finally {
+    m.agyPending = false;
+    m.agyAt = Date.now();
+    if (m === terminalMonitor && terminalViewVisible()) {
+      updateTerminalCard();
+      if (m.rows.get(m.selected)?.agy?.sessionId !== selected) void loadAgySessions();
+    }
+  }
+}
+
+async function configureAgyHooks(enable) {
+  const m = terminalMonitor;
+  if (m.agyInstalling || !m.agy?.install || m.agyError || m.agy.install.error) return;
+  m.agyInstalling = true;
+  m.agyRevision = (m.agyRevision || 0) + 1;
+  updateTerminalCard();
+  try {
+    const install = await window.orca.plugin.request('panel.configureAgyHooks', { scope: terminalScope(), enable }, { timeoutMs: 10000 });
+    if (install.error) throw new Error(install.error);
+    m.agy = { install, sessions: enable ? m.agy.sessions : [] };
+    m.agyAt = 0;
+    m.agyError = '';
+  } catch {
+    m.agyError = tr('AGY 设置未完成，请检查当前项目、Hook 文件和写权限。', 'Check the active project, hook files and write access.');
+  } finally {
+    m.agyInstalling = false;
+    if (m === terminalMonitor) updateTerminalCard();
+  }
+}
+
 function terminalStatus(omp, term) {
   if (term?.connected === false) return 'offline';
   if (omp?.state === 'parked') return 'parked';
@@ -229,11 +321,22 @@ function terminalRows(m) {
   const agents = new Map();
   const rows = new Map();
   const top = [];
-  function makeRow(omp, term) {
-    const key = omp ? `omp:${omp.bridgeId}` : JSON.stringify([term.terminalHandle, term.orcaSessionId]);
-    const last = omp?.messages.findLast(msg => msg.role === 'assistant' && (msg.text || msg.images?.length));
-    const output = omp?.messages.findLast(msg => msg.role !== 'user' && (msg.text || msg.images?.length));
-    const reply = omp ? last?.text : term.lastAssistantMessage;
+  function makeRow(omp, term, agy) {
+    const session = omp || agy;
+    const key = omp ? `omp:${omp.bridgeId}` : agy?.sessionId || JSON.stringify([term.terminalHandle, term.orcaSessionId]);
+    const last = session?.messages.findLast(msg => msg.role === 'assistant' && (msg.text || msg.images?.length));
+    const output = session?.messages.findLast(msg => msg.role !== 'user' && (msg.text || msg.images?.length));
+    const agyFallback = !session && term.orcaSessionId && AGY_AGENT.test(term.agent);
+    let observed;
+    if (agyFallback) {
+      observed = m.agyReplies.get(key);
+      const text = term.lastAssistantMessage;
+      const latest = observed?.at(-1)?.text;
+      if (text && text !== m.rows.get(key)?.lastPreview && latest !== text && !(text.length === 420 && latest?.startsWith(text))) {
+        observed = rememberAgyReplies(m, key, [{ text }]);
+      }
+    }
+    const reply = session ? last?.text : observed?.at(-1)?.text || term.lastAssistantMessage;
     let preview = output || (reply ? { text: reply } : null);
     if (output?.role === 'toolResult' && last?.images?.length) {
       preview = { ...output, images: [output.images[0], last.images[0]] };
@@ -246,10 +349,11 @@ function terminalRows(m) {
       m.unread.set(key, (m.unread.get(key) || 0) + 1);
     }
     if (reply || output?.images?.length || !m.seen.has(key)) m.seen.set(key, stamp);
-    const status = terminalStatus(omp, term);
+    const status = terminalStatus(session, term);
     const attention = status === 'waiting' || status === 'blocked';
-    return { key, term, omp, reply, output: preview, status, attention, children: [],
-      shell: !omp && !term.agent && !term.orcaSessionId && !reply && !attention && status !== 'running' };
+    return { key, term, omp, agy, agyFallback, observed, lastPreview: term?.lastAssistantMessage,
+      reply, output: preview, status, attention, children: [],
+      shell: !session && !term.agent && !term.orcaSessionId && !reply && !attention && status !== 'running' };
   }
   for (const s of sessions) {
     if (s.kind === 'main' && s.terminalHandle && s.state !== 'parked') {
@@ -257,11 +361,34 @@ function terminalRows(m) {
       roots.set(s.terminalHandle, roots.has(s.terminalHandle) ? null : s);
     }
   }
+  const agySessions = m.agy?.sessions || [];
+  const agyRows = new Map();
+  const agyRoots = new Map();
+  for (const s of agySessions) {
+    if (s.kind === 'main' && s.terminalHandle && !agyRoots.has(s.terminalHandle)) agyRoots.set(s.terminalHandle, s);
+  }
   for (const term of state.workspaceTerminals) {
     const main = roots.get(term.terminalHandle);
-    const row = makeRow(main, term);
+    const agy = !roots.has(term.terminalHandle) && (!term.agent || AGY_AGENT.test(term.agent))
+      ? agyRoots.get(term.terminalHandle) : null;
+    const row = makeRow(main, term, agy);
+    const old = agy && m.rows.get(m.selected);
+    if (old?.agyFallback && old.term.terminalHandle === term.terminalHandle && old.term.orcaSessionId === term.orcaSessionId) {
+      m.selected = row.key;
+      m.conversation = null;
+    }
     top.push(row);
     if (main) agents.set(main.bridgeId, row);
+    if (agy) agyRows.set(agy.sessionId, row);
+  }
+  for (const s of agySessions) {
+    if (!agyRows.has(s.sessionId)) agyRows.set(s.sessionId, makeRow(null, null, s));
+  }
+  for (const row of agyRows.values()) {
+    if (row.term) continue;
+    const parent = agyRows.get(row.agy.parentSessionId);
+    if (parent && parent.agy.kind !== 'sub') parent.children.push(row);
+    else top.push(row);
   }
   for (const s of sessions) if (!agents.has(s.bridgeId)) agents.set(s.bridgeId, makeRow(s, null));
   for (const row of agents.values()) {
@@ -365,6 +492,7 @@ function terminalIcon(name) {
 function terminalIdentity(row) {
   if (row.shell) return 'shell';
   if (row.omp?.kind === 'main') return 'omp';
+  if (row.agy) return 'agent';
   const name = row.omp ? `${row.omp.agentName} ${row.omp.agentId}` : row.term.agent || '';
   if (/review|audit|scout|inspect|审查/i.test(name)) return 'reviewer';
   if (/plan|architect|analyst|规划/i.test(name)) return 'planner';
@@ -386,19 +514,24 @@ function terminalStatusLabel(status) {
   }
 }
 
+function terminalMetadata({ term, omp, agy, shell }) {
+  const meta = omp ? [omp.kind === 'sub' ? tr('子代理', 'Subagent') : tr('OMP 主会话', 'OMP main'),
+    omp.kind === 'sub' && omp.agentName !== omp.agentId && omp.agentId, omp.currentTool]
+    : agy ? [agy.kind === 'sub' ? tr('AGY 子代理', 'AGY subagent') : agy.kind === 'main' ? tr('AGY 主会话', 'AGY main') : 'AGY', agy.currentTool]
+    : [term.agent || 'Shell', !shell && shortLabel(term.orcaSessionId || term.terminalHandle, 16)];
+  const info = escapeHtml(meta.filter(Boolean).join(' · '));
+  return `<span data-tip="${info}">${info}</span>`;
+}
+
 function terminalSummary(row) {
-  const { key, term, omp, reply, status, shell } = row;
+  const { key, term, omp, agy, reply, status, shell } = row;
   const identity = terminalIdentity(row);
   const label = terminalStatusLabel(status);
-  const title = term?.title || omp?.agentName || omp?.agentId || term.terminalHandle;
+  const title = term?.title || omp?.agentName || omp?.agentId || (agy ? `AGY · ${agy.sessionId.slice(4, 12)}` : term.terminalHandle);
   const unread = terminalMonitor.unread.get(key);
-  const meta = omp ? [omp.kind === 'sub' ? tr('子代理', 'Subagent') : tr('OMP 主会话', 'OMP main'),
-    omp.kind === 'sub' && title !== omp.agentId && omp.agentId, omp.currentTool]
-    : [term.agent || 'Shell', !shell && shortLabel(term.orcaSessionId || term.terminalHandle, 16)];
-  const info = meta.filter(Boolean).join(' · ');
   const preview = !shell && terminalMonitor.selected !== key && (omp?.state === 'blocked'
     ? tr('上次请求失败，请在 OMP 终端查看详情。', 'Last request failed. Check the OMP terminal for details.')
-    : richMessagePreview(reply || (!omp && term.preview) || ''));
+    : richMessagePreview(reply || (!omp && !agy && term.preview) || ''));
   const draft = terminalMonitor.selected !== key && terminalMonitor.drafts.get(key);
   return `<span class="term-avatar is-${identity}">${terminalIcon(identity)}</span>
     <span class="term-heading"><span class="term-title" data-tip="${escapeHtml(title)}">${escapeHtml(title)}</span>
@@ -406,7 +539,7 @@ function terminalSummary(row) {
       ${draft ? `<span class="term-draft-flag">${tr('草稿', 'Draft')}</span>` : ''}
       ${label ? `<span class="term-state">${TERMINAL_GLYPHS[status] ? terminalIcon(status) : ''}${label}</span>` : ''}
       ${SESSIONS_CHEVRON_SVG}</span>
-    ${shell ? '' : `<span class="term-meta"><span data-tip="${escapeHtml(info)}">${escapeHtml(info)}</span>${terminalTime(omp?.updatedAt || term?.updatedAt, true)}</span>`}
+    ${shell || (terminalMonitor.selected === key && terminalReadingSessionId(row)) ? '' : `<span class="term-meta">${terminalMetadata(row)}${terminalTime(omp?.updatedAt || agy?.updatedAt || term?.updatedAt, true)}</span>`}
     ${preview ? `<span class="term-preview clamp-2">${escapeHtml(preview)}</span>` : ''}`;
 }
 
@@ -440,13 +573,28 @@ function terminalComposer({ key, omp }) {
   </div>`;
 }
 
+function agyFamily(row) {
+  const root = row.parent || row;
+  if (!row.agy || !root.children.length) return '';
+  const buttons = [root, ...root.children].map(member => {
+    const label = member === root ? tr('主会话', 'Main') : tr('子代理', 'Subagent') + ' ' + member.agy.sessionId.slice(4, 12);
+    return `<button type="button" class="term-branch" data-agy-target="${escapeHtml(member.key)}" aria-pressed="${member === row}">${member === root ? '' : terminalIcon('branch')}${escapeHtml(label)} · ${terminalStatusLabel(member.status)}</button>`;
+  });
+  return `<nav aria-label="${tr('AGY 会话树', 'AGY session tree')}">${buttons.join('')}</nav>`;
+}
+
 function terminalDetail(row) {
   return `<div class="term-detail">
     ${terminalReadingSessionId(row) ? `<div class="term-reading" role="group">
-      <div class="term-float">
-        ${row.omp ? '<button type="button" class="btn sm" data-term-show-thinking aria-pressed="true"></button>' : ''}
-        <button type="button" class="btn sm term-language" data-term-auto-translate role="switch" aria-checked="false"><span>${tr('原文', 'Original')}</span><span>${tr('译文', 'Translation')}</span></button>
+      <div class="term-reading-line">
+        <span class="term-meta">${terminalMetadata(row)}</span>
+        <div class="term-reading-actions">
+          <span class="term-activity-time"></span>
+          ${row.omp ? '<button type="button" class="btn sm" data-term-show-thinking aria-pressed="true"></button>' : ''}
+          <button type="button" class="btn sm term-language" data-term-auto-translate role="switch" aria-checked="false"><span>${tr('原文', 'Original')}</span><span>${tr('译文', 'Translation')}</span></button>
+        </div>
       </div>
+      ${row.agy ? '<div class="term-agy-family"></div>' : ''}
       <span class="term-reading-status" role="status" data-term-reading-status></span>
     </div>` : ''}
     <div class="term-log" tabindex="0" aria-label="${tr('最近消息', 'Recent messages')}"><div class="term-history"></div></div>
@@ -742,9 +890,9 @@ function updateTerminalLog(log, row) {
   const note = latest.nextElementSibling;
   const conversation = m.conversation;
   const ompTranscript = Boolean(row.omp && m.bridgeSelected === row.omp.bridgeId);
-  const transcript = row.omp ? ompTranscript : Boolean(conversation?.entries?.length);
-  const messages = ompTranscript ? groupTerminalThoughts(row.omp.messages) : row.omp ? row.omp.messages
-    : transcript ? conversation.entries : row.reply ? [{ role: 'assistant', text: row.reply }] : [];
+  const transcript = row.omp ? ompTranscript : row.agy ? m.agySelected === row.agy.sessionId : Boolean(conversation?.entries?.length);
+  const messages = ompTranscript ? groupTerminalThoughts(row.omp.messages) : row.omp ? row.omp.messages : row.agy ? row.agy.messages
+    : row.observed || (transcript ? conversation.entries : row.reply ? [{ role: 'assistant', text: row.reply }] : []);
   const options = { scope: panelMediaScope(), target: row.omp && ompTarget(row.omp) };
   const sessionId = terminalReadingSessionId(row);
   const reading = sessionId && terminalViewVisible() && log.isConnected ? beginTerminalReading(log, row,
@@ -812,7 +960,13 @@ function updateTerminalLog(log, row) {
   const ariaLabel = tr('最近消息', 'Recent messages');
   if (log.getAttribute('aria-label') !== ariaLabel) log.setAttribute('aria-label', ariaLabel);
   const hint = row.shell ? row.term.preview || tr('此终端没有 Agent 记录。', 'No agent history in this terminal.')
+    : row.agy ? (visible ? tr('AGY 只读 · 请在终端回复。', 'AGY is read-only. Reply in the terminal.') : tr('AGY 暂无可读消息。', 'No AGY messages available yet.'))
     : row.omp?.state === 'blocked' ? tr('上次请求失败，请在 OMP 终端查看详情。', 'Last request failed. Check the OMP terminal for details.')
+    : row.agyFallback && !conversation?.entries?.length ? (m.agy?.install?.needsUpdate
+      ? tr('请收起会话，更新 AGY 项目监控后重启 AGY。', 'Collapse this session, update the project monitor and restart AGY.')
+      : m.agy?.install?.installed
+        ? tr('等待 AGY Hook 连接。请在项目根目录重启 AGY，用 /hooks 检查监控。', 'Waiting for the AGY hook. Restart AGY in the project root and check /hooks.')
+        : tr('仅显示面板已收到的回复。启用 AGY 只读监控可查看最近对话和子代理。', 'Only observed replies are shown. Enable AGY monitoring for recent messages and subagents.'))
     : conversation?.loading ? tr('正在读取最近消息…', 'Loading recent messages…')
     : conversation?.failed === 'agent_no_transcript' ? (row.reply
       ? tr('Orca 仅提供最近一条回复。可跳到终端查看完整对话。', 'Orca only provides the last reply. Focus the terminal for the full conversation.')
@@ -862,6 +1016,40 @@ function terminalSetup(m) {
     <p>${tr('通用 CLI 需要 Orca 允许读取 Agent 状态并支持对话记录。若缺少消息，请更新 Orca，启用对应 CLI 的 Agent 集成并保留会话记录。', 'For other CLIs, allow agent read access in Orca. If messages are missing, update Orca, enable the CLI integration and keep local transcripts.')}</p>`;
 }
 
+function agySetup(m) {
+  const install = m.agy?.install;
+  if (!install && m.agy && !m.agyError && m.bridge?.supported === false) {
+    return `<summary>${tr('AGY · 仅限本机工作区', 'AGY · Local workspaces only')}</summary>
+      <p>${tr('请切换到本机项目以配置 AGY 监控。', 'Switch to a local project to configure AGY monitoring.')}</p>`;
+  }
+  if (m.agyError || !install || install.error) {
+    let label = tr('AGY · 检查状态', 'AGY · Check status');
+    let message = tr('请检查当前工作区的 AGY 设置。', 'Check AGY settings for this workspace.');
+    if (m.agyPending) {
+      label = tr('AGY · 正在检查', 'AGY · Checking');
+      message = tr('正在读取项目 Hook 设置…', 'Reading project hook settings…');
+    } else if (m.agyError) {
+      label = tr('AGY · 设置不可用', 'AGY · Settings unavailable');
+      message = m.agyError;
+    } else if (install?.error) {
+      label = tr('AGY · 配置检查失败', 'AGY · Configuration check failed');
+      message = install.error === 'conflict'
+        ? tr('同名 Hook 或脚本已存在，未覆盖原文件。请检查 .agents/hooks.json 和 .agents/evolve-studio-agy.cjs。', 'A hook or script conflicts with existing content. Nothing was overwritten. Check .agents/hooks.json and .agents/evolve-studio-agy.cjs.')
+        : tr('无法检查项目 Hook。请检查 .agents/hooks.json 格式和项目权限。', 'Cannot check project hooks. Check .agents/hooks.json and project permissions.');
+    }
+    return `<summary>${label}</summary>
+      <p role="status" class="${!m.agyPending && (m.agyError || install?.error) ? 'term-warning' : ''}">${message}</p>
+      <button type="button" class="btn sm" data-agy-refresh ${m.agyPending ? 'disabled' : ''}>${m.agyPending ? tr('检查中…', 'Checking…') : tr('重试检查', 'Retry check')}</button>`;
+  }
+  const label = install.needsUpdate ? tr('AGY · 监控有更新', 'AGY · Update available')
+    : !install.installed ? tr('启用 AGY 只读监控', 'Enable AGY monitoring')
+    : m.agy.sessions?.length ? tr('AGY · 只读监控已启用', 'AGY · Read-only monitoring enabled') : tr('AGY · 等待连接', 'AGY · Waiting for connection');
+  return `<summary>${label}</summary>
+    <p>${tr('在项目 .agents/hooks.json 中配置监控，重启 AGY 后生效。需安装 Node.js。仅缓存最近 8 条文字消息到本机 ~/.evolve/orca-agy/，不含思考和工具输出。', 'Configure .agents/hooks.json and restart AGY. Requires Node.js. Up to 8 recent text messages are cached in ~/.evolve/orca-agy/ without thinking or tool output.')}</p>
+    ${install.needsUpdate ? `<button type="button" class="btn sm" data-agy-hooks="true" ${m.agyInstalling ? 'disabled' : ''}>${tr('更新项目监控', 'Update project monitor')}</button>` : ''}
+    ${install.installed || !install.needsUpdate ? `<button type="button" class="btn sm" data-agy-hooks="${!install.installed}" ${m.agyInstalling ? 'disabled' : ''}>${install.installed ? tr('卸载项目监控', 'Remove project monitor') : tr('安装到当前项目', 'Install in this project')}</button>` : ''}`;
+}
+
 function renderTerminalCard() {
   const m = terminalMonitor;
   terminalRows(m);
@@ -871,6 +1059,7 @@ function renderTerminalCard() {
       <div class="term-counts"></div>
       <button class="term-action" type="button" id="btn-term-refresh" aria-label="${refresh}" data-tip="${refresh}">${terminalIcon('refresh')}</button></div>
     <details class="term-setup muted">${terminalSetup(m)}</details>
+    <details class="term-setup term-agy muted">${agySetup(m)}</details>
     <div class="term-feedback" role="status"></div>
     <div id="term-rows">${visibleTerminalRows(m).map(terminalEntry).join('')}</div>
     <div class="term-empty muted" hidden></div></section>`;
@@ -933,6 +1122,14 @@ function updateTerminalCard() {
     settings.innerHTML = setup;
     settings._markup = setup;
   }
+  const agySettings = card.querySelector('.term-agy');
+  if ((m.agyError || m.agy?.install?.error) && !m.agyErrorShown) {
+    agySettings.open = true;
+    m.agyErrorShown = true;
+  } else if (!m.agyError && !m.agy?.install?.error) {
+    m.agyErrorShown = false;
+  }
+  patchTerminalPart(agySettings, agySetup(m));
   const feedback = card.querySelector('.term-feedback');
   const hint = [m.focusError, m.installError, m.bridgeError, m.bridge?.install?.error, state.workspaceTerminalsError,
     m.agentListUnavailable && tr('Agent 列表不可用，请检查 Orca 版本和读取权限。', 'Agent list unavailable. Check your Orca version and read access.'),
@@ -995,6 +1192,12 @@ function updateTerminalCard() {
     const detail = el.querySelector('.term-detail');
     if (!expanded) { detail?.remove(); continue; }
     if (!detail) el.insertAdjacentHTML('beforeend', terminalDetail(row));
+    const metadata = el.querySelector('.term-reading-line .term-meta');
+    if (metadata) {
+      patchTerminalPart(metadata, terminalMetadata(row));
+      patchTerminalPart(el.querySelector('.term-activity-time'), terminalTime(row.omp?.updatedAt || row.agy?.updatedAt || row.term?.updatedAt, true));
+    }
+    if (row.agy) patchTerminalPart(el.querySelector('.term-agy-family'), agyFamily(row));
     updateTerminalLog(el.querySelector('.term-log'), row);
     if (row.omp) updateTerminalComposer(el, row);
   }
@@ -1010,6 +1213,7 @@ function selectTerminal(row) {
   m.conversation = null;
   updateTerminalCard();
   if (row.omp) void loadOmpSessions();
+  else if (row.agy) void loadAgySessions();
   else if (m.selected) void readTerminalReplies(row);
 }
 
@@ -1130,12 +1334,18 @@ function bindTerminalCard(body) {
       terminalMonitor.focusError = '';
       void loadWorkspaceTerminals(true);
       void loadOmpSessions();
-    } else if (btn.hasAttribute('data-install-omp')) void enableOmpBridge();
+      void loadAgySessions();
+    } else if (btn.hasAttribute('data-agy-refresh')) void loadAgySessions();
+    else if (btn.hasAttribute('data-agy-hooks')) void configureAgyHooks(btn.dataset.agyHooks === 'true');
+    else if (btn.hasAttribute('data-install-omp')) void enableOmpBridge();
     else if (btn.dataset.focusTerminal) void focusSessionTerminal(btn);
     else {
       const row = terminalMonitor.rows.get(btn.closest('.term-entry')?.dataset.key);
       if (!row) return;
-      if (btn.classList.contains('term-toggle')) selectTerminal(row);
+      if (btn.hasAttribute('data-agy-target')) {
+        const target = terminalMonitor.rows.get(btn.dataset.agyTarget);
+        if (target && target !== row && (target.parent || target) === (row.parent || row)) selectTerminal(target);
+      } else if (btn.classList.contains('term-toggle')) selectTerminal(row);
       else if (btn.hasAttribute('data-term-send')) void sendTerminalMessage(row);
       else if (btn.hasAttribute('data-term-more')) {
         const item = btn.closest('.term-message');

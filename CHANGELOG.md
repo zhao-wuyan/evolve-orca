@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **AGY** 修复 CLI 1.5.30 一直显示「等待连接」的问题。请更新项目监控并重启 AGY。阅读区可切换主会话与子代理，等待连接时保留最近收到的回复。
+- **AGY** fixes monitoring stuck on “Waiting for connection” with CLI 1.5.30. Update the project monitor and restart AGY. Switch between main and child conversations while reading. Recent replies stay visible while waiting for a connection.
+
+- **终端** 新增可选的 AGY 项目只读监控，支持主会话、子代理、最近消息和译文。首次读取失败时，AGY 配置区仍可见并提供重试。展开 OMP 会话后，时间右侧依次显示「显示思考」和「原文／译文」。
+- **Terminals** adds opt-in, read-only AGY monitoring for main sessions, subagents, recent messages and translations. The AGY setup and retry action stay visible when initial loading fails. Expanded OMP sessions show the timestamp followed by Show thinking and Original / Translation.
+
 - **会话 → 终端** 按主会话和子代理分组，优先显示待回复、阻塞和未读进展。展开查看最近消息，切换代理保留各自草稿。按项目安装或更新本地扩展并重启 OMP，即可向选中的在线会话发送消息。
 - **消息与阅读器** 共用 Markdown、Mermaid、PNG、JPEG、WebP 和静态 SVG 预览。点击图片可放大、拖动；仅加载受支持的内嵌图片、本机工作区文件和 OMP 附件，不请求网络图片。
 - **会话阅读** 展开会话占满面板，收起回到原列表位置。AI 回复在左，你的消息和图片在右，留白随面板宽度调整。连续的 OMP 公开思考合并为一个 Markdown 折叠框，收起时在标题旁滚动预览最新进展，展开后短进度标签按行排列。每个会话可切换原文和译文，正文与可见思考（含折叠段落）批量翻译，关闭「显示思考」可排除思考。修正了 Orca 终端列表超时和无对话记录时的提示。

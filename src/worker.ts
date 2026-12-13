@@ -6,6 +6,7 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, posix as posixPath, relative, resolve, win32 as win32Path } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { OrcaWorkerApi } from 'orca/worker'
+import { agyHooks, listAgySessions } from './agy'
 import {
   inspectOmpBridgeInstall,
   installOmpBridge,
@@ -193,6 +194,7 @@ const translationCache = new Map<string, { text: string; model: string }>()
 const terminalTranslations = new Map<string, { text: string; expiresAt: number }>()
 // Only session identities are retained here; never keep bridge messages in the worker.
 const ompTranslationSessions = new Map<string, { listedAt: number; sessionIds: Set<string> }>()
+const agyTranslationSessions = new Map<string, { listedAt: number; sessionIds: Set<string> }>()
 const inFlightTranslations = new Map<string, {
   controller: AbortController
   promise: Promise<TranslateTextResponse>
@@ -4607,6 +4609,28 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   })
 
+  orca.panels.handle('panel.listAgySessions', async (input) => {
+    const ws = await getFocusedWorkspace(orca)
+    if (!matchesTerminalScope(ws, input?.scope) || isRemoteWorkspace(ws)) return { sessions: [] }
+    const install = agyHooks(ws.path)
+    const sessions = install.installed ? listAgySessions(ws.path, input.selected) : []
+    const key = terminalCacheKey(ws)
+    if (agyTranslationSessions.size >= 4 && !agyTranslationSessions.has(key)) {
+      agyTranslationSessions.delete(agyTranslationSessions.keys().next().value!)
+    }
+    agyTranslationSessions.set(key, { listedAt: Date.now(), sessionIds: new Set(sessions.map(row => row.sessionId)) })
+    return { install, sessions }
+  })
+
+  orca.panels.handle('panel.configureAgyHooks', async (input) => {
+    const ws = await getFocusedWorkspace(orca, true)
+    if (!matchesTerminalScope(ws, input?.scope) || isRemoteWorkspace(ws) || typeof input.enable !== 'boolean') {
+      return { installed: false, error: 'workspace' as const }
+    }
+    agyTranslationSessions.delete(terminalCacheKey(ws))
+    return agyHooks(ws.path, input.enable)
+  })
+
   orca.panels.handle('panel.listOmpSessions', async (input) => {
     const ws = await getFocusedWorkspace(orca)
     if (!matchesTerminalScope(ws, input?.scope) || isRemoteWorkspace(ws)) return { supported: false, sessions: [] }
@@ -4827,6 +4851,7 @@ export async function deactivate(): Promise<void> {
   orcaAgentModelsCache.clear()
   orcaTerminalsCache.clear()
   ompTranslationSessions.clear()
+  agyTranslationSessions.clear()
   workspaceAgentStatusByPane.clear()
   orcaEnvsCache = null
   orcaEnvsInFlight = null
@@ -6392,7 +6417,10 @@ async function translateTextWithEvolveLlm(
       const isOmpSession = !isRemoteWorkspace(ws) && omp && now - omp.listedAt <= 60_000 && omp.sessionIds.has(terminal.sessionId)
       const isOrcaSession = terminal.items.every(item => item.part === 'body') && listed && now - listed.cachedAt <= 60_000
         && listed.response.terminals.some(row => row.orcaSessionId === terminal.sessionId)
-      if (!isOmpSession && !isOrcaSession) return scopeChanged
+      const agy = agyTranslationSessions.get(workspaceKey)
+      const isAgySession = !isRemoteWorkspace(ws) && agy && now - agy.listedAt <= 60_000 && agy.sessionIds.has(terminal.sessionId)
+        && terminal.items.every(item => item.part === 'body')
+      if (!isOmpSession && !isOrcaSession && !isAgySession) return scopeChanged
     }
 
     let cfg: ResolvedEvolveLlmConfig
