@@ -3,11 +3,11 @@ set -eu
 
 staged="$(git diff --cached --name-only --diff-filter=ACMRD)"
 
-if printf '%s\n' "$staged" | grep -Eq '^(src/panel/.+|src/omp/bridge\.mjs|scripts/build-panel\.mjs)$'; then
-  echo "[pre-commit] Rebuilding HTML frames and OMP asset..."
+if printf '%s\n' "$staged" | grep -Eq '^(src/panel/.+|src/omp/(bridge|pi|shared)\.mjs|scripts/build-panel\.mjs)$'; then
+  echo "[pre-commit] Rebuilding HTML frames and terminal assets..."
   node scripts/build-panel.mjs
-  git add panel.html reader.html src/omp/asset.ts
-elif printf '%s\n' "$staged" | grep -Eq '^((panel|reader)\.html|src/omp/asset\.ts)$'; then
+  git add panel.html reader.html src/omp/asset.ts src/omp/pi-asset.ts
+elif printf '%s\n' "$staged" | grep -Eq '^((panel|reader)\.html|src/omp/(pi-)?asset\.ts)$'; then
   echo "[pre-commit] Verifying panel.html and reader.html match src/panel/ sources..."
   node scripts/build-panel.mjs --check
 fi

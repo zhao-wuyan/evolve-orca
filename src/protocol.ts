@@ -288,6 +288,7 @@ export interface OmpBridgeMessage {
 }
 
 export interface OmpBridgeSession {
+  provider?: 'omp' | 'pi'
   bridgeId: string
   sessionId: string
   agentId: string
@@ -321,7 +322,7 @@ export interface AgySession {
   messages: Array<{ role: 'user' | 'assistant'; text: string; timestamp?: number; truncated?: true }>
 }
 
-export type OmpTarget = Pick<OmpBridgeSession, 'bridgeId' | 'sessionId' | 'agentId'>
+export type OmpTarget = Pick<OmpBridgeSession, 'bridgeId' | 'sessionId' | 'agentId' | 'provider'>
 export type TerminalScope = { workspaceId: string; path: string }
 
 export interface ReadRichAssetInput {
@@ -583,14 +584,15 @@ declare module 'orca' {
     'panel.configureAgyHooks': { input: { scope: TerminalScope; enable: boolean }; output: AgyInstall }
     'panel.listOmpSessions': {
       input: { scope: TerminalScope; selected?: OmpTarget }
-      output: { supported: boolean; sessions: OmpBridgeSession[]; install?: OmpBridgeInstallResponse }
+      output: { supported: boolean; sessions: OmpBridgeSession[]; install?: OmpBridgeInstallResponse; piInstall?: OmpBridgeInstallResponse }
     }
     'panel.queueOmpMessage': { input: OmpTarget & { scope: TerminalScope; text: string }; output: OmpBridgeSendResponse }
     'panel.getOmpMessageReceipt': {
       input: OmpTarget & { scope: TerminalScope; requestId: string }
       output: { found: boolean; pending?: boolean; accepted?: boolean; error?: string }
     }
-    'panel.installOmpBridge': { input: { scope: TerminalScope }; output: OmpBridgeInstallResponse }
+    'panel.installOmpBridge': { input: { scope: TerminalScope; provider?: 'omp' | 'pi' }; output: OmpBridgeInstallResponse }
+    'panel.uninstallOmpBridge': { input: { scope: TerminalScope; provider?: 'omp' | 'pi' }; output: OmpBridgeInstallResponse }
     'panel.focusTerminal': { input: { terminalHandle: string }; output: FocusTerminalResponse }
     'panel.translateText': { input: TranslateTextInput; output: TranslateTextResponse }
     'panel.getAgentLaunchPref': { output: OrcaAgentLaunchPref | null }

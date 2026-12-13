@@ -4352,12 +4352,33 @@ container-type: inline-size;
 .term-counts { display: flex; gap: 9px; margin-inline-start: auto; font-size: 11.5px; color: var(--term-blue); font-variant-numeric: tabular-nums; }
 .term-pending, .term-draft-flag, .term-warning { color: var(--term-amber); }
 .term-feedback:not(:empty) { padding: 6px 0 9px; color: var(--term-amber); }
-.term-setup { padding: 0 0 5px; }
-.term-setup summary { color: var(--term-subtle); cursor: pointer; padding: 3px 0; width: fit-content; }
-.term-setup summary:hover { color: var(--fg); }
-.term-setup p { margin: 5px 0; max-width: 72ch; }
-.term-setup code { font-size: 11.5px; color: var(--fg); }
-.term-setup .btn { margin: 4px 0; }
+.term-setup { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; padding-block: 2px 6px; }
+.term-tool, .term-switch { display: inline-flex; align-items: center; flex: none; }
+.term-tool { gap: 2px; }
+.term-switch {
+gap: 6px; min-height: 28px; padding: 2px; border: 0; border-radius: var(--r-ctrl);
+color: var(--fg); background: transparent; font: inherit; font-weight: 500; cursor: pointer;
+}
+.term-brand { display: block; width: 18px; height: 18px; }
+.term-tool-icon { position: relative; display: inline-flex; color: var(--fg); }
+.term-tool-icon::after {
+content: ''; position: absolute; right: -2px; bottom: -2px; width: 7px; height: 7px;
+border: 1.5px solid var(--card); border-radius: 50%; background: var(--muted-fg);
+}
+.term-tool-icon[data-connection="connected"]::after { background: var(--ok); }
+.term-tool-icon[data-connection="waiting"]::after { background: var(--warn); }
+.term-tool-icon[data-connection="error"]::after { background: var(--danger); }
+.term-track {
+display: flex; width: 28px; height: 16px; padding: 2px; box-sizing: border-box; border-radius: 12px;
+background: var(--muted-fg); margin-inline-start: 2px;
+}
+.term-track::before { content: ''; width: 12px; height: 12px; border-radius: 50%; background: var(--card); }
+.term-switch[aria-checked="true"] .term-track { background: var(--term-blue); justify-content: flex-end; }
+.term-switch[aria-disabled="true"] { opacity: .65; cursor: default; }
+.term-switch[aria-busy="true"] { cursor: progress; }
+.term-switch[aria-disabled="false"]:hover { background: var(--muted); }
+.term-tool [data-tool-action="update"] { color: var(--term-blue); }
+.term-tool [data-tool-action="retry"] { color: var(--term-amber); }
 .term-empty { padding: 8px 0; }
 .term-icon { width: 15px; height: 15px; flex: none; }
 .term-entry { position: relative; min-width: 0; --term-state: var(--term-subtle); }
@@ -4408,7 +4429,7 @@ padding: 3px 5px; color: var(--term-subtle); font-size: 11.5px; font-weight: 500
 .term-action:disabled { opacity: .5; cursor: default; }
 .term-action:not(:disabled):hover, .term-branch:hover { background: var(--accent); color: var(--fg); }
 .term-toggle:active, .term-action:active, .term-branch:active { background: var(--accent); }
-.term-setup summary:focus-visible, .term-toggle:focus-visible, .term-action:focus-visible,
+.term-switch:focus-visible, .term-toggle:focus-visible, .term-action:focus-visible,
 .term-log:focus-visible, .term-branch:focus-visible {
 outline: 2px solid var(--ring); outline-offset: 0; border-radius: var(--r-ctrl);
 }
@@ -4423,8 +4444,9 @@ width: 24px; height: 24px; grid-row: 1 / span 2; align-self: start; display: gri
 color: var(--term-blue); background: color-mix(in srgb, currentColor 11%, transparent); border-radius: var(--r-ctrl);
 }
 .term-avatar .term-icon { width: 17px; height: 17px; }
-.term-avatar.is-omp { background: var(--term-blue); color: var(--card); }
-.term-avatar.is-omp .term-icon { width: 19px; height: 19px; stroke-width: 2.6; }
+.term-avatar.is-omp, .term-avatar.is-agy, .term-avatar.is-pi { background: transparent; color: var(--fg); }
+.term-avatar.is-pi .term-brand { width: 19px; height: 19px; }
+.term-avatar .term-brand { width: 24px; height: 24px; }
 .term-avatar.is-reviewer, .term-avatar.is-designer { color: color-mix(in srgb, #a78bfa 64%, var(--fg)); }
 .term-avatar.is-planner { color: var(--term-amber); }
 .term-avatar.is-coder { color: var(--term-green); }
@@ -4474,10 +4496,10 @@ display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wr
 padding: 2px 5px 7px 34px; margin-bottom: 5px;
 background: color-mix(in srgb, var(--term-blue) 8%, var(--bg));
 }
-.term-agy-family:empty { display: none; }
-.term-agy-family nav { display: flex; flex-wrap: wrap; gap: 2px; max-height: 78px; overflow: auto; padding: 0 5px 4px; }
-.term-agy-family [aria-pressed="true"] { color: var(--term-blue); background: var(--muted); }
-#term-rows .term-entry.expanded:has(.term-agy-family:not(:empty)) { grid-template-rows: auto auto auto minmax(0, 1fr); }
+.term-family:empty { display: none; }
+.term-family nav { display: flex; flex-wrap: wrap; gap: 2px; max-height: 78px; overflow: auto; padding: 0 5px 4px; }
+.term-family [aria-pressed="true"] { color: var(--term-blue); background: var(--muted); }
+#term-rows .term-entry.expanded:has(.term-family:not(:empty)) { grid-template-rows: auto auto auto minmax(0, 1fr); }
 .term-reading-line .term-meta { flex: 1 1 72px; }
 .term-reading-actions {
 display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 5px;
@@ -4598,6 +4620,8 @@ font: inherit; background: transparent; color: var(--fg); outline: none; border:
 .term-history { --term-gutter: 4%; }
 }
 @container (max-width: 350px) {
+.term-setup { column-gap: 8px; }
+.term-switch { gap: 4px; }
 .term-actions { gap: 0; }
 .term-actions [data-term-reply] span { display: none; }
 .term-entry[data-depth="2"], .term-entry[data-depth="3"] { margin-inline-start: 32px; }
@@ -4615,7 +4639,7 @@ font: inherit; background: transparent; color: var(--fg); outline: none; border:
 .term-detail { padding-inline: 4px; }
 }
 @media (pointer: coarse) {
-#terminal-monitor .btn, .term-action, .term-branch, .term-setup summary { min-height: 44px; }
+#terminal-monitor .btn, .term-action, .term-branch, .term-switch { min-height: 44px; }
 .term-thoughts summary { min-height: 44px; padding-block: 13px; }
 .term-action { min-width: 40px; }
 .term-input textarea { font-size: 16px; }
@@ -15424,7 +15448,7 @@ const prefs = terminalReadingPreferences.get(key) || { autoTranslate: false, sho
 return rememberTerminalReading(terminalReadingPreferences, key, prefs, 64);
 }
 function terminalReadingKey(row, scope) {
-return JSON.stringify([scope.workspaceId, scope.path, terminalReadingSessionId(row), row.omp?.agentId || '']);
+return JSON.stringify([scope.workspaceId, scope.path, terminalReadingSessionId(row), row.omp?.agentId || '', row.omp?.provider || '']);
 }
 function terminalReadingLanguage() {
 return state.lang === 'en' ? 'en' : 'zh-CN';
@@ -15674,10 +15698,10 @@ if (node.data !== value) node.data = value;
 function newTerminalMonitor() {
 return {
 rows: new Map(), seen: new Map(), unread: new Map(), drafts: new Map(), deliveries: new Map(),
-folded: new Set(), showQuiet: new Set(),
+expandedBranches: new Set(), showQuiet: new Set(),
 selected: '', conversation: null, bridge: null, bridgeSelected: '', installing: false, agentListUnavailable: false,
 running: false, timer: null, eventTimer: null, listAt: 0, bridgeAt: 0, bridgePending: false,
-focusError: '', installError: '', bridgeError: '', waitingForRestart: false,
+focusError: '', installError: '', bridgeError: '', bridgeRevision: 0, agyRevision: 0,
 agy: null, agyAt: 0, agyPending: false, agyInstalling: false, agyError: '',
 agyReplies: new Map(),
 };
@@ -15722,7 +15746,7 @@ if (m !== terminalMonitor || !m.running) return;
 if (!terminalViewVisible() || !$('terminal-monitor')) return stopTerminalMonitor();
 const now = Date.now();
 if (now - m.listAt >= 12000) void loadWorkspaceTerminals();
-const installed = m.bridge?.install?.installed;
+const installed = m.bridge?.install?.installed || m.bridge?.piInstall?.installed;
 if (now - m.bridgeAt >= (installed ? 1800 : 12000)) void loadOmpSessions();
 for (const [key, delivery] of m.deliveries) {
 if (delivery.busy && delivery.receipt && !delivery.checking) void checkTerminalReceipt(m, key, delivery);
@@ -15834,7 +15858,7 @@ return rememberTerminalReading(m.agyReplies, key, merged, 64);
 async function readTerminalReplies(row) {
 const m = terminalMonitor;
 const sessionId = row.term?.orcaSessionId;
-if (!sessionId || m.conversation?.loading || !terminalViewVisible()) return;
+if (row.piFallback || !sessionId || m.conversation?.loading || !terminalViewVisible()) return;
 const view = { loading: true, entries: m.conversation?.entries || [], activity: row.term.updatedAt, reply: row.term.lastAssistantMessage };
 m.conversation = view;
 updateTerminalCard();
@@ -15857,26 +15881,30 @@ if (view.failed === 'agent_no_transcript' && !row.agyFallback) view.entries = []
 view.loading = false;
 if (m === terminalMonitor && m.conversation === view && m.selected === row.key) updateTerminalCard();
 }
-function ompTarget({ bridgeId, sessionId, agentId }) {
-return { bridgeId, sessionId, agentId };
+function bridgeKey(session) {
+return (session.provider || 'omp') + ':' + session.bridgeId;
+}
+function ompTarget({ bridgeId, sessionId, agentId, provider }) {
+return { bridgeId, sessionId, agentId, ...(provider ? { provider } : {}) };
 }
 async function loadOmpSessions() {
 const m = terminalMonitor;
 if (!terminalViewVisible() || m.bridgePending || m.installing) return;
 const selected = m.rows.get(m.selected)?.omp;
+const revision = m.bridgeRevision;
 const input = { scope: terminalScope() };
 if (selected) input.selected = ompTarget(selected);
 m.bridgePending = true;
 try {
 const res = await window.orca.plugin.request('panel.listOmpSessions', input, { timeoutMs: 5000 });
-if (m !== terminalMonitor) return;
-res.sessions.sort((a, b) => (m.rows.get(`omp:${a.bridgeId}`)?.order ?? m.rows.size) - (m.rows.get(`omp:${b.bridgeId}`)?.order ?? m.rows.size));
+if (m !== terminalMonitor || revision !== m.bridgeRevision) return;
+res.sessions.sort((a, b) => (m.rows.get(bridgeKey(a))?.order ?? m.rows.size) - (m.rows.get(bridgeKey(b))?.order ?? m.rows.size));
 m.bridge = res;
 m.bridgeSelected = selected?.bridgeId || '';
 m.bridgeError = '';
-if (res.sessions.some(s => s.state !== 'parked')) m.waitingForRestart = false;
 } catch {
-m.bridgeError = tr('无法读取 OMP，刷新后重试。', 'Could not read OMP. Refresh to retry.');
+if (m !== terminalMonitor || revision !== m.bridgeRevision) return;
+m.bridgeError = tr('无法读取 OMP 和 Pi，请刷新重试。', 'Cannot read OMP and Pi. Refresh to retry.');
 } finally {
 m.bridgePending = false;
 m.bridgeAt = Date.now();
@@ -15886,21 +15914,30 @@ if (m.rows.get(m.selected)?.omp?.bridgeId !== selected?.bridgeId) void loadOmpSe
 }
 }
 }
-async function enableOmpBridge() {
+async function configureOmpBridge(enable, provider) {
 const m = terminalMonitor;
-if (m.installing || !m.bridge?.supported) return;
-m.installing = true;
+if (provider !== 'omp' && provider !== 'pi') return;
+const field = provider === 'pi' ? 'piInstall' : 'install';
+const install = m.bridge?.[field];
+if (m.installing || !m.bridge?.supported || !install || install.error || m.bridgeError) return;
+m.installing = provider;
+m.bridgeRevision++;
 m.installError = '';
 updateTerminalCard();
 try {
-const result = await window.orca.plugin.request('panel.installOmpBridge', { scope: terminalScope() }, { timeoutMs: 10000 });
-if (!result?.installed) throw new Error(result?.error || tr('请检查项目写权限。', 'Check project write access.'));
-m.waitingForRestart = true;
-} catch (error) { m.installError = error.message || String(error); }
+const method = enable ? 'panel.installOmpBridge' : 'panel.uninstallOmpBridge';
+const result = await window.orca.plugin.request(method, { scope: terminalScope(), provider }, { timeoutMs: 10000 });
+if (result?.error || result?.installed !== enable) throw new Error(result?.error || tr('请检查项目写权限。', 'Check project write access.'));
+m.bridge[field] = result;
+if (!enable) m.bridge.sessions = m.bridge.sessions.filter(s => (s.provider || 'omp') !== provider);
+} catch (error) {
+m.installError = error.message || String(error);
+m.failedProvider = provider;
+}
 m.installing = false;
 if (m === terminalMonitor) {
 updateTerminalCard();
-void loadOmpSessions();
+if (!m.installError) void loadOmpSessions();
 }
 }
 async function loadAgySessions() {
@@ -15938,7 +15975,7 @@ async function configureAgyHooks(enable) {
 const m = terminalMonitor;
 if (m.agyInstalling || !m.agy?.install || m.agyError || m.agy.install.error) return;
 m.agyInstalling = true;
-m.agyRevision = (m.agyRevision || 0) + 1;
+m.agyRevision++;
 updateTerminalCard();
 try {
 const install = await window.orca.plugin.request('panel.configureAgyHooks', { scope: terminalScope(), enable }, { timeoutMs: 10000 });
@@ -15971,10 +16008,11 @@ const rows = new Map();
 const top = [];
 function makeRow(omp, term, agy) {
 const session = omp || agy;
-const key = omp ? `omp:${omp.bridgeId}` : agy?.sessionId || JSON.stringify([term.terminalHandle, term.orcaSessionId]);
+const key = omp ? bridgeKey(omp) : agy?.sessionId || JSON.stringify([term.terminalHandle, term.orcaSessionId]);
 const last = session?.messages.findLast(msg => msg.role === 'assistant' && (msg.text || msg.images?.length));
 const output = session?.messages.findLast(msg => msg.role !== 'user' && (msg.text || msg.images?.length));
-const agyFallback = !session && term.orcaSessionId && AGY_AGENT.test(term.agent);
+const piFallback = !session && /^pi$/i.test(term.agent);
+const agyFallback = !session && term.orcaSessionId && (piFallback || AGY_AGENT.test(term.agent));
 let observed;
 if (agyFallback) {
 observed = m.agyReplies.get(key);
@@ -15998,7 +16036,7 @@ m.unread.set(key, (m.unread.get(key) || 0) + 1);
 if (reply || output?.images?.length || !m.seen.has(key)) m.seen.set(key, stamp);
 const status = terminalStatus(session, term);
 const attention = status === 'waiting' || status === 'blocked';
-return { key, term, omp, agy, agyFallback, observed, lastPreview: term?.lastAssistantMessage,
+return { key, term, omp, agy, piFallback, agyFallback, observed, lastPreview: term?.lastAssistantMessage,
 reply, output: preview, status, attention, children: [],
 shell: !session && !term.agent && !term.orcaSessionId && !reply && !attention && status !== 'running' };
 }
@@ -16014,12 +16052,13 @@ for (const s of agySessions) {
 if (s.kind === 'main' && s.terminalHandle && !agyRoots.has(s.terminalHandle)) agyRoots.set(s.terminalHandle, s);
 }
 for (const term of state.workspaceTerminals) {
-const main = roots.get(term.terminalHandle);
-const agy = !roots.has(term.terminalHandle) && (!term.agent || AGY_AGENT.test(term.agent))
+const candidate = roots.get(term.terminalHandle);
+const main = candidate && (!term.agent || (candidate.provider === 'pi' ? /^pi$/i : /^(omp|oh-my-pi)$/i).test(term.agent)) ? candidate : null;
+const agy = !main && (!term.agent || AGY_AGENT.test(term.agent))
 ? agyRoots.get(term.terminalHandle) : null;
 const row = makeRow(main, term, agy);
-const old = agy && m.rows.get(m.selected);
-if (old?.agyFallback && old.term.terminalHandle === term.terminalHandle && old.term.orcaSessionId === term.orcaSessionId) {
+const old = (agy || main?.provider === 'pi') && m.rows.get(m.selected);
+if (old?.agyFallback && old.piFallback === Boolean(main) && old.term.terminalHandle === term.terminalHandle && old.term.orcaSessionId === term.orcaSessionId) {
 m.selected = row.key;
 m.conversation = null;
 }
@@ -16041,7 +16080,7 @@ for (const row of agents.values()) {
 if (row.term) continue;
 const s = row.omp;
 const parent = s.kind === 'sub' && agents.get(s.parentBridgeId);
-if (parent && s.parentSessionId === parent.omp.sessionId && s.parentAgentId === parent.omp.agentId) {
+if (parent && parent.omp.provider === s.provider && s.parentSessionId === parent.omp.sessionId && s.parentAgentId === parent.omp.agentId) {
 parent.children.push(row);
 } else top.push(row);
 }
@@ -16077,7 +16116,7 @@ m.seen.delete(key);
 m.unread.delete(key);
 m.drafts.delete(key);
 m.deliveries.delete(key);
-m.folded.delete(key);
+m.expandedBranches.delete(key);
 m.showQuiet.delete(key);
 }
 if (!rows.has(m.selected)) {
@@ -16091,7 +16130,7 @@ function visibleTerminalRows(m) {
 const visible = [];
 for (const row of m.rows.values()) {
 const p = row.parent;
-row.hidden = p && (p.hidden || m.folded.has(p.key) || (row.quietLeaf && p.quiet >= 3 && !m.showQuiet.has(p.key)));
+row.hidden = p && (p.hidden || !m.expandedBranches.has(p.key) || (row.quietLeaf && p.quiet >= 3 && !m.showQuiet.has(p.key)));
 if (row.hidden) continue;
 if (p) p.lastChild = row;
 visible.push(row);
@@ -16109,8 +16148,12 @@ label = min ? tr(`${min} 分钟前`, `${min}m ago`) : tr('刚刚', 'Just now');
 }
 return `<time data-tip="${escapeHtml(full)}">${escapeHtml(label)}</time>`;
 }
+const TERMINAL_BRANDS = {
+omp: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="omp" x1="0" y1="0" x2="1" y2="1"><stop stop-color="oklch(0.7 0.24 340)"/><stop offset=".5" stop-color="oklch(0.62 0.21 295)"/><stop offset="1" stop-color="oklch(0.81 0.14 200)"/></linearGradient></defs><path fill="url(#omp)" d="M10 14h44v9H43v33h-9V23h-9v22h-9V23H10z"/></svg>'),
+agy: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAMAAACdt4HsAAABYlBMVEVHcEw5iPw2i/IziPztaDo3ifeJwGA6iPhkhug3ifjtVEg6ivgujO00h/8wivRztHQ0iftrgdLrhy41ifA0iPs+mMJNrp7rWEgwifjgryrcVmJ4wXDiUlmPeMCGxWK3w0FhprPZVmJato0pktxVjflCqKqjbqeLxWKQeL/opSZBp6z1Uj3Xuy01ifwwiPg1h/87if8wh/wvivRCiv4vi+8zktxNjPsvjek1ltEwj+Q5nMTwV0BDpK9Rg+hZifJ5e8tMq6C7ZHk+h/k2h/nOW2lXsJBAn7mGdrx1vG9dgd1Jh/SebZ3lU07meDlitoKuZo1kfszdWlOgvlBWk69wgttBhe/Ia14/iOTaZ01Cj87gpSxzfbOHdqeVcaxMh9O7uz90loxwiKFah77GelWfrVdToKGSe4uud2+kcIXlky6Sm22+qENyp37Mh0iHq2pfpo6tmVeuh2LSszGJhonJlkKWi3VeO12PAAAALXRSTlMARBro/o/8f/1lxVMt8q79vAf6/cv6i23YVBo4QcePmg6TzuC5S3QaM6re4bufpM1dAAADxklEQVRYhZ2X+T9iURTAXz2VVIQYxowxY4wxM7wShWwVSrIvlchStopR+P/n3O0t3tqcH933/d5zzj339sFxBjE40dOz3dbxwegbI/z09AEE221tsf9STJyC4IEIYh2t83+aTVEAht+t8l+aRPC4TVJoNYfBi4tms3b6+voIhjw2fG1JcAFRq9WwoJxv2wdB7GMrBcgE5e18Pr8fy7ZSxPgBRKVSe35+fmyUy2VsiMU+WU8A85UKCBpIcAKCbDZrOYURkkDlqfpcbSDDyUl+HxmspjB84HQ6nyCq1epbo3F3d0INVlNwyniIO2RYW0OGbkv8kNOZTnd1ddXr9cvLt5e3WzDEicHanRjGfB3zl5cvL7e39/fxeBwMFmvA/E79LwQIrmSGtX0rwzSUTqd3dtYBv7k5PLyCOEOGXWywUEP3MObXAUcCMBSvzs62qMFKDV0if4ji+rpYLIJhaxcbzPlxzK+uLi5ubBz2AS8z7MbXzGepX+L7+gqFAjLsIcM5TsL8Un9T8oVSqbS3t7dSTFGDqYDxCwtzc8DnmCGVOscGs4MckvjC3OzsbC6XWyqVNsFAFLs/zFog7Y/w+RwyLG1Khs9mLZDx8/PRaDSHFZugoAZjvlvOR6Mzvb29x8fHS0s4CWRInf80FIwp+RlqOMaGoxWkMG5Cv5Kfnp5KJpMJ0QCKlHETfsl5wKeQIJkARYYYQGHEj0j8DOGxAAyZDBja25HAqAlj8v0RHgqFiAAZlrHhyGXUAjUPIYiG5XZQGDWhT1F/iPKCMCk3tOs/rXbF/qGQz+9wu12dvDAZDCbCCSRACpuuwE3nj/C8h/3dFhCCwWA4HIlEkMGhK+iU56/4zI0F4Qwx6AogAbw/4t3KJRsxkBzsOrxXxqvOSm5wa9EQDjpAwHeqV11YgAyR7zqCUfEAfFrLAZZCJKJ9kHapgZoHZReLiHi01jmX2AC/doYu0aBdwyi7QSG9LvvENmiterUnQB50GsLaNTjEG6A/6zwzaBXJTlA9AlLYBGYYUa15WAJJfZ7jBphBvcsAK0BvzHB4BWRACtUKK4A34jnOzwzv9/GzBPQvOw67QA3vNvIyPmDMw2ERQTCsPMkA8NPoDdObISl8NAdFCh46gkZHyMImCEQh/7aX8gPmPLxbzCBl20l+RKwUwIpACrFfbsZr31JVeAVqoJfGy34E9F/bd+GhBgEPg53xGs+YXriYAU0NT/PXeUW0w8EM3Zyr9f3lOTg4fqq1+lm4icDHEd7kBmiFF58mz9n40IDL2r8yqiQCvN/+D+aPcPZ+RgT3AAAAAElFTkSuQmCC',
+};
 const TERMINAL_GLYPHS = {
-omp: 'M4 7h16M9 7v7q0 4-4 4M15 7v8q0 4 5 2',
+upgrade: 'M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5',
 planner: 'M12 3 20 7.5v9L12 21l-8-4.5v-9L12 3Zm0 0v9l8 4.5M12 12l-8 4.5',
 reviewer: 'M2 12Q12-2 22 12Q12 26 2 12Zm14 0a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
 designer: 'm4 16 12-12 4 4-12 12-5 1 1-5Zm10-10 4 4',
@@ -16128,13 +16171,16 @@ parked: 'M8 6v12m8-12v12',
 offline: 'm4 4 16 16M6 14l-2 2 4 4 2-2m4-12 2-2 4 4-2 2',
 };
 function terminalIcon(name) {
+if (name === 'pi') return '<svg class="term-brand" viewBox="0 0 560 560" aria-hidden="true" fill="currentColor"><path d="M420 280H280V140H0V0H420V280ZM560 560H420V280H560V560ZM140 560H0V140H140V280H280V420H140V560Z"/></svg>';
+if (TERMINAL_BRANDS[name]) return `<img class="term-brand" alt="" src="${TERMINAL_BRANDS[name]}"/>`;
 return `<svg class="term-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="${TERMINAL_GLYPHS[name]}"/></svg>`;
 }
 function terminalIdentity(row) {
 if (row.shell) return 'shell';
-if (row.omp?.kind === 'main') return 'omp';
-if (row.agy) return 'agent';
-const name = row.omp ? `${row.omp.agentName} ${row.omp.agentId}` : row.term.agent || '';
+const name = row.term?.agent || '';
+if (row.omp?.provider === 'pi' || row.piFallback) return 'pi';
+if (row.omp || /^(omp|oh-my-pi)$/i.test(name)) return 'omp';
+if (row.agy || AGY_AGENT.test(name)) return 'agy';
 if (/review|audit|scout|inspect|审查/i.test(name)) return 'reviewer';
 if (/plan|architect|analyst|规划/i.test(name)) return 'planner';
 if (/design|设计/i.test(name)) return 'designer';
@@ -16154,7 +16200,8 @@ default: return '';
 }
 }
 function terminalMetadata({ term, omp, agy, shell }) {
-const meta = omp ? [omp.kind === 'sub' ? tr('子代理', 'Subagent') : tr('OMP 主会话', 'OMP main'),
+const provider = omp?.provider === 'pi' ? 'Pi' : 'OMP';
+const meta = omp ? [provider + ' ' + (omp.kind === 'sub' ? tr('子代理', 'Subagent') : tr('主会话', 'main')),
 omp.kind === 'sub' && omp.agentName !== omp.agentId && omp.agentId, omp.currentTool]
 : agy ? [agy.kind === 'sub' ? tr('AGY 子代理', 'AGY subagent') : agy.kind === 'main' ? tr('AGY 主会话', 'AGY main') : 'AGY', agy.currentTool]
 : [term.agent || 'Shell', !shell && shortLabel(term.orcaSessionId || term.terminalHandle, 16)];
@@ -16168,7 +16215,7 @@ const label = terminalStatusLabel(status);
 const title = term?.title || omp?.agentName || omp?.agentId || (agy ? `AGY · ${agy.sessionId.slice(4, 12)}` : term.terminalHandle);
 const unread = terminalMonitor.unread.get(key);
 const preview = !shell && terminalMonitor.selected !== key && (omp?.state === 'blocked'
-? tr('上次请求失败，请在 OMP 终端查看详情。', 'Last request failed. Check the OMP terminal for details.')
+? tr('上次请求失败，请在终端查看详情。', 'Last request failed. Check the terminal for details.')
 : richMessagePreview(reply || (!omp && !agy && term.preview) || ''));
 const draft = terminalMonitor.selected !== key && terminalMonitor.drafts.get(key);
 return `<span class="term-avatar is-${identity}">${terminalIcon(identity)}</span>
@@ -16183,7 +16230,7 @@ return `<span class="term-avatar is-${identity}">${terminalIcon(identity)}</span
 function terminalBranch(row) {
 if (!row.children.length) return '';
 const m = terminalMonitor;
-const folded = m.folded.has(row.key);
+const folded = !m.expandedBranches.has(row.key);
 const count = row.children.length;
 const badge = folded && row.pending ? tr(` · ${row.pending} 待处理`, ` · ${row.pending} need attention`) : '';
 const unread = folded && row.childUnread ? tr(` · ${row.childUnread} 未读`, ` · ${row.childUnread} new`) : '';
@@ -16192,7 +16239,8 @@ return `<button class="term-branch" type="button" aria-expanded="${!folded}" dat
 }
 function ompWritable(omp) {
 const m = terminalMonitor;
-return omp?.canSend && omp.state !== 'parked' && m.bridge?.install?.installed && !m.bridge.install.needsUpdate && !m.bridgeError;
+const install = omp?.provider === 'pi' ? m.bridge?.piInstall : m.bridge?.install;
+return omp?.canSend && omp.state !== 'parked' && install?.installed && !install.needsUpdate && !install.error && !m.bridgeError;
 }
 function terminalComposer({ key, omp }) {
 if (!omp) return '';
@@ -16207,14 +16255,26 @@ return `<div class="term-composer">
     <span role="status" class="muted"></span>
   </div>`;
 }
-function agyFamily(row) {
-const root = row.parent || row;
-if (!row.agy || !root.children.length) return '';
-const buttons = [root, ...root.children].map(member => {
-const label = member === root ? tr('主会话', 'Main') : tr('子代理', 'Subagent') + ' ' + member.agy.sessionId.slice(4, 12);
-return `<button type="button" class="term-branch" data-agy-target="${escapeHtml(member.key)}" aria-pressed="${member === row}">${member === root ? '' : terminalIcon('branch')}${escapeHtml(label)} · ${terminalStatusLabel(member.status)}</button>`;
+function terminalRoot(row) {
+while (row.parent) row = row.parent;
+return row;
+}
+function terminalFamily(row) {
+const root = terminalRoot(row);
+if (!root.children.length) return '';
+const family = [];
+function visit(member) {
+family.push(member);
+for (const child of member.children) if (child.parent === member) visit(child);
+}
+visit(root);
+const buttons = family.map((member, index) => {
+const label = member === root ? tr('主会话', 'Main') : member.omp
+? (member.omp.agentName || member.omp.agentId) + ' #' + index
+: tr('子代理', 'Subagent') + ' ' + member.agy.sessionId.slice(4, 12);
+return `<button type="button" class="term-branch" data-term-target="${escapeHtml(member.key)}" aria-pressed="${member === row}">${member === root ? '' : terminalIcon('branch')}${escapeHtml(label)} · ${terminalStatusLabel(member.status)}</button>`;
 });
-return `<nav aria-label="${tr('AGY 会话树', 'AGY session tree')}">${buttons.join('')}</nav>`;
+return `<nav aria-label="${tr('会话树', 'Session tree')}">${buttons.join('')}</nav>`;
 }
 function terminalDetail(row) {
 return `<div class="term-detail">
@@ -16227,7 +16287,7 @@ return `<div class="term-detail">
           <button type="button" class="btn sm term-language" data-term-auto-translate role="switch" aria-checked="false"><span>${tr('原文', 'Original')}</span><span>${tr('译文', 'Translation')}</span></button>
         </div>
       </div>
-      ${row.agy ? '<div class="term-agy-family"></div>' : ''}
+      ${row.agy || row.omp ? '<div class="term-family"></div>' : ''}
       <span class="term-reading-status" role="status" data-term-reading-status></span>
     </div>` : ''}
     <div class="term-log" tabindex="0" aria-label="${tr('最近消息', 'Recent messages')}"><div class="term-history"></div></div>
@@ -16573,7 +16633,10 @@ const ariaLabel = tr('最近消息', 'Recent messages');
 if (log.getAttribute('aria-label') !== ariaLabel) log.setAttribute('aria-label', ariaLabel);
 const hint = row.shell ? row.term.preview || tr('此终端没有 Agent 记录。', 'No agent history in this terminal.')
 : row.agy ? (visible ? tr('AGY 只读 · 请在终端回复。', 'AGY is read-only. Reply in the terminal.') : tr('AGY 暂无可读消息。', 'No AGY messages available yet.'))
-: row.omp?.state === 'blocked' ? tr('上次请求失败，请在 OMP 终端查看详情。', 'Last request failed. Check the OMP terminal for details.')
+: row.omp?.state === 'blocked' ? tr('上次请求失败，请在终端查看详情。', 'Last request failed. Check the terminal for details.')
+: row.piFallback ? (m.bridge?.piInstall?.installed
+? tr('等待 Pi 连接。请在项目根目录运行 Pi，执行 /reload 后用 /evolve-bridge 检查。', 'Waiting for Pi. Run Pi at the project root, then /reload and /evolve-bridge.')
+: tr('开启 Pi 项目扩展可查看最近对话并回复主会话。', 'Enable the Pi project extension for recent messages and replies.'))
 : row.agyFallback && !conversation?.entries?.length ? (m.agy?.install?.needsUpdate
 ? tr('请收起会话，更新 AGY 项目监控后重启 AGY。', 'Collapse this session, update the project monitor and restart AGY.')
 : m.agy?.install?.installed
@@ -16607,55 +16670,50 @@ return `<div class="term-entry" data-key="${escapeHtml(row.key)}">
     <div class="term-line"><button type="button" class="term-toggle" aria-expanded="${expanded}">${terminalSummary(row)}</button><div class="term-actions">${terminalActions(row)}</div></div>
     <div class="term-thumbs"></div><div class="term-branches">${terminalBranch(row)}</div></div>`;
 }
+function terminalTool(id, install, { busy, pending, error, connected, description }) {
+const name = id === 'pi' ? 'Pi' : id.toUpperCase();
+const enabled = Boolean(install?.installed);
+const blocked = busy || !install || !!error;
+const connection = error ? 'error' : busy || !install ? 'waiting' : !enabled ? 'off'
+: install.needsUpdate || !connected ? 'waiting' : 'connected';
+const status = busy ? tr('正在应用更改…', 'Applying changes…')
+: error || (!install ? tr('正在检查…', 'Checking…')
+: !enabled ? tr('打开以安装到当前项目。', 'Turn on to install in this project.')
+: install.needsUpdate ? tr('有可用更新，请升级后重启。', 'Update available. Upgrade and restart.')
+: (connected ? tr('已连接。', 'Connected. ') : tr('已安装，等待连接。', 'Installed, waiting for connection. ')) + tr('关闭以从当前项目卸载。', 'Turn off to uninstall from this project.'));
+const tip = escapeHtml(`${name} · ${status}\n${description}`);
+const retry = !!error && !busy;
+const update = !blocked && install.needsUpdate && enabled;
+const action = retry ? tr(`重新检查 ${name}`, `Retry check for ${name}`) : tr(`升级 ${name}，完成后请重启 ${name}`, `Update ${name}, then restart ${name}`);
+return `<div class="term-tool" data-tool="${id}">
+    <button type="button" class="term-switch" role="switch" aria-checked="${enabled}" aria-disabled="${blocked}" aria-busy="${busy || (!install && pending)}" data-tip="${tip}" aria-description="${tip}">
+      <span class="term-tool-icon" data-connection="${connection}" aria-hidden="true">${terminalIcon(id)}</span>${name}<span class="term-track" aria-hidden="true"></span>
+    </button>
+    ${retry || update ? `<button type="button" class="term-action" data-tool-action="${retry ? 'retry' : 'update'}" aria-label="${action}" data-tip="${action}" ${retry && pending ? 'disabled' : ''}>${terminalIcon(retry ? 'refresh' : 'upgrade')}</button>` : ''}
+  </div>`;
+}
+function agySetupError(m) {
+if (m.agyError) return m.agyError;
+const error = m.agy?.install?.error;
+if (error === 'conflict') return tr('同名 Hook 或脚本已存在，未覆盖原文件。请检查 .agents/hooks.json 和 .agents/evolve-studio-agy.cjs。', 'A hook or script conflicts with existing content. Nothing was overwritten. Check .agents/hooks.json and .agents/evolve-studio-agy.cjs.');
+if (error) return tr('无法检查项目 Hook。请检查 .agents/hooks.json 格式和项目权限。', 'Cannot check project hooks. Check .agents/hooks.json and project permissions.');
+return '';
+}
 function terminalSetup(m) {
-const install = m.bridge?.install;
-const ready = install?.installed && !install.needsUpdate;
-const live = m.bridge?.sessions.some(s => s.state !== 'parked');
-const summary = !m.bridge ? tr('连接设置', 'Connection settings') : !m.bridge.supported ? tr('远程工作区 · 只读', 'Remote workspace · Read only')
-: install?.needsUpdate ? tr('OMP · 有更新', 'OMP · Update available') : !ready ? tr('启用 OMP 子代理', 'Enable OMP subagents')
-: live ? tr('OMP 已连接', 'OMP connected') : tr('OMP · 等待连接', 'OMP · Waiting for connection');
-const button = install?.needsUpdate ? tr('更新扩展', 'Update extension') : tr('安装到当前项目', 'Install in this project');
-return `<summary>${summary}</summary>
-    ${m.bridge?.supported ? `<p>${tr('项目扩展', 'Project extension')} <code>.omp/extensions/evolve-studio-bridge.js</code></p>
-    ${install?.needsUpdate ? `<p>${tr('更新后请重启 OMP，才能显示子代理和图片。', 'Restart OMP after updating to see subagents and images.')}</p>` : ''}
-    <p>${tr('本机用户目录会暂存最近 8 条消息的摘要、图片和富文本。发送会使用目标会话的模型。', 'Previews, images and rich text from up to 8 recent messages are cached in your local user directory. Sending uses the selected session’s model.')}</p>
-    <p>${tr('在项目根目录重新启动 OMP，去掉启动参数 <code>--no-extensions</code>。用 <code>/extensions</code> 启用 evolve-studio-bridge，再用 <code>/evolve-bridge</code> 检查连接。', 'Restart OMP in the project root without <code>--no-extensions</code>. Enable evolve-studio-bridge in <code>/extensions</code>, then check the connection with <code>/evolve-bridge</code>.')}</p>
-    ${!ready && !install?.error ? `<button type="button" class="btn sm" data-install-omp ${m.installing ? 'disabled' : ''}>${m.installing ? tr('安装中…', 'Installing…') : button}</button>` : ''}`
-    : m.bridge ? `<p>${tr('OMP 子代理需要在本机工作区启用。', 'Enable OMP subagents in a local workspace.')}</p>` : ''}
-    <p>${tr('通用 CLI 需要 Orca 允许读取 Agent 状态并支持对话记录。若缺少消息，请更新 Orca，启用对应 CLI 的 Agent 集成并保留会话记录。', 'For other CLIs, allow agent read access in Orca. If messages are missing, update Orca, enable the CLI integration and keep local transcripts.')}</p>`;
-}
-function agySetup(m) {
-const install = m.agy?.install;
-if (!install && m.agy && !m.agyError && m.bridge?.supported === false) {
-return `<summary>${tr('AGY · 仅限本机工作区', 'AGY · Local workspaces only')}</summary>
-      <p>${tr('请切换到本机项目以配置 AGY 监控。', 'Switch to a local project to configure AGY monitoring.')}</p>`;
-}
-if (m.agyError || !install || install.error) {
-let label = tr('AGY · 检查状态', 'AGY · Check status');
-let message = tr('请检查当前工作区的 AGY 设置。', 'Check AGY settings for this workspace.');
-if (m.agyPending) {
-label = tr('AGY · 正在检查', 'AGY · Checking');
-message = tr('正在读取项目 Hook 设置…', 'Reading project hook settings…');
-} else if (m.agyError) {
-label = tr('AGY · 设置不可用', 'AGY · Settings unavailable');
-message = m.agyError;
-} else if (install?.error) {
-label = tr('AGY · 配置检查失败', 'AGY · Configuration check failed');
-message = install.error === 'conflict'
-? tr('同名 Hook 或脚本已存在，未覆盖原文件。请检查 .agents/hooks.json 和 .agents/evolve-studio-agy.cjs。', 'A hook or script conflicts with existing content. Nothing was overwritten. Check .agents/hooks.json and .agents/evolve-studio-agy.cjs.')
-: tr('无法检查项目 Hook。请检查 .agents/hooks.json 格式和项目权限。', 'Cannot check project hooks. Check .agents/hooks.json and project permissions.');
-}
-return `<summary>${label}</summary>
-      <p role="status" class="${!m.agyPending && (m.agyError || install?.error) ? 'term-warning' : ''}">${message}</p>
-      <button type="button" class="btn sm" data-agy-refresh ${m.agyPending ? 'disabled' : ''}>${m.agyPending ? tr('检查中…', 'Checking…') : tr('重试检查', 'Retry check')}</button>`;
-}
-const label = install.needsUpdate ? tr('AGY · 监控有更新', 'AGY · Update available')
-: !install.installed ? tr('启用 AGY 只读监控', 'Enable AGY monitoring')
-: m.agy.sessions?.length ? tr('AGY · 只读监控已启用', 'AGY · Read-only monitoring enabled') : tr('AGY · 等待连接', 'AGY · Waiting for connection');
-return `<summary>${label}</summary>
-    <p>${tr('在项目 .agents/hooks.json 中配置监控，重启 AGY 后生效。需安装 Node.js。仅缓存最近 8 条文字消息到本机 ~/.evolve/orca-agy/，不含思考和工具输出。', 'Configure .agents/hooks.json and restart AGY. Requires Node.js. Up to 8 recent text messages are cached in ~/.evolve/orca-agy/ without thinking or tool output.')}</p>
-    ${install.needsUpdate ? `<button type="button" class="btn sm" data-agy-hooks="true" ${m.agyInstalling ? 'disabled' : ''}>${tr('更新项目监控', 'Update project monitor')}</button>` : ''}
-    ${install.installed || !install.needsUpdate ? `<button type="button" class="btn sm" data-agy-hooks="${!install.installed}" ${m.agyInstalling ? 'disabled' : ''}>${install.installed ? tr('卸载项目监控', 'Remove project monitor') : tr('安装到当前项目', 'Install in this project')}</button>` : ''}`;
+const remote = m.bridge?.supported === false;
+if (remote) return `<span class="muted">${tr('远程工作区只读，工具仅支持本机项目。', 'Remote workspace is read only. Local workspaces only.')}</span>`;
+return terminalTool('omp', m.bridge?.install, {
+busy: Boolean(m.installing), pending: m.bridgePending, error: m.bridgeError || m.bridge?.install?.error || (m.failedProvider === 'omp' && m.installError),
+connected: m.bridge?.sessions?.some(s => s.provider !== 'pi' && s.state !== 'parked'),
+description: tr('查看并回复主会话和子代理，本机缓存最近 8 条消息摘要、图片和富文本。更改后重启 OMP，用 /extensions 启用 evolve-studio-bridge，/evolve-bridge 检查连接。', 'Read and reply to sessions and subagents. Up to 8 previews, images and rich text are cached locally. Restart OMP after changes. Enable evolve-studio-bridge in /extensions and check /evolve-bridge.'),
+}) + terminalTool('agy', m.agy?.install, {
+busy: m.agyInstalling, pending: m.agyPending, error: agySetupError(m), connected: m.agy?.sessions?.some(s => s.state !== 'parked'),
+description: tr('只读监控主会话和子代理，本机缓存最近 8 条文字消息。需要 Node.js。更改项目 Hook 后重启 AGY，用 /hooks 检查连接。', 'Read-only monitoring of sessions and subagents. Up to 8 text messages are cached locally. Requires Node.js. Restart AGY after hook changes and check /hooks.'),
+}) + terminalTool('pi', m.bridge?.piInstall, {
+busy: Boolean(m.installing), pending: m.bridgePending, error: m.bridgeError || m.bridge?.piInstall?.error || (m.failedProvider === 'pi' && m.installError),
+connected: m.bridge?.sessions?.some(s => s.provider === 'pi' && s.kind === 'main' && s.state !== 'parked'),
+description: tr('查看最近 8 条消息并回复主会话，图片和富文本缓存在本机。子代理需兼容扩展。更改后在项目根目录的 Pi 中执行 /reload，用 /evolve-bridge 检查连接。', 'Read up to 8 recent messages and reply to the main session. Rich content is cached locally. Children require a compatible extension. Run /reload and /evolve-bridge in Pi at the project root.'),
+});
 }
 function renderTerminalCard() {
 const m = terminalMonitor;
@@ -16665,8 +16723,7 @@ return `<section class="card" id="terminal-monitor">
     <div class="card-head"><span class="card-title">${tr('工作区终端', 'Workspace terminals')}</span>
       <div class="term-counts"></div>
       <button class="term-action" type="button" id="btn-term-refresh" aria-label="${refresh}" data-tip="${refresh}">${terminalIcon('refresh')}</button></div>
-    <details class="term-setup muted">${terminalSetup(m)}</details>
-    <details class="term-setup term-agy muted">${agySetup(m)}</details>
+    <div class="term-setup" role="group" aria-label="${tr('项目工具', 'Project tools')}">${terminalSetup(m)}</div>
     <div class="term-feedback" role="status"></div>
     <div id="term-rows">${visibleTerminalRows(m).map(terminalEntry).join('')}</div>
     <div class="term-empty muted" hidden></div></section>`;
@@ -16683,7 +16740,10 @@ field.readOnly = !writable || Boolean(delivery?.busy);
 field.closest('.term-input').hidden = !writable && !field.value;
 send.disabled = field.readOnly || !field.value.trim();
 let message = delivery?.message || '';
-if (!writable && !delivery?.busy) message = row.omp.state === 'parked'
+if (!writable && !delivery) message = row.omp.provider === 'pi'
+? row.omp.kind === 'sub' ? tr('子代理只读。请在 Pi 终端管理任务。', 'Read-only child. Manage this task in Pi.')
+: tr('连接不可用，请在 Pi 中执行 /reload。', 'Connection unavailable. Run /reload in Pi.')
+: row.omp.state === 'parked'
 ? tr('会话已暂停，请先在 OMP 的 Agent Hub 恢复。', 'Resume this session in OMP Agent Hub to reply.')
 : row.omp.state === 'waiting' ? tr('请在 OMP 终端中完成当前交互。', 'Complete the current prompt in the OMP terminal.')
 : tr('当前只读。请检查扩展设置及 OMP 版本。', 'Read only. Check extension settings and the OMP version.');
@@ -16721,26 +16781,19 @@ patchTerminalPart(card.querySelector('.term-counts'), terminalCounts(rows));
 const settings = card.querySelector('.term-setup');
 const setup = terminalSetup(m);
 if (settings._markup !== setup) {
-settings.innerHTML = setup;
-settings._markup = setup;
+const active = document.activeElement;
+const tool = settings.contains(active) && active.closest('[data-tool]')?.dataset.tool;
+patchTerminalPart(settings, setup);
+if (tool) settings.querySelector(`[data-tool="${tool}"] .term-switch`)?.focus({ preventScroll: true });
 }
-const agySettings = card.querySelector('.term-agy');
-if ((m.agyError || m.agy?.install?.error) && !m.agyErrorShown) {
-agySettings.open = true;
-m.agyErrorShown = true;
-} else if (!m.agyError && !m.agy?.install?.error) {
-m.agyErrorShown = false;
-}
-patchTerminalPart(agySettings, agySetup(m));
 const feedback = card.querySelector('.term-feedback');
-const hint = [m.focusError, m.installError, m.bridgeError, m.bridge?.install?.error, state.workspaceTerminalsError,
-m.agentListUnavailable && tr('Agent 列表不可用，请检查 Orca 版本和读取权限。', 'Agent list unavailable. Check your Orca version and read access.'),
-m.waitingForRestart && tr('扩展已安装。请从项目根目录重新启动 OMP。', 'Installed. Restart OMP from the project root.')].filter(Boolean).join(' ');
+const hint = [m.focusError, m.installError, m.bridgeError, m.bridge?.install?.error, m.bridge?.piInstall?.error, agySetupError(m), state.workspaceTerminalsError,
+m.agentListUnavailable && tr('Agent 列表不可用，请检查 Orca 版本和读取权限。', 'Agent list unavailable. Check your Orca version and read access.')].filter(Boolean).join(' ');
 if (feedback.textContent !== hint) feedback.textContent = hint;
 const empty = card.querySelector('.term-empty');
 empty.hidden = rows.size > 0;
 if (!rows.size) empty.textContent = !state.workspaceTerminalsLoaded ? tr('正在读取终端…', 'Loading terminals…')
-: tr('在当前工作区启动终端或 OMP，再点刷新。', 'Open a terminal or OMP in this workspace, then refresh.');
+: tr('在当前工作区启动终端，再点刷新。', 'Open a terminal in this workspace, then refresh.');
 const list = $('term-rows');
 const body = card.parentElement;
 const focused = Boolean(m.selected);
@@ -16799,7 +16852,7 @@ if (metadata) {
 patchTerminalPart(metadata, terminalMetadata(row));
 patchTerminalPart(el.querySelector('.term-activity-time'), terminalTime(row.omp?.updatedAt || row.agy?.updatedAt || row.term?.updatedAt, true));
 }
-if (row.agy) patchTerminalPart(el.querySelector('.term-agy-family'), agyFamily(row));
+if (row.agy || row.omp) patchTerminalPart(el.querySelector('.term-family'), terminalFamily(row));
 updateTerminalLog(el.querySelector('.term-log'), row);
 if (row.omp) updateTerminalComposer(el, row);
 }
@@ -16829,7 +16882,7 @@ try {
 const result = await window.orca.plugin.request('panel.queueOmpMessage', { ...input, text }, { timeoutMs: 5000 });
 if (m !== terminalMonitor || m.deliveries.get(row.key) !== delivery) return;
 if (result?.queued && result.requestId) {
-delivery.message = tr('已排队，等待 OMP 接收…', 'Queued. Waiting for OMP…');
+delivery.message = tr('已排队，等待扩展接收…', 'Queued. Waiting for the extension…');
 delivery.receipt = { ...input, requestId: result.requestId };
 delivery.deadline = Date.now() + 21000;
 } else {
@@ -16846,7 +16899,7 @@ if (m === terminalMonitor) updateTerminalCard();
 function markDeliveryUnknown(delivery) {
 delivery.busy = false;
 delivery.warning = true;
-delivery.message = tr('未确认送达。请先在 OMP 检查，避免重复发送。', 'Delivery unconfirmed. Check OMP before sending again.');
+delivery.message = tr('未确认送达。请先检查终端，避免重复发送。', 'Delivery unconfirmed. Check the terminal before sending again.');
 }
 async function checkTerminalReceipt(m, key, delivery) {
 delivery.checking = true;
@@ -16862,10 +16915,11 @@ markDeliveryUnknown(delivery);
 } else if (receipt.accepted) {
 m.drafts.delete(key);
 if (m.selected === key && $('term-draft')) $('term-draft').value = '';
-delivery.message = tr('OMP 已接收', 'Accepted by OMP');
+delivery.message = receipt.pending ? tr('Pi 子代理已排队，尚未确认送达。', 'Queued for the Pi child. Delivery unconfirmed.')
+: delivery.receipt.provider === 'pi' ? tr('已提交给 Pi', 'Submitted to Pi') : tr('OMP 已接收', 'Accepted by OMP');
 } else {
 delivery.warning = true;
-delivery.message = tr('OMP 拒绝了消息，请检查目标会话。', 'OMP declined the message. Check the selected session.');
+delivery.message = tr('消息被拒绝，请检查目标会话。', 'Message declined. Check the selected session.');
 }
 delivery.busy = false;
 if (terminalViewVisible()) updateTerminalCard();
@@ -16927,19 +16981,27 @@ if (!btn || btn.disabled || btn.getAttribute('aria-disabled') === 'true') return
 if (btn.id === 'btn-term-refresh') {
 invalidateTerminalTranslations();
 terminalMonitor.focusError = '';
+terminalMonitor.installError = '';
 void loadWorkspaceTerminals(true);
 void loadOmpSessions();
 void loadAgySessions();
-} else if (btn.hasAttribute('data-agy-refresh')) void loadAgySessions();
-else if (btn.hasAttribute('data-agy-hooks')) void configureAgyHooks(btn.dataset.agyHooks === 'true');
-else if (btn.hasAttribute('data-install-omp')) void enableOmpBridge();
-else if (btn.dataset.focusTerminal) void focusSessionTerminal(btn);
+} else if (btn.closest('.term-tool')) {
+const provider = btn.closest('.term-tool').dataset.tool;
+const action = btn.dataset.toolAction;
+if (action === 'retry') {
+if (provider === terminalMonitor.failedProvider) terminalMonitor.installError = '';
+void (provider === 'agy' ? loadAgySessions() : loadOmpSessions());
+} else {
+const enable = action === 'update' || btn.getAttribute('aria-checked') === 'false';
+void (provider === 'agy' ? configureAgyHooks(enable) : configureOmpBridge(enable, provider));
+}
+} else if (btn.dataset.focusTerminal) void focusSessionTerminal(btn);
 else {
 const row = terminalMonitor.rows.get(btn.closest('.term-entry')?.dataset.key);
 if (!row) return;
-if (btn.hasAttribute('data-agy-target')) {
-const target = terminalMonitor.rows.get(btn.dataset.agyTarget);
-if (target && target !== row && (target.parent || target) === (row.parent || row)) selectTerminal(target);
+if (btn.hasAttribute('data-term-target')) {
+const target = terminalMonitor.rows.get(btn.dataset.termTarget);
+if (target && target !== row && terminalRoot(target) === terminalRoot(row)) selectTerminal(target);
 } else if (btn.classList.contains('term-toggle')) selectTerminal(row);
 else if (btn.hasAttribute('data-term-send')) void sendTerminalMessage(row);
 else if (btn.hasAttribute('data-term-more')) {
@@ -16976,16 +17038,8 @@ log.focus({ preventScroll: true });
 } else if (btn.hasAttribute('data-term-branch') || btn.hasAttribute('data-term-quiet')) {
 const m = terminalMonitor;
 const branch = btn.hasAttribute('data-term-branch');
-const set = branch ? m.folded : m.showQuiet;
-if (set.has(row.key)) set.delete(row.key);
-else {
-set.add(row.key);
-if (branch) {
-for (let p = m.rows.get(m.selected)?.parent; p; p = p.parent) {
-if (p === row) { m.selected = ''; m.conversation = null; break; }
-}
-}
-}
+const set = branch ? m.expandedBranches : m.showQuiet;
+if (!set.delete(row.key)) set.add(row.key);
 const group = btn.parentElement;
 updateTerminalCard();
 group.querySelector(branch ? '[data-term-branch]' : '[data-term-quiet]')?.focus({ preventScroll: true });

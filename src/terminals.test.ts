@@ -93,6 +93,27 @@ test('terminal agent reads use the listed workspace identity and ignore older pr
     assert.equal((await worker.request('panel.listAgySessions', { scope: other })).install, undefined)
     assert.equal((await worker.request('panel.configureAgyHooks', { scope, enable: false })).installed, false)
     assert.equal(existsSync(join(project, '.omp')), false)
+    assert.equal((await worker.request('panel.installOmpBridge', { scope })).installed, true)
+    const extension = join(project, '.omp', 'extensions', 'evolve-studio-bridge.js')
+    const sibling = join(project, '.omp', 'extensions', 'user.js')
+    writeFileSync(sibling, 'user extension')
+    assert.ok((await worker.request('panel.uninstallOmpBridge', { scope: other })).error)
+    assert.equal(existsSync(extension), true)
+    assert.deepEqual(await worker.request('panel.uninstallOmpBridge', { scope }), { installed: false })
+    assert.equal(existsSync(extension), false)
+    assert.equal(readFileSync(sibling, 'utf8'), 'user extension')
+    writeFileSync(extension, 'custom extension')
+    assert.ok((await worker.request('panel.uninstallOmpBridge', { scope })).error)
+    assert.equal(readFileSync(extension, 'utf8'), 'custom extension')
+    const pi = { scope, provider: 'pi' as const }
+    assert.equal((await worker.request('panel.installOmpBridge', { ...pi, scope: other })).installed, false)
+    assert.equal(existsSync(join(project, '.pi')), false)
+    assert.equal((await worker.request('panel.installOmpBridge', pi)).installed, true)
+    const both = await worker.request('panel.listOmpSessions', { scope })
+    assert.equal(both.piInstall?.installed, true)
+    assert.ok(both.install?.error)
+    assert.equal((await worker.request('panel.uninstallOmpBridge', pi)).installed, false)
+    assert.equal(readFileSync(extension, 'utf8'), 'custom extension')
     await worker.emit('agent.status.changed', { ...events, state: 'done', receivedAt: events.receivedAt + 1 })
     const payload = worker.posts.filter(p => p.event === 'workspace.agent').at(-1)?.payload
     assert.ok(payload && typeof payload === 'object' && 'state' in payload)
@@ -557,6 +578,91 @@ test('installed OMP extension links a worker child even when Windows temporarily
   }
 }))
 
+test('Pi targets only the active TUI branch and never routes a child reply to its parent', () => isolated(async (_dir, project) => {
+  writeFileSync(join(project, 'package.json'), '{"type":"module"}')
+  const installed = installOmpBridge(project, 'pi')
+  assert.ok(installed.installed, installed.error)
+  assert.equal(inspectOmpBridgeInstall(project).installed, false)
+  // The installed Pi extension exists only in this test's temporary workspace.
+  const extension = (await import(pathToFileURL(join(project, '.pi/extensions/evolve-studio-bridge.js')).href)).default
+  const events = new Map<string, Function>()
+  const bus = new Map<string, Function>()
+  const received: string[] = []
+  extension({
+    on(name: string, handler: Function) { events.set(name, handler) }, registerCommand() {},
+    events: {
+      on(name: string, handler: Function) { bus.set(name, handler); return () => bus.delete(name) },
+      emit(_channel: string, request: { method: string; requestId: string; params: { id: string; message: string } }) {
+        const { method, requestId, params } = request
+        if (method === 'steer') received.push(params.id + ':' + params.message)
+        const data = method === 'ping' ? { capabilities: { steer: true, nonRecoveringSteer: true } }
+          : { details: { steering: { state: 'scheduled', deliveryStatus: 'queued', sourceRunId: params.id, targets: [{ index: 0 }] } } }
+        bus.get('subagents:rpc:v1:reply:' + requestId)!({ version: 1, requestId, success: true, data })
+      },
+    },
+    sendUserMessage(text: string, options: { deliverAs: string }) { received.push(options.deliverAs + ':' + text) },
+  })
+  let answer = 'first branch'
+  const ctx = { cwd: project, mode: 'tui', sessionManager: {
+    getSessionId: () => 'same-id', getBranch: () => [{ type: 'message', message: { role: 'assistant', content: answer } }],
+  } }
+  const list = (selected?: OmpBridgeSession) => listOmpBridgeSessions(project, selected, 'pi')
+  events.get('session_start')!({}, { ...ctx, mode: 'rpc' })
+  assert.deepEqual(list(), [])
+  events.get('session_start')!({}, ctx)
+  try {
+    const main = list()[0]
+    assert.equal(main.messages[0].text, answer)
+    assert.equal(main.provider, 'pi')
+    assert.equal(queueOmpBridgeMessage(project, { ...main, provider: 'omp' }, 'wrong provider').queued, false)
+    const request = queueOmpBridgeMessage(project, main, 'hello')
+    assert.ok(request.queued)
+    bus.get('subagent:async-started')!({ id: 'a', sessionId: 'same-id', agent: 'review' })
+    bus.get('subagent:async-started')!({ id: 'b', sessionId: 'same-id', mode: 'single', agent: 'review' })
+    bus.get('subagent:async-started')!({ id: 'other', sessionId: 'different', agent: 'review' })
+    events.get('message_end')!({ message: { role: 'toolResult', toolName: 'subagent', details: {
+      results: [{ runId: 'a', agent: 'review', exitCode: 0, finalOutput: 'child output' }],
+    } } })
+    await delay(1000)
+    assert.deepEqual(received, ['steer:hello'])
+    assert.equal(readOmpBridgeReceipt(project, main, request.requestId!).accepted, true)
+    const rows = list()
+    const child = rows.find(row => row.agentId === 'a')!
+    assert.equal(child.parentBridgeId, main.bridgeId)
+    assert.equal(child.messages[0].text, 'child output')
+    assert.equal(rows.find(row => row.kind === 'main')?.messages[0].text, answer)
+    const running = rows.find(row => row.agentId === 'b')!
+    assert.equal(running.state, 'running')
+    const steer = queueOmpBridgeMessage(project, running, 'check again')
+    assert.ok(steer.queued)
+    await delay(1000)
+    assert.deepEqual(received, ['steer:hello', 'b:check again'])
+    assert.deepEqual(readOmpBridgeReceipt(project, running, steer.requestId!), { found: true, accepted: true, pending: true })
+    assert.ok(!rows.some(row => row.agentId === 'other'))
+    assert.equal(queueOmpBridgeMessage(project, child, 'do not redirect').queued, false)
+    answer = 'next branch'
+    events.get('session_tree')!({}, ctx)
+    assert.equal(queueOmpBridgeMessage(project, main, 'stale').queued, false)
+    assert.deepEqual(list().map(row => row.messages[0].text), [answer])
+  } finally { events.get('session_shutdown')!() }
+  assert.equal(bus.size, 0)
+  assert.deepEqual(list(), [])
+}))
+
+test('Pi indicator reflects its own heartbeat, update, failure and disabled states', () => {
+  const setup = runInNewContext(`(() => {
+    ${terminalPanelSource()}
+    const tr = (_, en) => en, escapeHtml = String;
+    return (piInstall, sessions) => terminalSetup({ bridge: { install: { installed: true }, piInstall, sessions } }).split('data-tool="pi"')[1];
+  })()`)
+  const pi = { kind: 'main', provider: 'pi', state: 'idle' }
+  assert.match(setup({ installed: true }, [pi]), /data-connection="connected"/)
+  assert.match(setup({ installed: true }, [{ ...pi, provider: 'omp' }]), /data-connection="waiting"/)
+  assert.match(setup({ installed: true, needsUpdate: true }, [pi]), /data-connection="waiting"/)
+  assert.match(setup({ installed: false }, [pi]), /data-connection="off"/)
+  assert.match(setup({ error: 'conflict' }, [pi]), /data-connection="error"/)
+})
+
 function terminalPanelSource() {
   return ['core/terminal-reading', 'tabs/terminals'].map(file => readFileSync(join(root, `src/panel/${file}.js`), 'utf8')).join('\n')
 }
@@ -569,7 +675,7 @@ test('AGY keeps observed replies through an empty turn and switches from Orca to
     const tr = (_, en) => en, getCurrentWsId = () => 'ws', getCurrentWsPath = () => '/project', escapeHtml = String;
     const m = terminalMonitor;
     updateTerminalCard = () => terminalRows(m);
-    return { m, refresh: updateTerminalCard, read: readTerminalReplies, family: agyFamily, setup: agySetup };
+    return { m, refresh: updateTerminalCard, read: readTerminalReplies, family: terminalFamily, setup: terminalSetup };
   })()`, {
     state: { tab: 'sessions', sessionTier: 'terminals', status: { state: 'connected' }, workspaceTerminals: [term] },
     document: { hidden: false },
@@ -606,7 +712,7 @@ test('AGY keeps observed replies through an empty turn and switches from Orca to
   m.selected = initial.key
   const child = { sessionId: 'agy:child', parentSessionId: 'agy:root', kind: 'sub', state: 'idle', messages: [{ role: 'assistant', text: 'child reply' }] }
   m.agy = { install: { installed: true, needsUpdate: true }, sessions: [child] }
-  assert.match(api.setup(m), /Update project monitor/)
+  assert.match(api.setup(m), /data-tool-action="update" aria-label="Update AGY/)
   assert.equal(api.refresh().get(child.sessionId).parent, null)
   m.agy.sessions.push({ sessionId: 'agy:root', terminalHandle: 'one', kind: 'main', state: 'running', messages: [{ role: 'assistant', text: 'main reply' }] })
   api.refresh()
@@ -629,7 +735,7 @@ test('AGY setup recovers from a failed initial read alongside OMP and sends only
     m.bridge = { supported: true, install: { installed: false }, sessions: [] };
     const frames = [];
     updateTerminalCard = () => frames.push(renderTerminalCard());
-    return { m, frames, load: loadAgySessions, setup: agySetup, initial: renderTerminalCard() };
+    return { m, frames, load: loadAgySessions, setup: terminalSetup, initial: renderTerminalCard() };
   })()`, {
     state: { tab: 'sessions', sessionTier: 'terminals', status: { state: 'connected' }, workspaceTerminals: [] },
     document: { hidden: false },
@@ -640,25 +746,24 @@ test('AGY setup recovers from a failed initial read alongside OMP and sends only
       return { install: { installed: sessions.length > 0 }, sessions }
     } } } },
   })
-  assert.match(api.initial, /AGY · Check status/)
+  assert.match(api.initial, /data-tool="agy"[^]*?role="switch" aria-checked="false" aria-disabled="true"/)
   await api.load()
   assert.equal(Object.hasOwn(requests[0], 'selected'), false)
-  assert.match(api.frames[0], /AGY · Checking/)
+  assert.match(api.frames[0], /data-tool="agy"[^]*?aria-busy="true"/)
   const failure = api.frames.at(-1)
   assert.match(failure, /Reading AGY settings timed out/)
   assert.match(failure, /Retry check/)
-  assert.match(failure, /Enable OMP subagents/)
-  assert.doesNotMatch(failure, /data-agy-hooks/)
+  assert.match(failure, /data-tool="omp"[^]*?role="switch" aria-checked="false" aria-disabled="false"/)
+  assert.match(failure, /data-tool="agy"[^]*?role="switch" aria-checked="false" aria-disabled="true"/)
   await api.load()
-  assert.match(api.frames.at(-1), /Enable AGY monitoring/)
-  assert.doesNotMatch(api.frames.at(-1), /Retry check/)
-  assert.match(api.setup(api.m), /Install in this project/)
+  assert.match(api.frames.at(-1), /data-tool="agy"[^]*?role="switch" aria-checked="false" aria-disabled="false"/)
+  assert.doesNotMatch(api.frames.at(-1), /data-tool-action=/)
   sessions.push({ sessionId: 'agy:one', kind: 'main', messages: [] })
   api.m.selected = 'agy:one'
   api.m.rows.set('agy:one', { agy: sessions[0] })
   await api.load()
   assert.equal(requests.at(-1)?.selected, 'agy:one')
-  assert.match(api.frames.at(-1), /Remove project monitor/)
+  assert.match(api.frames.at(-1), /data-tool="agy"[^]*?role="switch" aria-checked="true" aria-disabled="false"/)
   assert.match(api.setup({ agy: { install: { error: 'conflict' } } }), /Nothing was overwritten/)
   assert.match(api.setup({ agy: { install: { error: 'config' } } }), /project permissions/)
   assert.match(api.setup({ agy: { sessions: [] }, bridge: { supported: false } }), /Local workspaces only/)
@@ -862,15 +967,15 @@ test('terminal panel keeps sibling order, unread state and drafts independent ac
     ${js}
     const getCurrentWsId = () => 'ws', getCurrentWsPath = () => 'project';
     const $ = id => id === 'terminal-monitor' && !document.hidden ? {} : null;
-    const tr = (_, en) => en;
+    const tr = (_, en) => en, escapeHtml = String;
     updateTerminalCard = () => terminalRows(terminalMonitor);
     const check = checkTerminalReceipt;
     let receipt;
     checkTerminalReceipt = (...args) => receipt = check(...args);
     const m = terminalMonitor;
     m.listAt = Date.now();
-    return { m, get: () => terminalMonitor, receipt: () => receipt, startTerminalMonitor, stopTerminalMonitor, loadOmpSessions,
-      resetTerminalMonitor, selectTerminal, sendTerminalMessage, document };
+    return { m, visible: () => visibleTerminalRows(m).map(row => row.key), get: () => terminalMonitor, receipt: () => receipt, startTerminalMonitor, stopTerminalMonitor, loadOmpSessions,
+      resetTerminalMonitor, selectTerminal, sendTerminalMessage, document, family: terminalFamily };
   })()`, {
     state: { tab:'sessions', sessionTier:'terminals', status:{state:'connected'}, workspaceTerminals:[{terminalHandle:'term'}] },
     document: { hidden:false }, Date: { now: () => clock },
@@ -891,7 +996,13 @@ test('terminal panel keeps sibling order, unread state and drafts independent ac
   const m = api.m
   assert.deepEqual(Array.from(m.rows.keys()), ['omp:p', 'omp:a', 'omp:b'])
   assert.equal(m.rows.get('omp:b').depth, 1)
+  assert.match(api.family(m.rows.get('omp:b')), /Main ·/)
+  assert.match(api.family(m.rows.get('omp:p')), /data-term-target="omp:b"/)
   assert.equal(m.unread.has('omp:b'), true)
+  assert.deepEqual(Array.from(api.visible()), ['omp:p'])
+  m.expandedBranches.add('omp:p')
+  await api.loadOmpSessions()
+  assert.deepEqual(Array.from(api.visible()), ['omp:p', 'omp:a', 'omp:b'])
   const row = m.rows.get('omp:b')
   api.selectTerminal(row)
   assert.equal(m.unread.has('omp:b'), false)

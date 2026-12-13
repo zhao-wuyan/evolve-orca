@@ -242,16 +242,24 @@ export function buildReaderHtml(repoRoot = DEFAULT_ROOT) {
 
 // Shipped as a relative Worker import. Neither HTML frame ever loads this asset.
 export function buildOmpAsset(root, checkOnly) {
-  const source = readNormalized(resolve(root, 'src/omp/bridge.mjs')) + '\n'
-  const file = resolve(root, 'src/omp/asset.ts')
+  const shared = readNormalized(resolve(root, 'src/omp/shared.mjs'))
+  for (const name of ['bridge', 'pi']) {
+    const entry = readNormalized(resolve(root, 'src/omp/' + name + '.mjs'))
+    const source = entry.replace('// @include shared.mjs', () => shared) + '\n'
+    buildBridgeAsset(root, checkOnly, source, name)
+  }
+}
+
+function buildBridgeAsset(root, checkOnly, source, name) {
+  const file = resolve(root, 'src/omp/', name === 'bridge' ? 'asset.ts' : 'pi-asset.ts')
   const hash = createHash('sha256').update(source).digest('hex')
-  const render = data => `// Generated from bridge.mjs by scripts/build-panel.mjs\nexport const bridgeHash = '${hash}'\nexport const bridgeGzip = '${data}'\n`
+  const render = data => `// Generated from ${name}.mjs + shared.mjs by scripts/build-panel.mjs\nexport const bridgeHash = '${hash}'\nexport const bridgeGzip = '${data}'\n`
   // zlib versions need not generate byte-identical streams. Compare decoded bytes.
   if (checkOnly) {
     const current = readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
     const data = /bridgeGzip = '([A-Za-z0-9+/=]+)'/.exec(current)?.[1]
     if (!data || current !== render(data) || gunzipSync(Buffer.from(data, 'base64'), { maxOutputLength: 65536 }).toString() !== source) {
-      throw new Error('Stale OMP asset. Run node scripts/build-panel.mjs')
+      throw new Error('Stale ' + name + ' asset. Run node scripts/build-panel.mjs')
     }
   } else {
     writeFileSync(file, render(gzipSync(source, { level: 9 }).toString('base64')))

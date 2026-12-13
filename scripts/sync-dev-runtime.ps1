@@ -45,7 +45,7 @@ foreach ($f in $srcFiles) {
 # The extension source is needed only at build time.
 $ompTarget = Join-Path $TargetDir 'src\omp'
 New-Item -ItemType Directory -Force -Path $ompTarget | Out-Null
-foreach ($file in @('host.ts', 'asset.ts')) {
+foreach ($file in @('host.ts', 'asset.ts', 'pi-asset.ts')) {
   Copy-Item -Path (Join-Path $RepoRoot "src\omp\$file") -Destination $ompTarget -Force
 }
 

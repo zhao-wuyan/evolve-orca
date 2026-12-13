@@ -10,6 +10,7 @@ import { agyHooks, listAgySessions } from './agy'
 import {
   inspectOmpBridgeInstall,
   installOmpBridge,
+  uninstallOmpBridge,
   listOmpBridgeSessions,
   queueOmpBridgeMessage,
   readOmpBridgeReceipt,
@@ -4635,13 +4636,20 @@ export default function activate(orca: OrcaWorkerApi): void {
     const ws = await getFocusedWorkspace(orca)
     if (!matchesTerminalScope(ws, input?.scope) || isRemoteWorkspace(ws)) return { supported: false, sessions: [] }
     const install = inspectOmpBridgeInstall(ws.path)
-    const sessions = install.installed ? listOmpBridgeSessions(ws.path, input.selected) : []
+    const piInstall = inspectOmpBridgeInstall(ws.path, 'pi')
+    const sessions = []
+    for (const provider of ['omp', 'pi'] as const) {
+      const status = provider === 'pi' ? piInstall : install
+      if (!status.installed) continue
+      try { sessions.push(...listOmpBridgeSessions(ws.path, input.selected, provider)) }
+      catch { status.error = `Cannot read the local ${provider} bridge.` }
+    }
     const key = terminalCacheKey(ws)
     if (ompTranslationSessions.size >= 4 && !ompTranslationSessions.has(key)) {
       ompTranslationSessions.delete(ompTranslationSessions.keys().next().value!)
     }
     ompTranslationSessions.set(key, { listedAt: Date.now(), sessionIds: new Set(sessions.map(session => session.sessionId)) })
-    return { supported: true, install, sessions }
+    return { supported: true, install, piInstall, sessions }
   })
 
   orca.panels.handle('panel.installOmpBridge', async (input) => {
@@ -4649,7 +4657,17 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!matchesTerminalScope(ws, input?.scope) || isRemoteWorkspace(ws)) {
       return { installed: false, error: 'Workspace changed or unavailable. Select the local project again.' }
     }
-    return installOmpBridge(ws.path)
+    return installOmpBridge(ws.path, input.provider)
+  })
+
+  orca.panels.handle('panel.uninstallOmpBridge', async (input) => {
+    const ws = await getFocusedWorkspace(orca, true)
+    if (!matchesTerminalScope(ws, input?.scope) || isRemoteWorkspace(ws)) {
+      return { installed: false, error: 'Workspace changed or unavailable. Select the local project again.' }
+    }
+    const result = uninstallOmpBridge(ws.path, input.provider)
+    if (!result.error) ompTranslationSessions.delete(terminalCacheKey(ws))
+    return result
   })
 
   orca.panels.handle('panel.queueOmpMessage', async (input) => {

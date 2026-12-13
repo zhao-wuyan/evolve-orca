@@ -27,7 +27,7 @@ function terminalReadingPrefs(row, scope = terminalScope()) {
 }
 
 function terminalReadingKey(row, scope) {
-  return JSON.stringify([scope.workspaceId, scope.path, terminalReadingSessionId(row), row.omp?.agentId || '']);
+  return JSON.stringify([scope.workspaceId, scope.path, terminalReadingSessionId(row), row.omp?.agentId || '', row.omp?.provider || '']);
 }
 
 function terminalReadingLanguage() {

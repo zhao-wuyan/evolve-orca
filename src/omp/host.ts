@@ -8,9 +8,10 @@ import { resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import type { OmpBridgeInstallResponse, OmpBridgeSendResponse, OmpBridgeSession, OmpTarget, ReadRichAssetInput, ReadRichAssetResponse } from '../protocol'
 import { isRichImageMime, readAssetFile, richAssetLimit, RICH_CHUNK_BYTES } from '../media'
-import { bridgeGzip, bridgeHash } from './asset'
+import * as ompAsset from './asset'
+import * as piAsset from './pi-asset'
 
-const MARKER = '// Evolve Studio local OMP bridge v1\n'
+type Provider = 'omp' | 'pi'
 // Keep the managed-file marker stable for upgrades, but do not mistake a
 // still-running pre-media extension for the newly installed version.
 const SNAPSHOT_VERSION = 2
@@ -26,11 +27,12 @@ const NONCE = /^[a-f0-9]{32}$/
 const digest = (text: string, size = 40) => createHash('sha256').update(text).digest('hex').slice(0, size)
 const mac = (value: object, token: string) => createHmac('sha256', token).update(JSON.stringify(value)).digest('hex')
 
-function location(root: string) {
+function location(root: string, provider: Provider = 'omp') {
+  if (provider !== 'omp' && provider !== 'pi') throw new Error('Unknown terminal provider.')
   const real = realpathSync(root)
   const path = real.replace(/\\/g, '/')
   const workspace = process.platform === 'win32' ? path.toLowerCase() : path
-  const dir = resolve(homedir(), '.evolve', 'orca-omp-bridge', digest(workspace, 32))
+  const dir = resolve(homedir(), '.evolve', `orca-${provider}-bridge`, digest(workspace, 32))
   return { real, workspace, dir, tokenFile: resolve(dir, 'token') }
 }
 
@@ -49,17 +51,19 @@ function readToken(file: string): string | null {
     const token = readFileSync(file, 'utf8').trim()
     if (/^[0-9a-f]{64}$/.test(token)) return token
   }
-  throw new Error('Invalid local OMP bridge token. Check the bridge directory in your user profile.')
+  throw new Error('Invalid local bridge token. Check the bridge directory in your user profile.')
 }
 
 // Reject links before creating either directory. A project must not redirect installation.
-function extension(root: string) {
-  const info = location(root)
+function extension(root: string, provider: Provider = 'omp') {
+  const info = location(root, provider)
+  const asset = provider === 'pi' ? piAsset : ompAsset
+  const marker = `// Evolve Studio local ${provider === 'pi' ? 'Pi' : 'OMP'} bridge v1\n`
   let folder = info.real
-  for (const part of ['.omp', 'extensions']) {
+  for (const part of [`.${provider}`, 'extensions']) {
     folder = resolve(folder, part)
     const stat = lstatSync(folder, { throwIfNoEntry: false })
-    if (stat && !stat.isDirectory()) throw new Error('Expected a regular project .omp/extensions directory. Check for links or files.')
+    if (stat && !stat.isDirectory()) throw new Error(`Expected a regular project .${provider}/extensions directory. Check for links or files.`)
   }
   const file = resolve(folder, FILENAME)
   const stat = lstatSync(file, { throwIfNoEntry: false })
@@ -67,16 +71,16 @@ function extension(root: string) {
   let needsUpdate = false
   if (stat) {
     const existing = stat.isFile() && stat.size <= MAX_BYTES ? readFileSync(file, 'utf8') : ''
-    if (!existing.startsWith(MARKER)) throw new Error(`The existing ${FILENAME} is not managed by Evolve Studio. Nothing was overwritten.`)
-    needsUpdate = digest(existing, 64) !== bridgeHash
+    if (!existing.startsWith(marker)) throw new Error(`The existing .${provider}/extensions/${FILENAME} is not managed by Evolve Studio. Nothing was overwritten.`)
+    needsUpdate = digest(existing, 64) !== asset.bridgeHash
     installed = Boolean(readToken(info.tokenFile))
   }
-  return { ...info, folder, file, exists: Boolean(stat), installed, needsUpdate }
+  return { ...info, folder, file, asset, marker, exists: Boolean(stat), installed, needsUpdate }
 }
 
-export function inspectOmpBridgeInstall(root: string): OmpBridgeInstallResponse {
+export function inspectOmpBridgeInstall(root: string, provider?: Provider): OmpBridgeInstallResponse {
   try {
-    const { installed, needsUpdate } = extension(root)
+    const { installed, needsUpdate } = extension(root, provider)
     return { installed, needsUpdate }
   } catch (error) {
     return { installed: false, error: error instanceof Error ? error.message : String(error) }
@@ -95,12 +99,12 @@ function publish(file: string, data: string, replace = false) {
   }
 }
 
-export function installOmpBridge(root: string): OmpBridgeInstallResponse {
+export function installOmpBridge(root: string, provider?: Provider): OmpBridgeInstallResponse {
   try {
-    const info = extension(root)
+    const info = extension(root, provider)
     if (info.installed && !info.needsUpdate) return { installed: true, alreadyInstalled: true }
-    const source = gunzipSync(Buffer.from(bridgeGzip, 'base64'), { maxOutputLength: MAX_BYTES }).toString('utf8')
-    if (!source.startsWith(MARKER) || digest(source, 64) !== bridgeHash) throw new Error('Invalid OMP extension. Reinstall Evolve Studio.')
+    const source = gunzipSync(Buffer.from(info.asset.bridgeGzip, 'base64'), { maxOutputLength: MAX_BYTES }).toString('utf8')
+    if (!source.startsWith(info.marker) || digest(source, 64) !== info.asset.bridgeHash) throw new Error('Invalid extension. Reinstall Evolve Studio.')
     mkdirSync(info.dir, { recursive: true, mode: 0o700 })
     if (!readToken(info.tokenFile)) publish(info.tokenFile, randomBytes(32).toString('hex'))
     if (!info.exists || info.needsUpdate) {
@@ -108,6 +112,17 @@ export function installOmpBridge(root: string): OmpBridgeInstallResponse {
       publish(info.file, source, info.exists)
     }
     return { installed: true, updated: info.needsUpdate }
+  } catch (error) {
+    return { installed: false, error: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+// Keep user-level data and unrelated project extensions intact.
+export function uninstallOmpBridge(root: string, provider?: Provider): OmpBridgeInstallResponse {
+  try {
+    const info = extension(root, provider)
+    if (info.exists) unlinkSync(info.file)
+    return { installed: false }
   } catch (error) {
     return { installed: false, error: error instanceof Error ? error.message : String(error) }
   }
@@ -221,8 +236,9 @@ function recentFiles(folder: string, ttl: number) {
   return recent
 }
 
-export function listOmpBridgeSessions(root: string, selected?: OmpTarget): OmpBridgeSession[] {
-  const { workspace, dir, tokenFile } = location(root)
+export function listOmpBridgeSessions(root: string, selected?: OmpTarget, provider: Provider = 'omp'): OmpBridgeSession[] {
+  const { workspace, dir, tokenFile } = location(root, provider)
+  if ((selected?.provider ?? 'omp') !== provider) selected = undefined
   const token = readToken(tokenFile)
   if (!token) return []
   recentFiles(resolve(dir, 'requests'), 60_000)
@@ -232,7 +248,10 @@ export function listOmpBridgeSessions(root: string, selected?: OmpTarget): OmpBr
   const result: OmpBridgeSession[] = []
   for (const { file } of files.slice(0, 64)) {
     const session = readSession(file, workspace, token, selected)
-    if (session) result.push(session)
+    if (session) {
+      if (provider === 'pi') session.provider = 'pi'
+      result.push(session)
+    }
   }
   return result
 }
@@ -248,7 +267,7 @@ export function readOmpRichAsset(
     || typeof target.agentId !== 'string' || !ID.test(target.agentId)) return unavailable
   try {
     if (/^[\\/]{2}/.test(root)) return unavailable
-    const { workspace, dir, tokenFile } = location(root)
+    const { workspace, dir, tokenFile } = location(root, target.provider)
     if (workspace.startsWith('//')) return unavailable
     const token = readToken(tokenFile)
     if (!token) return unavailable
@@ -280,12 +299,12 @@ export function readOmpRichAsset(
 export function queueOmpBridgeMessage(root: string, target: OmpTarget, text: string): OmpBridgeSendResponse {
   const message = typeof text === 'string' ? text.trim() : ''
   if (!message || message.length > 4000) return { queued: false, error: 'Enter 1–4000 characters.' }
-  const { workspace, dir, tokenFile, installed, needsUpdate } = extension(root)
+  const { workspace, dir, tokenFile, installed, needsUpdate } = extension(root, target.provider)
   const token = installed && !needsUpdate && readToken(tokenFile)
   const name = targetFile(target)
   const session = token && readSession(resolve(dir, 'sessions', name), workspace, token)
   if (!token || !session || !session.canSend || !sameTarget(session, target)) {
-    return { queued: false, error: 'This session is no longer connected. Refresh or resume it in OMP.' }
+    return { queued: false, error: 'This session is no longer connected. Refresh or resume it in the terminal.' }
   }
   const requestId = randomBytes(16).toString('hex')
   const command = {
@@ -301,13 +320,13 @@ export function queueOmpBridgeMessage(root: string, target: OmpTarget, text: str
     return { queued: true, requestId, pending: true }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') return { queued: false, pending: true }
-    return { queued: false, error: 'Could not write to the local OMP bridge directory.' }
+    return { queued: false, error: 'Could not write to the local bridge directory.' }
   }
 }
 
 export function readOmpBridgeReceipt(root: string, target: OmpTarget, requestId: string) {
   if (typeof requestId !== 'string' || !NONCE.test(requestId)) return { found: false }
-  const { workspace, dir, tokenFile } = location(root)
+  const { workspace, dir, tokenFile } = location(root, target.provider)
   const token = readToken(tokenFile)
   if (!token) return { found: false }
   const file = resolve(dir, 'receipts', `${digest(requestId)}.json`)
@@ -315,5 +334,5 @@ export function readOmpBridgeReceipt(root: string, target: OmpTarget, requestId:
   if (!receipt || receipt.id !== requestId || !sameTarget(receipt, target) || receipt.workspace !== workspace
     || typeof receipt.accepted !== 'boolean') return { found: false }
   try { unlinkSync(file) } catch { /* Expired concurrently. */ }
-  return { found: true, accepted: receipt.accepted }
+  return { found: true, accepted: receipt.accepted, ...(receipt.pending === true ? { pending: true } : {}) }
 }
