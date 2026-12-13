@@ -6,18 +6,39 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-- **AGY** 修复 CLI 1.5.30 一直显示「等待连接」的问题。请更新项目监控并重启 AGY。阅读区可切换主会话与子代理，等待连接时保留最近收到的回复。
-- **AGY** fixes monitoring stuck on “Waiting for connection” with CLI 1.5.30. Update the project monitor and restart AGY. Switch between main and child conversations while reading. Recent replies stay visible while waiting for a connection.
+## [0.7.0] - 2026-12-14
 
-- **终端** 新增可选的 AGY 项目只读监控，支持主会话、子代理、最近消息和译文。首次读取失败时，AGY 配置区仍可见并提供重试。展开 OMP 会话后，时间右侧依次显示「显示思考」和「原文／译文」。
-- **Terminals** adds opt-in, read-only AGY monitoring for main sessions, subagents, recent messages and translations. The AGY setup and retry action stay visible when initial loading fails. Expanded OMP sessions show the timestamp followed by Show thinking and Original / Translation.
+### 简体中文
 
-- **会话 → 终端** 按主会话和子代理分组，优先显示待回复、阻塞和未读进展。展开查看最近消息，切换代理保留各自草稿。按项目安装或更新本地扩展并重启 OMP，即可向选中的在线会话发送消息。
-- **消息与阅读器** 共用 Markdown、Mermaid、PNG、JPEG、WebP 和静态 SVG 预览。点击图片可放大、拖动；仅加载受支持的内嵌图片、本机工作区文件和 OMP 附件，不请求网络图片。
-- **会话阅读** 展开会话占满面板，收起回到原列表位置。AI 回复在左，你的消息和图片在右，留白随面板宽度调整。连续的 OMP 公开思考合并为一个 Markdown 折叠框，收起时在标题旁滚动预览最新进展，展开后短进度标签按行排列。每个会话可切换原文和译文，正文与可见思考（含折叠段落）批量翻译，关闭「显示思考」可排除思考。修正了 Orca 终端列表超时和无对话记录时的提示。
-- **Sessions → Terminals** groups agents under their parent and highlights waiting, blocked and unread activity. Expand recent messages without losing drafts when switching agents. Install or update the project extension and restart OMP to message a connected agent.
-- **Messages and readers** share Markdown, Mermaid and zoomable PNG, JPEG, WebP and static SVG previews. Only supported inline images, local workspace files and OMP attachments are loaded, never remote images.
-- **Conversation reading** fills the panel and restores the list position on collapse. AI replies stay on the left and your messages and images sit on the right, with spacing that adapts to the panel. Adjacent visible OMP thoughts share one collapsible Markdown section, with a rolling preview of the latest progress when closed and wrapping progress labels when open. Switch between Original and Translation per session. Translation includes collapsed thoughts unless you turn off Show thinking. Clearer messages explain Orca terminal timeouts and missing transcripts.
+#### 新增
+- **会话 → 终端** 按主会话分组显示子代理，突出待回复、阻塞和未读进展。子代理默认收起。点开会话后可在阅读区顶部切换主会话与子代理，各自保留回复草稿。
+- **项目工具** 将 OMP、AGY 和 Pi 开关排在一行。打开安装，关闭卸载，有更新时可单独升级。图标右下角的圆点表示连接状态，悬停可查看详情。
+- **OMP** 支持查看最近消息、向选中的在线主会话或子代理发送消息并查看回执。安装或更新项目扩展后请重启 OMP。
+- **AGY** 支持只读监控主会话与子代理，查看最近消息和译文。请在终端回复。安装或更新项目 Hook 后请重启 AGY。
+- **Pi** 显示当前分支的最近消息，支持翻译和主会话回复。兼容的 `pi-subagents` 任务可查看状态和返回的文字。只有能确认归属且支持定向发送的单个后台任务可直接回复，其余子代理只读。启用后请重启 Pi 或执行 `/reload`，用 `/evolve-bridge` 检查连接。
+- **会话阅读** 展开后占满面板，收起时恢复列表位置。可按会话切换原文和译文，合并查看连续的 OMP 公开思考。关闭「显示思考」即可将思考内容排除在翻译之外。
+- **消息与阅读器** 支持 Markdown、Mermaid 和可缩放、拖动的 PNG、JPEG、WebP、静态 SVG 预览。仅加载支持的内嵌图片、本机工作区文件和本地附件，不请求网络图片。
+
+#### 修复
+- 修复 AGY CLI 1.5.30 持续显示「等待连接」的问题。首次读取失败时仍可配置和重试，等待连接时保留已收到的回复。改善 Orca 终端列表超时和无对话记录时的提示。
+- 修复本轮报告误加载其他 Run 内容的问题。当前 Run 缺少报告时会明确提示。
+
+---
+
+### English
+
+#### Added
+- **Sessions → Terminals** groups subagents under their main session and highlights waiting, blocked and unread activity. Subagents start collapsed. Switch conversations at the top of the reader without losing individual reply drafts.
+- **Project tools** puts the OMP, AGY and Pi switches in one row. Turn a switch on to install or off to uninstall. Update each integration separately. Hover over a tool for details about its connection indicator.
+- **OMP** shows recent messages and lets you send a message to the selected online main session or subagent and check its receipt. Restart OMP after installing or updating the project extension.
+- **AGY** provides read-only monitoring of main sessions and subagents, including recent messages and translations. Reply in the terminal. Restart AGY after installing or updating the project hook.
+- **Pi** shows recent messages on the current branch and supports translation and main-session replies. Compatible `pi-subagents` tasks show status and returned text. Direct replies are limited to individual background tasks that support targeted delivery. Restart Pi or run `/reload` after enabling the extension, then check the connection with `/evolve-bridge`.
+- **Conversation reading** fills the panel and restores the list position on collapse. Switch between Original and Translation per session. Adjacent visible OMP thoughts share one collapsible section. Turn off Show thinking to exclude thoughts from translation.
+- **Messages and readers** support Markdown, Mermaid and zoomable, draggable PNG, JPEG, WebP and static SVG previews. Only supported inline images, local workspace files and local attachments are loaded. The plugin never requests remote images.
+
+#### Fixed
+- Fixed monitoring stuck on “Waiting for connection” with AGY CLI 1.5.30. Setup and retry remain available if the initial read fails. Recent replies stay visible while reconnecting. Clearer messages explain Orca terminal timeouts and missing transcripts.
+- The current run now shows a missing report message instead of loading a report from another run.
 
 ## [0.6.7] - 2026-12-11
 
