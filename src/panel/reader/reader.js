@@ -165,8 +165,10 @@ function applyEntryToReader(entry, opts = {}) {
 }
 
 function applyRawDocument(docText) {
+  if (typeof disposeRichMedia === 'function') disposeRichMedia();
   const { meta, body } = parseReaderDocumentText(docText);
   readerState.history = [];
+  readerState.mediaScope = meta.mediaScope || null;
   if (meta.previewPath) {
     startPreviewHeartbeat(meta.previewPath);
   }
@@ -332,7 +334,10 @@ function renderReader() {
     } else if (useJsonRender && typeof renderJsonTree === 'function') {
       bodyEl.innerHTML = renderJsonTree(parsedJson.value);
     } else if (useMdRender) {
-      bodyEl.innerHTML = renderArtifactMarkdown(displayText, { wikilinks: true });
+      bodyEl.innerHTML = renderArtifactMarkdown(displayText, {
+        wikilinks: true, basePath: readerState.sourcePath,
+        scope: readerState.kbScope === 'global' ? null : readerState.mediaScope,
+      });
     } else {
       bodyEl.innerHTML = `<pre class="reader-raw-pre${showingTranslated ? ' is-translated' : ''}">${escapeHtml(displayText)}</pre>`;
     }

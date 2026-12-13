@@ -65,6 +65,9 @@
     "events": [
       {
         "on": "workspace.changed"
+      },
+      {
+        "on": "agent.status.changed"
       }
     ],
     "settings": [
@@ -152,6 +155,9 @@
     },
     {
       "kind": "workspace:write"
+    },
+    {
+      "kind": "agent:read"
     },
     {
       "kind": "settings:own"

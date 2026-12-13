@@ -12,7 +12,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { buildPanelHtml, buildReaderHtml } from './build-panel.mjs'
+import { buildOmpAsset, buildPanelHtml, buildReaderHtml } from './build-panel.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const DEFAULT_ROOT = resolve(__dirname, '..')
@@ -156,6 +156,7 @@ export function validateReleaseState(repoRoot = DEFAULT_ROOT, options = {}) {
     }
   }
 
+  try { buildOmpAsset(repoRoot, true) } catch (err) { errors.push(`Invalid OMP asset: ${err.message}`) }
   const panelPath = resolve(repoRoot, 'panel.html')
   if (!existsSync(panelPath)) {
     errors.push('Missing panel.html')

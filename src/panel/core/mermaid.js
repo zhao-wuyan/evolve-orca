@@ -252,121 +252,159 @@ function applyMermaidBlockZoom(block, nextPct) {
   }
 }
 
-function closeMermaidLightbox() {
-  if (!mmdLightboxState) return;
-  const { overlay } = mmdLightboxState;
-  if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
-  mmdLightboxState = null;
-}
+function openMediaLightbox({ label, trigger, image = false, onClose }) {
+  if (typeof document === 'undefined' || !document.body) return null;
+  mmdLightboxState?.close(false);
 
-function openMermaidLightbox(block) {
-  if (typeof document === 'undefined' || !document.body) return;
-  const svg = block.querySelector('.md-mermaid-canvas svg');
-  if (!svg) return;
-  closeMermaidLightbox();
-
-  const badgeEl = block.querySelector('.md-mermaid-badge');
-  const badgeText = badgeEl ? badgeEl.textContent : 'diagram';
-  const overlay = document.createElement('div');
+  const overlay = document.createElement('dialog');
   overlay.className = 'md-mmd-lightbox';
-  overlay.setAttribute('role', 'dialog');
-  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-label', label);
+  const button = (action, text, zh, en, cls = '') => {
+    const tip = mmdEscape(mmdTr(zh, en));
+    return `<button type="button" class="md-mmd-btn${cls}" data-lb-act="${action}" data-tip="${tip}" aria-label="${tip}">${text}</button>`;
+  };
   overlay.innerHTML = `<div class="md-mmd-lb-panel">
     <div class="md-mmd-lb-bar">
-      <span class="md-mermaid-badge">${mmdEscape(badgeText)}</span>
+      <span class="md-mermaid-badge">${mmdEscape(label)}</span>
       <div class="md-mermaid-actions">
-        <button type="button" class="md-mmd-btn" data-lb-act="out" data-tip="${mmdEscape(mmdTr('缩小', 'Zoom out'))}">−</button>
-        <button type="button" class="md-mmd-btn md-mmd-zoom-val" data-lb-act="reset" data-tip="${mmdEscape(mmdTr('重置视图', 'Reset view'))}">100%</button>
-        <button type="button" class="md-mmd-btn" data-lb-act="in" data-tip="${mmdEscape(mmdTr('放大', 'Zoom in'))}">+</button>
-        <button type="button" class="md-mmd-btn" data-lb-act="close" data-tip="${mmdEscape(mmdTr('关闭 (Esc)', 'Close (Esc)'))}">✕</button>
+        ${button('out', '−', '缩小', 'Zoom out')}
+        ${button('reset', '100%', '重置视图', 'Reset view', ' md-mmd-zoom-val')}
+        ${button('in', '+', '放大', 'Zoom in')}
+        ${button('close', '✕', '关闭 (Esc)', 'Close (Esc)')}
       </div>
     </div>
-    <div class="md-mmd-lb-viewport">
-      <div class="md-mmd-lb-inner"></div>
-    </div>
+    <div class="md-mmd-lb-viewport"><div class="md-mmd-lb-inner"></div></div>
   </div>`;
 
   const inner = overlay.querySelector('.md-mmd-lb-inner');
+  const viewport = overlay.querySelector('.md-mmd-lb-viewport');
+  const zoomValue = overlay.querySelector('[data-lb-act="reset"]');
+  const closeButton = overlay.querySelector('[data-lb-act="close"]');
+  const zoomButtons = overlay.querySelectorAll('[data-lb-act]:not([data-lb-act="close"])');
+  const st = { overlay, close, show, status, trigger };
+  const fitFloor = image ? 0.02 : 0.35;
+  let scale = 1, fit = 1, tx = 0, ty = 0, pointer = null, sx = 0, sy = 0;
+  let ready = false;
+  mmdLightboxState = st;
+
+  function close(restoreFocus = true) {
+    if (mmdLightboxState !== st) return;
+    mmdLightboxState = null;
+    overlay.close();
+    overlay.remove();
+    inner.replaceChildren();
+    onClose?.();
+    if (restoreFocus && trigger?.isConnected) trigger.focus({ preventScroll: true });
+  }
+  function updateTransform() {
+    inner.style.transform = `translate(${Math.round(tx)}px, ${Math.round(ty)}px) scale(${scale.toFixed(3)})`;
+    zoomValue.textContent = `${Math.round(scale * 100)}%`;
+  }
+  function reset(nextScale) {
+    scale = nextScale;
+    tx = ty = 0;
+    updateTransform();
+  }
+  function setReady(value) {
+    ready = value;
+    viewport.classList.toggle('is-ready', value);
+    for (const control of zoomButtons) control.disabled = !value;
+  }
+  function show(content, width, height) {
+    if (mmdLightboxState !== st) return;
+    inner.replaceChildren(content);
+    setReady(true);
+    const { width: vw, height: vh } = viewport.getBoundingClientRect();
+    fit = vw > 80 && vh > 80 && width > 0 && height > 0
+      ? Math.max(fitFloor, Math.min(1, (vw - 48) / width, (vh - 48) / height)) : 1;
+    reset(fit);
+  }
+  function status(message) {
+    if (mmdLightboxState !== st) return;
+    const text = document.createElement('span');
+    text.className = 'md-mmd-lb-status';
+    text.setAttribute('role', 'status');
+    text.textContent = message;
+    inner.replaceChildren(text);
+    setReady(false);
+    reset(1);
+  }
+  function zoom(factor) {
+    if (!ready) return;
+    scale = Math.max(Math.min(0.25, fit), Math.min(4, scale * factor));
+    updateTransform();
+  }
+
+  overlay.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
+  overlay.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (e.target === overlay) return close();
+    const act = e.target?.closest?.('[data-lb-act]')?.dataset.lbAct;
+    if (act === 'close') close();
+    else if (act === 'in') zoom(1.2);
+    else if (act === 'out') zoom(1 / 1.2);
+    else if (act === 'reset') reset(image ? fit : 1);
+  });
+  viewport.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    if (e.deltaY) zoom(e.deltaY < 0 ? 1.12 : 1 / 1.12);
+  }, { passive: false });
+  viewport.addEventListener('pointerdown', (e) => {
+    if (!ready || e.button !== 0 || pointer !== null) return;
+    pointer = e.pointerId;
+    sx = e.clientX - tx;
+    sy = e.clientY - ty;
+    viewport.classList.add('is-dragging');
+    viewport.setPointerCapture(pointer);
+  });
+  viewport.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== pointer) return;
+    tx = e.clientX - sx;
+    ty = e.clientY - sy;
+    updateTransform();
+  });
+  const endDrag = (e) => {
+    if (e.pointerId !== pointer) return;
+    pointer = null;
+    viewport.classList.remove('is-dragging');
+  };
+  viewport.addEventListener('pointerup', endDrag);
+  viewport.addEventListener('pointercancel', endDrag);
+  viewport.addEventListener('lostpointercapture', endDrag);
+  setReady(false);
+  document.body.appendChild(overlay);
+  overlay.showModal();
+  closeButton.focus({ preventScroll: true });
+  return st;
+}
+
+function closeMediaLightboxIn(root) {
+  if (!root || (mmdLightboxState?.trigger && root.contains(mmdLightboxState.trigger))) {
+    mmdLightboxState?.close(false);
+  }
+}
+
+function openMermaidLightbox(block, trigger) {
+  const svg = block.querySelector('.md-mermaid-canvas svg');
+  if (!svg) return;
+  const badge = block.querySelector('.md-mermaid-badge');
+  const stage = block.querySelector('.md-mermaid-stage');
+  const lightbox = openMediaLightbox({ label: badge?.textContent || 'diagram', trigger });
+  if (!lightbox) return;
   const cloned = svg.cloneNode(true);
   cloned.style.width = '';
   cloned.style.maxWidth = 'none';
   cloned.style.height = 'auto';
-  inner.appendChild(cloned);
-  document.body.appendChild(overlay);
-
-  const st = { overlay, inner, scale: 1, tx: 0, ty: 0, dragging: false, sx: 0, sy: 0 };
-  mmdLightboxState = st;
-
-  const updateTransform = () => {
-    st.inner.style.transform = `translate(${Math.round(st.tx)}px, ${Math.round(st.ty)}px) scale(${st.scale.toFixed(3)})`;
-    const zEl = overlay.querySelector('.md-mmd-zoom-val');
-    if (zEl) zEl.textContent = `${Math.round(st.scale * 100)}%`;
-  };
-
-  const viewport = overlay.querySelector('.md-mmd-lb-viewport');
-  if (viewport && typeof viewport.getBoundingClientRect === 'function') {
-    const vr = viewport.getBoundingClientRect();
-    const stageEl = block.querySelector('.md-mermaid-stage');
-    const natW = Number(stageEl && stageEl.dataset ? stageEl.dataset.mmdNatW : 0) || 0;
-    const natH = Number(stageEl && stageEl.dataset ? stageEl.dataset.mmdNatH : 0) || 0;
-    if (vr.width > 80 && vr.height > 80 && natW > 0 && natH > 0) {
-      const fit = Math.min(1.25, (vr.width - 48) / natW, (vr.height - 48) / natH);
-      if (fit < 1) st.scale = Math.max(0.35, fit);
-    }
-  }
-  updateTransform();
-
-  overlay.addEventListener('click', (e) => {
-    if (e.target === overlay) {
-      closeMermaidLightbox();
-      return;
-    }
-    const btn = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-lb-act]') : null;
-    if (!btn) return;
-    const act = btn.dataset.lbAct;
-    if (act === 'close') closeMermaidLightbox();
-    else if (act === 'in') { st.scale = Math.min(4, st.scale * 1.2); updateTransform(); }
-    else if (act === 'out') { st.scale = Math.max(0.25, st.scale / 1.2); updateTransform(); }
-    else if (act === 'reset') { st.scale = 1; st.tx = 0; st.ty = 0; updateTransform(); }
-  });
-
-  if (viewport) {
-    viewport.addEventListener('wheel', (e) => {
-      e.preventDefault();
-      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
-      st.scale = Math.max(0.25, Math.min(4, st.scale * factor));
-      updateTransform();
-    }, { passive: false });
-    viewport.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
-      st.dragging = true;
-      st.sx = e.clientX - st.tx;
-      st.sy = e.clientY - st.ty;
-      viewport.classList.add('is-dragging');
-      if (typeof viewport.setPointerCapture === 'function') {
-        try { viewport.setPointerCapture(e.pointerId); } catch {}
-      }
-    });
-    viewport.addEventListener('pointermove', (e) => {
-      if (!st.dragging) return;
-      st.tx = e.clientX - st.sx;
-      st.ty = e.clientY - st.sy;
-      updateTransform();
-    });
-    const endDrag = () => {
-      if (!st.dragging) return;
-      st.dragging = false;
-      viewport.classList.remove('is-dragging');
-    };
-    viewport.addEventListener('pointerup', endDrag);
-    viewport.addEventListener('pointercancel', endDrag);
-  }
+  lightbox.show(cloned, Number(stage?.dataset.mmdNatW), Number(stage?.dataset.mmdNatH));
 }
 
 function initMermaidInteractions() {
   if (mmdInteractionsBound) return;
   if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
   mmdInteractionsBound = true;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) closeMediaLightboxIn();
+  });
 
   document.addEventListener('click', (e) => {
     const btn = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-mmd-action]') : null;
@@ -401,7 +439,7 @@ function initMermaidInteractions() {
       return;
     }
     if (act === 'expand') {
-      openMermaidLightbox(block);
+      openMermaidLightbox(block, btn);
       return;
     }
     if (act === 'copy') {
@@ -419,12 +457,21 @@ function initMermaidInteractions() {
     }
   });
 
+  let consumedEscape = false;
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && mmdLightboxState) {
-      e.preventDefault();
-      closeMermaidLightbox();
+    if (e.key !== 'Escape') return;
+    if (!mmdLightboxState && !(e.repeat && consumedEscape)) {
+      consumedEscape = false;
+      return;
     }
-  });
+    consumedEscape = true;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    mmdLightboxState?.close();
+  }, true);
+  document.addEventListener('keyup', (e) => {
+    if (e.key === 'Escape') consumedEscape = false;
+  }, true);
 }
 
 initMermaidInteractions();

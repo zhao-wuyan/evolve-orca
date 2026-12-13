@@ -31,7 +31,7 @@ foreach ($file in @("orca-plugin.json", "panel.html", "reader.html", "tsconfig.j
 }
 
 # Sync src/ cleanly (remove stale files in target src/)
-$srcFiles = Get-ChildItem -Path (Join-Path $RepoRoot "src") -File
+$srcFiles = Get-ChildItem -Path (Join-Path $RepoRoot "src") -File | Where-Object { $_.Name -notlike '*.test.*' }
 $srcNames = @($srcFiles | ForEach-Object { $_.Name })
 Get-ChildItem -Path (Join-Path $TargetDir "src") -File -ErrorAction SilentlyContinue | ForEach-Object {
   if ($srcNames -notcontains $_.Name) {
@@ -40,6 +40,13 @@ Get-ChildItem -Path (Join-Path $TargetDir "src") -File -ErrorAction SilentlyCont
 }
 foreach ($f in $srcFiles) {
   Copy-Item -Path $f.FullName -Destination (Join-Path $TargetDir "src\$($f.Name)") -Force
+}
+
+# The extension source is needed only at build time.
+$ompTarget = Join-Path $TargetDir 'src\omp'
+New-Item -ItemType Directory -Force -Path $ompTarget | Out-Null
+foreach ($file in @('host.ts', 'asset.ts')) {
+  Copy-Item -Path (Join-Path $RepoRoot "src\omp\$file") -Destination $ompTarget -Force
 }
 
 Write-Host "Synced plugin runtime files to $TargetDir"

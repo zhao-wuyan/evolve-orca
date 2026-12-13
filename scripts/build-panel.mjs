@@ -12,6 +12,8 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
+import { createHash } from 'node:crypto'
+import { gunzipSync, gzipSync } from 'node:zlib'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const DEFAULT_ROOT = resolve(__dirname, '..')
@@ -20,6 +22,8 @@ export const STYLE_FILES = [
   'src/panel/styles/base.css',
   'src/panel/styles/components.css',
   'src/panel/styles/widgets.css',
+  'src/panel/styles/media.css',
+  'src/panel/styles/terminals.css',
 ]
 
 export const VENDOR_SCRIPT_FILES = [
@@ -30,12 +34,14 @@ export const READER_STYLE_FILES = [
   'src/panel/styles/base.css',
   'src/panel/styles/components.css',
   'src/panel/styles/widgets.css',
+  'src/panel/styles/media.css',
   'src/panel/reader/reader.css',
 ]
 
 export const READER_SCRIPT_FILES = [
   'src/panel/core/i18n.js',
   'src/panel/core/mermaid.js',
+  'src/panel/core/media.js',
   'src/panel/core/markdown.js',
   'src/panel/reader/reader.js',
 ]
@@ -48,6 +54,7 @@ export const SCRIPT_FILES = [
   'src/panel/core/api.js',
   'src/panel/core/navigation.js',
   'src/panel/core/mermaid.js',
+  'src/panel/core/media.js',
   'src/panel/core/markdown.js',
   'src/panel/core/charts.js',
   'src/panel/core/command-bar.js',
@@ -56,6 +63,8 @@ export const SCRIPT_FILES = [
   'src/panel/tabs/triage.js',
   'src/panel/tabs/kb.js',
   'src/panel/tabs/telemetry.js',
+  'src/panel/core/terminal-reading.js',
+  'src/panel/tabs/terminals.js',
   'src/panel/tabs/sessions.js',
   'src/panel/tabs/codegraph.js',
   'src/panel/tabs/doctor.js',
@@ -231,11 +240,30 @@ export function buildReaderHtml(repoRoot = DEFAULT_ROOT) {
   return { html, bytes }
 }
 
+// Shipped as a relative Worker import. Neither HTML frame ever loads this asset.
+export function buildOmpAsset(root, checkOnly) {
+  const source = readNormalized(resolve(root, 'src/omp/bridge.mjs')) + '\n'
+  const file = resolve(root, 'src/omp/asset.ts')
+  const hash = createHash('sha256').update(source).digest('hex')
+  const render = data => `// Generated from bridge.mjs by scripts/build-panel.mjs\nexport const bridgeHash = '${hash}'\nexport const bridgeGzip = '${data}'\n`
+  // zlib versions need not generate byte-identical streams. Compare decoded bytes.
+  if (checkOnly) {
+    const current = readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
+    const data = /bridgeGzip = '([A-Za-z0-9+/=]+)'/.exec(current)?.[1]
+    if (!data || current !== render(data) || gunzipSync(Buffer.from(data, 'base64'), { maxOutputLength: 65536 }).toString() !== source) {
+      throw new Error('Stale OMP asset. Run node scripts/build-panel.mjs')
+    }
+  } else {
+    writeFileSync(file, render(gzipSync(source, { level: 9 }).toString('base64')))
+  }
+}
+
 const isCli =
   process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))
 
 if (isCli) {
   const checkOnly = process.argv.includes('--check')
+  buildOmpAsset(DEFAULT_ROOT, checkOnly)
   const outPath = resolve(DEFAULT_ROOT, 'panel.html')
   const readerOutPath = resolve(DEFAULT_ROOT, 'reader.html')
   const { html, bytes } = buildPanelHtml(DEFAULT_ROOT)

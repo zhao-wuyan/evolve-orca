@@ -837,6 +837,7 @@ function renderWorkspaceSkeleton(body, mode) {
 
 function renderBody() {
   const body = $('body');
+  if (!terminalViewVisible()) stopTerminalMonitor();
   if (state.switchingWorkspace && !state.data[state.tab]) {
     renderWorkspaceSkeleton(body, 'switch');
     return;
@@ -910,35 +911,6 @@ async function loadKbTopics(scope, force = false) {
     }
   } finally {
     if (kbTopicsLoadingScope === targetScope) kbTopicsLoadingScope = '';
-  }
-}
-
-let workspaceTerminalsSeq = 0;
-async function loadWorkspaceTerminals(force = false) {
-  if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') return;
-  const reqWs = getCurrentWsPath();
-  const seq = ++workspaceTerminalsSeq;
-  if (!state.workspaceTerminalsLoaded) {
-    state.workspaceTerminalsLoading = true;
-    if (state.tab === 'sessions' && state.sessionTier === 'terminals') renderBody();
-  }
-  try {
-    const res = await window.orca.plugin.request('panel.listWorkspaceTerminals', { force: Boolean(force) }, { timeoutMs: 12000 });
-    if (seq !== workspaceTerminalsSeq || getCurrentWsPath() !== reqWs) return;
-    state.workspaceTerminalsLoaded = true;
-    state.workspaceTerminalsAvailable = Boolean(res && res.available !== false);
-    state.workspaceTerminals = Array.isArray(res && res.terminals) ? res.terminals : [];
-    state.workspaceTerminalsError = (res && res.available === false && res.reason) ? String(res.reason) : null;
-  } catch (err) {
-    if (seq !== workspaceTerminalsSeq || getCurrentWsPath() !== reqWs) return;
-    state.workspaceTerminalsLoaded = true;
-    state.workspaceTerminalsAvailable = false;
-    state.workspaceTerminalsError = err instanceof Error ? err.message : String(err);
-  } finally {
-    if (seq === workspaceTerminalsSeq && getCurrentWsPath() === reqWs) {
-      state.workspaceTerminalsLoading = false;
-      if (state.tab === 'sessions') renderBody();
-    }
   }
 }
 
@@ -1129,6 +1101,7 @@ async function loadActiveTab(opts = {}) {
         state.exportersLoaded = true;
       }
     } else if (reqTab === 'sessions') {
+      void loadWorkspaceTerminals(force);
       const tasks = [
         api('GET', '/api/v1/sessions', {
           ...reqExtra,
@@ -1163,7 +1136,6 @@ async function loadActiveTab(opts = {}) {
       state.data.hostSessionsOverride = (hostFilterRes.status === 'fulfilled' && Array.isArray(hostFilterRes.value))
         ? hostFilterRes.value
         : null;
-      void loadWorkspaceTerminals(force);
       if (state.wfDetail && state.wfDetail.id && typeof loadWorkflowDetail === 'function') {
         void loadWorkflowDetail(state.wfDetail.id, { silent: true, forceProgress: force });
       } else if (state.wfDetail && state.wfDetail.data && typeof loadWorkflowExecutionProgress === 'function') {
@@ -1629,6 +1601,7 @@ function clearWsSwitchFallbackTimer() {
 }
 
 function resetWorkspaceViewState() {
+  if (typeof disposeRichMedia === 'function') disposeRichMedia();
   state.overview = null;
   state.data = {};
   state.wikiChanges = [];
@@ -1677,11 +1650,7 @@ function resetWorkspaceViewState() {
   markAllTabsDirty();
   state.hostDetail = null;
   state.hostSearchResults = null;
-  state.workspaceTerminals = [];
-  state.workspaceTerminalsLoaded = false;
-  state.workspaceTerminalsAvailable = true;
-  state.workspaceTerminalsLoading = false;
-  state.workspaceTerminalsError = null;
+  resetTerminalMonitor();
   state.exportResult = null;
   state.telemetryShowResolvedConflicts = false;
   state.closeoutFilter = 'pending';
@@ -1719,7 +1688,6 @@ function beginWorkspaceSwitch(nextWs, opts = {}) {
   activeWsId = nextId;
   activeWsPath = knownPath;
   tabLoadSeq += 1;
-  workspaceTerminalsSeq += 1;
   refreshSeq += 1;
   if (typeof invalidateWorkflowDetailRequests === 'function') {
     invalidateWorkflowDetailRequests();
@@ -1831,6 +1799,11 @@ if (window.orca && typeof window.orca.on === 'function') {
   } catch {}
 }
 
+window.orca.plugin.on('workspace.agent', onTerminalAgentStatus);
+document.addEventListener('visibilitychange', () => {
+  if (terminalViewVisible()) startTerminalMonitor();
+  else stopTerminalMonitor();
+});
 window.orca.plugin.on('workspace.switched', (nextWs) => {
   clearWsSwitchFallbackTimer();
   const nextId = (nextWs && nextWs.workspaceId) || '';

@@ -401,7 +401,7 @@ function renderKbDetailInner(detail, opts = {}) {
           </div>
         </div>
         <div class="kb-doc-content${expandedBody ? ' is-expanded' : ''}${isLongContent && !expandedBody ? ' is-clamped' : ''}">
-          ${useMarkdown ? renderArtifactMarkdown(rawContent, { wikilinks: true, compact: true }) : `<pre class="kb-doc-raw">${escapeHtml(rawContent)}</pre>`}
+          ${useMarkdown ? renderArtifactMarkdown(rawContent, { wikilinks: true, compact: true, basePath: isWiki && rec.scope === 'project' ? wikiFilePath : '', scope: rec.scope === 'global' ? null : panelMediaScope() }) : `<pre class="kb-doc-raw">${escapeHtml(rawContent)}</pre>`}
         </div>
       </div>`}
       <div class="kb-feedback-bar">

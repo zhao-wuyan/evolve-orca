@@ -418,7 +418,7 @@ function buildDoctorEnvMods(d, ctx) {
     if (model) {
       envMods.model = {
         id: 'model',
-        titleHtml: `${tr('外部模型配置', 'Extraction Model')} ${helpIcon(tr('用于记忆自动抽取与会话收尾提炼的 OpenAI 兼容接口；API Key 仅写入不回显，也可通过 AGENT_MEMORY_LLM_* 环境变量覆盖。', 'OpenAI-compatible endpoint used for memory extraction and session harvest. API Key is write-only and never echoed.'))}`,
+        titleHtml: `${tr('外部模型配置', 'Extraction Model')} ${helpIcon(tr('记忆抽取、会话提炼与终端会话翻译共用此 OpenAI 兼容模型。切到译文会发送助手正文与可见思考（包括折叠段落）。关闭显示思考可排除思考。API Key 仅写入不回显，也可通过 AGENT_MEMORY_LLM_* 环境变量覆盖。', 'Memory extraction, session harvest and terminal translation use this OpenAI-compatible model. Translation sends assistant replies and visible thinking, including collapsed sections. Turn off Show thinking to exclude it. The API key is write-only; AGENT_MEMORY_LLM_* environment variables can override settings.'))}`,
         badgeHtml: boolPill(model.modelConfigured && model.apiKeyConfigured, tr('已配置', 'Configured'), tr('未配置', 'Unset')),
         controlsHtml: `<button class="btn sm" type="button" id="btn-llm-probe" ${busyProbe ? 'disabled' : ''} data-tip="${tr('向当前配置的外部模型接口发送一次轻量探测请求，验证可用性', 'Send a lightweight probe request to verify the configured LLM endpoint')}">${busyProbe ? tr('探测中…', 'Testing…') : tr('测试连通', 'Test')}</button><button class="btn sm" type="button" id="btn-model-form-toggle" data-tip="${tr('配置记忆抽取与会话收尾提炼使用的外部模型接口与参数', 'Configure the external LLM endpoint and parameters for extraction and harvest')}">${state.modelFormOpen ? tr('收起', 'Close') : tr('配置模型', 'Configure')}</button>`,
         bodyHtml: `<div class="kv-grid">
@@ -749,6 +749,7 @@ function bindDoctorTabEvents(body, ctx) {
       renderBody();
       try {
         await runCliJsonAction(payload, 30000);
+        invalidateTerminalTranslations();
         state.modelFormOpen = false;
         state.llmProbeResult = null;
         state.runningKey = null;
@@ -773,6 +774,7 @@ function bindDoctorTabEvents(body, ctx) {
       renderBody();
       try {
         await runCliJsonAction({ action: 'kb-config', scope, clearModel: true }, 30000);
+        invalidateTerminalTranslations();
         state.modelFormOpen = false;
         state.llmProbeResult = null;
         state.runningKey = null;

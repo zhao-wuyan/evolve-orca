@@ -4225,6 +4225,383 @@ justify-content: flex-start;
 transition: none;
 }
 }
+evolve-rich-image {
+display: inline-block;
+max-inline-size: 100%;
+vertical-align: middle;
+overflow-wrap: anywhere;
+}
+.rich-image-status {
+color: var(--muted-fg);
+font-size: 0.92em;
+}
+.rich-image-trigger {
+display: inline-flex;
+align-items: center;
+max-inline-size: 100%;
+min-block-size: 26px;
+appearance: none;
+background: var(--card);
+color: var(--fg);
+border: 1px solid var(--border);
+border-radius: var(--r-ctrl);
+font: inherit;
+text-align: start;
+overflow-wrap: anywhere;
+padding: 3px 8px;
+cursor: pointer;
+}
+.rich-image-trigger:hover {
+background: var(--accent);
+border-color: var(--muted-fg);
+}
+.rich-image-trigger:focus-visible {
+outline: 1.5px solid var(--primary);
+outline-offset: 1px;
+}
+.rich-image-trigger.has-thumbnail {
+display: block;
+padding: 2px;
+cursor: zoom-in;
+}
+.rich-image-trigger img {
+display: block;
+max-inline-size: min(100%, 42rem);
+max-block-size: 16rem;
+inline-size: auto;
+block-size: auto;
+object-fit: contain;
+}
+evolve-rich-image.is-compact .rich-image-trigger img {
+max-inline-size: min(100%, 13rem);
+max-block-size: 7rem;
+}
+dialog.md-mmd-lightbox {
+width: 100%;
+height: 100%;
+max-width: none;
+max-height: none;
+margin: 0;
+border: 0;
+color: var(--fg);
+}
+dialog.md-mmd-lightbox:not([open]) {
+display: none;
+}
+.md-mmd-lb-bar > .md-mermaid-badge {
+min-inline-size: 0;
+overflow: hidden;
+text-overflow: ellipsis;
+white-space: nowrap;
+}
+.md-mmd-lb-bar .md-mermaid-actions {
+flex-shrink: 0;
+}
+.md-mmd-lb-bar .md-mmd-btn {
+min-inline-size: 24px;
+min-block-size: 24px;
+}
+.md-mmd-lb-bar .md-mmd-btn:disabled {
+opacity: 0.5;
+cursor: default;
+}
+.md-mmd-lb-viewport:not(.is-ready) {
+cursor: default;
+}
+.md-mmd-lb-viewport:not(.is-ready) .md-mmd-lb-inner {
+max-inline-size: 100%;
+}
+.md-mmd-lb-viewport.is-ready {
+touch-action: none;
+}
+.md-mmd-lb-status {
+display: block;
+color: var(--muted-fg);
+text-align: center;
+overflow-wrap: anywhere;
+padding: 12px;
+}
+.rich-image-expanded {
+display: block;
+max-width: none;
+max-height: none;
+}
+@media (max-width: 420px) {
+dialog.md-mmd-lightbox { padding: 8px; }
+.md-mmd-lb-bar { padding: 6px 8px; }
+}
+@media (prefers-reduced-motion: reduce) {
+.md-mmd-lb-bar .md-mmd-btn { transition: none; }
+}
+#terminal-monitor {
+--term-subtle: color-mix(in srgb, var(--muted-fg) 76%, var(--fg));
+--term-branch: color-mix(in srgb, var(--muted-fg) 46%, var(--card));
+--term-blue: color-mix(in srgb, #458df7 56%, var(--fg));
+--term-amber: color-mix(in srgb, var(--warn) 48%, var(--fg));
+--term-red: color-mix(in srgb, var(--danger) 55%, var(--fg));
+--term-green: color-mix(in srgb, var(--ok) 41%, var(--fg));
+--term-indent: 23px;
+min-width: 0;
+gap: 0;
+overflow-wrap: anywhere;
+padding-block: 7px 4px;
+container-type: inline-size;
+}
+#terminal-monitor > .card-head { flex-wrap: nowrap; gap: 6px; }
+#terminal-monitor .card-title { font-size: 13px; }
+.term-counts { display: flex; gap: 9px; margin-inline-start: auto; font-size: 11.5px; color: var(--term-blue); font-variant-numeric: tabular-nums; }
+.term-pending, .term-draft-flag, .term-warning { color: var(--term-amber); }
+.term-feedback:not(:empty) { padding: 6px 0 9px; color: var(--term-amber); }
+.term-setup { padding: 0 0 5px; }
+.term-setup summary { color: var(--term-subtle); cursor: pointer; padding: 3px 0; width: fit-content; }
+.term-setup summary:hover { color: var(--fg); }
+.term-setup p { margin: 5px 0; max-width: 72ch; }
+.term-setup code { font-size: 11.5px; color: var(--fg); }
+.term-setup .btn { margin: 4px 0; }
+.term-empty { padding: 8px 0; }
+.term-icon { width: 15px; height: 15px; flex: none; }
+.term-entry { position: relative; min-width: 0; --term-state: var(--term-subtle); }
+.term-entry[data-state="running"] { --term-state: var(--term-green); }
+.term-entry[data-state="running"] .term-state::before {
+content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; margin-inline-end: 2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+.term-entry[data-state="running"] .term-state::before { animation: wsDotPulse 2.2s ease-in-out infinite; }
+}
+.term-entry[data-state="waiting"] { --term-state: var(--term-amber); }
+.term-entry[data-state="blocked"] { --term-state: var(--term-red); }
+.term-entry[data-state="done"] { --term-state: var(--term-green); }
+.term-entry[data-depth="0"] { border-top: 1px solid var(--border); }
+.term-entry[data-depth="1"] { margin-inline-start: var(--term-indent); }
+.term-entry[data-depth="2"] { margin-inline-start: calc(2 * var(--term-indent)); }
+.term-entry[data-depth="3"] { margin-inline-start: calc(3 * var(--term-indent)); }
+.term-entry:not([data-depth="0"])::before,
+.term-entry:not([data-depth="0"], .is-last)::after {
+content: '';
+position: absolute;
+inset-inline-start: -9px;
+top: 0;
+width: 9px;
+height: 21px;
+border-inline-start: 1px solid var(--term-branch);
+border-bottom: 1px solid var(--term-branch);
+border-end-start-radius: 6px;
+pointer-events: none;
+}
+.term-entry:not([data-depth="0"], .is-last)::after { height: auto; bottom: 0; border-bottom: 0; border-radius: 0; }
+.term-line { display: flex; align-items: flex-start; gap: 2px; border-radius: var(--r-ctrl); }
+.term-line:hover { background: var(--muted); }
+.term-entry.expanded { background: var(--bg); border-radius: var(--r-ctrl); }
+.term-entry.expanded .term-line { background: color-mix(in srgb, var(--term-blue) 8%, var(--bg)); }
+.term-entry:is([data-state="blocked"], [data-state="waiting"]) .term-line {
+background: color-mix(in srgb, var(--term-state) 7%, var(--card));
+}
+.term-action, .term-branch, .term-toggle {
+appearance: none; cursor: pointer; text-align: start; color: inherit; font: inherit;
+border: 0; border-radius: var(--r-ctrl); background: transparent; min-width: 0;
+}
+.term-action, .term-branch {
+display: inline-flex; gap: 4px; align-items: center; justify-content: center; min-height: 26px;
+padding: 3px 5px; color: var(--term-subtle); font-size: 11.5px; font-weight: 500;
+}
+.term-action { min-width: 26px; }
+.term-action:disabled { opacity: .5; cursor: default; }
+.term-action:not(:disabled):hover, .term-branch:hover { background: var(--accent); color: var(--fg); }
+.term-toggle:active, .term-action:active, .term-branch:active { background: var(--accent); }
+.term-setup summary:focus-visible, .term-toggle:focus-visible, .term-action:focus-visible,
+.term-log:focus-visible, .term-branch:focus-visible {
+outline: 2px solid var(--ring); outline-offset: 0; border-radius: var(--r-ctrl);
+}
+.term-actions { display: flex; padding-top: 8px; }
+.term-actions [data-term-reply] { color: var(--term-blue); }
+.term-toggle {
+display: grid; flex: 1; grid-template-columns: 24px minmax(0, 1fr); column-gap: 8px; row-gap: 2px;
+align-items: center; padding: 9px 3px 9px 2px;
+}
+.term-avatar {
+width: 24px; height: 24px; grid-row: 1 / span 2; align-self: start; display: grid; place-items: center;
+color: var(--term-blue); background: color-mix(in srgb, currentColor 11%, transparent); border-radius: var(--r-ctrl);
+}
+.term-avatar .term-icon { width: 17px; height: 17px; }
+.term-avatar.is-omp { background: var(--term-blue); color: var(--card); }
+.term-avatar.is-omp .term-icon { width: 19px; height: 19px; stroke-width: 2.6; }
+.term-avatar.is-reviewer, .term-avatar.is-designer { color: color-mix(in srgb, #a78bfa 64%, var(--fg)); }
+.term-avatar.is-planner { color: var(--term-amber); }
+.term-avatar.is-coder { color: var(--term-green); }
+.term-avatar.is-shell { color: var(--term-subtle); background: none; }
+.term-heading, .term-meta, .term-state, .term-input label, .term-byline { display: flex; min-width: 0; align-items: center; gap: 5px; }
+.term-heading { min-height: 21px; }
+.term-heading .row-chevron, .term-branch .row-chevron { flex-shrink: 0; }
+.term-toggle[aria-expanded="true"] .row-chevron, .term-branch[aria-expanded="true"] .row-chevron { transform: rotate(180deg); }
+.term-title, .term-meta > span, .term-input label span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.term-title { font-size: 13px; font-weight: 600; }
+.term-state, .term-new, .term-draft-flag { white-space: nowrap; font-size: 11px; font-weight: 600; }
+.term-state { color: var(--term-state); gap: 3px; transition: color 160ms ease-out; }
+.term-state .term-icon { width: 13px; height: 13px; }
+.term-new { color: var(--card); background: var(--term-blue); padding: 0 4px; min-width: 16px; border-radius: var(--r-badge); text-align: center; }
+.term-meta, .term-byline { font-size: 11.5px; color: var(--term-subtle); }
+.term-meta time, .term-log time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.term-preview { grid-column: 2; font-size: 12px; line-height: 1.5; margin-top: 2px; color: color-mix(in srgb, var(--fg) 81%, var(--muted-fg)); }
+.term-entry.is-shell .term-avatar { grid-row: auto; }
+.term-entry.is-shell .term-title { font-size: 12px; font-weight: 500; }
+.term-entry.is-shell .term-toggle { padding-block: 6px; }
+.term-entry.is-shell .term-actions { padding-top: 5px; }
+.term-branches:not(:empty) { display: flex; align-items: center; gap: 3px; flex-wrap: wrap; padding: 0 0 2px 2px; }
+.term-branch { gap: 5px; }
+.term-branch[aria-expanded="true"] { color: var(--fg); }
+.term-thumbs:not(:empty) { padding: 0 4px 8px 34px; }
+.message-images { display: flex; flex-wrap: wrap; gap: 5px; align-items: flex-start; }
+.term-content .message-images { margin-top: 5px; }
+.term-thumbs evolve-rich-image { max-inline-size: calc(50% - 3px); }
+.term-thumbs evolve-rich-image.is-compact .rich-image-trigger img { max-block-size: 52px; max-inline-size: min(100%, 105px); }
+#terminal-monitor.is-reading { flex: 1 1 auto; min-height: 210px; padding-inline: 6px; }
+.is-reading > .term-setup, .is-reading .term-branches, .is-reading .term-entry::before, .is-reading .term-entry::after { display: none; }
+.is-reading .term-feedback:not(:empty) { max-height: 58px; overflow: auto; }
+.is-reading #term-rows { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; min-width: 0; }
+#term-rows .term-entry.expanded {
+display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr);
+flex: 1 1 0; min-height: 0; margin-inline: 0; padding-bottom: 6px; row-gap: 5px;
+}
+.term-entry.expanded .term-thumbs { display: none; }
+.term-detail, .term-reading { display: contents; }
+.term-detail > :not(.term-reading), .term-reading-status { grid-column: 1 / -1; margin-inline: 5px; }
+.term-float {
+display: flex; flex-wrap: wrap; align-self: center; justify-content: flex-end; gap: 5px;
+padding-inline: 6px 5px; pointer-events: none;
+}
+.term-reading .btn {
+min-height: 26px; padding: 2px 7px; font-size: 11.5px; pointer-events: auto; background: var(--card);
+box-shadow: 0 2px 6px color-mix(in srgb, var(--bg) 55%, transparent);
+}
+.term-reading .term-language { display: inline-flex; padding: 2px; gap: 0; align-items: stretch; }
+.term-language span { display: grid; place-items: center; padding-inline: 6px; border-radius: var(--r-badge); color: var(--term-subtle); }
+.term-language[aria-checked="false"] span:first-child, .term-language[aria-checked="true"] span:last-child {
+background: var(--accent); color: var(--fg); font-weight: 600;
+}
+.term-language[aria-checked="true"] span:last-child { color: var(--term-blue); }
+.term-reading .btn[aria-pressed="true"] {
+color: var(--term-blue); background: color-mix(in srgb, var(--term-blue) 10%, var(--bg)); border-color: var(--term-blue);
+}
+.term-reading .btn:hover { background: var(--accent); color: var(--fg); }
+.term-reading-status { order: 1; min-inline-size: 0; font-size: 11.5px; color: var(--term-subtle); }
+.term-reading-status.term-warning { color: var(--term-amber); }
+.term-reading-status:empty { display: none; }
+.term-reading .btn:focus-visible, .term-thoughts summary:focus-visible {
+outline: 2px solid var(--ring); outline-offset: 1px; border-radius: var(--r-ctrl);
+}
+.term-thoughts { grid-column: 1 / -1; grid-row: 1; min-width: 0; }
+.term-message:has(.term-thoughts:not([hidden])) { row-gap: 5px; }
+.term-thoughts details {
+border: 1px solid var(--border); border-radius: var(--r-ctrl); padding-inline: 7px;
+background: var(--muted); color: var(--term-subtle); font-size: 12px;
+}
+.term-thoughts summary { display: flex; align-items: center; gap: 7px; cursor: pointer; padding: 4px 0; list-style: none; }
+.term-thoughts summary::-webkit-details-marker { display: none; }
+.term-thoughts summary::before {
+content: ''; flex: none; border-block: 4px solid transparent; border-inline-start: 6px solid currentColor;
+}
+.term-thoughts details[open] summary::before { transform: rotate(90deg); }
+.term-thoughts summary:hover { color: var(--fg); }
+.term-thought-preview { flex: 1; min-inline-size: 0; overflow: clip; color: var(--term-subtle); }
+.term-thought-label, .term-thought-preview-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.term-thought-preview-text { display: block; }
+.term-thoughts details[open] .term-thought-preview { display: none; }
+.term-thought-parts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding-block: 2px 6px; }
+.term-thought-original { min-width: 0; flex-basis: 100%; }
+.term-thought-original .md-view, .term-thought-original .md-view :is(h1,h2,h3,h4,h5,h6) { color: inherit; }
+.term-thought-original.is-steps, .term-thought-original.is-steps > .md-view, .term-thought-original.is-steps p { display: contents; }
+.term-thought-original.is-steps br { display: none; }
+.term-thought-original.is-steps strong {
+position: relative; padding-inline-start: 9px; min-width: 0; max-inline-size: 100%; font-weight: 500;
+}
+.term-thought-original.is-steps strong::before {
+content: ''; position: absolute; inset-inline-start: 0; top: .68em; width: 4px; height: 4px;
+border-radius: 50%; background: var(--muted-fg);
+}
+.term-log { min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; }
+.term-note:empty, .term-composer [role="status"]:empty { display: none; }
+.term-latest { justify-self: center; }
+.term-note { white-space: pre-wrap; max-height: 96px; overflow: auto; }
+.term-log[hidden] ~ .term-note { max-height: none; }
+.term-history { --term-gutter: 8%; }
+.term-message {
+display: grid; grid-template-columns: 34px minmax(0, 1fr); column-gap: 7px;
+padding-block: 7px; padding-inline-end: var(--term-gutter);
+}
+.term-message.is-user { grid-template-columns: minmax(0, 1fr) 34px; padding-inline: var(--term-gutter) 0; }
+.term-message:not([hidden]) ~ .term-message:not([hidden]), .host-message + .host-message { border-top: 1px solid var(--border); }
+.term-byline, .term-content { grid-row: 2; min-width: 0; }
+.term-content { grid-column: 2; }
+.term-message.is-user .term-content { grid-column: 1; justify-self: end; max-inline-size: 100%; }
+.term-message.is-user .term-original:not(:empty) {
+width: fit-content; max-inline-size: 100%; margin-inline-start: auto; padding: 4px 9px;
+border-radius: var(--r-panel) 2px var(--r-panel) var(--r-panel);
+background: color-mix(in srgb, var(--term-green) 12%, var(--bg));
+}
+.term-message.is-user .message-images { justify-content: flex-end; }
+.term-original:empty + .message-images { margin-top: 0; }
+.term-byline { flex-direction: column; align-self: start; gap: 0; color: var(--term-blue); font-weight: 600; line-height: 20px; }
+.term-message.is-user .term-byline { grid-column: 2; color: var(--term-green); }
+.term-message.is-user .term-byline > span {
+min-width: 24px; line-height: 24px; text-align: center; border-radius: var(--r-ctrl);
+background: color-mix(in srgb, currentColor 12%, var(--bg));
+}
+.term-byline time { color: var(--term-subtle); font-weight: 400; font-size: 10.5px; line-height: 14px; }
+.term-more { margin-top: 6px; }
+.term-more[aria-disabled="true"] { cursor: progress; color: var(--term-subtle); }
+.term-message .md-view.kb-md-view, .host-message > .md-view { min-width: 0; max-width: 100%; }
+.term-original > .md-view > :first-child { margin-block-start: 0; }
+.term-message a, .host-message a { color: color-mix(in srgb, #458df7 56%, var(--fg)); text-underline-offset: 2px; }
+.term-composer { order: 2; display: grid; gap: 5px; min-width: 0; margin-top: auto; }
+.term-input {
+display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; align-items: end;
+padding: 6px 7px; border: 1px solid var(--border-float); border-radius: var(--r-ctrl); background: var(--card);
+}
+.term-input:focus-within { border-color: var(--term-blue); }
+.term-input label { grid-column: 1 / -1; color: var(--term-blue); font-size: 11.5px; font-weight: 500; }
+.term-input label .term-icon { width: 13px; height: 13px; }
+.term-input textarea {
+width: 100%; min-width: 0; min-height: 36px; max-height: 28vh; resize: vertical; padding: 0 2px;
+font: inherit; background: transparent; color: var(--fg); outline: none; border: 0;
+}
+.term-input textarea::placeholder { color: var(--term-subtle); opacity: 1; }
+.host-messages { white-space: normal; }
+.host-message { padding: 7px 0; overflow-wrap: anywhere; }
+.host-message > .mono { font-size: 11px; margin-bottom: 4px; }
+.host-message summary { cursor: pointer; }
+.host-message details[open] summary { margin-bottom: 6px; color: var(--muted-fg); }
+@container (max-width: 520px) {
+#term-rows .term-entry.expanded:has(.term-reading) {
+grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr);
+}
+.term-history { --term-gutter: 4%; }
+}
+@container (max-width: 350px) {
+.term-actions { gap: 0; }
+.term-actions [data-term-reply] span { display: none; }
+.term-entry[data-depth="2"], .term-entry[data-depth="3"] { margin-inline-start: 32px; }
+.term-meta { font-size: 11px; }
+.term-toggle { column-gap: 6px; }
+.term-counts { gap: 5px; }
+}
+@container (max-width: 285px) {
+.term-counts { flex-wrap: wrap; justify-content: end; gap: 0 6px; font-size: 11px; }
+.term-heading { flex-wrap: wrap; }
+.term-title { min-width: 45%; }
+.term-state .term-icon { display: none; }
+.term-meta { flex-wrap: wrap; }
+.term-actions { flex-direction: column; padding-top: 5px; }
+.term-detail { padding-inline: 4px; }
+}
+@media (pointer: coarse) {
+#terminal-monitor .btn, .term-action, .term-branch, .term-setup summary { min-height: 44px; }
+.term-thoughts summary { min-height: 44px; padding-block: 13px; }
+.term-action { min-width: 40px; }
+.term-input textarea { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+#terminal-monitor .btn, #terminal-monitor .row-chevron, .term-state { transition: none; }
+}
   </style>
 </head>
 <body>
@@ -6809,112 +7186,152 @@ svg.style.width = `${Math.round((natW * clamped) / 100)}px`;
 svg.style.height = 'auto';
 }
 }
-function closeMermaidLightbox() {
-if (!mmdLightboxState) return;
-const { overlay } = mmdLightboxState;
-if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
-mmdLightboxState = null;
-}
-function openMermaidLightbox(block) {
-if (typeof document === 'undefined' || !document.body) return;
-const svg = block.querySelector('.md-mermaid-canvas svg');
-if (!svg) return;
-closeMermaidLightbox();
-const badgeEl = block.querySelector('.md-mermaid-badge');
-const badgeText = badgeEl ? badgeEl.textContent : 'diagram';
-const overlay = document.createElement('div');
+function openMediaLightbox({ label, trigger, image = false, onClose }) {
+if (typeof document === 'undefined' || !document.body) return null;
+mmdLightboxState?.close(false);
+const overlay = document.createElement('dialog');
 overlay.className = 'md-mmd-lightbox';
-overlay.setAttribute('role', 'dialog');
-overlay.setAttribute('aria-modal', 'true');
+overlay.setAttribute('aria-label', label);
+const button = (action, text, zh, en, cls = '') => {
+const tip = mmdEscape(mmdTr(zh, en));
+return `<button type="button" class="md-mmd-btn${cls}" data-lb-act="${action}" data-tip="${tip}" aria-label="${tip}">${text}</button>`;
+};
 overlay.innerHTML = `<div class="md-mmd-lb-panel">
     <div class="md-mmd-lb-bar">
-      <span class="md-mermaid-badge">${mmdEscape(badgeText)}</span>
+      <span class="md-mermaid-badge">${mmdEscape(label)}</span>
       <div class="md-mermaid-actions">
-        <button type="button" class="md-mmd-btn" data-lb-act="out" data-tip="${mmdEscape(mmdTr('缩小', 'Zoom out'))}">−</button>
-        <button type="button" class="md-mmd-btn md-mmd-zoom-val" data-lb-act="reset" data-tip="${mmdEscape(mmdTr('重置视图', 'Reset view'))}">100%</button>
-        <button type="button" class="md-mmd-btn" data-lb-act="in" data-tip="${mmdEscape(mmdTr('放大', 'Zoom in'))}">+</button>
-        <button type="button" class="md-mmd-btn" data-lb-act="close" data-tip="${mmdEscape(mmdTr('关闭 (Esc)', 'Close (Esc)'))}">✕</button>
+        ${button('out', '−', '缩小', 'Zoom out')}
+        ${button('reset', '100%', '重置视图', 'Reset view', ' md-mmd-zoom-val')}
+        ${button('in', '+', '放大', 'Zoom in')}
+        ${button('close', '✕', '关闭 (Esc)', 'Close (Esc)')}
       </div>
     </div>
-    <div class="md-mmd-lb-viewport">
-      <div class="md-mmd-lb-inner"></div>
-    </div>
+    <div class="md-mmd-lb-viewport"><div class="md-mmd-lb-inner"></div></div>
   </div>`;
 const inner = overlay.querySelector('.md-mmd-lb-inner');
-const cloned = svg.cloneNode(true);
-cloned.style.width = '';
-cloned.style.maxWidth = 'none';
-cloned.style.height = 'auto';
-inner.appendChild(cloned);
-document.body.appendChild(overlay);
-const st = { overlay, inner, scale: 1, tx: 0, ty: 0, dragging: false, sx: 0, sy: 0 };
-mmdLightboxState = st;
-const updateTransform = () => {
-st.inner.style.transform = `translate(${Math.round(st.tx)}px, ${Math.round(st.ty)}px) scale(${st.scale.toFixed(3)})`;
-const zEl = overlay.querySelector('.md-mmd-zoom-val');
-if (zEl) zEl.textContent = `${Math.round(st.scale * 100)}%`;
-};
 const viewport = overlay.querySelector('.md-mmd-lb-viewport');
-if (viewport && typeof viewport.getBoundingClientRect === 'function') {
-const vr = viewport.getBoundingClientRect();
-const stageEl = block.querySelector('.md-mermaid-stage');
-const natW = Number(stageEl && stageEl.dataset ? stageEl.dataset.mmdNatW : 0) || 0;
-const natH = Number(stageEl && stageEl.dataset ? stageEl.dataset.mmdNatH : 0) || 0;
-if (vr.width > 80 && vr.height > 80 && natW > 0 && natH > 0) {
-const fit = Math.min(1.25, (vr.width - 48) / natW, (vr.height - 48) / natH);
-if (fit < 1) st.scale = Math.max(0.35, fit);
+const zoomValue = overlay.querySelector('[data-lb-act="reset"]');
+const closeButton = overlay.querySelector('[data-lb-act="close"]');
+const zoomButtons = overlay.querySelectorAll('[data-lb-act]:not([data-lb-act="close"])');
+const st = { overlay, close, show, status, trigger };
+const fitFloor = image ? 0.02 : 0.35;
+let scale = 1, fit = 1, tx = 0, ty = 0, pointer = null, sx = 0, sy = 0;
+let ready = false;
+mmdLightboxState = st;
+function close(restoreFocus = true) {
+if (mmdLightboxState !== st) return;
+mmdLightboxState = null;
+overlay.close();
+overlay.remove();
+inner.replaceChildren();
+onClose?.();
+if (restoreFocus && trigger?.isConnected) trigger.focus({ preventScroll: true });
 }
+function updateTransform() {
+inner.style.transform = `translate(${Math.round(tx)}px, ${Math.round(ty)}px) scale(${scale.toFixed(3)})`;
+zoomValue.textContent = `${Math.round(scale * 100)}%`;
 }
+function reset(nextScale) {
+scale = nextScale;
+tx = ty = 0;
 updateTransform();
-overlay.addEventListener('click', (e) => {
-if (e.target === overlay) {
-closeMermaidLightbox();
-return;
 }
-const btn = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-lb-act]') : null;
-if (!btn) return;
-const act = btn.dataset.lbAct;
-if (act === 'close') closeMermaidLightbox();
-else if (act === 'in') { st.scale = Math.min(4, st.scale * 1.2); updateTransform(); }
-else if (act === 'out') { st.scale = Math.max(0.25, st.scale / 1.2); updateTransform(); }
-else if (act === 'reset') { st.scale = 1; st.tx = 0; st.ty = 0; updateTransform(); }
+function setReady(value) {
+ready = value;
+viewport.classList.toggle('is-ready', value);
+for (const control of zoomButtons) control.disabled = !value;
+}
+function show(content, width, height) {
+if (mmdLightboxState !== st) return;
+inner.replaceChildren(content);
+setReady(true);
+const { width: vw, height: vh } = viewport.getBoundingClientRect();
+fit = vw > 80 && vh > 80 && width > 0 && height > 0
+? Math.max(fitFloor, Math.min(1, (vw - 48) / width, (vh - 48) / height)) : 1;
+reset(fit);
+}
+function status(message) {
+if (mmdLightboxState !== st) return;
+const text = document.createElement('span');
+text.className = 'md-mmd-lb-status';
+text.setAttribute('role', 'status');
+text.textContent = message;
+inner.replaceChildren(text);
+setReady(false);
+reset(1);
+}
+function zoom(factor) {
+if (!ready) return;
+scale = Math.max(Math.min(0.25, fit), Math.min(4, scale * factor));
+updateTransform();
+}
+overlay.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
+overlay.addEventListener('click', (e) => {
+e.stopPropagation();
+if (e.target === overlay) return close();
+const act = e.target?.closest?.('[data-lb-act]')?.dataset.lbAct;
+if (act === 'close') close();
+else if (act === 'in') zoom(1.2);
+else if (act === 'out') zoom(1 / 1.2);
+else if (act === 'reset') reset(image ? fit : 1);
 });
-if (viewport) {
 viewport.addEventListener('wheel', (e) => {
 e.preventDefault();
-const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
-st.scale = Math.max(0.25, Math.min(4, st.scale * factor));
-updateTransform();
+if (e.deltaY) zoom(e.deltaY < 0 ? 1.12 : 1 / 1.12);
 }, { passive: false });
 viewport.addEventListener('pointerdown', (e) => {
-if (e.button !== 0) return;
-st.dragging = true;
-st.sx = e.clientX - st.tx;
-st.sy = e.clientY - st.ty;
+if (!ready || e.button !== 0 || pointer !== null) return;
+pointer = e.pointerId;
+sx = e.clientX - tx;
+sy = e.clientY - ty;
 viewport.classList.add('is-dragging');
-if (typeof viewport.setPointerCapture === 'function') {
-try { viewport.setPointerCapture(e.pointerId); } catch {}
-}
+viewport.setPointerCapture(pointer);
 });
 viewport.addEventListener('pointermove', (e) => {
-if (!st.dragging) return;
-st.tx = e.clientX - st.sx;
-st.ty = e.clientY - st.sy;
+if (e.pointerId !== pointer) return;
+tx = e.clientX - sx;
+ty = e.clientY - sy;
 updateTransform();
 });
-const endDrag = () => {
-if (!st.dragging) return;
-st.dragging = false;
+const endDrag = (e) => {
+if (e.pointerId !== pointer) return;
+pointer = null;
 viewport.classList.remove('is-dragging');
 };
 viewport.addEventListener('pointerup', endDrag);
 viewport.addEventListener('pointercancel', endDrag);
+viewport.addEventListener('lostpointercapture', endDrag);
+setReady(false);
+document.body.appendChild(overlay);
+overlay.showModal();
+closeButton.focus({ preventScroll: true });
+return st;
 }
+function closeMediaLightboxIn(root) {
+if (!root || (mmdLightboxState?.trigger && root.contains(mmdLightboxState.trigger))) {
+mmdLightboxState?.close(false);
+}
+}
+function openMermaidLightbox(block, trigger) {
+const svg = block.querySelector('.md-mermaid-canvas svg');
+if (!svg) return;
+const badge = block.querySelector('.md-mermaid-badge');
+const stage = block.querySelector('.md-mermaid-stage');
+const lightbox = openMediaLightbox({ label: badge?.textContent || 'diagram', trigger });
+if (!lightbox) return;
+const cloned = svg.cloneNode(true);
+cloned.style.width = '';
+cloned.style.maxWidth = 'none';
+cloned.style.height = 'auto';
+lightbox.show(cloned, Number(stage?.dataset.mmdNatW), Number(stage?.dataset.mmdNatH));
 }
 function initMermaidInteractions() {
 if (mmdInteractionsBound) return;
 if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
 mmdInteractionsBound = true;
+document.addEventListener('visibilitychange', () => {
+if (document.hidden) closeMediaLightboxIn();
+});
 document.addEventListener('click', (e) => {
 const btn = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-mmd-action]') : null;
 if (!btn) return;
@@ -6947,7 +7364,7 @@ applyMermaidBlockZoom(block, 100);
 return;
 }
 if (act === 'expand') {
-openMermaidLightbox(block);
+openMermaidLightbox(block, btn);
 return;
 }
 if (act === 'copy') {
@@ -6964,412 +7381,1132 @@ btn.textContent = mmdTr('复制', 'Copy');
 }
 }
 });
+let consumedEscape = false;
 document.addEventListener('keydown', (e) => {
-if (e.key === 'Escape' && mmdLightboxState) {
+if (e.key !== 'Escape') return;
+if (!mmdLightboxState && !(e.repeat && consumedEscape)) {
+consumedEscape = false;
+return;
+}
+consumedEscape = true;
 e.preventDefault();
-closeMermaidLightbox();
+e.stopImmediatePropagation();
+mmdLightboxState?.close();
+}, true);
+document.addEventListener('keyup', (e) => {
+if (e.key === 'Escape') consumedEscape = false;
+}, true);
+}
+initMermaidInteractions();
+const RICH_PREVIEW_BYTES = 128 * 1024;
+const RICH_TEXT_BYTES = 256 * 1024;
+const RICH_IMAGE_BYTES = 5 * 1024 * 1024;
+const RICH_RASTER_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+const RICH_SVG_TYPE = 'image/svg+xml';
+const RICH_TEXT_TYPES = new Set(['text/markdown', 'text/plain']);
+const RICH_FAILURES = new Set(['unavailable', 'changed', 'unsupported', 'large']);
+function createRichLimiter(limit) {
+const queue = [];
+let active = 0;
+function drain() {
+while (active < limit && queue.length) {
+const job = queue.shift();
+job.signal?.removeEventListener('abort', job.cancel);
+active++;
+void job.run().then(job.resolve, job.reject).finally(() => {
+active--;
+drain();
+});
+}
+}
+return (run, signal) => new Promise((resolve, reject) => {
+if (signal?.aborted) return reject(new Error('unavailable'));
+const job = { run, signal, resolve, reject, cancel() {
+queue.splice(queue.indexOf(job), 1);
+reject(new Error('unavailable'));
+} };
+signal?.addEventListener('abort', job.cancel, { once: true });
+queue.push(job);
+drain();
+});
+}
+const queueRichRead = createRichLimiter(3);
+const queueRichImage = createRichLimiter(2);
+function richByteLimit(mime, preview) {
+const limit = RICH_RASTER_TYPES.has(mime) ? RICH_IMAGE_BYTES
+: mime === RICH_SVG_TYPE || RICH_TEXT_TYPES.has(mime) ? RICH_TEXT_BYTES : 0;
+return preview ? Math.min(limit, RICH_PREVIEW_BYTES) : limit;
+}
+function richBase64Length(data) {
+if (typeof data !== 'string' || data.length % 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) {
+throw new Error('unsupported');
+}
+return data.length * 0.75 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0);
+}
+async function readRichAsset(source, scope, preview = false, signal) {
+if (signal?.aborted) throw new Error('unavailable');
+if (source?.kind === 'inline') return decodeInlineRichAsset(source.src, preview);
+if ((source?.kind !== 'file' && source?.kind !== 'omp') || !scope?.workspaceId || !scope.path) {
+throw new Error('unavailable');
+}
+return queueRichRead(async () => {
+let offset = 0;
+let first;
+let chunks;
+do {
+if (signal?.aborted) throw new Error('unavailable');
+const input = { scope, source, preview };
+if (first) Object.assign(input, { offset, revision: first.revision });
+let reply;
+try {
+reply = await window.orca.plugin.request('panel.readRichAsset', input, { timeoutMs: 10000 });
+} catch {
+throw new Error('unavailable');
+}
+if (signal?.aborted) throw new Error('unavailable');
+if (reply?.ok !== true) throw new Error(RICH_FAILURES.has(reply?.reason) ? reply.reason : 'unavailable');
+if (first && (reply.revision !== first.revision || reply.mime !== first.mime || reply.total !== first.total)) {
+throw new Error('changed');
+}
+const limit = richByteLimit(reply.mime, preview);
+if (!limit || !Number.isSafeInteger(reply.total) || reply.total < 0 || typeof reply.revision !== 'string' || !reply.revision) {
+throw new Error('unsupported');
+}
+if (reply.total > limit) throw new Error('large');
+if (typeof reply.data !== 'string' || reply.data.length > 4 * Math.ceil((reply.total - offset) / 3)) {
+throw new Error('unsupported');
+}
+const size = richBase64Length(reply.data);
+offset += size;
+if (offset > reply.total || (offset < reply.total && (!size || size % 3 || reply.data.endsWith('=')))) {
+throw new Error('unsupported');
+}
+if (!first && offset === reply.total) return { mime: reply.mime, data: reply.data };
+first ??= reply;
+(chunks ??= []).push(reply.data);
+} while (offset < first.total);
+return { mime: first.mime, data: chunks.join('') };
+}, signal);
+}
+function richEncodeBytes(bytes) {
+let binary = '';
+for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+return btoa(binary);
+}
+function richDataUrl(src) {
+return /^data:(image\/(?:png|jpeg|webp|svg\+xml))(?:;charset=utf-8)?(;base64)?,/i.exec(src);
+}
+function decodeInlineRichAsset(src, preview) {
+if (typeof src !== 'string') throw new Error('unsupported');
+const dataUrl = richDataUrl(src);
+const mime = dataUrl ? dataUrl[1].toLowerCase() : RICH_SVG_TYPE;
+const limit = richByteLimit(mime, preview);
+if (dataUrl?.[2]) {
+const start = dataUrl[0].length;
+if (src.length - start > 4 * Math.ceil(limit / 3)) throw new Error('large');
+const data = src.slice(start);
+if (richBase64Length(data) > limit) throw new Error('large');
+return { mime, data };
+}
+if (!dataUrl && !/^\s*(?:<\?xml\s|<svg[\s/>])/.test(src)) throw new Error('unsupported');
+const start = dataUrl?.[0].length ?? 0;
+if (src.length - start > (dataUrl ? 3 : 1) * limit) throw new Error('large');
+if (mime !== RICH_SVG_TYPE) {
+const encoded = src.slice(start);
+if (/%(?![\da-f]{2})|[^\x21-\x7e]/i.test(encoded)) throw new Error('unsupported');
+const raw = encoded.replace(/%([\da-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+if (raw.length > limit) throw new Error('large');
+return { mime, data: btoa(raw) };
+}
+let text;
+try {
+text = dataUrl ? decodeURIComponent(src.slice(start)) : src;
+} catch {
+throw new Error('unsupported');
+}
+const bytes = new TextEncoder().encode(text);
+if (bytes.length > limit) throw new Error('large');
+return { mime, data: richEncodeBytes(bytes) };
+}
+function richDimensions(width, height) {
+if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) throw new Error('unsupported');
+if (width > 8192 || height > 8192 || width * height > 24 * 1024 * 1024) throw new Error('large');
+return { width, height };
+}
+function richRasterDimensions(mime, raw) {
+const byte = (i) => raw.charCodeAt(i);
+const be16 = (i) => byte(i) * 256 + byte(i + 1);
+const be32 = (i) => be16(i) * 65536 + be16(i + 2);
+const le16 = (i) => byte(i) + 256 * byte(i + 1);
+const le24 = (i) => le16(i) + 65536 * byte(i + 2);
+const le32 = (i) => le16(i) + 65536 * le16(i + 2);
+if (mime === 'image/png' && raw.startsWith('\x89PNG\r\n\x1a\n') && be32(8) === 13 && raw.startsWith('IHDR', 12)) {
+let hasData = false;
+for (let p = 33; p + 12 <= raw.length;) {
+const end = p + 12 + be32(p);
+if (end > raw.length || raw.startsWith('acTL', p + 4)) break;
+if (raw.startsWith('IDAT', p + 4)) hasData = true;
+if (raw.startsWith('IEND', p + 4) && hasData) return richDimensions(be32(16), be32(20));
+p = end;
+}
+}
+if (mime === 'image/jpeg' && raw.startsWith('\xff\xd8')) {
+for (let p = 2; p < raw.length && byte(p++) === 0xff;) {
+while (byte(p) === 0xff) p++;
+const tag = byte(p++);
+const length = be16(p);
+if (tag === 0xda || !(length >= 2 && p + length <= raw.length)) break;
+if (tag >= 0xc0 && tag <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(tag) && length >= 8) {
+return richDimensions(be16(p + 5), be16(p + 3));
+}
+p += length;
+}
+}
+if (mime === 'image/webp' && raw.startsWith('RIFF') && raw.startsWith('WEBP', 8) && le32(4) === raw.length - 8) {
+let canvas;
+let bitmap;
+let p = 12;
+for (; p + 8 <= raw.length;) {
+const tag = raw.slice(p, p + 4);
+const size = le32(p + 4);
+const start = p + 8;
+p = start + size + size % 2;
+if (p > raw.length || tag === 'ANIM' || tag === 'ANMF') throw new Error('unsupported');
+if (tag === 'VP8X' && size === 10 && start === 20 && !(byte(start) & 2)) {
+canvas = richDimensions(le24(start + 4) + 1, le24(start + 7) + 1);
+} else if (tag === 'VP8 ' && size >= 10 && raw.startsWith('\x9d\x01\x2a', start + 3) && !bitmap) {
+bitmap = richDimensions(le16(start + 6) & 0x3fff, le16(start + 8) & 0x3fff);
+} else if (tag === 'VP8L' && size >= 5 && byte(start) === 0x2f && !bitmap) {
+const dimensions = le32(start + 1);
+bitmap = richDimensions((dimensions & 0x3fff) + 1, ((dimensions >>> 14) & 0x3fff) + 1);
+} else if (tag === 'VP8X' || tag === 'VP8 ' || tag === 'VP8L') {
+throw new Error('unsupported');
+}
+}
+if (p === raw.length && bitmap && (!canvas || (canvas.width === bitmap.width && canvas.height === bitmap.height))) return bitmap;
+}
+throw new Error('unsupported');
+}
+const RICH_SVG_NS = 'http://www.w3.org/2000/svg';
+const RICH_SVG_TAGS = new Set('svg g defs path rect circle ellipse line polyline polygon text tspan title desc linearGradient radialGradient stop marker clipPath'.split(' '));
+const RICH_SVG_GEOMETRY = new Set(('viewBox width height x y x1 x2 y1 y2 cx cy r rx ry fx fy fr dx dy points d pathLength ' +
+'stroke-width stroke-dasharray stroke-dashoffset stroke-miterlimit stroke-opacity fill-opacity opacity stop-opacity ' +
+'font-size letter-spacing word-spacing textLength rotate transform gradientTransform refX refY markerWidth markerHeight offset').split(' '));
+const RICH_SVG_PRESENTATION = new Set(('preserveAspectRatio fill-rule clip-rule stroke-linejoin stroke-linecap vector-effect ' +
+'text-anchor dominant-baseline alignment-baseline font-family font-style font-weight lengthAdjust ' +
+'gradientUnits spreadMethod markerUnits orient clipPathUnits shape-rendering text-rendering').split(' '));
+const RICH_SVG_PAINT = new Set(['color', 'fill', 'stroke', 'stop-color']);
+const RICH_SVG_REFS = new Set(['marker-start', 'marker-mid', 'marker-end', 'clip-path']);
+const RICH_SVG_STYLE = new Set([...RICH_SVG_PAINT, ...RICH_SVG_REFS, ...RICH_SVG_PRESENTATION,
+...Array.from(RICH_SVG_GEOMETRY).filter(name => /^(?:stroke-|fill-|font-|opacity$|stop-|letter-|word-)/.test(name))]);
+const RICH_SVG_NUMBER = /[+-]?(?:\d*\.\d+|\d+\.?\d*)(?:e[+-]?\d+)?/gi;
+const RICH_PALETTE = ['#60a5fa', '#34d399', '#fbbf24', '#a78bfa', '#f472b6', '#38bdf8'];
+const RICH_THEME = { fg: '--fg', accent: '--primary', muted: '--muted-fg', surface: '--card', border: '--border',
+success: '--ok', warning: '--warn', error: '--danger' };
+const RICH_SVG_THEME_VAR = /^var\(\s*--(fg|accent|muted|surface|border|success|warning|error|c[1-6])\s*\)$/;
+const RICH_COLOR = /^(?:#[0-9a-f]{3,8}|[a-z]+|(?:rgba?|hsla?|oklch|oklab|lab|lch|color)\([\w.+%/,\s-]+\))$/i;
+const RICH_LOCAL_REF = /^url\(\s*(['"]?)#([\w.:-]{1,80})\1\s*\)$/;
+function richSvgPaint(value) {
+return RICH_COLOR.test(value) && CSS.supports('color', value);
+}
+function sanitizeRichSvg(raw, themeOwner) {
+if (/<!(?:DOCTYPE|ENTITY)\b/i.test(raw) || /<\?(?!xml\s)/i.test(raw)) throw new Error('unsupported');
+const root = new DOMParser().parseFromString(raw, 'image/svg+xml').documentElement;
+if (root.localName !== 'svg' || (root.namespaceURI !== null && root.namespaceURI !== RICH_SVG_NS)) {
+throw new Error('unsupported');
+}
+const output = document.implementation.createDocument(RICH_SVG_NS, 'svg');
+const sanitized = output.documentElement;
+const references = new Map();
+const targets = new Map();
+const colors = new Map();
+let computed;
+let count = 0;
+let commands = 0;
+let markers = 0;
+let markerNodes = 0;
+let markerCommands = 0;
+let clipCommands = 0;
+let referencedCommands = 0;
+let usesCurrentColor = false;
+function paint(value) {
+const key = RICH_SVG_THEME_VAR.exec(value)?.[1];
+if (!key) return richSvgPaint(value) ? value : '';
+if (!colors.has(key)) {
+computed ??= getComputedStyle(themeOwner || document.documentElement);
+const fallback = key[0] === 'c' ? RICH_PALETTE[Number(key[1]) - 1] : '';
+const color = computed.getPropertyValue(`--${key}`).trim();
+const alias = computed.getPropertyValue(RICH_THEME[key] ?? `--${key}`).trim();
+const mapped = key === 'accent' || key === 'muted' ? alias : color;
+colors.set(key, richSvgPaint(mapped) ? mapped : richSvgPaint(alias) ? alias : fallback);
+}
+return colors.get(key);
+}
+function setAttribute(dest, name, value, definition) {
+const color = RICH_SVG_PAINT.has(name);
+const reference = RICH_SVG_REFS.has(name);
+if (color || reference) {
+const local = definition ? null : RICH_LOCAL_REF.exec(value);
+const strokeOrFill = name === 'fill' || name === 'stroke';
+if (local && (reference || strokeOrFill)) {
+let refs = references.get(dest);
+if (!refs) references.set(dest, refs = new Map());
+refs.set(name, local[2]);
+} else {
+const lower = value.toLowerCase();
+const safe = (strokeOrFill || reference) && lower === 'none' ? 'none'
+: strokeOrFill && (lower === 'context-fill' || lower === 'context-stroke') ? lower
+: color ? paint(value) : '';
+if (safe) {
+references.get(dest)?.delete(name);
+usesCurrentColor ||= safe.toLowerCase() === 'currentcolor';
+dest.setAttribute(name, safe);
+}
+}
+return;
+}
+if (RICH_SVG_PRESENTATION.has(name)) {
+if (value.length <= 120 && /^[\p{L}\d.,%\s'"+-]+$/u.test(value)) dest.setAttribute(name, value);
+return;
+}
+if (!RICH_SVG_GEOMETRY.has(name) || !value || value.length > 65536 || !/^[\w.,%()+\s-]+$/.test(value)) return;
+if (name === 'd' || name === 'points') {
+commands += value.length;
+if (definition === 'marker') markerCommands += value.length;
+if (definition === 'clipPath') clipCommands += value.length;
+if (commands > 100 * 1024 || markerCommands > 4096 || clipCommands > 12 * 1024) throw new Error('large');
+}
+for (const match of value.matchAll(RICH_SVG_NUMBER)) {
+if (Math.abs(Number(match[0])) > 100000) throw new Error('large');
+}
+dest.setAttribute(name, value);
+}
+function copy(src, dest, depth, definition) {
+if (++count > 2500 || depth > 24) throw new Error('large');
+if (dest.localName === 'marker') {
+if (++markers > 24) throw new Error('large');
+definition = 'marker';
+} else if (dest.localName === 'clipPath') {
+definition = 'clipPath';
+}
+if (definition === 'marker' && ++markerNodes > 96) throw new Error('large');
+for (const { name, value, namespaceURI } of src.attributes) {
+const trimmed = value.trim();
+if (namespaceURI === 'http://www.w3.org/XML/1998/namespace' && name === 'xml:space' &&
+(trimmed === 'default' || trimmed === 'preserve')) {
+dest.setAttributeNS(namespaceURI, name, trimmed);
+} else if (namespaceURI === null) {
+if (name === 'id' && /^[\w.:-]{1,80}$/.test(trimmed) && !targets.has(trimmed)) {
+targets.set(trimmed, dest.localName);
+dest.setAttribute('id', trimmed);
+} else if (name !== 'style') {
+setAttribute(dest, name, trimmed, definition);
+}
+}
+}
+const style = src.getAttribute('style');
+if (style) {
+for (const declaration of style.split(';')) {
+const colon = declaration.indexOf(':');
+if (colon < 0) continue;
+const property = declaration.slice(0, colon).trim();
+const val = declaration.slice(colon + 1).trim();
+if (RICH_SVG_STYLE.has(property)) setAttribute(dest, property, val, definition);
+else if (depth === 0 && (property === 'background' || property === 'background-color')) {
+const safe = paint(val);
+if (safe) dest.setAttribute('style', `background-color:${safe}`);
+}
+}
+}
+if (dest.localName === 'marker') {
+for (const position of ['start', 'mid', 'end']) dest.setAttribute(`marker-${position}`, 'none');
+}
+for (const child of src.childNodes) {
+if ((child.nodeType === 3 || child.nodeType === 4) && /^(?:text|tspan|title|desc)$/.test(src.localName)) {
+dest.appendChild(output.createTextNode(child.nodeValue));
+} else if (child.nodeType === 1 && child.namespaceURI === root.namespaceURI && RICH_SVG_TAGS.has(child.localName)) {
+if ((child.localName === 'svg') || (definition && !/^(?:g|path|rect|circle|ellipse|line|polyline|polygon)$/.test(child.localName))) continue;
+const node = output.createElementNS(RICH_SVG_NS, child.localName);
+copy(child, node, depth + 1, definition);
+dest.appendChild(node);
+}
+}
+}
+copy(root, sanitized, 0, '');
+if (usesCurrentColor && !sanitized.hasAttribute('color')) {
+const fg = paint('var(--fg)');
+if (fg) sanitized.setAttribute('color', fg);
+}
+for (const [dest, refs] of references) {
+for (const [name, id] of refs) {
+const target = targets.get(id);
+if (name.startsWith('marker-') ? target !== 'marker' : name === 'clip-path' ? target !== 'clipPath'
+: target !== 'linearGradient' && target !== 'radialGradient') continue;
+if (name === 'marker-mid') {
+if (!/^(?:path|polyline|polygon)$/.test(dest.localName)) continue;
+referencedCommands += (dest.getAttribute('d') ?? dest.getAttribute('points') ?? '').length;
+if (referencedCommands > 8192) throw new Error('large');
+}
+dest.setAttribute(name, `url(#${id})`);
+}
+}
+const vb = (sanitized.getAttribute('viewBox') ?? '').trim().split(/[\s,]+/).map(Number);
+const validViewBox = vb.length === 4 && vb.every(Number.isFinite) && vb[2] > 0 && vb[3] > 0;
+if (!validViewBox) sanitized.removeAttribute('viewBox');
+const px = (attr) => {
+const value = sanitized.getAttribute(attr);
+return value && /^\d*\.?\d+(?:px)?$/.test(value) ? parseFloat(value) : undefined;
+};
+const widthAttr = px('width');
+const heightAttr = px('height');
+const ratio = validViewBox ? vb[2] / vb[3] : 0;
+const size = richDimensions(widthAttr ?? (heightAttr && ratio ? heightAttr * ratio : validViewBox ? vb[2] : 300),
+heightAttr ?? (widthAttr && ratio ? widthAttr / ratio : validViewBox ? vb[3] : 150));
+sanitized.setAttribute('width', String(size.width));
+sanitized.setAttribute('height', String(size.height));
+return { ...size, src: `data:${RICH_SVG_TYPE},${encodeURIComponent(new XMLSerializer().serializeToString(sanitized))}` };
+}
+function validateRichImage(asset, owner) {
+if (!RICH_RASTER_TYPES.has(asset.mime) && asset.mime !== RICH_SVG_TYPE) throw new Error('unsupported');
+const raw = atob(asset.data);
+if (asset.mime === RICH_SVG_TYPE) {
+const bytes = Uint8Array.from(raw, c => c.charCodeAt(0));
+try {
+return sanitizeRichSvg(new TextDecoder('utf-8', { fatal: true }).decode(bytes), owner);
+} catch (error) {
+throw new Error(error.message === 'large' ? 'large' : 'unsupported');
+}
+}
+const size = richRasterDimensions(asset.mime, raw);
+return { ...size, src: `data:${asset.mime};base64,${asset.data}` };
+}
+function richImageLabel(alt, reason) {
+let message;
+switch (reason) {
+case 'loading': message = tr('正在加载图片…', 'Loading image…'); break;
+case 'offer': message = tr('打开大图', 'Open large image'); break;
+case 'large': message = tr('图片超出预览限制', 'Image exceeds preview limits'); break;
+case 'unsupported': message = tr('不支持此图片', 'Unsupported image'); break;
+case 'changed': message = tr('图片已更改', 'Image changed'); break;
+case 'open': message = tr('查看图片', 'View image'); break;
+default: message = tr('图片不可用', 'Image unavailable');
+}
+return alt ? `${message} · ${alt}` : message;
+}
+function renderRichImage(source, alt, opts = {}) {
+const label = String(alt ?? '').slice(0, 240);
+const scope = opts.scope ?? null;
+const css = opts.compact ? ' class="is-compact"' : '';
+const fallback = (reason) => `<span class="rich-image-status" data-rich-state="${reason}">${escapeHtml(richImageLabel(label, reason))}</span>`;
+if (source?.kind !== 'file' && source?.kind !== 'omp' && source?.kind !== 'inline') return fallback('unsupported');
+if (source.kind !== 'inline' && (!scope?.path || !scope.workspaceId)) return fallback('unavailable');
+if (source.kind === 'inline') {
+if (typeof source.src !== 'string') return fallback('unsupported');
+const url = richDataUrl(source.src);
+if (!url && !/^\s*(?:<\?xml\s|<svg[\s/>])/.test(source.src)) return fallback('unsupported');
+const limit = richByteLimit(url ? url[1].toLowerCase() : RICH_SVG_TYPE, false);
+const payloadSize = source.src.length - (url?.[0].length ?? 0);
+if (payloadSize > (url?.[2] ? 4 * Math.ceil(limit / 3) : url ? 3 * limit : limit)) return fallback('large');
+}
+if (typeof customElements === 'undefined' || !customElements.get('evolve-rich-image')) return fallback('unavailable');
+return `<evolve-rich-image${css} data-input="${escapeHtml(JSON.stringify({ source, scope, label }))}">${fallback('loading')}</evolve-rich-image>`;
+}
+const richMediaElements = new Set();
+let richPreviewObserver;
+function disposeRichMedia(root) {
+closeMediaLightboxIn(root);
+for (const item of richMediaElements) {
+if (!root || root.contains(item)) item.release(true);
+}
+}
+if (typeof document !== 'undefined' && typeof HTMLElement !== 'undefined' && typeof customElements !== 'undefined' &&
+!customElements.get('evolve-rich-image')) {
+customElements.define('evolve-rich-image', class extends HTMLElement {
+connectedCallback() {
+if (this.disposed || richMediaElements.has(this)) return;
+richMediaElements.add(this);
+queueMicrotask(() => {
+if (!this.isConnected || this.disposed) return;
+if (!this.input) {
+try { this.input = JSON.parse(this.getAttribute('data-input')); } catch { return; }
+this.removeAttribute('data-input');
+}
+if (!this.input?.source) return;
+if (!this.firstChild) this.showStatus('loading');
+this.schedulePreview();
+});
+}
+disconnectedCallback() {
+this.release();
+}
+schedulePreview() {
+if (!this.input?.source || document.hidden || this.mode || this.pending) return;
+if (typeof IntersectionObserver === 'undefined') {
+void this.preview();
+return;
+}
+richPreviewObserver ??= new IntersectionObserver(entries => {
+for (const { target, isIntersecting } of entries) {
+if (isIntersecting && target.isConnected && richMediaElements.has(target)) {
+richPreviewObserver.unobserve(target);
+void target.preview();
+}
+}
+});
+richPreviewObserver.observe(this);
+}
+release(permanent = false) {
+richPreviewObserver?.unobserve(this);
+richMediaElements.delete(this);
+this.suspend();
+this.previewAsset = null;
+this.mode = null;
+this.disposed ||= permanent;
+if (permanent) {
+this.input = null;
+this.removeAttribute('data-input');
+}
+this.replaceChildren();
+}
+suspend() {
+this.lightbox?.close(false);
+this.lightbox = null;
+this.pending?.abort();
+this.pending = null;
+this.fullAsset = null;
+this.fullFailure = null;
+}
+showStatus(reason) {
+const status = document.createElement('span');
+status.className = 'rich-image-status';
+status.dataset.richState = reason;
+status.textContent = richImageLabel(this.input.label, reason);
+this.replaceChildren(status);
+}
+makeImage(asset) {
+const img = document.createElement('img');
+img.alt = this.input.label;
+img.draggable = false;
+img.decoding = 'async';
+img.width = Math.round(asset.width);
+img.height = Math.round(asset.height);
+img.src = asset.src;
+return img;
+}
+showButton(asset) {
+const button = document.createElement('button');
+const reason = asset ? 'open' : 'offer';
+button.type = 'button';
+button.className = `rich-image-trigger${asset ? ' has-thumbnail' : ''}`;
+button.dataset.richAction = reason;
+button.setAttribute('aria-label', richImageLabel(this.input.label, reason));
+if (asset) button.appendChild(asset.img);
+else button.textContent = richImageLabel(this.input.label, reason);
+button.addEventListener('click', (e) => {
+e.stopPropagation();
+this.open(button);
+});
+this.replaceChildren(button);
+}
+load(preview, controller) {
+const { signal } = controller;
+return queueRichImage(async () => {
+const { source, scope } = this.input;
+let payload;
+try {
+payload = await readRichAsset(source, scope, preview, signal);
+} catch (error) {
+if (preview && error.message === 'large') throw new Error('offer');
+throw error;
+}
+if (signal.aborted) throw new Error('unavailable');
+const asset = validateRichImage(payload, this);
+if (preview && asset.width * asset.height > 4 * 1024 * 1024) throw new Error('offer');
+const img = this.makeImage(asset);
+const clearImage = () => img.removeAttribute('src');
+signal.addEventListener('abort', clearImage, { once: true });
+try {
+await img.decode();
+} catch {
+throw new Error('unsupported');
+} finally {
+signal.removeEventListener('abort', clearImage);
+}
+if (signal.aborted) throw new Error('unavailable');
+const size = richDimensions(img.naturalWidth, img.naturalHeight);
+if (preview && size.width * size.height > 4 * 1024 * 1024) throw new Error('offer');
+return { src: asset.src, ...size, img };
+}, signal);
+}
+async preview() {
+if (document.hidden || this.mode || this.pending) return;
+const controller = this.pending = new AbortController();
+try {
+const asset = await this.load(true, controller);
+if (this.pending !== controller) return;
+this.previewAsset = asset;
+this.mode = 'preview';
+this.showButton(asset);
+} catch (error) {
+if (this.pending !== controller) return;
+if (error.message === 'offer') {
+this.mode = 'offer';
+this.showButton(null);
+} else {
+this.mode = 'failed';
+this.showStatus(error.message);
+}
+} finally {
+if (this.pending === controller) this.pending = null;
+}
+}
+open(trigger) {
+if (document.hidden || !this.isConnected) return;
+const label = this.input.label || tr('图片预览', 'Image preview');
+const lightbox = this.lightbox = openMediaLightbox({ label, trigger, image: true, onClose: () => {
+this.lightbox = null;
+} });
+if (!lightbox) return;
+const cached = this.previewAsset || this.fullAsset;
+if (cached) this.showInLightbox(cached);
+else if (this.fullFailure) lightbox.status(richImageLabel(this.input.label, this.fullFailure));
+else {
+lightbox.status(richImageLabel('', 'loading'));
+if (!this.pending) void this.loadFull();
+}
+}
+showInLightbox(asset) {
+if (!this.lightbox?.overlay.isConnected) return;
+const img = this.makeImage(asset);
+img.className = 'rich-image-expanded';
+this.lightbox.show(img, asset.width, asset.height);
+}
+async loadFull() {
+const controller = this.pending = new AbortController();
+try {
+const { src, width, height } = await this.load(false, controller);
+if (this.pending !== controller) return;
+this.fullAsset = { src, width, height };
+this.showInLightbox(this.fullAsset);
+} catch (error) {
+if (this.pending !== controller) return;
+this.fullFailure = RICH_FAILURES.has(error.message) ? error.message : 'unsupported';
+this.lightbox?.status(richImageLabel(this.input.label, this.fullFailure));
+} finally {
+if (this.pending === controller) this.pending = null;
+}
+}
+});
+document.addEventListener('visibilitychange', () => {
+for (const item of richMediaElements) {
+if (document.hidden) {
+richPreviewObserver?.unobserve(item);
+item.suspend();
+} else {
+item.schedulePreview();
+}
 }
 });
 }
-initMermaidInteractions();
 function isMarkdownArtifact(title, meta, text) {
 const hint = `${title || ''} ${meta || ''}`.toLowerCase();
 if (/\.(?:md|markdown|mdx)\b/.test(hint)) return true;
 if (/\.(?:json|jsonl|yaml|yml|toml|log|txt|xml|csv|ts|js|css|html)\b/.test(hint)) return false;
 const src = String(text || '').trim();
 if (!src) return false;
-if (/^\s*[\[{]/.test(src)) {
-try { JSON.parse(src); return false; } catch {}
+if (/^(?:<svg\b|<img\s|```(?:svg|mermaid|mmd)\b|!\[[^\]\n]*\]\()/im.test(src)) return true;
+  if (/^\s*[\[{]/.test(src)) {
+    try { JSON.parse(src); return false; } catch {}
+  }
+  if (/^---\r?\n[\s\S]+?\r?\n---\r?\n[\s\S]*^#{1,6}\s+/m.test(src)) return true;
+  let signals = 0;
+  if (/^#{1,6}\s+\S/m.test(src)) signals += 2;
+  if (/^```/m.test(src)) signals += 1;
+if (/^\s*[-*+]\s+\S/m.test(src)) signals += 1;
+if (/^\s*\d+\.\s+\S/m.test(src)) signals += 1;
+if (/\*\*[^*\n]+\*\*/.test(src)) signals += 1;
+if (/`[^`\n]+`/.test(src)) signals += 1;
+  return signals >= 2;
 }
-if (/^---\r?\n[\s\S]+?\r?\n---\r?\n[\s\S]*^#{1,6}\s+/m.test(src)) return true;
-let signals = 0;
-if (/^#{1,6}\s+\S/m.test(src)) signals += 2;
-if (/^```/m.test(src)) signals += 1;
-  if (/^\s*[-*+]\s+\S/m.test(src)) signals += 1;
-  if (/^\s*\d+\.\s+\S/m.test(src)) signals += 1;
-  if (/\*\*[^*\n]+\*\*/.test(src)) signals += 1;
-  if (/`[^`\n]+`/.test(src)) signals += 1;
-return signals >= 2;
-}
+
 function normalizeWikiLinkTarget(rawTarget) {
-const clean = String(rawTarget || '').trim();
-if (!clean) return '';
-if (clean.includes('/')) return clean;
-if (/^entry-/i.test(clean)) return `entries/${clean}`;
-return clean;
+  const clean = String(rawTarget || '').trim();
+  if (!clean) return '';
+  if (clean.includes('/')) return clean;
+  if (/^entry-/i.test(clean)) return `entries/${clean}`;
+  return clean;
+}
+
+// The panel and the wide reader use the same renderer. A reader is bound to the
+// workspace that created its document, never to a subsequently focused project.
+function panelMediaScope() {
+  if (typeof getCurrentWsId !== 'function' || typeof getCurrentWsPath !== 'function') return null;
+  const ws = state.status?.workspace;
+  if ((ws?.hostId && ws.hostId !== 'local') || (ws?.hostKind && ws.hostKind !== 'local')) return null;
+  const path = getCurrentWsPath();
+  return path ? { workspaceId: getCurrentWsId(), path } : null;
+}
+
+function richImageSource(src, basePath) {
+  if (/^(?:data:image\/|<svg\b)/i.test(src)) return { kind: 'inline', src };
+  if (/^(?:[a-z][\w+.-]*:|[\\/]{2})/i.test(src) && !/^(?:file:\/\/|[a-z]:[\\/])/i.test(src)) return null;
+  return { kind: 'file', path: src, basePath: basePath || '' };
+}
+
+function renderMessageImages(images, opts) {
+  if (!images?.length || typeof renderRichImage !== 'function') return '';
+  const items = images.map(image => {
+    const source = image.id && opts.target ? { kind: 'omp', target: opts.target, id: image.id }
+      : image.src && richImageSource(image.src, opts.basePath);
+    return source ? renderRichImage(source, image.alt || tr('图片', 'Image'), opts) : '';
+  }).join('');
+  return items ? `<div class="message-images">${items}</div>` : '';
+}
+
+function renderRichMessage(message, opts = {}) {
+  const options = { compact: true, wikilinks: false, ...opts };
+  const text = message.text ? renderArtifactMarkdown(message.text, options) : '';
+  return text + renderMessageImages(message.images, options);
+}
+
+function markdownLink(label, url, full) {
+  const safeLabel = escapeHtml(label);
+  const safeUrl = escapeHtml(url);
+  if (/^(?:https?:|mailto:)/i.test(url)) {
+    return `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" data-ext-url="${safeUrl}">${safeLabel}</a>`;
+  }
+  if (!/^file:\/\//i.test(url) && /^(?:#|\/\/|[a-zA-Z][a-zA-Z0-9+.-]*:)/.test(url)) return escapeHtml(full);
+  let tip = url;
+  if (/^file:\/\//i.test(url)) {
+    try { tip = decodeURIComponent(url.replace(/^file:\/+/i, (m) => (m.length >= 8 ? '/' : '')).replace(/^\/([a-zA-Z]:\/)/, '$1')); } catch {}
+  }
+  return `<button type="button" class="md-filelink" data-open-md-file="${safeUrl}" data-tip="${escapeHtml(tip)}">${safeLabel}</button>`;
+}
+
+// Match source text only. Never run emphasis or link substitutions inside
+// generated attributes, image payloads, inline code or other interactive nodes.
+const MD_INLINE_TOKEN = /`([^`\n]+)`|\[\[([^\]|\n]+?)(?:\|([^\]\n]+?))?\]\]|(!?)\[([^\]\n]*)\]\((?:<([^>\n]+)>|((?:[^()\s]|\([^()\n]*\))+))(?:\s+"[^"\n]*")?\)|<img\s+[^>\n]*>|<svg\b[^\n]*?<\/svg\s*>/gi;
+function markdownImageParts(match) {
+if (match[4] === '!') return { alt: match[5], src: match[6] || match[7] };
+if (/^<svg\b/i.test(match[0])) return { src: match[0], alt: 'SVG' };
+if (!/^<img\s/i.test(match[0])) return null;
+const src = /\ssrc\s*=\s*(["'])(.*?)\1/i.exec(match[0])?.[2];
+return src ? { src, alt: /\salt\s*=\s*(["'])(.*?)\1/i.exec(match[0])?.[2] || '' } : null;
+}
+function richMessagePreview(text) {
+const excerpt = String(text || '').slice(0, 640)
+.replace(/```(?:svg|mermaid|mmd)\b[\s\S]*?(?:```|$)/gi, ' ')
+.replace(/<svg\b[\s\S]*?(?:<\/svg\s*>|$)|<img\s[^>]*(?:>|$)/gi, ' ')
+.replace(/!\[([^\]\n]*)\]\([^\n]*(?:\)|$)/g, ' $1 ')
+.replace(/data:image\/\S+/gi, '');
+return stripMarkdownPreview(excerpt, 150);
+}
+function richMessageThumbnails(message, opts) {
+if (!message || typeof renderRichImage !== 'function') return '';
+const images = message.images?.slice(0, 2) || [];
+if (images.length < 2 && message.text) {
+const excerpt = message.text.slice(0, 1200).replace(/```([^\n]*)\n([\s\S]*?)(?:```|$)/g, (_, lang, code) =>
+lang.trim().toLowerCase() === 'svg' ? code.replace(/\n/g, ' ') : '');
+for (const match of excerpt.matchAll(MD_INLINE_TOKEN)) {
+const image = markdownImageParts(match);
+if (!image || !richImageSource(image.src)) continue;
+if (image.alt === 'SVG' && images.some(img => img.mime === 'image/svg+xml')) continue;
+images.push(image);
+if (images.length === 2) break;
+}
+}
+return renderMessageImages(images, opts);
+}
+function markdownEmphasis(text) {
+return escapeHtml(text).replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>')
+.replace(/~~([^~\n]+?)~~/g, '<del>$1</del>')
+.replace(/(^|[^*\w])\*([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>');
 }
 function renderMarkdownInline(raw, opts = {}) {
-const enableWikilinks = opts && opts.wikilinks !== false;
-const codeSlots = [];
-const withPlaceholders = String(raw || '').replace(/`([^`\n]+)`/g, (_, code) => {
-    const idx = codeSlots.length;
-    codeSlots.push(`<code>${escapeHtml(code)}</code>`);
-    return `\u0000CODE${idx}\u0000`;
-  });
-  let html = escapeHtml(withPlaceholders);
-  if (enableWikilinks) {
-    html = html.replace(/\[\[([^\]|\n]+?)(?:\|([^\]\n]+?))?\]\]/g, (full, rawTarget, rawAlias) => {
-      const target = normalizeWikiLinkTarget(rawTarget);
-      if (!target) return full;
-      let display = rawAlias ? rawAlias.trim() : rawTarget.trim();
-      if (!rawAlias && typeof resolveKnowledgeNodeMeta === 'function') {
-        const meta = resolveKnowledgeNodeMeta(target);
-        if (meta && meta.label && !meta.isFallbackHash) {
-          display = shortLabel(meta.label, 42);
-        }
-      }
-      return `<button type="button" class="md-wikilink" data-open-kb="${escapeHtml(target)}" data-tip="${escapeHtml(target)}">${escapeHtml(display)}</button>`;
-    });
-  }
-  html = html.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (full, label, rawUrl) => {
-    const url = rawUrl.replace(/&amp;/g, '&');
-    if (/^file:\/\//i.test(url)) {
-      let tip = url;
-      try {
-        tip = decodeURIComponent(url.replace(/^file:\/+/i, (m) => (m.length >= 8 ? '/' : '')).replace(/^\/([a-zA-Z]:\/)/, '$1'));
-      } catch {}
-      return `<button type="button" class="md-filelink" data-open-md-file="${escapeHtml(url)}" data-tip="${escapeHtml(tip)}">${label}</button>`;
-    }
-    if (/^(?:https?:|mailto:)/i.test(url)) {
-      return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" data-ext-url="${escapeHtml(url)}">${label}</a>`;
-    }
-    if (!url.startsWith('#') && !url.startsWith('//') && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(url)) {
-      return `<button type="button" class="md-filelink" data-open-md-file="${escapeHtml(url)}" data-tip="${escapeHtml(url)}">${label}</button>`;
-    }
-    return full;
-  });
-  html = html.replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>');
-  html = html.replace(/~~([^~\n]+?)~~/g, '<del>$1</del>');
-  html = html.replace(/(^|[^*\w])\*([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>');
-  return html.replace(/\u0000CODE(\d+)\u0000/g, (_, idx) => codeSlots[Number(idx)] || '');
+const line = String(raw || '');
+let html = '', start = 0;
+for (const match of line.matchAll(MD_INLINE_TOKEN)) {
+html += markdownEmphasis(line.slice(start, match.index));
+start = match.index + match[0].length;
+const [full, code, wiki, alias, mark, label, path, url] = match;
+if (code) html += `<code>${escapeHtml(code)}</code>`;
+else if (wiki && opts.wikilinks !== false) {
+const target = normalizeWikiLinkTarget(wiki);
+let display = (alias || wiki).trim();
+if (!alias && typeof resolveKnowledgeNodeMeta === 'function') {
+const meta = resolveKnowledgeNodeMeta(target);
+if (meta?.label && !meta.isFallbackHash) display = shortLabel(meta.label, 42);
 }
-
+html += target ? `<button type="button" class="md-wikilink" data-open-kb="${escapeHtml(target)}" data-tip="${escapeHtml(target)}">${escapeHtml(display)}</button>` : escapeHtml(full);
+} else if (mark === '') html += markdownLink(label, path || url, full);
+else {
+const image = markdownImageParts(match);
+if (!image || typeof renderRichImage !== 'function') { html += escapeHtml(full); continue; }
+const source = richImageSource(image.src, opts.basePath);
+html += source ? renderRichImage(source, image.alt || tr('图片', 'Image'), opts)
+: `<span class="muted">${escapeHtml(image.alt || tr('图片', 'Image'))} · ${tr('不加载外部图片', 'External image not loaded')}</span>`;
+}
+}
+return html + markdownEmphasis(line.slice(start));
+}
 function splitMarkdownTableRow(line) {
-  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
-  return trimmed.split('|').map((cell) => cell.trim());
+const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+return trimmed.split('|').map((cell) => cell.trim());
 }
-
 function renderArtifactMarkdown(rawText, opts = {}) {
-  let src = String(rawText || '').replace(/\r\n?/g, '\n');
-  const blocks = [];
-  const fmMatch = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(src);
-  if (fmMatch && /:/.test(fmMatch[1])) {
-    const fmBody = fmMatch[1].trim();
-    const fmLines = fmBody ? fmBody.split('\n').length : 0;
-    blocks.push(
-      `<details class="md-frontmatter"><summary>YAML Frontmatter (${fmLines} ${tr('行', 'lines')})</summary><pre>${escapeHtml(fmBody)}</pre></details>`,
-    );
-    src = src.slice(fmMatch[0].length);
-  }
+let src = String(rawText || '').replace(/\r\n?/g, '\n');
+const blocks = [];
+const fmMatch = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(src);
+if (fmMatch && /:/.test(fmMatch[1])) {
+const fmBody = fmMatch[1].trim();
+const fmLines = fmBody ? fmBody.split('\n').length : 0;
+blocks.push(
+`<details class="md-frontmatter"><summary>YAML Frontmatter (${fmLines} ${tr('行', 'lines')})</summary><pre>${escapeHtml(fmBody)}</pre></details>`,
+);
+src = src.slice(fmMatch[0].length);
+}
+const lines = src.split('\n');
+let i = 0;
+let scanSvg = typeof renderRichImage === 'function';
+const isSpecialStart = (ln, nextLn) => {
+const t = ln.trim();
+if (!t) return true;
+if (/^```/.test(t) || (scanSvg && /^<svg\b/i.test(t))) return true;
+    if (/^#{1,6}\s+/.test(t)) return true;
+    if (/^(?:---+|\*\*\*+|___+)\s*$/.test(t)) return true;
+    if (/^>\s?/.test(t)) return true;
+    if (/^\s*[-*+]\s+/.test(ln) || /^\s*\d+\.\s+/.test(ln)) return true;
+    if (ln.includes('|') && typeof nextLn === 'string' && /^\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(nextLn.trim())) return true;
+    return false;
+  };
 
-  const lines = src.split('\n');
-  let i = 0;
-  const isSpecialStart = (ln, nextLn) => {
-    const t = ln.trim();
-    if (!t) return true;
-    if (/^```/.test(t)) return true;
-if (/^#{1,6}\s+/.test(t)) return true;
-if (/^(?:---+|\*\*\*+|___+)\s*$/.test(t)) return true;
-if (/^>\s?/.test(t)) return true;
-if (/^\s*[-*+]\s+/.test(ln) || /^\s*\d+\.\s+/.test(ln)) return true;
-if (ln.includes('|') && typeof nextLn === 'string' && /^\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(nextLn.trim())) return true;
-return false;
-};
-while (i < lines.length) {
-const line = lines[i];
-const trimmed = line.trim();
-if (!trimmed) {
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+    if (scanSvg && /^<svg\b/i.test(trimmed)) {
+      let end = i;
+      while (end < lines.length && !/<\/svg\s*>/i.test(lines[end])) end++;
+      if (end < lines.length) {
+        const svg = lines.slice(i, end + 1).join('\n').trim();
+        if (/<\/svg\s*>$/i.test(svg)) {
+          blocks.push(renderRichImage({ kind: 'inline', src: svg }, 'SVG', opts));
+          i = end + 1;
+          continue;
+        }
+        blocks.push(`<p>${renderMarkdownInline(trimmed, opts)}</p>`);
+        i++;
+        continue;
+      }
+      scanSvg = false;
+    }
+    const fenceMatch = /^```([^\s`]*)/.exec(trimmed);
+    if (fenceMatch) {
+      const lang = fenceMatch[1] || '';
+      const codeLines = [];
+      i += 1;
+      while (i < lines.length && !/^```\s*$/.test(lines[i].trim())) {
+codeLines.push(lines[i]);
+i += 1;
+}
+const closed = i < lines.length;
+if (closed) i += 1;
+const codeBody = codeLines.join('\n');
+if (closed && /^svg$/i.test(lang) && typeof renderRichImage === 'function' && /^<svg\b/i.test(codeBody.trim())) {
+blocks.push(renderRichImage({ kind: 'inline', src: codeBody.trim() }, 'SVG', opts));
+continue;
+}
+const allowDiagram = closed && codeBody.length <= 32768 && codeLines.length <= 400;
+if (allowDiagram && lang && typeof renderDiagramBlock === 'function') {
+const diagramHtml = renderDiagramBlock(lang, codeBody);
+if (diagramHtml) {
+blocks.push(diagramHtml);
+continue;
+}
+} else if (allowDiagram && lang.toLowerCase() === 'mermaid' && typeof renderMermaidBlock === 'function') {
+const diagramHtml = renderMermaidBlock(codeBody);
+if (diagramHtml) {
+blocks.push(diagramHtml);
+continue;
+}
+}
+blocks.push(
+`<div class="md-code-block">${lang ? `<div class="md-code-lang">${escapeHtml(lang)}</div>` : ''}<pre><code>${escapeHtml(codeBody)}</code></pre></div>`,
+);
+continue;
+}
+const headMatch = /^(#{1,6})\s+(.+?)\s*#*$/.exec(trimmed);
+if (headMatch) {
+const level = headMatch[1].length;
+blocks.push(`<h${level}>${renderMarkdownInline(headMatch[2], opts)}</h${level}>`);
 i += 1;
 continue;
 }
-const fenceMatch = /^```([^\s`]*)/.exec(trimmed);
-if (fenceMatch) {
-const lang = fenceMatch[1] || '';
-const codeLines = [];
+if (/^(?:---+|\*\*\*+|___+)\s*$/.test(trimmed)) {
+blocks.push('<hr/>');
 i += 1;
-while (i < lines.length && !/^```\s*$/.test(lines[i].trim())) {
-        codeLines.push(lines[i]);
-        i += 1;
-      }
-      if (i < lines.length) i += 1;
-      const codeBody = codeLines.join('\n');
-      if (lang && typeof renderDiagramBlock === 'function') {
-        const diagramHtml = renderDiagramBlock(lang, codeBody);
-        if (diagramHtml) {
-          blocks.push(diagramHtml);
-          continue;
-        }
-      } else if (lang.toLowerCase() === 'mermaid' && typeof renderMermaidBlock === 'function') {
-        const diagramHtml = renderMermaidBlock(codeBody);
-        if (diagramHtml) {
-          blocks.push(diagramHtml);
-          continue;
-        }
-      }
-      blocks.push(
-        `<div class="md-code-block">${lang ? `<div class="md-code-lang">${escapeHtml(lang)}</div>` : ''}<pre><code>${escapeHtml(codeBody)}</code></pre></div>`,
-      );
-      continue;
-    }
-    const headMatch = /^(#{1,6})\s+(.+?)\s*#*$/.exec(trimmed);
-    if (headMatch) {
-      const level = headMatch[1].length;
-      blocks.push(`<h${level}>${renderMarkdownInline(headMatch[2], opts)}</h${level}>`);
-      i += 1;
-      continue;
-    }
-    if (/^(?:---+|\*\*\*+|___+)\s*$/.test(trimmed)) {
-      blocks.push('<hr/>');
-      i += 1;
-      continue;
-    }
-    if (/^>\s?/.test(trimmed)) {
-      const qLines = [];
-      while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
-        qLines.push(renderMarkdownInline(lines[i].trim().replace(/^>\s?/, ''), opts));
-        i += 1;
-      }
-      blocks.push(`<blockquote>${qLines.join('<br/>')}</blockquote>`);
-      continue;
-    }
-    if (
-      line.includes('|') &&
-      i + 1 < lines.length &&
-      /^\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(lines[i + 1].trim())
-    ) {
-      const headers = splitMarkdownTableRow(line);
-      i += 2;
-      const rows = [];
-      while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
-        rows.push(splitMarkdownTableRow(lines[i]));
-        i += 1;
-      }
-      const colClasses = headers.map((h, ci) => {
-        const plainH = stripMarkdownPreview(h, 0);
-        let maxCellLen = plainH.length;
-        for (const r of rows) {
-          const cellLen = stripMarkdownPreview(r[ci] || '', 0).length;
-          if (cellLen > maxCellLen) maxCellLen = cellLen;
-        }
-        if (maxCellLen <= 14) return ' class="md-col-compact"';
-        if (maxCellLen <= 28) return ' class="md-col-med"';
-        return '';
-      });
-      const thead = `<thead><tr>${headers.map((h, ci) => `<th${colClasses[ci]}>${renderMarkdownInline(h, opts)}</th>`).join('')}</tr></thead>`;
-      const tbody = rows.length
-        ? `<tbody>${rows.map((r) => `<tr>${headers.map((_, ci) => `<td${colClasses[ci]}>${renderMarkdownInline(r[ci] || '', opts)}</td>`).join('')}</tr>`).join('')}</tbody>`
-        : '';
-      blocks.push(`<div class="md-table-wrap"><table class="md-table">${thead}${tbody}</table></div>`);
-      continue;
-    }
-    const ulMatch = /^(\s*)[-*+]\s+(.+)$/.exec(line);
-    if (ulMatch) {
-      const items = [];
-      while (i < lines.length) {
-        const m = /^(\s*)[-*+]\s+(.+)$/.exec(lines[i]);
-        if (!m) break;
-        const pad = Math.min(Math.floor(m[1].length / 2), 3) * 14;
-        items.push(`<li${pad ? ` style="margin-left:${pad}px;"` : ''}>${renderMarkdownInline(m[2], opts)}</li>`);
-        i += 1;
-      }
-      blocks.push(`<ul>${items.join('')}</ul>`);
-      continue;
-    }
-    const olMatch = /^(\s*)\d+\.\s+(.+)$/.exec(line);
-    if (olMatch) {
-      const items = [];
-      while (i < lines.length) {
-        const m = /^(\s*)\d+\.\s+(.+)$/.exec(lines[i]);
-        if (!m) break;
-        const pad = Math.min(Math.floor(m[1].length / 2), 3) * 14;
-        items.push(`<li${pad ? ` style="margin-left:${pad}px;"` : ''}>${renderMarkdownInline(m[2], opts)}</li>`);
-        i += 1;
-      }
-      blocks.push(`<ol>${items.join('')}</ol>`);
-      continue;
-    }
-    const paraLines = [];
-    while (i < lines.length && !isSpecialStart(lines[i], lines[i + 1])) {
-      paraLines.push(renderMarkdownInline(lines[i], opts));
-      i += 1;
-    }
-    if (paraLines.length) {
-      blocks.push(`<p>${paraLines.join('<br/>')}</p>`);
-    } else {
-      i += 1;
-    }
-  }
-  const extraClass = opts && opts.compact ? ' kb-md-view' : '';
-  return `<div class="md-view${extraClass}">${blocks.join('')}</div>`;
+continue;
+}
+if (/^>\s?/.test(trimmed)) {
+const qLines = [];
+while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+qLines.push(renderMarkdownInline(lines[i].trim().replace(/^>\s?/, ''), opts));
+i += 1;
+}
+blocks.push(`<blockquote>${qLines.join('<br/>')}</blockquote>`);
+continue;
+}
+if (
+line.includes('|') &&
+i + 1 < lines.length &&
+/^\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(lines[i + 1].trim())
+) {
+const headers = splitMarkdownTableRow(line);
+i += 2;
+const rows = [];
+while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+rows.push(splitMarkdownTableRow(lines[i]));
+i += 1;
+}
+const colClasses = headers.map((h, ci) => {
+const plainH = stripMarkdownPreview(h, 0);
+let maxCellLen = plainH.length;
+for (const r of rows) {
+const cellLen = stripMarkdownPreview(r[ci] || '', 0).length;
+if (cellLen > maxCellLen) maxCellLen = cellLen;
+}
+if (maxCellLen <= 14) return ' class="md-col-compact"';
+if (maxCellLen <= 28) return ' class="md-col-med"';
+return '';
+});
+const thead = `<thead><tr>${headers.map((h, ci) => `<th${colClasses[ci]}>${renderMarkdownInline(h, opts)}</th>`).join('')}</tr></thead>`;
+const tbody = rows.length
+? `<tbody>${rows.map((r) => `<tr>${headers.map((_, ci) => `<td${colClasses[ci]}>${renderMarkdownInline(r[ci] || '', opts)}</td>`).join('')}</tr>`).join('')}</tbody>`
+: '';
+blocks.push(`<div class="md-table-wrap"><table class="md-table">${thead}${tbody}</table></div>`);
+continue;
+}
+const ulMatch = /^(\s*)[-*+]\s+(.+)$/.exec(line);
+if (ulMatch) {
+const items = [];
+while (i < lines.length) {
+const m = /^(\s*)[-*+]\s+(.+)$/.exec(lines[i]);
+if (!m) break;
+const pad = Math.min(Math.floor(m[1].length / 2), 3) * 14;
+items.push(`<li${pad ? ` style="margin-left:${pad}px;"` : ''}>${renderMarkdownInline(m[2], opts)}</li>`);
+i += 1;
+}
+blocks.push(`<ul>${items.join('')}</ul>`);
+continue;
+}
+const olMatch = /^(\s*)\d+\.\s+(.+)$/.exec(line);
+if (olMatch) {
+const items = [];
+while (i < lines.length) {
+const m = /^(\s*)\d+\.\s+(.+)$/.exec(lines[i]);
+if (!m) break;
+const pad = Math.min(Math.floor(m[1].length / 2), 3) * 14;
+items.push(`<li${pad ? ` style="margin-left:${pad}px;"` : ''}>${renderMarkdownInline(m[2], opts)}</li>`);
+i += 1;
+}
+blocks.push(`<ol>${items.join('')}</ol>`);
+continue;
+}
+const paraLines = [];
+while (i < lines.length && !isSpecialStart(lines[i], lines[i + 1])) {
+paraLines.push(renderMarkdownInline(lines[i], opts));
+i += 1;
+}
+if (paraLines.length) {
+blocks.push(`<p>${paraLines.join('<br/>')}</p>`);
+} else {
+i += 1;
+}
+}
+const extraClass = opts && opts.compact ? ' kb-md-view' : '';
+return `<div class="md-view${extraClass}">${blocks.join('')}</div>`;
+}
+function stripMarkdownPreview(rawText, maxLen = 160) {
+let src = String(rawText || '').replace(/\r\n?/g, '\n');
+src = src.replace(/^---\n[\s\S]*?\n---(?:\n|$)/, '');
+src = src
+.replace(/```[^\n]*\n([\s\S]*?)```/g, ' $1 ')
+.replace(/^\s{0,3}#{1,6}\s+/gm, '')
+.replace(/^\s*>\s?/gm, '')
+.replace(/^\s*[-*+]\s+/gm, '· ')
+.replace(/\[\[([^\]|\n]+?)\|([^\]\n]+?)\]\]/g, '$2')
+.replace(/\[\[([^\]\n]+?)\]\]/g, '$1')
+.replace(/\[([^\]]+)\]\([^)\s]+\)/g, '$1')
+.replace(/\*\*([^*\n]+?)\*\*/g, '$1')
+.replace(/~~([^~\n]+?)~~/g, '$1')
+.replace(/(^|[^*\w])\*([^*\n]+?)\*(?!\*)/g, '$1$2')
+.replace(/`([^`\n]+)`/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!maxLen || src.length <= maxLen) return src;
+  return `${src.slice(0, maxLen - 1)}…`;
 }
 
-function stripMarkdownPreview(rawText, maxLen = 160) {
-  let src = String(rawText || '').replace(/\r\n?/g, '\n');
-  src = src.replace(/^---\n[\s\S]*?\n---(?:\n|$)/, '');
-  src = src
-    .replace(/```[^\n]*\n([\s\S]*?)```/g, ' $1 ')
-    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
-    .replace(/^\s*>\s?/gm, '')
-    .replace(/^\s*[-*+]\s+/gm, '· ')
-    .replace(/\[\[([^\]|\n]+?)\|([^\]\n]+?)\]\]/g, '$2')
-    .replace(/\[\[([^\]\n]+?)\]\]/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)\s]+\)/g, '$1')
-    .replace(/\*\*([^*\n]+?)\*\*/g, '$1')
-    .replace(/~~([^~\n]+?)~~/g, '$1')
-    .replace(/(^|[^*\w])\*([^*\n]+?)\*(?!\*)/g, '$1$2')
-    .replace(/`([^`\n]+)`/g, '$1')
-.replace(/\s+/g, ' ')
-.trim();
-if (!maxLen || src.length <= maxLen) return src;
-return `${src.slice(0, maxLen - 1)}…`;
-}
 async function copyTextSilently(text) {
-const value = String(text || '');
-if (!value) return false;
-try {
-if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-await navigator.clipboard.writeText(value);
-return true;
+  const value = String(text || '');
+  if (!value) return false;
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function' && document.body) {
+      const ta = document.createElement('textarea');
+      ta.value = value;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = typeof document.execCommand === 'function' ? document.execCommand('copy') : false;
+      ta.remove();
+      return Boolean(ok);
+    }
+  } catch {
+    // Ignore clipboard rejection in restricted frames
+  }
+  return false;
 }
-if (typeof document !== 'undefined' && typeof document.createElement === 'function' && document.body) {
-const ta = document.createElement('textarea');
-ta.value = value;
-ta.style.position = 'fixed';
-ta.style.opacity = '0';
-document.body.appendChild(ta);
-ta.select();
-const ok = typeof document.execCommand === 'function' ? document.execCommand('copy') : false;
-ta.remove();
-return Boolean(ok);
-}
-} catch {
-}
-return false;
-}
+
 function normalizePosixSegments(raw) {
-const parts = String(raw || '').replace(/\\/g, '/').split('/');
-const out = [];
-for (const seg of parts) {
-if (!seg || seg === '.') continue;
-if (seg === '..') {
-if (out.length) out.pop();
-} else {
-out.push(seg);
+  const parts = String(raw || '').replace(/\\/g, '/').split('/');
+  const out = [];
+  for (const seg of parts) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      if (out.length) out.pop();
+    } else {
+      out.push(seg);
+    }
+  }
+  return out.join('/');
 }
-}
-return out.join('/');
-}
+
 function resolveLogicalRelativePath(baseFilePath, rawLink) {
-let clean = String(rawLink || '').trim();
-const hashIdx = clean.indexOf('#');
-if (hashIdx >= 0) clean = clean.slice(0, hashIdx);
-const queryIdx = clean.indexOf('?');
-if (queryIdx >= 0) clean = clean.slice(0, queryIdx);
-clean = clean.replace(/\\/g, '/');
-if (!clean) return '';
-const baseNorm = normalizePosixSegments(baseFilePath || '');
-const baseDir = baseNorm.includes('/') ? baseNorm.slice(0, baseNorm.lastIndexOf('/')) : '';
-return normalizePosixSegments(baseDir ? `${baseDir}/${clean}` : clean);
+  let clean = String(rawLink || '').trim();
+  const hashIdx = clean.indexOf('#');
+  if (hashIdx >= 0) clean = clean.slice(0, hashIdx);
+  const queryIdx = clean.indexOf('?');
+  if (queryIdx >= 0) clean = clean.slice(0, queryIdx);
+  clean = clean.replace(/\\/g, '/');
+  if (!clean) return '';
+  const baseNorm = normalizePosixSegments(baseFilePath || '');
+  const baseDir = baseNorm.includes('/') ? baseNorm.slice(0, baseNorm.lastIndexOf('/')) : '';
+  return normalizePosixSegments(baseDir ? `${baseDir}/${clean}` : clean);
 }
+
 function findMatchingSessionArtifact(artifactMap, rawLink, currentArtifactPath, currentRunId) {
-if (!Array.isArray(artifactMap) || artifactMap.length === 0) return null;
-let clean = String(rawLink || '').trim();
-if (!clean || /^file:\/\//i.test(clean) || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(clean)) return null;
-const hashIdx = clean.indexOf('#');
-if (hashIdx >= 0) clean = clean.slice(0, hashIdx);
-const queryIdx = clean.indexOf('?');
-if (queryIdx >= 0) clean = clean.slice(0, queryIdx);
-const direct = normalizePosixSegments(clean);
-const relativeToCurrent = resolveLogicalRelativePath(currentArtifactPath || '', clean);
-const targets = [relativeToCurrent, direct].filter(Boolean);
-if (!targets.length) return null;
-const matchesPath = (a) => {
-const p = normalizePosixSegments(a && a.path ? a.path : '');
-return Boolean(p && targets.includes(p));
-};
-if (currentRunId) {
-const sameRun = artifactMap.find((a) => a && a.runId === currentRunId && matchesPath(a));
-if (sameRun) return sameRun;
+  if (!Array.isArray(artifactMap) || artifactMap.length === 0) return null;
+  let clean = String(rawLink || '').trim();
+  if (!clean || /^file:\/\//i.test(clean) || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(clean)) return null;
+  const hashIdx = clean.indexOf('#');
+  if (hashIdx >= 0) clean = clean.slice(0, hashIdx);
+  const queryIdx = clean.indexOf('?');
+  if (queryIdx >= 0) clean = clean.slice(0, queryIdx);
+  const direct = normalizePosixSegments(clean);
+  const relativeToCurrent = resolveLogicalRelativePath(currentArtifactPath || '', clean);
+  const targets = [relativeToCurrent, direct].filter(Boolean);
+  if (!targets.length) return null;
+
+  const matchesPath = (a) => {
+    const p = normalizePosixSegments(a && a.path ? a.path : '');
+    return Boolean(p && targets.includes(p));
+  };
+  if (currentRunId) {
+    const sameRun = artifactMap.find((a) => a && a.runId === currentRunId && matchesPath(a));
+    if (sameRun) return sameRun;
+  }
+  const allHits = artifactMap.filter(matchesPath);
+  if (allHits.length === 1) return allHits[0];
+  return null;
 }
-const allHits = artifactMap.filter(matchesPath);
-if (allHits.length === 1) return allHits[0];
-return null;
-}
+
 function parseJsonArtifact(title, meta, text) {
-const src = String(text || '').trim();
-if (!src || src.length > 1500000) return null;
-const first = src[0];
-if (first !== '{' && first !== '[') return null;
-try {
-return { ok: true, value: JSON.parse(src) };
-} catch {
-return null;
+  const src = String(text || '').trim();
+  if (!src || src.length > 1500000) return null;
+  const first = src[0];
+  if (first !== '{' && first !== '[') return null;
+  try {
+    return { ok: true, value: JSON.parse(src) };
+  } catch {
+    return null;
+  }
 }
-}
+
 function renderJsonTree(value, opts = {}) {
-const defaultOpenDepth = typeof opts.defaultOpenDepth === 'number' ? opts.defaultOpenDepth : 2;
-const maxNodes = typeof opts.maxNodes === 'number' ? opts.maxNodes : 2500;
-let renderedCount = 0;
-let truncated = false;
-const renderPrimitive = (v) => {
-if (v === null) return '<span class="json-null">null</span>';
-if (typeof v === 'boolean') return `<span class="json-bool">${v ? 'true' : 'false'}</span>`;
-if (typeof v === 'number') return `<span class="json-num">${escapeHtml(String(v))}</span>`;
-return `<span class="json-str">"${escapeHtml(String(v))}"</span>`;
-};
-const buildNode = (val, keyLabel, depth) => {
-renderedCount += 1;
-if (renderedCount > maxNodes) {
-truncated = true;
-return '';
-}
-const keyHtml = keyLabel !== null
-? `<span class="json-key">"${escapeHtml(String(keyLabel))}"</span><span class="json-punct">: </span>`
-: '';
-if (val === null || typeof val !== 'object') {
-return `<div class="json-leaf">${keyHtml}${renderPrimitive(val)}</div>`;
-}
-const isArr = Array.isArray(val);
-const entries = isArr ? val.map((item, idx) => [idx, item]) : Object.entries(val);
-const openChar = isArr ? '[' : '{';
-const closeChar = isArr ? ']' : '}';
-if (entries.length === 0) {
-return `<div class="json-leaf">${keyHtml}<span class="json-punct">${openChar}${closeChar}</span></div>`;
-}
-const countLabel = isArr
-? tr(`${entries.length} 项`, `${entries.length} items`)
-: tr(`${entries.length} 键`, `${entries.length} keys`);
-const previewHint = !isArr && depth > 0
-? entries.slice(0, 3).map(([k]) => String(k)).join(', ') + (entries.length > 3 ? ', …' : '')
-: '';
-const isOpen = depth < defaultOpenDepth;
-const childrenHtml = entries.map(([k, child]) => buildNode(child, isArr ? null : k, depth + 1)).join('');
-return `<details class="json-node" data-json-depth="${depth}"${isOpen ? ' open' : ''}>
-      <summary class="json-summary">${keyHtml}<span class="json-punct">${openChar}</span><span class="json-meta">${escapeHtml(countLabel)}${previewHint ? ` · ${escapeHtml(previewHint)}` : ''}</span><span class="json-punct json-close-inline">${closeChar}</span></summary>
-      <div class="json-children">${childrenHtml}</div>
-      <div class="json-close-line"><span class="json-punct">${closeChar}</span></div>
-    </details>`;
-};
-const rootSummary = Array.isArray(value)
-? `JSON Array · ${tr(`${value.length} 项`, `${value.length} items`)}`
-: (value && typeof value === 'object')
-? `JSON Object · ${tr(`${Object.keys(value).length} 键`, `${Object.keys(value).length} keys`)}`
-: 'JSON';
-const treeBody = buildNode(value, null, 0);
-const truncBanner = truncated
-? `<div class="muted json-trunc-note">${tr(`节点超过 ${maxNodes} 个已截断，可点击右上角「源码」查看完整 JSON。`, `Truncated after ${maxNodes} nodes; switch to Raw to inspect the full JSON.`)}</div>`
-: '';
-return `<div class="json-view">
-    <div class="json-toolbar">
-      <span class="muted mono json-root-meta">${escapeHtml(rootSummary)}</span>
-      <div class="json-toolbar-actions">
-        <button type="button" class="btn sm ghost" data-json-tree-action="expand-all">${tr('全部展开', 'Expand All')}</button>
-        <button type="button" class="btn sm ghost" data-json-tree-action="collapse-all">${tr('全部折叠', 'Collapse')}</button>
-      </div>
-    </div>
-    <div class="json-tree-root">${treeBody}</div>
-    ${truncBanner}
-  </div>`;
+  const defaultOpenDepth = typeof opts.defaultOpenDepth === 'number' ? opts.defaultOpenDepth : 2;
+  const maxNodes = typeof opts.maxNodes === 'number' ? opts.maxNodes : 2500;
+  let renderedCount = 0;
+  let truncated = false;
+
+  const renderPrimitive = (v) => {
+    if (v === null) return '<span class="json-null">null</span>';
+    if (typeof v === 'boolean') return `<span class="json-bool">${v ? 'true' : 'false'}</span>`;
+    if (typeof v === 'number') return `<span class="json-num">${escapeHtml(String(v))}</span>`;
+    return `<span class="json-str">"${escapeHtml(String(v))}"</span>`;
+  };
+
+  const buildNode = (val, keyLabel, depth) => {
+    renderedCount += 1;
+    if (renderedCount > maxNodes) {
+      truncated = true;
+      return '';
+    }
+    const keyHtml = keyLabel !== null
+      ? `<span class="json-key">"${escapeHtml(String(keyLabel))}"</span><span class="json-punct">: </span>`
+      : '';
+    if (val === null || typeof val !== 'object') {
+      return `<div class="json-leaf">${keyHtml}${renderPrimitive(val)}</div>`;
+    }
+    const isArr = Array.isArray(val);
+    const entries = isArr ? val.map((item, idx) => [idx, item]) : Object.entries(val);
+    const openChar = isArr ? '[' : '{';
+    const closeChar = isArr ? ']' : '}';
+    if (entries.length === 0) {
+      return `<div class="json-leaf">${keyHtml}<span class="json-punct">${openChar}${closeChar}</span></div>`;
+    }
+    const countLabel = isArr
+      ? tr(`${entries.length} 项`, `${entries.length} items`)
+      : tr(`${entries.length} 键`, `${entries.length} keys`);
+    const previewHint = !isArr && depth > 0
+      ? entries.slice(0, 3).map(([k]) => String(k)).join(', ') + (entries.length > 3 ? ', …' : '')
+      : '';
+    const isOpen = depth < defaultOpenDepth;
+    const childrenHtml = entries.map(([k, child]) => buildNode(child, isArr ? null : k, depth + 1)).join('');
+    return `<details class="json-node" data-json-depth="${depth}"${isOpen ? ' open' : ''}>
+<summary class="json-summary">${keyHtml}<span class="json-punct">${openChar}</span><span class="json-meta">${escapeHtml(countLabel)}${previewHint ? ` · ${escapeHtml(previewHint)}` : ''}</span><span class="json-punct json-close-inline">${closeChar}</span></summary>
+<div class="json-children">${childrenHtml}</div>
+<div class="json-close-line"><span class="json-punct">${closeChar}</span></div>
+</details>`;
+  };
+
+  const rootSummary = Array.isArray(value)
+    ? `JSON Array · ${tr(`${value.length} 项`, `${value.length} items`)}`
+    : (value && typeof value === 'object')
+      ? `JSON Object · ${tr(`${Object.keys(value).length} 键`, `${Object.keys(value).length} keys`)}`
+      : 'JSON';
+  const treeBody = buildNode(value, null, 0);
+  const truncBanner = truncated
+    ? `<div class="muted json-trunc-note">${tr(`节点超过 ${maxNodes} 个已截断，可点击右上角「源码」查看完整 JSON。`, `Truncated after ${maxNodes} nodes; switch to Raw to inspect the full JSON.`)}</div>`
+    : '';
+  return `<div class="json-view">
+<div class="json-toolbar">
+<span class="muted mono json-root-meta">${escapeHtml(rootSummary)}</span>
+<div class="json-toolbar-actions">
+<button type="button" class="btn sm ghost" data-json-tree-action="expand-all">${tr('全部展开', 'Expand All')}</button>
+<button type="button" class="btn sm ghost" data-json-tree-action="collapse-all">${tr('全部折叠', 'Collapse')}</button>
+</div>
+</div>
+<div class="json-tree-root">${treeBody}</div>
+${truncBanner}
+</div>`;
 }
 function renderKnowledgeLineageSvg(lineage, conflicts, filterMode = 'all') {
 const rawEdges = [];
@@ -12430,7 +13567,7 @@ return `
           </div>
         </div>
         <div class="kb-doc-content${expandedBody ? ' is-expanded' : ''}${isLongContent && !expandedBody ? ' is-clamped' : ''}">
-          ${useMarkdown ? renderArtifactMarkdown(rawContent, { wikilinks: true, compact: true }) : `<pre class="kb-doc-raw">${escapeHtml(rawContent)}</pre>`}
+          ${useMarkdown ? renderArtifactMarkdown(rawContent, { wikilinks: true, compact: true, basePath: isWiki && rec.scope === 'project' ? wikiFilePath : '', scope: rec.scope === 'global' ? null : panelMediaScope() }) : `<pre class="kb-doc-raw">${escapeHtml(rawContent)}</pre>`}
         </div>
       </div>`}
       <div class="kb-feedback-bar">
@@ -14242,6 +15379,1417 @@ renderBody();
 }
 return;
 }
+const terminalReadingPreferences = new Map();
+const terminalReadingFullText = new Map();
+const TERMINAL_READING_CONCURRENCY = 2;
+const TERMINAL_BATCH_SIZE = 48;
+const TERMINAL_BATCH_CHARS = 6000;
+const TERMINAL_SEGMENT_CHARS = 2000;
+let terminalSentenceSegmenter;
+let terminalReadingActive = 0;
+let terminalReadingView = null;
+function rememberTerminalReading(map, key, value, limit) {
+map.delete(key);
+map.set(key, value);
+if (map.size > limit) map.delete(map.keys().next().value);
+return value;
+}
+function terminalReadingSessionId(row) {
+return row.omp?.sessionId || row.term?.orcaSessionId || '';
+}
+function terminalReadingPrefs(row, scope = terminalScope()) {
+const key = terminalReadingKey(row, scope);
+const prefs = terminalReadingPreferences.get(key) || { autoTranslate: false, showThinking: true, opened: new Map() };
+return rememberTerminalReading(terminalReadingPreferences, key, prefs, 64);
+}
+function terminalReadingKey(row, scope) {
+return JSON.stringify([scope.workspaceId, scope.path, terminalReadingSessionId(row), row.omp?.agentId || '']);
+}
+function terminalReadingLanguage() {
+return state.lang === 'en' ? 'en' : 'zh-CN';
+}
+function stopTerminalReading() {
+const view = terminalReadingView;
+terminalReadingView = null;
+if (!view) return;
+for (const job of view.jobs.values()) job.controller?.abort();
+view.jobs.clear();
+}
+function invalidateTerminalTranslations() {
+const view = terminalReadingView;
+if (!view) return;
+view.noModel = false;
+for (const [key, job] of view.jobs) {
+if (job.part === 'full') continue;
+job.controller?.abort();
+view.jobs.delete(key);
+}
+}
+function beginTerminalReading(log, row, isCurrent, refresh) {
+const scope = terminalScope();
+const sessionId = terminalReadingSessionId(row);
+const targetLang = terminalReadingLanguage();
+const key = terminalReadingKey(row, scope);
+let view = terminalReadingView;
+if (view?.log !== log || view.key !== key || view.targetLang !== targetLang) {
+stopTerminalReading();
+view = { log, key, scope, sessionId, targetLang, jobs: new Map(), wanted: new Set(), noModel: false };
+terminalReadingView = view;
+}
+view.isCurrent = () => {
+const focused = terminalScope();
+return terminalReadingView === view && isCurrent() && terminalReadingLanguage() === targetLang &&
+scope.workspaceId === focused.workspaceId && scope.path === focused.path;
+};
+view.refresh = refresh;
+view.wanted.clear();
+view.segmentCount = 0;
+view.segmentChars = 0;
+return view;
+}
+function requestTerminalFullText(view, source, run) {
+const key = `full\0${source}`;
+const cacheKey = `${view.key}\0${key}`;
+const cached = terminalReadingFullText.get(cacheKey);
+if (cached !== undefined) return { status: 'ready', text: cached };
+view.wanted.add(key);
+let job = view.jobs.get(key);
+if (!job) {
+job = { part: 'full', status: 'pending', cacheKey, run };
+view.jobs.set(key, job);
+}
+return job;
+}
+function requestTerminalTranslation(view, part, text) {
+if (view.noModel) return { status: 'not-configured' };
+if (text.length > TERMINAL_SEGMENT_CHARS) return { status: 'failed' };
+const key = `segment\0${text}`;
+if (!view.wanted.has(key)) {
+if (view.segmentCount >= 512 || view.segmentChars + text.length > 64000) return { status: 'failed' };
+view.segmentCount++;
+view.segmentChars += text.length;
+view.wanted.add(key);
+}
+let job = view.jobs.get(key);
+if (!job) {
+job = { part, source: text, status: 'pending' };
+view.jobs.set(key, job);
+}
+return job;
+}
+function finishTerminalReadingUpdate(view) {
+for (const [key, job] of view.jobs) {
+if (!view.wanted.has(key)) {
+job.controller?.abort();
+view.jobs.delete(key);
+}
+}
+if (!view.isCurrent()) return;
+let reading = false;
+for (const job of view.jobs.values()) {
+if (job.part !== 'full' || job.status !== 'pending') continue;
+reading = true;
+if (!job.controller && terminalReadingActive < TERMINAL_READING_CONCURRENCY) void runTerminalReadingWork(view, [job]);
+}
+if (reading || view.noModel) return;
+let batch = [], size = 0;
+for (const key of view.wanted) {
+const job = view.jobs.get(key);
+if (job.part === 'full' || job.status !== 'pending') continue;
+if (job.controller?.signal.aborted) job.controller = null;
+if (job.controller || terminalReadingActive >= TERMINAL_READING_CONCURRENCY) continue;
+if (batch.length >= TERMINAL_BATCH_SIZE || size + job.source.length > TERMINAL_BATCH_CHARS) {
+void runTerminalReadingWork(view, batch);
+if (terminalReadingActive >= TERMINAL_READING_CONCURRENCY) return;
+batch = [];
+size = 0;
+}
+batch.push(job);
+size += job.source.length;
+}
+if (batch.length) void runTerminalReadingWork(view, batch);
+}
+async function runTerminalReadingWork(view, batch) {
+const controller = new AbortController();
+const { signal } = controller;
+for (const job of batch) job.controller = controller;
+terminalReadingActive++;
+try {
+const first = batch[0];
+if (first.part === 'full') {
+const result = await first.run(signal);
+if (signal.aborted || !view.isCurrent()) return;
+first.status = result.status;
+if (result.status === 'ready') rememberTerminalReading(terminalReadingFullText, first.cacheKey, result.text, 16);
+return;
+}
+const { scope, sessionId, targetLang } = view;
+const items = batch.map(job => ({ part: job.part, text: job.source }));
+const res = await window.orca.plugin.request('panel.translateText', {
+targetLang, terminal: { scope, sessionId, items },
+}, { signal, timeoutMs: 120000 });
+if (signal.aborted || !view.isCurrent()) return;
+if (/not configured/i.test(res?.error || '')) view.noModel = true;
+for (const job of batch) job.status = 'failed';
+if (res?.translated) for (const { id, text } of res.items) {
+batch[id].status = 'ready';
+batch[id].text = text;
+}
+} catch {
+if (!signal.aborted && view.isCurrent()) for (const job of batch) job.status = 'failed';
+} finally {
+terminalReadingActive--;
+if (terminalReadingView?.isCurrent()) terminalReadingView.refresh();
+}
+}
+function stripTerminalMediaTags(text) {
+const tags = /(?:<\?xml[^>]*\?>\s*)?<(\/?)(svg|picture|video|audio|img|source|track|image)(?=[\s/>])(?:[^<>\x22\x27]|\x22[^\x22]*\x22|\x27[^\x27]*\x27)*(?:>|$)/gi;
+let clean = '', offset = 0, parent = '', depth = 0;
+for (const match of text.matchAll(tags)) {
+const tag = match[2].toLowerCase();
+const close = Boolean(match[1]);
+const paired = !/^(?:img|source|track|image)$/.test(tag) && !/\/\s*>$/.test(match[0]);
+if (!depth) {
+clean += text.slice(offset, match.index);
+parent = tag;
+if (!close && paired) depth = 1;
+} else if (tag === parent) {
+if (close) depth--;
+else if (paired) depth++;
+}
+offset = match.index + match[0].length;
+}
+return depth ? clean : clean + text.slice(offset);
+}
+function stripTerminalMarkdownImages(text) {
+const refs = new Set();
+let clean = '', offset = 0;
+function endOfGroup(start, close) {
+const open = text[start];
+let depth = 1, i = start + 1, quote = '';
+while (i < text.length && text[i] !== '\n') {
+const char = text[i++];
+if (char === '\\' && i < text.length && text[i] !== '\n') i++;
+else if (quote) {
+if (char === quote) quote = '';
+} else if (open === '(' && char === '<') quote = '>';
+else if (open === '(' && (char === '"' || char === "'") && /\s/.test(text[i - 2])) quote = char;
+else if (char === open) depth++;
+else if (char === close && !--depth) return i;
+}
+return i;
+}
+for (let start = text.indexOf('!['); start !== -1; start = text.indexOf('![', offset)) {
+clean += text.slice(offset, start);
+const altEnd = endOfGroup(start + 1, ']');
+if (text[altEnd - 1] !== ']') {
+clean += text.slice(start, altEnd);
+offset = altEnd;
+continue;
+}
+offset = altEnd;
+if (text[offset] === '(') offset = endOfGroup(offset, ')');
+else {
+if (text[offset] === '[') offset = endOfGroup(offset, ']');
+const label = offset > altEnd + 2 ? text.slice(altEnd + 1, offset - 1) : text.slice(start + 2, altEnd - 1);
+refs.add(label.trim().toLowerCase());
+}
+}
+clean += text.slice(offset);
+return refs.size ? clean.replace(/^[\t ]*\[([^\]\n]+)\]:[^\n]*(?:\n|$)/gm,
+(line, label) => refs.has(label.trim().toLowerCase()) ? '' : line) : clean;
+}
+function terminalTranslationText(text) {
+let clean = text.replace(/^[\t ]*(\x60{3,}|~{3,})[\t ]*(?:svg|mermaid|mmd|image)\b[^\n]*(?:\n|$)[\s\S]*?(?:^[\t ]*\1[\t ]*$|(?![\s\S]))/gim, '');
+clean = stripTerminalMarkdownImages(stripTerminalMediaTags(clean))
+.replace(/data:[^,\s<>\x22\x27\x60]+,[^\s<>\x22\x27\x60\])}]*/gi, '')
+.replace(/\[Inline image\]|\binline-image-omitted\b/gi, '')
+.replace(/^[\t ]*(\x60{3,}|~{3,})[\t \w-]*\n\s*\1[\t ]*$/gm, '')
+.trim();
+return /[\p{L}\p{N}]/u.test(clean) ? clean : '';
+}
+function terminalProseRuns(root) {
+const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+const runs = [];
+for (let node; (node = walker.nextNode());) {
+if (node.parentElement.closest('pre, code, button, svg, evolve-rich-image, .md-mermaid-block, .md-frontmatter, .md-code-block, .muted')) continue;
+const original = node.data;
+if (!original.trim() || terminalTranslationText(original) !== original.trim()) continue;
+terminalSentenceSegmenter ||= new Intl.Segmenter(undefined, { granularity: 'sentence' });
+const segments = [];
+for (const { segment, index } of terminalSentenceSegmenter.segment(original)) {
+const text = segment.trim();
+if (!/\p{L}/u.test(text) || /^(?:https?:\/\/|file:|mailto:|[a-z]:[\\/]|\.{0,2}\/)/i.test(text)) continue;
+const start = index + segment.length - segment.trimStart().length;
+segments.push({ text, start, end: start + text.length });
+}
+if (segments.length) runs.push({ node, original, segments });
+}
+return runs;
+}
+function updateTerminalProse(root, view, part, stats) {
+if (!view) {
+if (root._runs) for (const { node, original } of root._runs) if (node.data !== original) node.data = original;
+return;
+}
+root._runs ||= terminalProseRuns(root);
+for (const { node, original, segments } of root._runs) {
+let value = '', offset = 0;
+for (const { text, start, end } of segments) {
+if (view.targetLang === 'zh-CN' && /\p{Script=Han}/u.test(text) && !/[a-z]{3,}\s+[a-z]{2,}/i.test(text)) continue;
+if (view.targetLang === 'en' && !/[^\x00-\x7f]/u.test(text)) continue;
+const result = requestTerminalTranslation(view, part, text);
+if (result.status === 'ready') {
+value += original.slice(offset, start) + result.text;
+offset = end;
+} else if (result.status === 'pending') stats.pending = true;
+else if (result.status === 'failed') stats.failed = true;
+else stats.notConfigured = true;
+}
+value += original.slice(offset);
+if (node.data !== value) node.data = value;
+}
+}
+function newTerminalMonitor() {
+return {
+rows: new Map(), seen: new Map(), unread: new Map(), drafts: new Map(), deliveries: new Map(),
+folded: new Set(), showQuiet: new Set(),
+selected: '', conversation: null, bridge: null, bridgeSelected: '', installing: false, agentListUnavailable: false,
+running: false, timer: null, eventTimer: null, listAt: 0, bridgeAt: 0, bridgePending: false,
+focusError: '', installError: '', bridgeError: '', waitingForRestart: false,
+};
+}
+let terminalMonitor = newTerminalMonitor();
+function terminalScope() {
+return { workspaceId: getCurrentWsId(), path: getCurrentWsPath() };
+}
+function terminalViewVisible() {
+return state.tab === 'sessions' && state.sessionTier === 'terminals' && !document.hidden &&
+state.status?.state === 'connected' && !state.error;
+}
+function stopTerminalMonitor() {
+const m = terminalMonitor;
+if (state.tab !== 'sessions' || state.sessionTier !== 'terminals') m.conversation = null;
+releaseTerminalLog(m);
+m.running = false;
+clearTimeout(m.timer);
+clearTimeout(m.eventTimer);
+m.timer = m.eventTimer = null;
+}
+function resetTerminalMonitor() {
+stopTerminalMonitor();
+terminalReadingPreferences.clear();
+terminalReadingFullText.clear();
+terminalMonitor = newTerminalMonitor();
+state.workspaceTerminals = [];
+state.workspaceTerminalsLoaded = false;
+state.workspaceTerminalsAvailable = true;
+state.workspaceTerminalsLoading = false;
+state.workspaceTerminalsError = null;
+}
+function startTerminalMonitor() {
+const m = terminalMonitor;
+if (m.running || !terminalViewVisible() || !$('terminal-monitor')) return;
+m.running = true;
+updateTerminalCard();
+const row = m.rows.get(m.selected);
+if (row?.term?.orcaSessionId && !row.omp && !m.conversation) void readTerminalReplies(row);
+function tick() {
+if (m !== terminalMonitor || !m.running) return;
+if (!terminalViewVisible() || !$('terminal-monitor')) return stopTerminalMonitor();
+const now = Date.now();
+if (now - m.listAt >= 12000) void loadWorkspaceTerminals();
+const installed = m.bridge?.install?.installed;
+if (now - m.bridgeAt >= (installed ? 1800 : 12000)) void loadOmpSessions();
+for (const [key, delivery] of m.deliveries) {
+if (delivery.busy && delivery.receipt && !delivery.checking) void checkTerminalReceipt(m, key, delivery);
+}
+m.timer = setTimeout(tick, installed ? 2000 : 4000);
+}
+m.bridgeAt = 0;
+tick();
+}
+function onTerminalAgentStatus(event) {
+if (!event?.workspaceId || event.workspaceId !== getCurrentWsId()) return;
+const m = terminalMonitor;
+const term = state.workspaceTerminals.find(t => t.paneKey === event.paneKey);
+if (term && term.updatedAt > event.receivedAt) return;
+if (term) {
+term.state = event.state;
+term.updatedAt = event.receivedAt;
+}
+if (!terminalViewVisible()) return;
+updateTerminalCard();
+if (m.eventTimer || (term && event.state === 'working' && term.orcaSessionId)) return;
+m.eventTimer = setTimeout(() => {
+m.eventTimer = null;
+if (m === terminalMonitor && terminalViewVisible()) void loadWorkspaceTerminals(true);
+}, 500);
+}
+async function loadWorkspaceTerminals(force = false) {
+const m = terminalMonitor;
+if (document.hidden) return;
+if (state.workspaceTerminalsLoading) {
+if (force) m.refreshPending = true;
+return;
+}
+const scope = terminalScope();
+if (!scope.path) return;
+state.workspaceTerminalsLoading = true;
+if (force) updateTerminalCard();
+try {
+const res = await window.orca.plugin.request('panel.listWorkspaceTerminals', { force, scope }, { timeoutMs: 12000 });
+if (m !== terminalMonitor) return;
+if (!res?.available) throw new Error(res?.reason || tr('终端列表暂不可用。', 'Terminals are unavailable.'));
+if (m.selected) {
+const order = new Map(state.workspaceTerminals.map((term, i) => [term.terminalHandle, i]));
+res.terminals.sort((a, b) => (order.get(a.terminalHandle) ?? order.size) - (order.get(b.terminalHandle) ?? order.size));
+}
+const liveByPane = new Map(state.workspaceTerminals.filter(t => t.paneKey).map(t => [t.paneKey, t]));
+for (const term of res.terminals) {
+const live = liveByPane.get(term.paneKey);
+if (live && live.orcaSessionId === term.orcaSessionId && live.updatedAt > (term.updatedAt || 0)) {
+term.state = live.state;
+term.updatedAt = live.updatedAt;
+}
+}
+state.workspaceTerminals = res.terminals;
+state.workspaceTerminalsAvailable = true;
+state.workspaceTerminalsError = null;
+m.agentListUnavailable = res.agentListUnavailable;
+} catch (err) {
+if (m !== terminalMonitor) return;
+state.workspaceTerminalsAvailable = false;
+state.workspaceTerminalsError = err.message || String(err);
+} finally {
+if (m === terminalMonitor) {
+m.listAt = Date.now();
+state.workspaceTerminalsLoaded = true;
+state.workspaceTerminalsLoading = false;
+if (m.refreshPending) {
+m.refreshPending = false;
+if (terminalViewVisible()) return void loadWorkspaceTerminals(true);
+}
+if (state.tab === 'sessions') {
+updateTerminalCard();
+const row = m.rows.get(m.selected);
+if (terminalViewVisible() && row?.term?.orcaSessionId && !row.omp && state.workspaceTerminalsAvailable) {
+const old = m.conversation;
+if (force || !old || (old.failed && old.failed !== 'agent_no_transcript') || old.activity !== row.term.updatedAt || old.reply !== row.term.lastAssistantMessage) {
+void readTerminalReplies(row);
+}
+}
+}
+}
+}
+}
+async function readTerminalReplies(row) {
+const m = terminalMonitor;
+const sessionId = row.term?.orcaSessionId;
+if (!sessionId || m.conversation?.loading || !terminalViewVisible()) return;
+const view = { loading: true, entries: m.conversation?.entries || [], activity: row.term.updatedAt, reply: row.term.lastAssistantMessage };
+m.conversation = view;
+updateTerminalCard();
+try {
+const res = await window.orca.plugin.request('panel.readAgentConversation', { scope: terminalScope(), sessionId }, { timeoutMs: 12000 });
+if (res?.available && res.sessionId === sessionId) view.entries = res.entries;
+else {
+view.failed = res?.reason || 'transcript_unavailable';
+if (view.failed === 'agent_no_transcript') view.entries = [];
+}
+} catch { view.failed = 'transcript_unavailable'; }
+view.loading = false;
+if (m === terminalMonitor && m.conversation === view && m.selected === row.key) updateTerminalCard();
+}
+function ompTarget({ bridgeId, sessionId, agentId }) {
+return { bridgeId, sessionId, agentId };
+}
+async function loadOmpSessions() {
+const m = terminalMonitor;
+if (!terminalViewVisible() || m.bridgePending || m.installing) return;
+const selected = m.rows.get(m.selected)?.omp;
+const input = { scope: terminalScope() };
+if (selected) input.selected = ompTarget(selected);
+m.bridgePending = true;
+try {
+const res = await window.orca.plugin.request('panel.listOmpSessions', input, { timeoutMs: 5000 });
+if (m !== terminalMonitor) return;
+res.sessions.sort((a, b) => (m.rows.get(`omp:${a.bridgeId}`)?.order ?? m.rows.size) - (m.rows.get(`omp:${b.bridgeId}`)?.order ?? m.rows.size));
+m.bridge = res;
+m.bridgeSelected = selected?.bridgeId || '';
+m.bridgeError = '';
+if (res.sessions.some(s => s.state !== 'parked')) m.waitingForRestart = false;
+} catch {
+m.bridgeError = tr('无法读取 OMP，刷新后重试。', 'Could not read OMP. Refresh to retry.');
+} finally {
+m.bridgePending = false;
+m.bridgeAt = Date.now();
+if (m === terminalMonitor && terminalViewVisible()) {
+updateTerminalCard();
+if (m.rows.get(m.selected)?.omp?.bridgeId !== selected?.bridgeId) void loadOmpSessions();
+}
+}
+}
+async function enableOmpBridge() {
+const m = terminalMonitor;
+if (m.installing || !m.bridge?.supported) return;
+m.installing = true;
+m.installError = '';
+updateTerminalCard();
+try {
+const result = await window.orca.plugin.request('panel.installOmpBridge', { scope: terminalScope() }, { timeoutMs: 10000 });
+if (!result?.installed) throw new Error(result?.error || tr('请检查项目写权限。', 'Check project write access.'));
+m.waitingForRestart = true;
+} catch (error) { m.installError = error.message || String(error); }
+m.installing = false;
+if (m === terminalMonitor) {
+updateTerminalCard();
+void loadOmpSessions();
+}
+}
+function terminalStatus(omp, term) {
+if (term?.connected === false) return 'offline';
+if (omp?.state === 'parked') return 'parked';
+if (term?.state === 'blocked' || term?.state === 'waiting') return term.state;
+const status = omp?.state || term?.state;
+if (status === 'running' || status === 'working') return 'running';
+if (status === 'error' || status === 'failed') return 'blocked';
+if (status === 'completed') return 'done';
+return status || '';
+}
+function terminalRows(m) {
+const sessions = m.bridge?.sessions || [];
+const roots = new Map();
+const agents = new Map();
+const rows = new Map();
+const top = [];
+function makeRow(omp, term) {
+const key = omp ? `omp:${omp.bridgeId}` : JSON.stringify([term.terminalHandle, term.orcaSessionId]);
+const last = omp?.messages.findLast(msg => msg.role === 'assistant' && (msg.text || msg.images?.length));
+const output = omp?.messages.findLast(msg => msg.role !== 'user' && (msg.text || msg.images?.length));
+const reply = omp ? last?.text : term.lastAssistantMessage;
+let preview = output || (reply ? { text: reply } : null);
+if (output?.role === 'toolResult' && last?.images?.length) {
+preview = { ...output, images: [output.images[0], last.images[0]] };
+}
+const imageId = !output?.text && output?.images?.[0]?.id;
+const stamp = `${output?.timestamp || ''}:${imageId || ''}:${reply?.slice(0, 240) || ''}`;
+if (m.selected === key) m.unread.delete(key);
+else if ((reply || output?.images?.length) && m.seen.has(key) && m.seen.get(key) !== stamp) {
+m.unread.set(key, (m.unread.get(key) || 0) + 1);
+}
+if (reply || output?.images?.length || !m.seen.has(key)) m.seen.set(key, stamp);
+const status = terminalStatus(omp, term);
+const attention = status === 'waiting' || status === 'blocked';
+return { key, term, omp, reply, output: preview, status, attention, children: [],
+shell: !omp && !term.agent && !term.orcaSessionId && !reply && !attention && status !== 'running' };
+}
+for (const s of sessions) {
+if (s.kind === 'main' && s.terminalHandle && s.state !== 'parked') {
+roots.set(s.terminalHandle, roots.has(s.terminalHandle) ? null : s);
+}
+}
+for (const term of state.workspaceTerminals) {
+const main = roots.get(term.terminalHandle);
+const row = makeRow(main, term);
+top.push(row);
+if (main) agents.set(main.bridgeId, row);
+}
+for (const s of sessions) if (!agents.has(s.bridgeId)) agents.set(s.bridgeId, makeRow(s, null));
+for (const row of agents.values()) {
+if (row.term) continue;
+const s = row.omp;
+const parent = s.kind === 'sub' && agents.get(s.parentBridgeId);
+if (parent && s.parentSessionId === parent.omp.sessionId && s.parentAgentId === parent.omp.agentId) {
+parent.children.push(row);
+} else top.push(row);
+}
+function priority(a, b) {
+if (m.selected) return (m.rows.get(a.key)?.order ?? Infinity) - (m.rows.get(b.key)?.order ?? Infinity);
+return Number(a.shell) - Number(b.shell) || Number(b.attention) - Number(a.attention);
+}
+function add(row, depth, parent) {
+if (rows.has(row.key)) return;
+row.order = rows.size;
+row.depth = depth;
+row.parent = parent;
+rows.set(row.key, row);
+row.pending = 0;
+row.childUnread = 0;
+row.quiet = 0;
+row.children.sort(priority);
+for (const child of row.children) {
+if (rows.has(child.key)) continue;
+add(child, depth + 1, row);
+row.pending += Number(child.attention) + child.pending;
+row.childUnread += (m.unread.get(child.key) || 0) + child.childUnread;
+child.quietLeaf = !child.children.length && ['done', 'parked', 'idle'].includes(child.status)
+&& !m.unread.has(child.key) && !m.drafts.has(child.key) && !m.deliveries.has(child.key) && child.key !== m.selected;
+if (child.quietLeaf) row.quiet++;
+}
+}
+for (const row of top.sort(priority)) add(row, 0, null);
+for (const row of agents.values()) add(row, 0, null);
+for (const key of m.seen.keys()) {
+if (rows.has(key)) continue;
+m.seen.delete(key);
+m.unread.delete(key);
+m.drafts.delete(key);
+m.deliveries.delete(key);
+m.folded.delete(key);
+m.showQuiet.delete(key);
+}
+if (!rows.has(m.selected)) {
+m.selected = '';
+m.conversation = null;
+}
+m.rows = rows;
+return rows;
+}
+function visibleTerminalRows(m) {
+const visible = [];
+for (const row of m.rows.values()) {
+const p = row.parent;
+row.hidden = p && (p.hidden || m.folded.has(p.key) || (row.quietLeaf && p.quiet >= 3 && !m.showQuiet.has(p.key)));
+if (row.hidden) continue;
+if (p) p.lastChild = row;
+visible.push(row);
+}
+return visible;
+}
+function terminalTime(ts, relative = false) {
+const full = formatDisplayTime(ts);
+if (!full) return '';
+let label = full.slice(0, 10) === formatDisplayTime(Date.now()).slice(0, 10) ? full.slice(11, 16) : full.slice(5, 16);
+const elapsed = Date.now() - ts;
+if (relative && elapsed >= 0 && elapsed < 3600000) {
+const min = Math.floor(elapsed / 60000);
+label = min ? tr(`${min} 分钟前`, `${min}m ago`) : tr('刚刚', 'Just now');
+}
+return `<time data-tip="${escapeHtml(full)}">${escapeHtml(label)}</time>`;
+}
+const TERMINAL_GLYPHS = {
+omp: 'M4 7h16M9 7v7q0 4-4 4M15 7v8q0 4 5 2',
+planner: 'M12 3 20 7.5v9L12 21l-8-4.5v-9L12 3Zm0 0v9l8 4.5M12 12l-8 4.5',
+reviewer: 'M2 12Q12-2 22 12Q12 26 2 12Zm14 0a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
+designer: 'm4 16 12-12 4 4-12 12-5 1 1-5Zm10-10 4 4',
+coder: 'm7 7-5 5 5 5m10-10 5 5-5 5m-3-14-4 18',
+agent: 'M12 3v5M5 8h14q2 0 2 2v8q0 2-2 2H5q-2 0-2-2v-8q0-2 2-2Zm4 5v2m6-2v2',
+shell: 'm4 6 6 6-6 6m9 0h7',
+branch: 'M5 4v12q0 3 3 3h11M5 6h14M5 12h14',
+focus: 'M7 17 18 6M8 6h10v10',
+reply: 'M9 5 3 11l6 6M3 11h10q8 0 8 8',
+refresh: 'M20 10a8 8 0 1 0-1 7m1-13v6h-6',
+blocked: 'M12 3 2 20h20L12 3Zm0 6v4m0 3v.5',
+waiting: 'M4 4h16v13H9l-5 4V4Zm8 3v4m0 3v.2',
+done: 'm5 12 4 4L19 6',
+parked: 'M8 6v12m8-12v12',
+offline: 'm4 4 16 16M6 14l-2 2 4 4 2-2m4-12 2-2 4 4-2 2',
+};
+function terminalIcon(name) {
+return `<svg class="term-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="${TERMINAL_GLYPHS[name]}"/></svg>`;
+}
+function terminalIdentity(row) {
+if (row.shell) return 'shell';
+if (row.omp?.kind === 'main') return 'omp';
+const name = row.omp ? `${row.omp.agentName} ${row.omp.agentId}` : row.term.agent || '';
+if (/review|audit|scout|inspect|审查/i.test(name)) return 'reviewer';
+if (/plan|architect|analyst|规划/i.test(name)) return 'planner';
+if (/design|设计/i.test(name)) return 'designer';
+if (/code|execut|develop|frontend|backend|实现/i.test(name)) return 'coder';
+return 'agent';
+}
+function terminalStatusLabel(status) {
+switch (status) {
+case 'running': return tr('运行中', 'Working');
+case 'blocked': return tr('已阻塞', 'Blocked');
+case 'waiting': return tr('待回复', 'Waiting');
+case 'idle': return tr('空闲', 'Idle');
+case 'done': return tr('已完成', 'Done');
+case 'parked': return tr('已暂停', 'Parked');
+case 'offline': return tr('已断开', 'Offline');
+default: return '';
+}
+}
+function terminalSummary(row) {
+const { key, term, omp, reply, status, shell } = row;
+const identity = terminalIdentity(row);
+const label = terminalStatusLabel(status);
+const title = term?.title || omp?.agentName || omp?.agentId || term.terminalHandle;
+const unread = terminalMonitor.unread.get(key);
+const meta = omp ? [omp.kind === 'sub' ? tr('子代理', 'Subagent') : tr('OMP 主会话', 'OMP main'),
+omp.kind === 'sub' && title !== omp.agentId && omp.agentId, omp.currentTool]
+: [term.agent || 'Shell', !shell && shortLabel(term.orcaSessionId || term.terminalHandle, 16)];
+const info = meta.filter(Boolean).join(' · ');
+const preview = !shell && terminalMonitor.selected !== key && (omp?.state === 'blocked'
+? tr('上次请求失败，请在 OMP 终端查看详情。', 'Last request failed. Check the OMP terminal for details.')
+: richMessagePreview(reply || (!omp && term.preview) || ''));
+const draft = terminalMonitor.selected !== key && terminalMonitor.drafts.get(key);
+return `<span class="term-avatar is-${identity}">${terminalIcon(identity)}</span>
+    <span class="term-heading"><span class="term-title" data-tip="${escapeHtml(title)}">${escapeHtml(title)}</span>
+      ${unread ? `<span class="term-new" aria-label="${tr(`${unread} 条未读`, `${unread} new`)}">${unread}</span>` : ''}
+      ${draft ? `<span class="term-draft-flag">${tr('草稿', 'Draft')}</span>` : ''}
+      ${label ? `<span class="term-state">${TERMINAL_GLYPHS[status] ? terminalIcon(status) : ''}${label}</span>` : ''}
+      ${SESSIONS_CHEVRON_SVG}</span>
+    ${shell ? '' : `<span class="term-meta"><span data-tip="${escapeHtml(info)}">${escapeHtml(info)}</span>${terminalTime(omp?.updatedAt || term?.updatedAt, true)}</span>`}
+    ${preview ? `<span class="term-preview clamp-2">${escapeHtml(preview)}</span>` : ''}`;
+}
+function terminalBranch(row) {
+if (!row.children.length) return '';
+const m = terminalMonitor;
+const folded = m.folded.has(row.key);
+const count = row.children.length;
+const badge = folded && row.pending ? tr(` · ${row.pending} 待处理`, ` · ${row.pending} need attention`) : '';
+const unread = folded && row.childUnread ? tr(` · ${row.childUnread} 未读`, ` · ${row.childUnread} new`) : '';
+return `<button class="term-branch" type="button" aria-expanded="${!folded}" data-term-branch>${terminalIcon('branch')}${tr(`${count} 个子代理`, `${count} subagent${count > 1 ? 's' : ''}`)}${badge}${unread}${SESSIONS_CHEVRON_SVG}</button>
+    ${!folded && row.quiet >= 3 ? `<button class="term-branch" type="button" data-term-quiet aria-expanded="${m.showQuiet.has(row.key)}">${m.showQuiet.has(row.key) ? tr('收起非活跃', 'Hide inactive') : tr(`显示 ${row.quiet} 个非活跃`, `Show ${row.quiet} inactive`)}</button>` : ''}`;
+}
+function ompWritable(omp) {
+const m = terminalMonitor;
+return omp?.canSend && omp.state !== 'parked' && m.bridge?.install?.installed && !m.bridge.install.needsUpdate && !m.bridgeError;
+}
+function terminalComposer({ key, omp }) {
+if (!omp) return '';
+const target = [omp.agentName, omp.agentId !== omp.agentName && omp.agentId, shortLabel(omp.sessionId, 12)].filter(Boolean).join(' · ');
+const draft = terminalMonitor.drafts.get(key) || '';
+return `<div class="term-composer">
+    <div class="term-input">
+      <label for="term-draft" data-tip="${escapeHtml(target)}">${terminalIcon('reply')}<span>${tr('回复', 'To')} ${escapeHtml(target)}</span></label>
+      <textarea id="term-draft" maxlength="4000" rows="2" placeholder="${tr('输入消息…', 'Message…')}">${escapeHtml(draft)}</textarea>
+      <button type="button" class="btn sm primary" data-term-send data-tip="Ctrl / ⌘ + Enter" disabled>${tr('发送', 'Send')}</button>
+    </div>
+    <span role="status" class="muted"></span>
+  </div>`;
+}
+function terminalDetail(row) {
+return `<div class="term-detail">
+    ${terminalReadingSessionId(row) ? `<div class="term-reading" role="group">
+      <div class="term-float">
+        ${row.omp ? '<button type="button" class="btn sm" data-term-show-thinking aria-pressed="true"></button>' : ''}
+        <button type="button" class="btn sm term-language" data-term-auto-translate role="switch" aria-checked="false"><span>${tr('原文', 'Original')}</span><span>${tr('译文', 'Translation')}</span></button>
+      </div>
+      <span class="term-reading-status" role="status" data-term-reading-status></span>
+    </div>` : ''}
+    <div class="term-log" tabindex="0" aria-label="${tr('最近消息', 'Recent messages')}"><div class="term-history"></div></div>
+    <button class="term-latest btn sm" type="button" data-term-latest hidden>${tr('查看最新消息', 'Show latest messages')}</button>
+    <div class="term-note muted"></div>${terminalComposer(row)}</div>`;
+}
+function releaseTerminalLog(m) {
+stopTerminalReading();
+m.log?._observer?.disconnect();
+m.log = null;
+}
+function sameTerminalMessage(a, b) {
+if (a === b) return true;
+if (!a || !b || a.role !== b.role || a.text !== b.text || a.timestamp !== b.timestamp || a.richId !== b.richId ||
+a.truncated !== b.truncated || a.richTruncated !== b.richTruncated || a.images?.length !== b.images?.length) return false;
+return !a.images || a.images.every((image, i) => image.id === b.images[i].id && image.src === b.images[i].src);
+}
+function renderTerminalMessage(message, options) {
+const original = message.richId ? richMessagePreview(message.text) : message.text;
+return `<div class="term-byline"></div><div class="term-thoughts" hidden></div>
+    <div class="term-content" ${original || message.images?.length || message.richId || message.truncated ? '' : 'hidden'}>
+      <div class="term-original">${renderRichMessage({ text: original }, options)}</div>
+      ${renderMessageImages(message.images, { compact: true, ...options })}
+      ${message.richId ? '<button class="term-more btn sm" type="button" data-term-more></button>' : ''}
+      <span class="term-truncated muted" hidden></span>
+    </div>`;
+}
+function terminalFullText(view, richId, options) {
+return requestTerminalFullText(view, richId, async signal => {
+const asset = await readRichAsset({ kind: 'omp', target: options.target, id: richId }, options.scope, false, signal);
+if (asset.mime !== 'text/markdown') return { status: 'failed' };
+const bytes = Uint8Array.from(atob(asset.data), c => c.charCodeAt(0));
+return { status: 'ready', text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) };
+});
+}
+function setTerminalPartHidden(node, hidden) {
+if (node.hidden !== hidden) node.hidden = hidden;
+}
+function groupTerminalThoughts(messages) {
+const result = [];
+let group = null;
+for (const msg of messages) {
+if (msg.role !== 'assistant' || !msg.thinking?.length) {
+group = null;
+result.push(msg);
+continue;
+}
+if (!group) {
+group = { ...msg, thinking: [], thoughtStamp: msg.timestamp, truncatedThoughts: new Set() };
+result.push(group);
+} else if (msg.text || msg.images?.length || msg.richId || msg.truncated) {
+const { thinking, thinkingTruncated, truncatedThoughts, thoughtStamp } = group;
+Object.assign(group, msg, { thinking, thinkingTruncated, truncatedThoughts, thoughtStamp });
+}
+group.thinking.push(...msg.thinking);
+if (msg.thinkingTruncated) {
+group.thinkingTruncated = true;
+group.truncatedThoughts.add(group.thinking.length - 1);
+}
+if (msg.text || msg.images?.length || msg.richId || msg.truncated) group = null;
+}
+return result;
+}
+function isTerminalStepGroup(markdown) {
+if (!markdown?.classList.contains('md-view') || !markdown.childElementCount) return false;
+for (const paragraph of markdown.children) {
+if (paragraph.localName !== 'p') return false;
+for (const node of paragraph.childNodes) {
+if (node.nodeType === Node.TEXT_NODE) {
+if (node.data.trim()) return false;
+} else if (node.localName !== 'strong' && node.localName !== 'br') return false;
+}
+}
+return true;
+}
+function terminalThoughtPreviewText(nodes) {
+let text = '';
+for (const node of nodes) text += node.data;
+return text.replace(/\s+/g, ' ').trim();
+}
+function terminalThoughtPreviewSource(markdown, isSteps) {
+if (!markdown) return null;
+const candidates = markdown.querySelectorAll(isSteps ? ':scope > p > strong'
+: ':scope > :is(p, blockquote, h1, h2, h3, h4, h5, h6), :scope > :is(ul, ol) > li');
+for (let i = candidates.length - 1; i >= 0; i--) {
+const walker = document.createTreeWalker(candidates[i], NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, node => {
+if (node.nodeType === Node.TEXT_NODE || node.localName === 'br') return NodeFilter.FILTER_ACCEPT;
+return node.localName === 'evolve-rich-image' || node.localName === 'svg'
+? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+});
+let line = [], last = [];
+for (let node; (node = walker.nextNode());) {
+if (node.nodeType === Node.TEXT_NODE) line.push(node);
+else {
+if (line.some(text => text.data.trim())) last = line;
+line = [];
+}
+}
+if (line.some(text => text.data.trim())) last = line;
+if (last.length) return { nodes: last, source: terminalThoughtPreviewText(last) };
+}
+return null;
+}
+function updateTerminalThoughtPreview(block, isLatest) {
+const text = block.firstElementChild.lastElementChild.firstElementChild;
+if (block.open) {
+text._animation?.cancel();
+text._animation = null;
+return;
+}
+let part = block.lastElementChild.lastElementChild;
+while (part && !part._preview) part = part.previousElementSibling;
+const preview = part?._preview;
+const source = preview?.source || '';
+const value = preview ? terminalThoughtPreviewText(preview.nodes) : '';
+if (text.textContent !== value) text.textContent = value;
+if (text._source === source) return;
+text._source = source;
+text._animation?.cancel();
+text._animation = isLatest && value && !document.hidden && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+? text.animate([{ transform: 'translateX(100%)' }, { transform: 'translateX(0)' }],
+{ duration: 620, easing: 'cubic-bezier(.2, .65, .35, 1)' })
+: null;
+}
+function updateTerminalThoughts(item, options, prefs, view, stats, isLatest) {
+const thoughts = item.querySelector('.term-thoughts');
+const message = item._message;
+const blocks = prefs.showThinking && item._thinkingAllowed ? message.thinking : undefined;
+setTerminalPartHidden(thoughts, !blocks?.length);
+if (thoughts.hidden) {
+if (thoughts.firstElementChild) thoughts.replaceChildren();
+return;
+}
+let block = thoughts.firstElementChild;
+if (!block) {
+block = document.createElement('details');
+block.dataset.termThinkingBlock = '';
+block.innerHTML = '<summary><span class="term-thought-label"></span><span class="term-thought-preview" aria-hidden="true"><span class="term-thought-preview-text"></span></span></summary><div class="term-thought-parts"></div>';
+thoughts.append(block);
+}
+if (block._key !== item._thoughtKey) {
+block._key = item._thoughtKey;
+block.open = prefs.opened.has(block._key);
+}
+const labelNode = block.firstElementChild.firstElementChild;
+const count = blocks.length > 1 ? tr(` · ${blocks.length} 段`, ` · ${blocks.length} parts`) : '';
+const label = tr('思考', 'Thinking') + count + (message.thinkingTruncated ? tr('（已截断）', ' (truncated)') : '');
+if (labelNode.textContent !== label) labelNode.textContent = label;
+const parts = block.lastElementChild;
+for (let i = 0; i < blocks.length; i++) {
+let part = parts.children[i];
+if (!part) {
+part = document.createElement('div');
+part.className = 'term-thought-original';
+parts.append(part);
+}
+if (part._source !== blocks[i]) {
+part._source = blocks[i];
+part._runs = null;
+part.innerHTML = renderRichMessage({ text: blocks[i] }, options);
+const markdown = part.firstElementChild;
+const isSteps = isTerminalStepGroup(markdown);
+part.classList.toggle('is-steps', isSteps);
+part._preview = terminalThoughtPreviewSource(markdown, isSteps);
+}
+updateTerminalProse(part, message.truncatedThoughts.has(i) ? null : view, 'thinking', stats);
+}
+while (parts.children.length > blocks.length) parts.lastElementChild.remove();
+updateTerminalThoughtPreview(block, isLatest);
+}
+function updateTerminalMessage(item, options, prefs, view, stats, isLatest) {
+const msg = item._message;
+const byline = item.firstElementChild;
+const hasBody = Boolean(msg.text || msg.images?.length || msg.richId || msg.truncated);
+setTerminalPartHidden(byline, !hasBody);
+if (hasBody && byline._lang !== state.lang) {
+byline._lang = state.lang;
+const label = msg.role === 'user' ? tr('你', 'You') : msg.role === 'toolResult' ? tr('工具', 'Tool') : 'AI';
+const time = formatDisplayTime(msg.timestamp);
+byline.innerHTML = `<span>${label}</span>${time ? `<time data-tip="${escapeHtml(time)}">${escapeHtml(time.slice(11, 16))}</time>` : ''}`;
+}
+const button = item.querySelector('[data-term-more]');
+const eligible = view && prefs.autoTranslate && item._transcript && msg.role === 'assistant' &&
+!msg.richTruncated && (!msg.truncated || msg.richId);
+const full = msg.richId && item._fullText === undefined && view && (item._showFull || (eligible && !view.noModel))
+? terminalFullText(view, msg.richId, options) : null;
+const original = item.querySelector('.term-original');
+if (button) {
+if (full?.status === 'ready') {
+item._fullText = full.text;
+original._runs = null;
+original.innerHTML = renderRichMessage({ text: full.text }, options);
+if (document.activeElement === button) item.closest('.term-log').focus({ preventScroll: true });
+}
+setTerminalPartHidden(button, item._fullText !== undefined);
+const loading = item._showFull && full?.status === 'pending';
+if (loading && !button.hasAttribute('aria-disabled')) button.setAttribute('aria-disabled', 'true');
+else if (!loading && button.hasAttribute('aria-disabled')) button.removeAttribute('aria-disabled');
+const label = loading ? tr('正在读取…', 'Loading…') : item._showFull && full?.status === 'failed'
+? tr('读取失败，重试', 'Could not load. Retry') : tr('展开完整内容', 'View full content');
+if (button.textContent !== label) button.textContent = label;
+}
+const truncated = item.querySelector('.term-truncated');
+setTerminalPartHidden(truncated, !msg.richTruncated && (!msg.truncated || Boolean(msg.richId)));
+const truncatedLabel = tr('内容已截断', 'Truncated');
+if (truncated.textContent !== truncatedLabel) truncated.textContent = truncatedLabel;
+if (eligible && full?.status === 'pending') stats.pending = true;
+if (eligible && full?.status === 'failed') stats.failed = true;
+const complete = !msg.richId || item._fullText !== undefined;
+updateTerminalProse(original, eligible && complete ? view : null, 'body', stats);
+updateTerminalThoughts(item, options, prefs, prefs.autoTranslate ? view : null, stats, isLatest);
+setTerminalPartHidden(item, !hasBody && item.querySelector('.term-thoughts').hidden);
+}
+function updateTerminalReadingBar(log, prefs, stats) {
+const toolbar = log.previousElementSibling;
+if (!toolbar?.classList.contains('term-reading')) return;
+const label = tr('会话阅读选项', 'Session reading options');
+if (toolbar.getAttribute('aria-label') !== label) toolbar.setAttribute('aria-label', label);
+const translate = toolbar.querySelector('[data-term-auto-translate]');
+const thinking = toolbar.querySelector('[data-term-show-thinking]');
+if (translate) {
+const tip = tr('译文会将 AI 正文与可见思考（含折叠段落）分批发送到配置的外部模型。切回原文停止。',
+'Translation sends replies and visible thinking, including collapsed sections, to the configured external model. Switch to Original to stop.');
+if (translate.dataset.tip !== tip) {
+translate.dataset.tip = tip;
+translate.setAttribute('aria-label', tr('显示译文', 'Show translation'));
+}
+if (translate.getAttribute('aria-checked') !== String(prefs.autoTranslate)) translate.setAttribute('aria-checked', String(prefs.autoTranslate));
+}
+if (thinking) {
+const label = tr('显示思考', 'Show thinking');
+if (thinking.textContent !== label) {
+thinking.textContent = label;
+thinking.dataset.tip = tr('隐藏后不再翻译思考。', 'Hidden thinking is excluded from translation.');
+}
+if (thinking.getAttribute('aria-pressed') !== String(prefs.showThinking)) thinking.setAttribute('aria-pressed', String(prefs.showThinking));
+}
+const status = toolbar.querySelector('[data-term-reading-status]');
+const statusLabel = !prefs.autoTranslate ? '' : stats.notConfigured
+? tr('未配置翻译模型。请前往「配置 → 外部模型配置」。', 'Model not configured. Set it in Settings → Extraction Model.')
+: stats.pending ? tr('正在翻译…', 'Translating…')
+: stats.failed ? tr('部分内容保留原文。切回原文再选译文可重试。', 'Some text is unchanged. Switch to Original and back to retry.') : '';
+status.classList.toggle('term-warning', Boolean(statusLabel && (stats.notConfigured || stats.failed && !stats.pending)));
+if (status.textContent !== statusLabel) status.textContent = statusLabel;
+}
+function bindTerminalLog(log) {
+const m = terminalMonitor;
+releaseTerminalLog(m);
+m.log = log;
+const history = log.firstElementChild;
+const follow = () => {
+if (log._pinned && log.isConnected) log.scrollTop = log.scrollHeight;
+};
+if (typeof ResizeObserver !== 'undefined') {
+log._observer = new ResizeObserver(follow);
+log._observer.observe(history);
+log._observer.observe(log);
+}
+if (!log._bound) {
+log._pinned = true;
+log._bound = true;
+log.addEventListener('scroll', () => {
+log._pinned = log.scrollHeight - log.scrollTop - log.clientHeight <= 8;
+if (log._pinned && !log.nextElementSibling.hidden && terminalMonitor.log === log) updateTerminalCard();
+});
+}
+}
+function updateTerminalLog(log, row) {
+const m = terminalMonitor;
+if (m.log !== log && terminalViewVisible()) bindTerminalLog(log);
+const history = log.firstElementChild;
+const latest = log.nextElementSibling;
+const note = latest.nextElementSibling;
+const conversation = m.conversation;
+const ompTranscript = Boolean(row.omp && m.bridgeSelected === row.omp.bridgeId);
+const transcript = row.omp ? ompTranscript : Boolean(conversation?.entries?.length);
+const messages = ompTranscript ? groupTerminalThoughts(row.omp.messages) : row.omp ? row.omp.messages
+: transcript ? conversation.entries : row.reply ? [{ role: 'assistant', text: row.reply }] : [];
+const options = { scope: panelMediaScope(), target: row.omp && ompTarget(row.omp) };
+const sessionId = terminalReadingSessionId(row);
+const reading = sessionId && terminalViewVisible() && log.isConnected ? beginTerminalReading(log, row,
+() => m === terminalMonitor && m.log === log && log.isConnected && terminalViewVisible() &&
+m.selected === row.key && terminalReadingSessionId(m.rows.get(m.selected) || {}) === sessionId,
+() => updateTerminalLog(log, m.rows.get(row.key))) : null;
+const prefs = sessionId ? terminalReadingPrefs(row) : { autoTranslate: false, showThinking: false };
+const stats = { notConfigured: reading?.noModel };
+const sameSlice = messages.length === history.children.length &&
+messages.every((msg, i) => sameTerminalMessage(msg, history.children[i]._message));
+const takeSnapshot = log._pinned || log.hidden || !history.children.length;
+setTerminalPartHidden(latest, sameSlice || takeSnapshot);
+if (sameSlice || takeSnapshot) {
+const existing = sameSlice ? null : Array.from(history.children);
+const occurrences = new Map();
+let before = history.firstElementChild;
+for (const msg of messages) {
+let item = before;
+if (existing) {
+const index = existing.findIndex(el => sameTerminalMessage(el._message, msg));
+if (index >= 0) item = existing.splice(index, 1)[0];
+else {
+item = document.createElement('div');
+item.className = `term-message${msg.role === 'user' ? ' is-user' : ''}`;
+item.innerHTML = renderTerminalMessage(msg, options);
+}
+if (item !== before) history.insertBefore(item, before);
+}
+item._message = msg;
+item._transcript = transcript;
+item._thinkingAllowed = ompTranscript && msg.role === 'assistant';
+if (item._thinkingAllowed && msg.thinking?.length) {
+const key = JSON.stringify([msg.thoughtStamp ?? null, msg.thoughtStamp == null ? msg.thinking[0] : '']);
+const index = occurrences.get(key) || 0;
+occurrences.set(key, index + 1);
+item._thoughtKey = `${key}:${index}`;
+}
+before = item.nextElementSibling;
+}
+if (existing) for (const item of existing) item.remove();
+}
+if (takeSnapshot) {
+for (let item = history.lastElementChild; item; item = item.previousElementSibling) {
+const msg = item._message;
+if (!msg.text && !msg.images?.length && !msg.richId) continue;
+if (msg.richId && item._showFull === undefined) item._showFull = true;
+break;
+}
+}
+let latestThought = prefs.showThinking ? history.lastElementChild : null;
+while (latestThought && !(latestThought._thinkingAllowed && latestThought._message.thinking?.length)) {
+latestThought = latestThought.previousElementSibling;
+}
+let visible = false;
+for (const item of history.children) {
+updateTerminalMessage(item, options, prefs, reading, stats, item === latestThought);
+visible ||= !item.hidden;
+}
+setTerminalPartHidden(log, !visible);
+if (!visible) {
+setTerminalPartHidden(latest, true);
+log._pinned = true;
+}
+const ariaLabel = tr('最近消息', 'Recent messages');
+if (log.getAttribute('aria-label') !== ariaLabel) log.setAttribute('aria-label', ariaLabel);
+const hint = row.shell ? row.term.preview || tr('此终端没有 Agent 记录。', 'No agent history in this terminal.')
+: row.omp?.state === 'blocked' ? tr('上次请求失败，请在 OMP 终端查看详情。', 'Last request failed. Check the OMP terminal for details.')
+: conversation?.loading ? tr('正在读取最近消息…', 'Loading recent messages…')
+: conversation?.failed === 'agent_no_transcript' ? (row.reply
+? tr('Orca 仅提供最近一条回复。可跳到终端查看完整对话。', 'Orca only provides the last reply. Focus the terminal for the full conversation.')
+: tr('Orca 未提供此会话的对话记录。请跳到终端查看消息。', 'Orca has no transcript for this session. Focus the terminal to read messages.'))
+: conversation?.failed === 'transcript_timeout' ? tr('Orca 读取对话超时。请刷新重试。', 'Orca timed out reading the transcript. Refresh to retry.')
+: conversation?.failed === 'session_changed' ? tr('会话已变更，请刷新终端列表。', 'Session changed. Refresh the terminal list.')
+: conversation?.failed ? tr('暂时无法读取对话，请刷新或跳到终端查看。', 'Could not read the transcript. Refresh or focus the terminal.')
+: !visible ? tr('暂无消息', 'No messages yet') : '';
+if (note.textContent !== hint) note.textContent = hint;
+updateTerminalReadingBar(log, prefs, stats);
+if (reading) finishTerminalReadingUpdate(reading);
+if (!sameSlice && takeSnapshot && log._pinned) log.scrollTop = log.scrollHeight;
+}
+function terminalActions(row) {
+const focus = tr('跳终端', 'Focus terminal');
+const reply = tr('回复', 'Reply');
+let owner = row;
+while (owner.parent && !owner.term) owner = owner.parent;
+const handle = owner.term?.terminalHandle;
+return `${handle && (row.term || row.attention) ? `<button class="term-action" type="button" data-focus-terminal="${escapeHtml(handle)}" aria-label="${focus}" data-tip="${focus}">${terminalIcon('focus')}</button>` : ''}
+    ${ompWritable(row.omp) ? `<button class="term-action" type="button" data-term-reply aria-label="${reply}" data-tip="${reply}">${terminalIcon('reply')}${row.attention ? `<span>${reply}</span>` : ''}</button>` : ''}`;
+}
+function terminalEntry(row) {
+const expanded = terminalMonitor.selected === row.key;
+return `<div class="term-entry" data-key="${escapeHtml(row.key)}">
+    <div class="term-line"><button type="button" class="term-toggle" aria-expanded="${expanded}">${terminalSummary(row)}</button><div class="term-actions">${terminalActions(row)}</div></div>
+    <div class="term-thumbs"></div><div class="term-branches">${terminalBranch(row)}</div></div>`;
+}
+function terminalSetup(m) {
+const install = m.bridge?.install;
+const ready = install?.installed && !install.needsUpdate;
+const live = m.bridge?.sessions.some(s => s.state !== 'parked');
+const summary = !m.bridge ? tr('连接设置', 'Connection settings') : !m.bridge.supported ? tr('远程工作区 · 只读', 'Remote workspace · Read only')
+: install?.needsUpdate ? tr('OMP · 有更新', 'OMP · Update available') : !ready ? tr('启用 OMP 子代理', 'Enable OMP subagents')
+: live ? tr('OMP 已连接', 'OMP connected') : tr('OMP · 等待连接', 'OMP · Waiting for connection');
+const button = install?.needsUpdate ? tr('更新扩展', 'Update extension') : tr('安装到当前项目', 'Install in this project');
+return `<summary>${summary}</summary>
+    ${m.bridge?.supported ? `<p>${tr('项目扩展', 'Project extension')} <code>.omp/extensions/evolve-studio-bridge.js</code></p>
+    ${install?.needsUpdate ? `<p>${tr('更新后请重启 OMP，才能显示子代理和图片。', 'Restart OMP after updating to see subagents and images.')}</p>` : ''}
+    <p>${tr('本机用户目录会暂存最近 8 条消息的摘要、图片和富文本。发送会使用目标会话的模型。', 'Previews, images and rich text from up to 8 recent messages are cached in your local user directory. Sending uses the selected session’s model.')}</p>
+    <p>${tr('在项目根目录重新启动 OMP，去掉启动参数 <code>--no-extensions</code>。用 <code>/extensions</code> 启用 evolve-studio-bridge，再用 <code>/evolve-bridge</code> 检查连接。', 'Restart OMP in the project root without <code>--no-extensions</code>. Enable evolve-studio-bridge in <code>/extensions</code>, then check the connection with <code>/evolve-bridge</code>.')}</p>
+    ${!ready && !install?.error ? `<button type="button" class="btn sm" data-install-omp ${m.installing ? 'disabled' : ''}>${m.installing ? tr('安装中…', 'Installing…') : button}</button>` : ''}`
+    : m.bridge ? `<p>${tr('OMP 子代理需要在本机工作区启用。', 'Enable OMP subagents in a local workspace.')}</p>` : ''}
+    <p>${tr('通用 CLI 需要 Orca 允许读取 Agent 状态并支持对话记录。若缺少消息，请更新 Orca，启用对应 CLI 的 Agent 集成并保留会话记录。', 'For other CLIs, allow agent read access in Orca. If messages are missing, update Orca, enable the CLI integration and keep local transcripts.')}</p>`;
+}
+function renderTerminalCard() {
+const m = terminalMonitor;
+terminalRows(m);
+const refresh = tr('刷新终端', 'Refresh terminals');
+return `<section class="card" id="terminal-monitor">
+    <div class="card-head"><span class="card-title">${tr('工作区终端', 'Workspace terminals')}</span>
+      <div class="term-counts"></div>
+      <button class="term-action" type="button" id="btn-term-refresh" aria-label="${refresh}" data-tip="${refresh}">${terminalIcon('refresh')}</button></div>
+    <details class="term-setup muted">${terminalSetup(m)}</details>
+    <div class="term-feedback" role="status"></div>
+    <div id="term-rows">${visibleTerminalRows(m).map(terminalEntry).join('')}</div>
+    <div class="term-empty muted" hidden></div></section>`;
+}
+function updateTerminalComposer(node, row) {
+const m = terminalMonitor;
+const delivery = m.deliveries.get(row.key);
+const writable = ompWritable(row.omp);
+const composer = node.querySelector('.term-composer');
+const field = composer.querySelector('textarea');
+const send = composer.querySelector('[data-term-send]');
+const hint = composer.querySelector('[role="status"]');
+field.readOnly = !writable || Boolean(delivery?.busy);
+field.closest('.term-input').hidden = !writable && !field.value;
+send.disabled = field.readOnly || !field.value.trim();
+let message = delivery?.message || '';
+if (!writable && !delivery?.busy) message = row.omp.state === 'parked'
+? tr('会话已暂停，请先在 OMP 的 Agent Hub 恢复。', 'Resume this session in OMP Agent Hub to reply.')
+: row.omp.state === 'waiting' ? tr('请在 OMP 终端中完成当前交互。', 'Complete the current prompt in the OMP terminal.')
+: tr('当前只读。请检查扩展设置及 OMP 版本。', 'Read only. Check extension settings and the OMP version.');
+hint.classList.toggle('term-warning', Boolean(delivery?.warning));
+if (hint.textContent !== message) hint.textContent = message;
+}
+function patchTerminalPart(el, markup) {
+if (el._markup === markup) return;
+el.innerHTML = markup;
+el._markup = markup;
+}
+function terminalCounts(rows) {
+let active = 0, attention = 0;
+for (const row of rows.values()) {
+if (row.attention) attention++;
+else if (row.status === 'running') active++;
+}
+return `${attention ? `<span class="term-pending">${tr(`${attention} 待处理`, `${attention} pending`)}</span>` : ''}
+    ${active ? `<span>${tr(`${active} 运行中`, `${active} active`)}</span>` : ''}`;
+}
+function updateTerminalCard() {
+if (state.tab !== 'sessions') return;
+const m = terminalMonitor;
+const card = $('terminal-monitor');
+const rows = card && state.sessionTier === 'terminals' ? terminalRows(m) : null;
+const chip = $('terminal-tier');
+if (chip && state.workspaceTerminalsLoaded) {
+const label = `${tr('终端', 'Terminals')} (${rows?.size ?? state.workspaceTerminals.length})`;
+if (chip.textContent !== label) chip.textContent = label;
+}
+if (!rows) return;
+const refresh = $('btn-term-refresh');
+refresh.disabled = state.workspaceTerminalsLoading || m.installing;
+patchTerminalPart(card.querySelector('.term-counts'), terminalCounts(rows));
+const settings = card.querySelector('.term-setup');
+const setup = terminalSetup(m);
+if (settings._markup !== setup) {
+settings.innerHTML = setup;
+settings._markup = setup;
+}
+const feedback = card.querySelector('.term-feedback');
+const hint = [m.focusError, m.installError, m.bridgeError, m.bridge?.install?.error, state.workspaceTerminalsError,
+m.agentListUnavailable && tr('Agent 列表不可用，请检查 Orca 版本和读取权限。', 'Agent list unavailable. Check your Orca version and read access.'),
+m.waitingForRestart && tr('扩展已安装。请从项目根目录重新启动 OMP。', 'Installed. Restart OMP from the project root.')].filter(Boolean).join(' ');
+if (feedback.textContent !== hint) feedback.textContent = hint;
+const empty = card.querySelector('.term-empty');
+empty.hidden = rows.size > 0;
+if (!rows.size) empty.textContent = !state.workspaceTerminalsLoaded ? tr('正在读取终端…', 'Loading terminals…')
+: tr('在当前工作区启动终端或 OMP，再点刷新。', 'Open a terminal or OMP in this workspace, then refresh.');
+const list = $('term-rows');
+const body = card.parentElement;
+const focused = Boolean(m.selected);
+const wasFocused = card.classList.contains('is-reading');
+if (focused && !wasFocused) {
+if (m.listScroll === undefined) m.listScroll = body.scrollTop;
+body.scrollTop = 0;
+}
+card.classList.toggle('is-reading', focused);
+const visible = focused ? [rows.get(m.selected)] : visibleTerminalRows(m);
+const byKey = new Map();
+if (m.log && (!terminalViewVisible() || m.log.closest('.term-entry')?.dataset.key !== m.selected ||
+rows.get(m.selected)?.hidden)) releaseTerminalLog(m);
+for (const el of Array.from(list.children)) {
+const row = rows.get(el.dataset.key);
+if (row && !row.hidden && (!focused || m.selected === row.key)) byKey.set(row.key, el);
+else el.remove();
+}
+let before = list.firstElementChild;
+for (const row of visible) {
+let el = byKey.get(row.key);
+if (!el) {
+const template = document.createElement('template');
+template.innerHTML = terminalEntry(row);
+el = template.content.firstElementChild;
+}
+if (el !== before) {
+if (list.moveBefore && el.isConnected) list.moveBefore(el, before);
+else list.insertBefore(el, before);
+}
+before = el.nextElementSibling;
+const expanded = m.selected === row.key;
+el.classList.toggle('expanded', expanded);
+const depth = String(Math.min(row.depth, 3));
+if (el.dataset.depth !== depth) el.dataset.depth = depth;
+el.classList.toggle('is-shell', row.shell);
+el.classList.toggle('is-last', row.parent?.lastChild === row);
+if (el.dataset.state !== row.status) el.dataset.state = row.status;
+const toggle = el.querySelector('.term-toggle');
+patchTerminalPart(toggle, terminalSummary(row));
+if (toggle.getAttribute('aria-expanded') !== String(expanded)) toggle.setAttribute('aria-expanded', String(expanded));
+patchTerminalPart(el.querySelector('.term-actions'), terminalActions(row));
+patchTerminalPart(el.querySelector('.term-branches'), terminalBranch(row));
+const thumbs = el.querySelector('.term-thumbs');
+const output = expanded ? null : row.output;
+if (!sameTerminalMessage(thumbs._output, output) || thumbs._lang !== state.lang) {
+thumbs._output = output;
+thumbs._lang = state.lang;
+thumbs.innerHTML = richMessageThumbnails(output, { compact: true, scope: panelMediaScope(), target: row.omp && ompTarget(row.omp) });
+}
+const detail = el.querySelector('.term-detail');
+if (!expanded) { detail?.remove(); continue; }
+if (!detail) el.insertAdjacentHTML('beforeend', terminalDetail(row));
+updateTerminalLog(el.querySelector('.term-log'), row);
+if (row.omp) updateTerminalComposer(el, row);
+}
+if (!focused && m.listScroll !== undefined) {
+body.scrollTop = m.listScroll;
+m.listScroll = undefined;
+}
+}
+function selectTerminal(row) {
+const m = terminalMonitor;
+m.selected = m.selected === row.key ? '' : row.key;
+m.conversation = null;
+updateTerminalCard();
+if (row.omp) void loadOmpSessions();
+else if (m.selected) void readTerminalReplies(row);
+}
+async function sendTerminalMessage(row) {
+const m = terminalMonitor;
+const text = m.drafts.get(row.key)?.trim();
+if (!text || !ompWritable(row.omp) || m.selected !== row.key || m.deliveries.get(row.key)?.busy) return;
+const input = { scope: terminalScope(), ...ompTarget(row.omp) };
+const delivery = { busy: true, message: tr('正在发送…', 'Sending…') };
+m.deliveries.set(row.key, delivery);
+updateTerminalCard();
+try {
+const result = await window.orca.plugin.request('panel.queueOmpMessage', { ...input, text }, { timeoutMs: 5000 });
+if (m !== terminalMonitor || m.deliveries.get(row.key) !== delivery) return;
+if (result?.queued && result.requestId) {
+delivery.message = tr('已排队，等待 OMP 接收…', 'Queued. Waiting for OMP…');
+delivery.receipt = { ...input, requestId: result.requestId };
+delivery.deadline = Date.now() + 21000;
+} else {
+delivery.busy = false;
+delivery.warning = true;
+delivery.message = result?.pending ? tr('已有消息在排队。', 'A message is already queued.') :
+tr('未发送，请刷新并检查目标。', 'Not sent. Refresh and check the target.') + ' ' + (result?.error || '');
+}
+} catch {
+markDeliveryUnknown(delivery);
+}
+if (m === terminalMonitor) updateTerminalCard();
+}
+function markDeliveryUnknown(delivery) {
+delivery.busy = false;
+delivery.warning = true;
+delivery.message = tr('未确认送达。请先在 OMP 检查，避免重复发送。', 'Delivery unconfirmed. Check OMP before sending again.');
+}
+async function checkTerminalReceipt(m, key, delivery) {
+delivery.checking = true;
+let receipt;
+try {
+receipt = await window.orca.plugin.request('panel.getOmpMessageReceipt', delivery.receipt, { timeoutMs: 3000 });
+} catch { /* Recheck the same request on the next visible tick. */ }
+delivery.checking = false;
+if (m !== terminalMonitor || m.deliveries.get(key) !== delivery) return;
+if (!receipt?.found) {
+if (Date.now() < delivery.deadline) return;
+markDeliveryUnknown(delivery);
+} else if (receipt.accepted) {
+m.drafts.delete(key);
+if (m.selected === key && $('term-draft')) $('term-draft').value = '';
+delivery.message = tr('OMP 已接收', 'Accepted by OMP');
+} else {
+delivery.warning = true;
+delivery.message = tr('OMP 拒绝了消息，请检查目标会话。', 'OMP declined the message. Check the selected session.');
+}
+delivery.busy = false;
+if (terminalViewVisible()) updateTerminalCard();
+}
+async function focusSessionTerminal(btn) {
+const m = terminalMonitor;
+const handle = btn.dataset.focusTerminal;
+const original = btn.textContent;
+const icon = btn.classList.contains('term-action');
+btn.disabled = true;
+if (!icon) btn.textContent = tr('切换中…', 'Focusing…');
+m.focusError = '';
+try {
+const res = await window.orca.plugin.request('panel.focusTerminal', { terminalHandle: handle }, { timeoutMs: 12000 });
+if (!res?.focused) throw new Error(res?.error || tr('请刷新终端列表。', 'Refresh the terminal list.'));
+} catch (err) {
+if (m !== terminalMonitor) return;
+const title = tr('切换终端失败', 'Failed to focus terminal');
+m.focusError = `${title} ${err.message}`;
+if (state.sessionTier === 'host') {
+state.notice = { title, detail: err.message, tone: 'err' };
+renderBody();
+}
+} finally {
+btn.disabled = false;
+if (!icon) btn.textContent = original;
+if (m === terminalMonitor) updateTerminalCard();
+}
+}
+function onTerminalThinkingToggle(block) {
+if (!block.hasAttribute('data-term-thinking-block') || !block.isConnected) return;
+const m = terminalMonitor;
+const row = m.rows.get(m.selected);
+if (!row?.omp || block.closest('.term-log') !== m.log || !terminalViewVisible()) return;
+const item = block.closest('.term-message');
+const prefs = terminalReadingPrefs(row);
+if (prefs.opened.has(item._thoughtKey) === block.open) return;
+if (block.open) {
+rememberTerminalReading(prefs.opened, item._thoughtKey, true, 16);
+m.log._pinned = m.log.scrollHeight - m.log.scrollTop - m.log.clientHeight <= 8;
+} else prefs.opened.delete(item._thoughtKey);
+updateTerminalLog(m.log, row);
+}
+function bindTerminalCard(body) {
+const card = body.querySelector('#terminal-monitor');
+if (!card) return;
+bindSessionMessageLinks(card);
+card.addEventListener('click', event => {
+const summary = event.target.closest('[data-term-thinking-block] > summary');
+if (summary) {
+event.preventDefault();
+const block = summary.parentElement;
+block.open = !block.open;
+onTerminalThinkingToggle(block);
+return;
+}
+const btn = event.target.closest('button');
+if (!btn || btn.disabled || btn.getAttribute('aria-disabled') === 'true') return;
+if (btn.id === 'btn-term-refresh') {
+invalidateTerminalTranslations();
+terminalMonitor.focusError = '';
+void loadWorkspaceTerminals(true);
+void loadOmpSessions();
+} else if (btn.hasAttribute('data-install-omp')) void enableOmpBridge();
+else if (btn.dataset.focusTerminal) void focusSessionTerminal(btn);
+else {
+const row = terminalMonitor.rows.get(btn.closest('.term-entry')?.dataset.key);
+if (!row) return;
+if (btn.classList.contains('term-toggle')) selectTerminal(row);
+else if (btn.hasAttribute('data-term-send')) void sendTerminalMessage(row);
+else if (btn.hasAttribute('data-term-more')) {
+const item = btn.closest('.term-message');
+const jobKey = `full\0${item._message.richId}`;
+const jobs = terminalReadingView?.jobs;
+if (jobs?.get(jobKey)?.status === 'failed') jobs.delete(jobKey);
+item._showFull = true;
+updateTerminalLog(item.closest('.term-log'), row);
+} else if (btn.hasAttribute('data-term-auto-translate') || btn.hasAttribute('data-term-show-thinking')) {
+const prefs = terminalReadingPrefs(row);
+if (btn.hasAttribute('data-term-auto-translate')) {
+prefs.autoTranslate = !prefs.autoTranslate;
+const view = terminalReadingView;
+if (view) {
+view.noModel = false;
+if (prefs.autoTranslate) for (const [key, job] of view.jobs) {
+if (job.part === 'full' && job.status === 'failed') view.jobs.delete(key);
+}
+}
+} else {
+prefs.showThinking = !prefs.showThinking;
+if (!prefs.showThinking) prefs.opened.clear();
+}
+updateTerminalLog(btn.closest('.term-detail').querySelector('.term-log'), row);
+} else if (btn.hasAttribute('data-term-reply')) {
+if (terminalMonitor.selected !== row.key) selectTerminal(row);
+$('term-draft')?.focus();
+} else if (btn.hasAttribute('data-term-latest')) {
+const log = terminalMonitor.log;
+log._pinned = true;
+updateTerminalCard();
+log.focus({ preventScroll: true });
+} else if (btn.hasAttribute('data-term-branch') || btn.hasAttribute('data-term-quiet')) {
+const m = terminalMonitor;
+const branch = btn.hasAttribute('data-term-branch');
+const set = branch ? m.folded : m.showQuiet;
+if (set.has(row.key)) set.delete(row.key);
+else {
+set.add(row.key);
+if (branch) {
+for (let p = m.rows.get(m.selected)?.parent; p; p = p.parent) {
+if (p === row) { m.selected = ''; m.conversation = null; break; }
+}
+}
+}
+const group = btn.parentElement;
+updateTerminalCard();
+group.querySelector(branch ? '[data-term-branch]' : '[data-term-quiet]')?.focus({ preventScroll: true });
+}
+}
+});
+card.addEventListener('toggle', event => onTerminalThinkingToggle(event.target), true);
+card.addEventListener('input', event => {
+if (event.target.id !== 'term-draft') return;
+const el = event.target.closest('.term-entry');
+const row = terminalMonitor.rows.get(el.dataset.key);
+if (event.target.value) terminalMonitor.drafts.set(row.key, event.target.value);
+else terminalMonitor.drafts.delete(row.key);
+terminalMonitor.deliveries.delete(row.key);
+updateTerminalComposer(el, row);
+});
+card.addEventListener('keydown', event => {
+if (event.target.id !== 'term-draft' || event.isComposing || event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return;
+event.preventDefault();
+const row = terminalMonitor.rows.get(event.target.closest('.term-entry').dataset.key);
+if (row) void sendTerminalMessage(row);
+});
+updateTerminalCard();
+startTerminalMonitor();
+}
 function sessionStatusRank(item) {
 if (!item || typeof item !== 'object') return 4;
 const st = String(item.status || '').toLowerCase();
@@ -14508,6 +17056,7 @@ if (!backdrop) return;
 const m = state.artifactModal;
 if (!m || !m.open) {
 backdrop.hidden = true;
+$('artifact-modal-body')?.replaceChildren?.();
 return;
 }
 backdrop.hidden = false;
@@ -14627,7 +17176,7 @@ bodyEl.innerHTML = `<div class="err-box">${escapeHtml(m.error)}</div>`;
 const truncHtml = (!showingTranslated && m.truncated)
 ? `<div class="muted" style="margin-top:8px;font-size:11px;">${escapeHtml(tr('…（后端返回内容已截断）', '…(truncated by backend)'))}</div>`
 : '';
-bodyEl.innerHTML = `${renderArtifactMarkdown(displayText)}${truncHtml}`;
+bodyEl.innerHTML = `${renderArtifactMarkdown(displayText, { basePath: m.sourcePath, scope: m.kbScope === 'global' ? null : panelMediaScope() })}${truncHtml}`;
 } else if (useJsonRender && typeof renderJsonTree === 'function') {
 const truncHtml = (!showingTranslated && m.truncated)
 ? `<div class="muted" style="margin-top:8px;font-size:11px;">${escapeHtml(tr('…（后端返回内容已截断）', '…(truncated by backend)'))}</div>`
@@ -15662,6 +18211,24 @@ return `
       <pre class="code-preview" style="max-height:200px;">${escapeHtml(turns.map((t) => `[${t.turnId || '?'}] (${tStatus(t.status || '')})\nPrompt: ${t.promptPreview || ''}\nOutput: ${t.outputPreview || ''}`).join('\n---\n'))}</pre>
     </div>` : `<div class="muted">${tr('尚无执行回合', 'No turns recorded yet')}</div>`}`;
 }
+function bindSessionMessageLinks(root) {
+root.addEventListener('click', event => {
+const link = event.target.closest('a[data-ext-url], [data-open-md-file]');
+if (!link) return;
+event.preventDefault();
+const { extUrl, openMdFile } = link.dataset;
+if (extUrl) void window.orca.shell?.openExternal?.(extUrl).catch(() => {});
+else if (openMdFile) void openFileInOrca(openMdFile, { basePath: '' });
+});
+}
+function hostMessageBody(ent, index, expanded = false) {
+const text = String(ent.content || ent.text || '');
+if (!expanded && text.length > 480) {
+return `<details data-host-message="${index}"><summary>${escapeHtml(richMessagePreview(text) || tr('查看完整消息', 'Show message'))}</summary></details>`;
+}
+return renderRichMessage({ text, images: Array.isArray(ent.images) ? ent.images.slice(0, 4).filter(img => typeof img?.src === 'string') : [] },
+{ scope: state.sessionAllProjects ? null : panelMediaScope() });
+}
 function renderSessionHostDetailInner(hostDet) {
 if (!hostDet) return '';
 if (hostDet.loading) return `<div class="muted">${tr('正在读取会话记录…', 'Loading transcript…')}</div>`;
@@ -15688,10 +18255,10 @@ return `
       </div>
     </div>
     ${hostDet.data.path ? `<div class="muted mono" style="font-size:10.5px;word-break:break-all;">${escapeHtml(hostDet.data.path)}</div>` : ''}
-    <div class="detail-body" style="max-height:260px;">
-      ${entries.length ? entries.map((ent) => `<div style="margin-bottom:6px;padding-bottom:6px;border-bottom:1px solid var(--border);">
+    <div class="detail-body host-messages">
+      ${entries.length ? entries.map((ent, index) => `<div class="host-message">
         <div class="mono muted">${escapeHtml(ent.role || ent.type || 'msg')}${ent.kind ? ` (${escapeHtml(ent.kind)})` : ''}${ent.timestamp ? ` · ${escapeHtml(formatDisplayTime(ent.timestamp))}` : ''}</div>
-        <div>${escapeHtml(String(ent.content || ent.text || '').slice(0, 480))}</div>
+        ${hostMessageBody(ent, index)}
       </div>`).join('') : `<div class="muted">${tr('无对话正文', 'No transcript messages')}</div>`}
     </div>
     ${totalPages > 1 ? `<div class="card-foot">
@@ -15751,6 +18318,18 @@ const host = Array.isArray(state.data.hostSessionsOverride)
 const hostSignals = (d && d.host && Array.isArray(d.host.signals)) ? d.host.signals : [];
 const hostCursors = (d && d.host && d.host.cursors && typeof d.host.cursors === 'object') ? d.host.cursors : {};
 const tier = state.sessionTier || 'workflow';
+if (tier === 'terminals' && body.querySelector('#terminal-monitor')) {
+for (const [name, label, count] of [
+['workflow', tr('工作流', 'Workflow'), wf.length],
+['managed', tr('后台代理', 'Agents'), managedSessions.length],
+['host', tr('宿主历史', 'Host'), host.length],
+]) {
+body.querySelector(`[data-session-tier="${name}"]`).textContent = `${label} (${count})`;
+}
+updateTerminalCard();
+startTerminalMonitor();
+return;
+}
 const wfDet = state.wfDetail;
 const wfArt = state.wfArtifact;
 const hostDet = state.hostDetail;
@@ -15779,7 +18358,7 @@ body.innerHTML = `
     ${renderNoticeBanner()}
     <div class="chip-bar" role="group" aria-label="${tr('会话层级切换', 'Session tier')}">
       <button type="button" class="chip ${tier === 'workflow' ? 'active' : ''}" data-session-tier="workflow">${tr('工作流', 'Workflow')} (${wf.length})</button>
-      <button type="button" class="chip ${tier === 'terminals' ? 'active' : ''}" data-session-tier="terminals">${tr('终端', 'Terminals')} (${workspaceTerminals.length})</button>
+      <button type="button" id="terminal-tier" class="chip ${tier === 'terminals' ? 'active' : ''}" data-session-tier="terminals">${tr('终端', 'Terminals')} (${state.workspaceTerminalsLoaded ? workspaceTerminals.length : '…'})</button>
       <button type="button" class="chip ${tier === 'managed' ? 'active' : ''}" data-session-tier="managed">${tr('后台代理', 'Agents')} (${managedSessions.length})</button>
       <button type="button" class="chip ${tier === 'host' ? 'active' : ''}" data-session-tier="host">${tr('宿主历史', 'Host')} (${host.length})</button>
     </div>
@@ -15805,51 +18384,7 @@ body.innerHTML = `
         }).join('') : `<div class="muted">${tr('暂无工作流会话', 'No workflow sessions yet')}</div>`}
       </div>
     ` : ''}
-    ${tier === 'terminals' ? `
-      <div class="card">
-        <div class="card-head">
-          <span class="card-title">${tr('当前工作区终端会话', 'Workspace Terminal Sessions')} ${helpIcon(tr('列出当前 Orca 工作区中活跃的终端与 Agent 会话，点击「跳终端」可直接聚焦切换到对应终端标签页。', 'Lists active terminals and agent sessions in the current Orca workspace. Click Focus to jump straight to that terminal tab.'))}</span>
-          <div style="display:flex;gap:6px;align-items:center;">
-            <button class="btn sm" type="button" id="btn-term-refresh" ${state.workspaceTerminalsLoading ? 'disabled' : ''} data-tip="${tr('重新扫描当前工作区正在运行的 Orca 终端与 Agent 会话', 'Rescan active Orca terminals and agent sessions in this workspace')}">${state.workspaceTerminalsLoading ? tr('刷新中…', 'Refreshing…') : tr('刷新终端', 'Refresh')}</button>
-            <span class="pill">${workspaceTerminals.length}</span>
-          </div>
-        </div>
-        ${state.workspaceTerminalsError ? `<div class="err-box">${escapeHtml(state.workspaceTerminalsError)}</div>` : ''}
-        ${state.workspaceTerminalsLoading && !workspaceTerminals.length
-          ? `<div class="muted">${tr('正在读取当前工作区终端…', 'Loading workspace terminals…')}</div>`
-          : (workspaceTerminals.length ? workspaceTerminals.map((term) => {
-            const stKey = String(term.state || '').toLowerCase();
-            const stText = stKey === 'working'
-              ? tr('运行中', 'Working')
-              : (stKey === 'blocked' || stKey === 'waiting')
-                ? tr('待处理', 'Waiting')
-                : stKey === 'done'
-                  ? tr('已完成', 'Done')
-                  : (term.connected === false ? tr('已断开', 'Offline') : tr('终端', 'Terminal'));
-            const stCls = stKey === 'working'
-              ? 'warn'
-              : (stKey === 'blocked' || stKey === 'waiting')
-                ? 'err'
-                : stKey === 'done'
-                  ? 'ok'
-                  : '';
-            const busyFocus = state.runningKey === `focus-term:${term.terminalHandle}`;
-            return `<div class="row-item">
-              <div class="row-main">
-                <div class="row-body">
-                  <span class="row-title clamp-2">${escapeHtml(term.title || term.terminalHandle)}</span>
-                  <div class="mono muted">${escapeHtml([term.agent || 'shell', term.orcaSessionId ? shortLabel(term.orcaSessionId, 16) : shortLabel(term.terminalHandle, 18)].filter(Boolean).join(' · '))}</div>
-                  ${term.preview ? `<div class="muted clamp-2" style="font-size:11px;">${escapeHtml(term.preview)}</div>` : ''}
-                </div>
-                <div class="row-aside">
-                  <span class="pill ${stCls}">${escapeHtml(stText)}</span>
-                  <button class="btn sm" type="button" data-focus-terminal="${escapeHtml(term.terminalHandle)}" ${busyFocus ? 'disabled' : ''} data-tip="${tr('一键切换到此 Orca 终端标签页', 'Jump directly to this Orca terminal tab')}">${busyFocus ? tr('切换中…', 'Focusing…') : tr('跳终端', 'Focus')}</button>
-                </div>
-              </div>
-            </div>`;
-          }).join('') : `<div class="muted">${tr('当前工作区暂未检测到活跃的 Orca 终端', 'No active Orca terminals detected in this workspace')}</div>`)}
-      </div>
-    ` : ''}
+    ${tier === 'terminals' ? renderTerminalCard() : ''}
     ${tier === 'managed' ? `
       <div class="card">
         <div class="card-head">
@@ -15990,9 +18525,6 @@ return;
 }
 if (nextTier === 'terminals') {
 renderBody();
-if (typeof loadWorkspaceTerminals === 'function') {
-void loadWorkspaceTerminals(!state.workspaceTerminalsLoaded);
-}
 return;
 }
 if (hasBase && nextTier === 'host' && !state.hostFilter && !state.hostSignalsOnly) {
@@ -16482,44 +19014,28 @@ state.hostDetail = null;
 renderBody();
 });
 }
-const termRefreshBtn = $('btn-term-refresh');
-if (termRefreshBtn) {
-termRefreshBtn.addEventListener('click', () => {
-if (typeof loadWorkspaceTerminals === 'function') {
-void loadWorkspaceTerminals(true);
+const hostMessages = body.querySelector('.host-messages');
+if (hostMessages) {
+const entries = state.hostDetail.data.entries;
+bindSessionMessageLinks(hostMessages);
+hostMessages.querySelectorAll('[data-host-message]').forEach(details => {
+details.addEventListener('toggle', () => {
+if (!details.isConnected) return;
+if (!details.open) {
+while (details.children.length > 1) details.lastElementChild.remove();
+return;
 }
+if (details.children.length > 1) return;
+const index = Number(details.dataset.hostMessage);
+details.insertAdjacentHTML('beforeend', hostMessageBody(entries[index], index, true));
+});
 });
 }
-body.querySelectorAll('[data-focus-terminal]').forEach((btn) => {
-btn.addEventListener('click', async (e) => {
-e.stopPropagation();
-const handle = btn.dataset.focusTerminal;
-if (!handle || !window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') return;
-const runKey = `focus-term:${handle}`;
-state.runningKey = runKey;
-state.notice = null;
-renderBody();
-try {
-const res = await window.orca.plugin.request('panel.focusTerminal', { terminalHandle: handle }, { timeoutMs: 12000 });
-state.runningKey = null;
-if (!res || !res.focused) {
-state.notice = {
-tone: 'err',
-title: tr('切换终端失败', 'Failed to focus terminal'),
-detail: (res && res.error) || tr('目标终端可能已关闭，请刷新终端列表', 'Target terminal may have closed; refresh the terminal list'),
-};
-}
-} catch (err) {
-state.runningKey = null;
-state.notice = {
-tone: 'err',
-title: tr('切换终端失败', 'Failed to focus terminal'),
-detail: err instanceof Error ? err.message : String(err),
-};
-} finally {
-if (state.runningKey === runKey) state.runningKey = null;
-renderBody();
-}
+if (state.sessionTier === 'terminals') bindTerminalCard(body);
+else body.querySelectorAll('[data-focus-terminal]').forEach((btn) => {
+btn.addEventListener('click', (event) => {
+event.stopPropagation();
+void focusSessionTerminal(btn);
 });
 });
 body.querySelectorAll('[data-host-harvest]').forEach((btn) => {
@@ -17271,7 +19787,7 @@ bodyHtml: `<div class="metrics">
 if (model) {
 envMods.model = {
 id: 'model',
-titleHtml: `${tr('外部模型配置', 'Extraction Model')} ${helpIcon(tr('用于记忆自动抽取与会话收尾提炼的 OpenAI 兼容接口；API Key 仅写入不回显，也可通过 AGENT_MEMORY_LLM_* 环境变量覆盖。', 'OpenAI-compatible endpoint used for memory extraction and session harvest. API Key is write-only and never echoed.'))}`,
+titleHtml: `${tr('外部模型配置', 'Extraction Model')} ${helpIcon(tr('记忆抽取、会话提炼与终端会话翻译共用此 OpenAI 兼容模型。切到译文会发送助手正文与可见思考（包括折叠段落）。关闭显示思考可排除思考。API Key 仅写入不回显，也可通过 AGENT_MEMORY_LLM_* 环境变量覆盖。', 'Memory extraction, session harvest and terminal translation use this OpenAI-compatible model. Translation sends assistant replies and visible thinking, including collapsed sections. Turn off Show thinking to exclude it. The API key is write-only; AGENT_MEMORY_LLM_* environment variables can override settings.'))}`,
 badgeHtml: boolPill(model.modelConfigured && model.apiKeyConfigured, tr('已配置', 'Configured'), tr('未配置', 'Unset')),
 controlsHtml: `<button class="btn sm" type="button" id="btn-llm-probe" ${busyProbe ? 'disabled' : ''} data-tip="${tr('向当前配置的外部模型接口发送一次轻量探测请求，验证可用性', 'Send a lightweight probe request to verify the configured LLM endpoint')}">${busyProbe ? tr('探测中…', 'Testing…') : tr('测试连通', 'Test')}</button><button class="btn sm" type="button" id="btn-model-form-toggle" data-tip="${tr('配置记忆抽取与会话收尾提炼使用的外部模型接口与参数', 'Configure the external LLM endpoint and parameters for extraction and harvest')}">${state.modelFormOpen ? tr('收起', 'Close') : tr('配置模型', 'Configure')}</button>`,
 bodyHtml: `<div class="kv-grid">
@@ -17597,6 +20113,7 @@ state.notice = null;
 renderBody();
 try {
 await runCliJsonAction(payload, 30000);
+invalidateTerminalTranslations();
 state.modelFormOpen = false;
 state.llmProbeResult = null;
 state.runningKey = null;
@@ -17621,6 +20138,7 @@ state.notice = null;
 renderBody();
 try {
 await runCliJsonAction({ action: 'kb-config', scope, clearModel: true }, 30000);
+invalidateTerminalTranslations();
 state.modelFormOpen = false;
 state.llmProbeResult = null;
 state.runningKey = null;
@@ -18666,6 +21184,7 @@ body.innerHTML = `<div class="ws-loading-shell" role="status" aria-live="polite"
 }
 function renderBody() {
 const body = $('body');
+if (!terminalViewVisible()) stopTerminalMonitor();
 if (state.switchingWorkspace && !state.data[state.tab]) {
 renderWorkspaceSkeleton(body, 'switch');
 return;
@@ -18735,34 +21254,6 @@ renderBody();
 }
 } finally {
 if (kbTopicsLoadingScope === targetScope) kbTopicsLoadingScope = '';
-}
-}
-let workspaceTerminalsSeq = 0;
-async function loadWorkspaceTerminals(force = false) {
-if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') return;
-const reqWs = getCurrentWsPath();
-const seq = ++workspaceTerminalsSeq;
-if (!state.workspaceTerminalsLoaded) {
-state.workspaceTerminalsLoading = true;
-if (state.tab === 'sessions' && state.sessionTier === 'terminals') renderBody();
-}
-try {
-const res = await window.orca.plugin.request('panel.listWorkspaceTerminals', { force: Boolean(force) }, { timeoutMs: 12000 });
-if (seq !== workspaceTerminalsSeq || getCurrentWsPath() !== reqWs) return;
-state.workspaceTerminalsLoaded = true;
-state.workspaceTerminalsAvailable = Boolean(res && res.available !== false);
-state.workspaceTerminals = Array.isArray(res && res.terminals) ? res.terminals : [];
-state.workspaceTerminalsError = (res && res.available === false && res.reason) ? String(res.reason) : null;
-} catch (err) {
-if (seq !== workspaceTerminalsSeq || getCurrentWsPath() !== reqWs) return;
-state.workspaceTerminalsLoaded = true;
-state.workspaceTerminalsAvailable = false;
-state.workspaceTerminalsError = err instanceof Error ? err.message : String(err);
-} finally {
-if (seq === workspaceTerminalsSeq && getCurrentWsPath() === reqWs) {
-state.workspaceTerminalsLoading = false;
-if (state.tab === 'sessions') renderBody();
-}
 }
 }
 async function loadActiveTab(opts = {}) {
@@ -18951,6 +21442,7 @@ state.data.exporters = Array.isArray(expRes.value)
 state.exportersLoaded = true;
 }
 } else if (reqTab === 'sessions') {
+void loadWorkspaceTerminals(force);
 const tasks = [
 api('GET', '/api/v1/sessions', {
 ...reqExtra,
@@ -18985,7 +21477,6 @@ state.data.sessions = mergedSessions;
 state.data.hostSessionsOverride = (hostFilterRes.status === 'fulfilled' && Array.isArray(hostFilterRes.value))
 ? hostFilterRes.value
 : null;
-void loadWorkspaceTerminals(force);
 if (state.wfDetail && state.wfDetail.id && typeof loadWorkflowDetail === 'function') {
 void loadWorkflowDetail(state.wfDetail.id, { silent: true, forceProgress: force });
 } else if (state.wfDetail && state.wfDetail.data && typeof loadWorkflowExecutionProgress === 'function') {
@@ -19441,6 +21932,7 @@ wsSwitchFallbackTimer = null;
 }
 }
 function resetWorkspaceViewState() {
+if (typeof disposeRichMedia === 'function') disposeRichMedia();
 state.overview = null;
 state.data = {};
 state.wikiChanges = [];
@@ -19489,11 +21981,7 @@ state.exportersLoaded = false;
 markAllTabsDirty();
 state.hostDetail = null;
 state.hostSearchResults = null;
-state.workspaceTerminals = [];
-state.workspaceTerminalsLoaded = false;
-state.workspaceTerminalsAvailable = true;
-state.workspaceTerminalsLoading = false;
-state.workspaceTerminalsError = null;
+resetTerminalMonitor();
 state.exportResult = null;
 state.telemetryShowResolvedConflicts = false;
 state.closeoutFilter = 'pending';
@@ -19529,7 +22017,6 @@ workspaceMetaCache.set(nextId, { ...nextWs });
 activeWsId = nextId;
 activeWsPath = knownPath;
 tabLoadSeq += 1;
-workspaceTerminalsSeq += 1;
 refreshSeq += 1;
 if (typeof invalidateWorkflowDetailRequests === 'function') {
 invalidateWorkflowDetailRequests();
@@ -19634,6 +22121,11 @@ beginWorkspaceSwitch(previewWs, { fromHostEvent: true });
 });
 } catch {}
 }
+window.orca.plugin.on('workspace.agent', onTerminalAgentStatus);
+document.addEventListener('visibilitychange', () => {
+if (terminalViewVisible()) startTerminalMonitor();
+else stopTerminalMonitor();
+});
 window.orca.plugin.on('workspace.switched', (nextWs) => {
 clearWsSwitchFallbackTimer();
 const nextId = (nextWs && nextWs.workspaceId) || '';

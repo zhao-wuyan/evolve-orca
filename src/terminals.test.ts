@@ -1,0 +1,712 @@
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { runInNewContext } from 'node:vm'
+import { Worker } from 'node:worker_threads'
+import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import * as main from './worker'
+import { inspectOmpBridgeInstall, installOmpBridge, listOmpBridgeSessions, queueOmpBridgeMessage, readOmpBridgeReceipt } from './omp/host'
+import type { OmpBridgeSession } from './protocol'
+
+const root = fileURLToPath(new URL('..', import.meta.url))
+const pngData = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMwbPr2HwAFOgKpyNxwqgAAAABJRU5ErkJggg=='
+
+async function isolated(run: (dir: string, project: string) => Promise<void>) {
+  const dir = mkdtempSync(join(tmpdir(), 'evolve-workspace-'))
+  const project = join(dir, 'test project')
+  const keys = ['HOME', 'USERPROFILE', 'ORCA_TERMINAL_HANDLE', 'ORCA_CLI_COMMAND']
+  const previous = keys.map(key => process.env[key])
+  try {
+    mkdirSync(project)
+    process.env.HOME = process.env.USERPROFILE = dir
+    process.env.ORCA_TERMINAL_HANDLE = 'term_fixture'
+    assert.equal(homedir(), dir)
+    await run(dir, project)
+  } finally {
+    keys.forEach((key, i) => {
+      if (previous[i] === undefined) delete process.env[key]
+      else process.env[key] = previous[i]
+    })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 })
+  }
+}
+
+test('terminal agent reads use the listed workspace identity and ignore older provider status', () => isolated(async (dir, project) => {
+  const cli = join(dir, 'orca-fixture.mjs')
+  writeFileSync(cli, `
+    const [cmd, op, id] = process.argv.slice(2)
+    let result
+    if (cmd === 'terminal' && op === 'list') result = { terminals: [{ handle: 'term_fixture', tabId: 't', leafId: 'p' }] }
+    else if (cmd === 'agent' && op === 'list') result = { agents: [{ paneKey: 't:p', state: 'working', updatedAt: 1, kind: 'terminal', orcaSessionId: 'orca-123', lastAssistantMessage: 'Last' }] }
+    else if (cmd === 'agent' && op === 'read' && process.env.ORCA_FIXTURE_EMPTY) {
+      console.error(JSON.stringify({ ok:false, error:{ code:'agent_no_transcript', message:'private detail' } }))
+      process.exitCode = 1
+    } else if (cmd === 'agent' && op === 'read' && id === 'orca_session_id:orca-123') result = {
+      orcaSessionId: 'orca-123', entries: [
+        ...Array.from({ length: 7 }, (_, i) => ({ kind: 'message', role: 'assistant', text: 'Response ' + i })),
+        {kind:'message',role:'user',text:'private prompt'}, {kind:'tool',text:'output'}, {kind:'message',role:'assistant',text:'  '}
+      ].map(entry => entry.text === 'Response 6' ? {
+        ...entry, text: 'Response 6\\n\\n' + ['\`\`\`mermaid', 'graph TD', ...Array(600).fill('A-->B'), '\`\`\`'].join('\\n'),
+        images: [{ src: 'data:image/png;base64,${pngData}', mime: 'image/png' }, 'misleading.png', { src:'https://example.test/image.png', mime:'image/png' }]
+      } : entry)
+    }
+    if (result) console.log(JSON.stringify({ok:true, result}))
+  `)
+  process.env.ORCA_CLI_COMMAND = `"${process.execPath}" "${cli}"`
+  const scope = { workspaceId: 'fixture', path: project }
+  // Even if the warmup fires during a slow CLI launch, never start the user's Evolve backend.
+  const host = mockHost({ settings: { evolveBin: process.env.ORCA_CLI_COMMAND }, results: {
+    'workspace.readContext': { workspaceId: scope.workspaceId, branch: 'main', displayName: 'test', terminals: [] },
+    'workspace.list': { workspaces: [{ id: scope.workspaceId, kind: 'worktree', name: 'test', path: project, branch: 'main', hostId: 'local' }], truncated: false },
+  } })
+  const worker = await mountWorker(main, { host })
+  try {
+    const events = { workspaceId: scope.workspaceId, paneKey: 't:p', receivedAt: Date.now(), sessionId: 'provider-123' }
+    await worker.emit('agent.status.changed', { ...events, state: 'waiting' })
+    await worker.emit('agent.status.changed', { ...events, receivedAt: events.receivedAt - 1, state: 'done' })
+    const list = await worker.request('panel.listWorkspaceTerminals', { scope, force: true })
+    assert.equal(list.terminals[0]?.state, 'waiting', list.reason)
+    assert.equal(list.terminals[0]?.orcaSessionId, 'orca-123')
+    assert.equal(list.terminals[0]?.lastAssistantMessage, 'Last')
+    const history = await worker.request('panel.readAgentConversation', { scope, sessionId: 'orca-123' })
+    assert.deepEqual(history.entries.map(item => item.text.split('\n')[0]), [2,3,4,5,6].map(i => `Response ${i}`))
+    assert.match(history.entries.at(-1)?.text || '', /```mermaid[\s\S]*```$/)
+    assert.deepEqual(history.entries.at(-1)?.images, [{ src: `data:image/png;base64,${pngData}`, mime: 'image/png' }])
+    process.env.ORCA_FIXTURE_EMPTY = '1'
+    try {
+      const missing = await worker.request('panel.readAgentConversation', { scope, sessionId: 'orca-123' })
+      assert.deepEqual(missing, { available: false, sessionId: 'orca-123', entries: [], reason: 'agent_no_transcript' })
+    } finally { delete process.env.ORCA_FIXTURE_EMPTY }
+    const other = { ...scope, workspaceId: 'other' }
+    assert.equal((await worker.request('panel.readAgentConversation', { scope: other, sessionId: 'orca-123' })).available, false)
+    assert.equal((await worker.request('panel.readAgentConversation', { scope, sessionId: 'provider-123' })).available, false)
+    assert.equal((await worker.request('panel.installOmpBridge', { scope: other })).installed, false)
+    assert.equal(existsSync(join(project, '.omp')), false)
+    await worker.emit('agent.status.changed', { ...events, state: 'done', receivedAt: events.receivedAt + 1 })
+    const payload = worker.posts.filter(p => p.event === 'workspace.agent').at(-1)?.payload
+    assert.ok(payload && typeof payload === 'object' && 'state' in payload)
+    assert.equal(payload.state, 'done')
+  } finally { await worker.deactivate() }
+}))
+
+test('rich file reads stay in the focused workspace and fence chunk revisions', () => isolated(async (dir, project) => {
+  const scope = { workspaceId: 'fixture', path: project }
+  let focused = scope.workspaceId
+  const host = mockHost({ settings: { evolveBin: 'unused' }, results: {
+    'workspace.readContext': () => ({ workspaceId: focused, branch: 'main', displayName: 'test', terminals: [] }),
+    'workspace.list': { workspaces: [{ id: scope.workspaceId, kind: 'worktree', name: 'test', path: project, branch: 'main', hostId: 'local' }], truncated: false },
+    'editor.open': { opened: true },
+  } })
+  mkdirSync(join(project, 'docs'))
+  const png = Buffer.from(pngData, 'base64')
+  const asset = join(project, 'docs', 'diagram one.png')
+  writeFileSync(asset, png)
+  writeFileSync(join(project, 'docs', 'page.md'), '# Page')
+  writeFileSync(join(project, 'docs', 'binary.md'), Buffer.from([0xff, 0, 0x27]))
+  writeFileSync(join(project, 'docs', 'fake.png'), '<svg/>')
+  writeFileSync(join(project, 'docs', 'oversized.svg'), `<svg>${' '.repeat(256 * 1024)}</svg>`)
+  writeFileSync(join(project, 'docs', 'diagram.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0L2 3"/></svg>')
+  writeFileSync(join(dir, 'outside.png'), png)
+  symlinkSync(dir, join(project, 'escaped'), process.platform === 'win32' ? 'junction' : 'dir')
+  const worker = await mountWorker(main, { host })
+  try {
+    const read = (path: string, options: { basePath?: string; offset?: number; revision?: string; preview?: boolean } = {}) => {
+      const { basePath, ...rest } = options
+      return worker.request('panel.readRichAsset', { scope, source: { kind: 'file', path, basePath }, ...rest })
+    }
+    const preview = await worker.request('panel.openMarkdownPreview', {
+      title: 'Scoped document', id: 'scoped', text: '![diagram](./diagram%20one.png)', sourcePath: 'docs/page.md',
+      ...{ mediaScope: { workspaceId: 'forged', path: dir } },
+    })
+    assert.ok(preview.opened && preview.path)
+    const metaLine = readFileSync(join(project, preview.path), 'utf8').split('\n')[0]
+    assert.deepEqual(JSON.parse(metaLine.slice('<!-- EVOLVE_READER_META:'.length, -4)).mediaScope, scope)
+    const small = await read('diagram%20one.png', { basePath: 'docs/page.md', preview: true })
+    assert.ok(small.ok)
+    assert.equal(small.data, pngData)
+    assert.deepEqual(await read(pathToFileURL(asset).href), small)
+    assert.deepEqual(await read('diagram%20one.png', { basePath: join(project, 'docs', 'page.md') }), small)
+    for (const path of ['../outside.png', '%2e%2e/outside.png', 'escaped/outside.png', pathToFileURL(join(dir, 'outside.png')).href,
+      '//share/outside.png', '%2f%2fshare/outside.png', 'file://host/outside.png', 'https://host/outside.png']) {
+      assert.deepEqual(await read(path), { ok: false, reason: 'unavailable' }, path)
+    }
+    for (const path of ['docs/binary.md', 'docs/fake.png', 'docs/oversized.svg', 'docs/not-a-type.exe']) {
+      assert.deepEqual(await read(path), { ok: false, reason: 'unsupported' }, path)
+    }
+    assert.ok((await read('docs/diagram.svg', { preview: true })).ok)
+    const largeFile = join(project, 'large.png')
+    const bytes = Buffer.alloc(384 * 1024 + 113)
+    png.copy(bytes)
+    writeFileSync(largeFile, bytes)
+    assert.deepEqual(await read('large.png', { preview: true }), { ok: false, reason: 'large' })
+    const head = await read('large.png', { preview: false })
+    assert.ok(head.ok)
+    const offset = Buffer.from(head.data, 'base64').length
+    assert.equal(offset, 384 * 1024)
+    assert.equal(head.total, bytes.length)
+    assert.deepEqual(await read('large.png', { offset }), { ok: false, reason: 'changed' })
+    const tail = await read('large.png', { offset, revision: head.revision })
+    assert.ok(tail.ok)
+    assert.equal(tail.revision, head.revision)
+    assert.equal(Buffer.from(head.data + tail.data, 'base64').compare(bytes), 0)
+    writeFileSync(largeFile, bytes.subarray(0, -1))
+    assert.deepEqual(await read('large.png', { offset, revision: head.revision }), { ok: false, reason: 'changed' })
+    writeFileSync(largeFile, Buffer.alloc(5 * 1024 * 1024 + 1))
+    assert.deepEqual(await read('large.png', { preview: false }), { ok: false, reason: 'unsupported' })
+    assert.deepEqual(await read('large.png', { preview: true }), { ok: false, reason: 'unsupported' })
+    focused = 'another-workspace'
+    assert.deepEqual(await read('docs/diagram%20one.png'), { ok: false, reason: 'unavailable' })
+  } finally { await worker.deactivate() }
+}))
+
+test('OMP extension installs only in the chosen project, preserves existing files and rejects redirected paths', () => isolated(async (dir, project) => {
+  const dest = join(project, '.omp', 'extensions', 'evolve-studio-bridge.js')
+  mkdirSync(join(project, '.omp', 'extensions'), { recursive: true })
+  writeFileSync(dest, 'custom extension')
+  assert.equal(installOmpBridge(project).installed, false)
+  assert.equal(readFileSync(dest, 'utf8'), 'custom extension')
+  const other = join(dir, 'other')
+  const outside = join(dir, 'outside')
+  mkdirSync(other)
+  mkdirSync(outside)
+  symlinkSync(outside, join(other, '.omp'), process.platform === 'win32' ? 'junction' : 'dir')
+  assert.equal(installOmpBridge(other).installed, false)
+  assert.deepEqual(readdirSync(outside), [])
+}))
+
+test('installed OMP extension targets one of two same-name agents, handles refusal and fences old bindings', () => isolated(async (dir, project) => {
+  assert.equal(inspectOmpBridgeInstall(project).installed, false)
+  const installed = installOmpBridge(project)
+  assert.equal(installed.installed, true, installed.error)
+  assert.equal(installOmpBridge(project).alreadyInstalled, true)
+  writeFileSync(join(project, 'package.json'), '{"type":"module"}')
+  const entry = join(project, '.omp', 'extensions', 'evolve-studio-bridge.js')
+  writeFileSync(entry, '// Evolve Studio local OMP bridge v1\n// previous project extension')
+  assert.equal(inspectOmpBridgeInstall(project).needsUpdate, true)
+  assert.equal(installOmpBridge(project).updated, true)
+  assert.equal(inspectOmpBridgeInstall(project).needsUpdate, false)
+  // Exercise the installed extension. Its path exists only after this test unpacks it.
+  const extension = (await import(pathToFileURL(entry).href)).default
+  const received: string[] = []
+  function bind(sessionId: string, id: string, parentId?: string) {
+    const events = new Map<string, Function>()
+    const timers = new Set<Function>()
+    const ctx = {
+      cwd: project, agent: { kind: parentId ? 'sub' : 'main', id, name: parentId ? 'reviewer' : 'OMP', parentId },
+      sessionManager: { getSessionId: () => sessionId, getBranch: () => [] },
+      setInterval(fn: Function) { timers.add(fn); return fn }, clearTimer(fn: Function) { timers.delete(fn) },
+    }
+    extension({
+      on: (name: string, fn: Function) => events.set(name, fn), registerCommand() {},
+      sendUserMessage(text: string, options: { deliverAs: string }) {
+        if (text === 'refuse') throw new Error('not accepting')
+        received.push(`${sessionId}:${options.deliverAs}:${text}`)
+      },
+    })
+    const emit = (name: string, data = {}) => events.get(name)!(data, ctx)
+    emit('session_start')
+    return { emit, async tick() { for (const timer of timers) await timer() }, timers }
+  }
+  const parent = bind('root', 'main')
+  const left = bind('left', 'review-A', 'main')
+  const right = bind('right', 'review-B', 'main')
+  const nested = bind('nested', 'reader', 'review-B')
+  const find = (id: string, selected?: OmpBridgeSession) => listOmpBridgeSessions(project, selected).find(row => row.sessionId === id && row.state !== 'parked')!
+  const target = find('right')
+  assert.equal(target.parentBridgeId, find('root').bridgeId)
+  assert.equal(find('nested').parentBridgeId, target.bridgeId)
+  assert.equal(target.terminalHandle, 'term_fixture')
+  right.emit('agent_start')
+  for (let i = 0; i < 12; i++) right.emit('message_end', { message: { role: 'assistant', content: [{type: 'thinking', thinking: 'private'}, {type: 'text', text: `${i}-` + '中'.repeat(1800)}] } })
+  right.emit('message_end', { message: { role: 'toolResult', content: 'tool text' } })
+  right.emit('tool_execution_start', { toolName: 'read' })
+  await right.tick()
+  const summary = find('right')
+  assert.equal(summary.messages.length, 1)
+  assert.equal(summary.messages[0].text.length, 240)
+  assert.equal(summary.currentTool, 'read')
+  const expanded = find('right', target)
+  assert.equal(expanded.messages.length, 8)
+  assert.match(expanded.messages[0].text, /^4-/)
+  assert.equal(expanded.messages[7].text.length, 1200)
+  const store = join(dir, '.evolve', 'orca-omp-bridge')
+  const bridgeDir = join(store, readdirSync(store)[0])
+  const snapshotPath = join(bridgeDir, 'sessions', createHash('sha256').update(JSON.stringify([target.bridgeId, target.sessionId])).digest('hex').slice(0, 40) + '.json')
+  const getScope = () => ({ workspaceId: 'fixture', path: project })
+  const host = mockHost({ settings: { evolveBin: 'unused' }, results: {
+    'workspace.readContext': { workspaceId: 'fixture', branch: 'main', displayName: 'test', terminals: [] },
+    'workspace.list': { workspaces: [{ id: 'fixture', kind: 'worktree', name: 'test', path: project, branch: 'main', hostId: 'local' }], truncated: false },
+  } })
+  const reader = await mountWorker(main, { host })
+  try {
+    const native = { type: 'image', mimeType: 'image/png', data: pngData }
+    const long = 'Long result\n\n```svg\n<svg xmlns="http://www.w3.org/2000/svg">' + ' '.repeat(1400) + '</svg>\n```\n\n![file](./sample.png)'
+    const message = (role: string, content: unknown) => right.emit('message_end', { message: { role, content } })
+    message('user', [native, { type: 'thinking', thinking: 'leak-user' }])
+    message('assistant', [native]); message('assistant', long)
+    message('toolResult', [{ type: 'text', text: 'private tool output' }, { type: 'thinking', thinking: 'leak-tool' }, native])
+    message('system', [native])
+    await right.tick()
+    const collapsed = find('right')
+    assert.deepEqual(collapsed.messages.map(m => m.role), ['assistant', 'toolResult'])
+    assert.match(collapsed.messages[0].text, /^Long result/)
+    assert.equal(collapsed.messages[0].richId, undefined)
+    const thumb = collapsed.messages[0].images?.[0]
+    assert.equal(thumb?.mime, 'image/svg+xml')
+    assert.equal(collapsed.messages[1].text, '')
+    const session = find('right', target)
+    const last = session.messages.slice(-4)
+    assert.deepEqual(last.map(m => m.role), ['user', 'assistant', 'assistant', 'toolResult'])
+    assert.equal(last[0].text, '')
+    assert.equal(last[1].text, '')
+    assert.equal(last[2].truncated, true)
+    assert.equal(last[2].images, undefined, 'the expanded Markdown already contains the diagram')
+    for (const entry of last) {
+      assert.equal('thinking' in entry, false)
+      assert.equal('thinkingTruncated' in entry, false)
+    }
+    const richId = last[2].richId!
+    const imageId = collapsed.messages[1].images?.[0].id!
+    assert.ok(richId && imageId)
+    const read = (id: string, scope = getScope(), selected = target) => reader.request('panel.readRichAsset', {
+      scope, source: { kind: 'omp', target: selected, id },
+    })
+    assert.deepEqual(await read(imageId, { ...getScope(), path: dir }), { ok: false, reason: 'unavailable' })
+    assert.deepEqual(await read(imageId, getScope(), find('left')), { ok: false, reason: 'unavailable' })
+    assert.deepEqual(await read('0'.repeat(32)), { ok: false, reason: 'unavailable' })
+    const beforeRead = readFileSync(snapshotPath, 'utf8')
+    assert.doesNotMatch(beforeRead, /iVBORw0KGgo|private tool output|sample\.png|leak-(?:user|tool)/)
+    const got = await read(imageId)
+    assert.ok(got.ok)
+    assert.equal(got.mime, 'image/png')
+    assert.equal(got.data, pngData)
+    assert.deepEqual(await read(imageId), got)
+    const svg = await read(thumb!.id)
+    assert.ok(svg.ok)
+    assert.equal(Buffer.from(svg.data, 'base64').toString(), long.split('\n')[3])
+    const rich = await read(richId)
+    assert.ok(rich.ok)
+    assert.equal(rich.mime, 'text/markdown')
+    assert.equal(Buffer.from(rich.data, 'base64').toString(), long)
+    assert.equal(readFileSync(snapshotPath, 'utf8'), beforeRead)
+    const blob = createHash('sha256').update(JSON.stringify([target.bridgeId, target.sessionId, imageId])).digest('hex').slice(0, 40) + '.bin'
+    const changed = Buffer.from(pngData, 'base64')
+    changed[changed.length - 1] ^= 1
+    writeFileSync(join(bridgeDir, 'media', blob), changed)
+    assert.deepEqual(await read(imageId), { ok: false, reason: 'changed' })
+    message('assistant', `![figure](data:image/png;base64,${pngData})`)
+    right.emit('tool_execution_start', { toolName: 'ask', toolCallId: 'prompt' })
+    await right.tick()
+    assert.ok(find('right').messages.at(-1)?.images?.[0])
+    assert.equal(find('right').state, 'waiting')
+    assert.equal(find('right').canSend, false)
+    assert.equal(queueOmpBridgeMessage(project, target, 'Do not interrupt the ask').queued, false)
+    right.emit('tool_execution_end', { toolName: 'ask', toolCallId: 'prompt' })
+    right.emit('message_end', { message: { role: 'assistant', stopReason: 'error', errorMessage: 'private error detail' } })
+    right.emit('agent_end')
+    await right.tick()
+    assert.equal(find('right').state, 'blocked')
+    assert.doesNotMatch(readFileSync(snapshotPath, 'utf8'), /private error/)
+    right.emit('agent_start')
+    for (let i = 0; i < 8; i++) message('assistant', `New message ${i}`)
+    await right.tick()
+    assert.deepEqual(await read(richId), { ok: false, reason: 'unavailable' })
+
+    message('assistant', [
+      { type: 'thinking', thinking: 'First visible thought', thinkingSignature: 'leak-signature' },
+      { type: 'redacted_thinking', thinking: 'leak-redacted-type', data: 'leak-redacted-data' },
+      { type: 'thinking', thinking: 'leak-redacted', redacted: true },
+      { type: 'thinking', thinking: 'leak-hidden', hidden: true },
+      { type: 'thinking', thinking: 'leak-invisible', visible: false },
+      { type: 'thinking', thinkingSignature: 'leak-signature-only' },
+      { type: 'thinking', thinking: 'Second visible thought' },
+      { type: 'text', text: 'Answer with image' }, native,
+    ])
+    await right.tick()
+    const mixed = find('right', target).messages.at(-1)!
+    assert.equal(mixed.text, 'Answer with image')
+    assert.equal(mixed.images?.[0]?.mime, 'image/png')
+    assert.deepEqual(mixed.thinking, ['First visible thought', 'Second visible thought'])
+    assert.equal('thinkingTruncated' in mixed, false)
+    const unselected = find('right', find('left')).messages
+    assert.equal(unselected.at(-1)?.text, mixed.text)
+    assert.equal('thinking' in unselected.at(-1)!, false)
+    assert.equal('thinkingTruncated' in unselected.at(-1)!, false)
+    assert.doesNotMatch(readFileSync(snapshotPath, 'utf8'), /leak-/)
+
+    message('assistant', [{ type: 'thinking', thinking: 'Go 🧭' + '🧭'.repeat(5000) + 'unreachable-tail' }])
+    await right.tick()
+    const thoughtOnly = find('right', target).messages.at(-1)!
+    assert.equal(thoughtOnly.text, '')
+    assert.equal(thoughtOnly.thinkingTruncated, true)
+    const capped = thoughtOnly.thinking?.join('') ?? ''
+    assert.ok(capped.startsWith('Go 🧭') && capped.length <= 1200)
+    assert.doesNotMatch(capped, /unreachable-tail|[\ud800-\udfff]/u, 'truncation preserves complete characters')
+    for (let i = 0; i < 8; i++) message('assistant', [{ type: 'thinking', thinking: `Thought-only ${i}` }])
+    await right.tick()
+    assert.deepEqual(find('right').messages, unselected, 'thinking-only updates do not replace or evict the collapsed preview')
+  } finally { await reader.deactivate() }
+  assert.equal(queueOmpBridgeMessage(project, { ...target, agentId: 'review-A' }, 'wrong').queued, false)
+  assert.equal(queueOmpBridgeMessage(project, target, 'x'.repeat(4001)).queued, false)
+  const text = '请'.repeat(4000)
+  const queued = queueOmpBridgeMessage(project, target, text)
+  assert.ok(queued.requestId, queued.error)
+  assert.equal(queueOmpBridgeMessage(project, target, 'duplicate').queued, false)
+  await parent.tick(); await left.tick(); await nested.tick()
+  assert.deepEqual(received, [])
+  await right.tick(); await right.tick()
+  assert.deepEqual(received, [`right:steer:${text}`])
+  assert.equal(readOmpBridgeReceipt(project, find('left'), queued.requestId).found, false)
+  assert.deepEqual(readOmpBridgeReceipt(project, target, queued.requestId), { found: true, accepted: true })
+  const refused = queueOmpBridgeMessage(project, target, 'refuse')
+  await right.tick()
+  assert.deepEqual(readOmpBridgeReceipt(project, target, refused.requestId!), { found: true, accepted: false })
+  const inbox = join(bridgeDir, 'requests')
+  assert.ok(queueOmpBridgeMessage(project, target, 'original').queued)
+  const pending = join(inbox, readdirSync(inbox)[0])
+  writeFileSync(pending, readFileSync(pending, 'utf8').replace('original', 'modified'))
+  await right.tick()
+  assert.ok(queueOmpBridgeMessage(project, target, 'old binding').queued)
+  right.emit('session_clear')
+  await right.tick()
+  assert.equal(queueOmpBridgeMessage(project, target, 'after clear').queued, false)
+  assert.notEqual(find('right').bridgeId, target.bridgeId)
+  assert.deepEqual(find('right').messages, [])
+  assert.deepEqual(received, [`right:steer:${text}`])
+  for (const agent of [nested, right, left, parent]) {
+    agent.emit('session_shutdown')
+    assert.equal(agent.timers.size, 0)
+  }
+  assert.ok(listOmpBridgeSessions(project).every(s => !s.canSend))
+}))
+
+test('installed OMP extension links a worker child even when Windows temporarily locks its snapshot', () => isolated(async (_dir, project) => {
+  const installed = installOmpBridge(project)
+  assert.equal(installed.installed, true, installed.error)
+  writeFileSync(join(project, 'package.json'), '{"type":"module"}')
+  const entry = pathToFileURL(join(project, '.omp', 'extensions', 'evolve-studio-bridge.js')).href
+  const extension = (await import(entry)).default
+  const events = new Map<string, Function>()
+  const ctx = {
+    cwd: project, agent: { id: 'Main', kind: 'main' },
+    sessionManager: { getSessionId: () => 'root', getBranch: () => [] },
+    setInterval, clearTimer: clearInterval,
+  }
+  extension({ on: (name: string, handler: Function) => events.set(name, handler), registerCommand() {} })
+  events.get('session_start')!({}, ctx)
+  const original = listOmpBridgeSessions(project).find(row => row.sessionId === 'root')!
+  const child = new Worker(`
+    const { workerData } = require('node:worker_threads');
+    if (process.platform === 'win32') {
+      const fs = require('node:fs');
+      const rename = fs.renameSync;
+      let locked = true;
+      fs.renameSync = (from, to) => {
+        if (locked && fs.existsSync(to)) {
+          locked = false;
+          throw Object.assign(new Error('Snapshot open in another process'), {code: 'EPERM'});
+        }
+        return rename(from, to);
+      };
+      require('node:module').syncBuiltinESMExports();
+    }
+    import(workerData.entry).then(({ default: extension }) => {
+      const hooks = new Map();
+      extension({ on: (name, handler) => hooks.set(name, handler), registerCommand() {} });
+      hooks.get('session_start')({}, {
+        cwd: workerData.project, agent: { id: 'test-child', kind: 'sub', parentId: 'Main' },
+        sessionManager: { getSessionId: () => 'child', getBranch: () => [] },
+        setInterval, clearTimer: clearInterval,
+      });
+    });
+  `, { eval: true, workerData: { entry, project }, execArgv: [] })
+  let workerError: Error | undefined
+  child.once('error', (error) => { workerError = error })
+  try {
+    const deadline = Date.now() + 4500
+    let linked: OmpBridgeSession | undefined
+    while (Date.now() < deadline) {
+      if (workerError) throw workerError
+      linked = listOmpBridgeSessions(project).find(row => row.sessionId === 'child' && Boolean(row.parentBridgeId))
+      if (linked) break
+      await delay(40)
+    }
+    assert.ok(linked, 'Worker child did not publish its parent binding')
+    assert.equal(linked.parentSessionId, original.sessionId)
+    assert.equal(linked.parentBridgeId, original.bridgeId)
+    events.get('session_clear')!({}, ctx)
+    const afterClear = listOmpBridgeSessions(project)
+    assert.notEqual(afterClear.find(row => row.sessionId === 'root' && row.state !== 'parked')?.bridgeId, original.bridgeId)
+    assert.equal(afterClear.find(row => row.sessionId === 'child')?.parentBridgeId, original.bridgeId)
+  } finally {
+    await child.terminate()
+    events.get('session_shutdown')!()
+  }
+}))
+
+function terminalPanelSource() {
+  return ['core/terminal-reading', 'tabs/terminals'].map(file => readFileSync(join(root, `src/panel/${file}.js`), 'utf8')).join('\n')
+}
+
+test('terminal reading drops superseded translations, separates sessions and never translates inline media', async () => {
+  const calls: Array<{
+    input: { targetLang: string; terminal: { sessionId: string; items: { part: string; text: string }[] } }
+    signal: AbortSignal
+    reply: (result: object) => void
+  }> = []
+  const state = { lang: 'zh-CN' }
+  const scope = { workspaceId: 'project', path: '/project' }
+  const api = runInNewContext(`(() => {
+    ${terminalPanelSource()}
+    const getCurrentWsId = () => scope.workspaceId, getCurrentWsPath = () => scope.path;
+    const log = {};
+    function show(row, body, thinking) {
+      const view = beginTerminalReading(log, row, () => true, () => {});
+      const result = body && requestTerminalTranslation(view, 'body', terminalTranslationText(body));
+      if (thinking) requestTerminalTranslation(view, 'thinking', thinking);
+      finishTerminalReadingUpdate(view);
+      return result;
+    }
+    return { show, prefs: terminalReadingPrefs, stop: stopTerminalReading, clean: terminalTranslationText };
+  })()`, {
+    state, scope, AbortController,
+    window: { orca: { plugin: { request(name: string, input: typeof calls[number]['input'], options: { signal: AbortSignal }) {
+      assert.equal(name, 'panel.translateText')
+      return new Promise<object>(reply => calls.push({ input, signal: options.signal, reply }))
+    } } } },
+  })
+  const a = { key: 'omp:a', omp: { sessionId: 'parent', agentId: 'main' } }
+  const b = { key: 'omp:b', omp: { sessionId: 'child', agentId: 'reviewer' } }
+  const other = { key: 'shell', term: { orcaSessionId: 'other' } }
+  const body = `Ready\n![preview](data:image/png;base64,${pngData})\n<svg><text>label</text></svg>`
+  assert.equal(api.clean('```svg\n<svg><rect/></svg>\n```\n[Inline image]'), '')
+  api.prefs(a).autoTranslate = true
+  api.prefs(a).showThinking = false
+  assert.equal(api.prefs(b).autoTranslate, false)
+  assert.equal(api.prefs(b).showThinking, true)
+  assert.equal(api.prefs(other).autoTranslate, false)
+  for (let i = 0; i < 6; i++) api.show(a, body)
+  assert.deepEqual(calls.map(c => c.input.terminal.items[0].text), ['Ready'])
+  api.show(a, '')
+  assert.equal(calls[0].signal.aborted, true)
+  api.show(a, body)
+  calls[1].reply({ translated: true, items: [{ id: 0, text: '完成' }] })
+  await delay(0)
+  calls[0].reply({ translated: true, items: [{ id: 0, text: '过期' }] })
+  await delay(0)
+  assert.equal(api.show(a, body, 'Check layout').text, '完成')
+  assert.equal(calls[2].input.terminal.items[0].part, 'thinking')
+  api.show(a, body)
+  assert.equal(calls[2].signal.aborted, true)
+  api.show(b, body)
+  assert.equal(calls[3].input.terminal.sessionId, 'child')
+  api.stop()
+  assert.equal(calls[3].signal.aborted, true)
+  calls[2].reply({ translated: true, items: [{ id: 0, text: '不显示' }] })
+  calls[3].reply({ translated: true, items: [{ id: 0, text: '迟到' }] })
+  await delay(0)
+  assert.equal(api.show(b, body).status, 'pending')
+  calls[4].reply({ translated: false, error: 'External LLM model is not configured.' })
+  await delay(0)
+  assert.equal(api.show(b, body).status, 'not-configured')
+  assert.equal(api.show(a, body, 'Check layout').status, 'pending')
+  assert.equal(calls[5].input.terminal.items.length, 2)
+  calls[5].reply({ translated: true, items: [{ id: 1, text: '检查布局' }, { id: 0, text: '完成' }] })
+  await delay(0)
+  assert.equal(api.show(a, body).text, '完成')
+  state.lang = 'en'
+  api.show(a, body)
+  assert.equal(calls[6].input.targetLang, 'en')
+  scope.path = '/second'
+  assert.equal(api.prefs(a).autoTranslate, false)
+  api.show(other, body)
+  assert.equal(calls[6].signal.aborted, true)
+  assert.equal(calls[7].input.terminal.sessionId, 'other')
+  calls[6].reply({ translated: true, items: [{ id: 0, text: 'Wrong workspace' }] })
+  calls[7].reply({ translated: false, error: 'Unavailable' })
+  await delay(0)
+  assert.equal(api.show(other, body).status, 'failed')
+  assert.equal(calls.length, 8)
+  api.stop()
+})
+
+test('OMP draft and delivery updates keep the translation warning visible', () => {
+  const refresh = runInNewContext(`(() => {
+    ${terminalPanelSource()}
+    const tr = (_, en) => en;
+    const row = { key: 'child', omp: { state: 'running', canSend: true } };
+    terminalMonitor.bridge = { install: { installed: true } };
+    const status = () => ({ textContent: '', classList: { toggle() {} } });
+    const reading = status(), delivery = status();
+    const field = { value: 'draft', closest: () => ({}) };
+    const composer = { querySelector: sel => sel === 'textarea' ? field : sel === '[role="status"]' ? delivery : {} };
+    const entry = { querySelector: sel => sel === '.term-composer' ? composer :
+      sel === '[role="status"]' ? reading : composer.querySelector(sel) };
+    const toolbar = { classList: { contains: () => true }, getAttribute: () => 'Session reading options',
+      querySelector: sel => sel === '[data-term-reading-status]' ? reading : null };
+    updateTerminalReadingBar({ previousElementSibling: toolbar }, { autoTranslate: true }, { notConfigured: true });
+    return message => {
+      terminalMonitor.deliveries.set(row.key, { message });
+      updateTerminalComposer(entry, row);
+      return { reading: reading.textContent, delivery: delivery.textContent };
+    };
+  })()`)
+  const draft = refresh('')
+  assert.match(draft.reading, /Model not configured/)
+  const queued = refresh('Queued')
+  assert.equal(queued.reading, draft.reading)
+  assert.equal(queued.delivery, 'Queued')
+})
+
+test('terminal translation waits for a complete reply and discards an obsolete rich read', async () => {
+  const reads: Array<{ signal: AbortSignal; finish: (text: string) => void }> = []
+  const texts: string[] = []
+  const show = runInNewContext(`(() => {
+    ${terminalPanelSource()}
+    const getCurrentWsId = () => 'ws', getCurrentWsPath = () => '/project';
+    const tr = (_, en) => en, renderRichMessage = ({text}) => text;
+    const row = { key: 'a', omp: { sessionId: 'current', agentId: 'main' } };
+    const log = {}, fields = new Map();
+    const NodeFilter = { SHOW_TEXT: 4 };
+    const document = { createTreeWalker(root) {
+      let node = root.node = { data: root.innerHTML, parentElement: { closest() { return null } } };
+      return { nextNode() { const next = node; node = null; return next; } };
+    } };
+    const item = { firstElementChild: { _lang: state.lang }, querySelector(selector) {
+      if (!fields.has(selector)) fields.set(selector, { hasAttribute: () => false });
+      return fields.get(selector);
+    } };
+    return (message, transcript = true) => {
+      const view = beginTerminalReading(log, row, () => true, () => {});
+      item._transcript = transcript;
+      item._message = message;
+      updateTerminalMessage(item, { target: ompTarget(row.omp), scope: terminalScope() },
+        { autoTranslate: true, showThinking: false }, view, {});
+      finishTerminalReadingUpdate(view);
+      return item.querySelector('.term-original').node?.data;
+    };
+  })()`, {
+    state: { lang: 'zh-CN' }, AbortController, TextDecoder, atob,
+    readRichAsset(_asset: unknown, _scope: unknown, _compact: boolean, signal: AbortSignal) {
+      return new Promise(resolve => reads.push({ signal, finish: text => resolve({
+        mime: 'text/markdown', data: Buffer.from(text).toString('base64'),
+      }) }))
+    },
+    window: { orca: { plugin: { async request(_name: string, input: { terminal: { items: { text: string }[] } }) {
+      texts.push(input.terminal.items[0].text)
+      return { translated: true, items: [{ id: 0, text: '完整回复' }] }
+    } } } },
+  })
+  const reply = { role: 'assistant', text: 'Preview', truncated: true, richId: 'asset' }
+  show({ role: 'user', text: 'My prompt' })
+  show({ role: 'toolResult', text: 'Output' })
+  show({ role: 'assistant', text: 'Title' }, false)
+  show({ ...reply, richTruncated: true })
+  show({ ...reply, richId: undefined })
+  assert.equal(reads.length, 0)
+  for (let i = 0; i < 5; i++) show(reply)
+  assert.equal(reads.length, 1)
+  assert.deepEqual(texts, [])
+  show({ ...reply, richId: 'new' })
+  assert.equal(reads[0].signal.aborted, true)
+  reads[1].finish('Complete reply ✓')
+  reads[0].finish('Obsolete reply')
+  await delay(0)
+  show({ ...reply, richId: 'new' })
+  await delay(0)
+  assert.equal(show({ ...reply, richId: 'new' }), '完整回复')
+  assert.deepEqual(texts, ['Complete reply ✓'])
+})
+
+test('adjacent visible thoughts share one disclosure without merging past replies, images, users or tools', () => {
+  const group = runInNewContext(`(() => { ${terminalPanelSource()}\nreturn groupTerminalThoughts })()`)
+  const thought = (text: string) => ({ role: 'assistant', text: '', thinking: [text] })
+  const first = thought('**First**')
+  const combined = group([first, thought('**Second**'), { ...thought('Third'), thinkingTruncated: true },
+    { ...thought('Fourth'), text: 'Reply' }, thought('Next'), { role: 'user', text: 'Question' },
+    thought('After user'), { role: 'toolResult', text: 'Result' }, thought('After tool'),
+    { role: 'assistant', images: [{ id: 'image' }] }, thought('After image')])
+  assert.deepEqual(Array.from(combined[0].thinking), ['**First**', '**Second**', 'Third', 'Fourth'])
+  assert.equal(combined[0].text, 'Reply')
+  assert.deepEqual(Array.from(combined[0].truncatedThoughts), [2])
+  assert.deepEqual(Array.from(combined.slice(1), (msg: any) => msg.thinking?.[0] || msg.text || 'image'),
+    ['Next', 'Question', 'After user', 'Result', 'After tool', 'image', 'After image'])
+  assert.deepEqual(first.thinking, ['**First**'])
+})
+
+test('terminal panel keeps sibling order, unread state and drafts independent across visibility and workspace changes', async () => {
+  const js = terminalPanelSource()
+  const calls: string[] = []
+  let clock = 100000
+  let accepted = false
+  const pending = new Set<Function>()
+  const sessions = ['a', 'b'].map(id => ({ kind: 'sub', agentId: id, sessionId: id, bridgeId: id, parentAgentId: 'main', parentBridgeId: 'p', parentSessionId: 'root', canSend: true, messages: [{ role: 'assistant', text: id }] }))
+  const rows = [{kind:'main', agentId:'main', sessionId:'root', bridgeId:'p', terminalHandle:'term', messages:[]}, ...sessions]
+  const api = runInNewContext(`(() => {
+    ${js}
+    const getCurrentWsId = () => 'ws', getCurrentWsPath = () => 'project';
+    const $ = id => id === 'terminal-monitor' && !document.hidden ? {} : null;
+    const tr = (_, en) => en;
+    updateTerminalCard = () => terminalRows(terminalMonitor);
+    const check = checkTerminalReceipt;
+    let receipt;
+    checkTerminalReceipt = (...args) => receipt = check(...args);
+    const m = terminalMonitor;
+    m.listAt = Date.now();
+    return { m, get: () => terminalMonitor, receipt: () => receipt, startTerminalMonitor, stopTerminalMonitor, loadOmpSessions,
+      resetTerminalMonitor, selectTerminal, sendTerminalMessage, document };
+  })()`, {
+    state: { tab:'sessions', sessionTier:'terminals', status:{state:'connected'}, workspaceTerminals:[{terminalHandle:'term'}] },
+    document: { hidden:false }, Date: { now: () => clock },
+    setTimeout(fn: Function) { pending.add(fn); return fn }, clearTimeout(fn: Function) { pending.delete(fn) },
+    window: { orca: { plugin: { async request(name: string, input: Record<string, unknown>) {
+      calls.push(name)
+      if (name === 'panel.listOmpSessions') return { supported:true, install:{installed:true}, sessions: structuredClone(rows) }
+      if (name === 'panel.queueOmpMessage') return {queued:true,requestId:input.sessionId}
+      if (name === 'panel.getOmpMessageReceipt') return {found:accepted,accepted}
+      if (name === 'panel.listWorkspaceTerminals') return {available:true,terminals:[{terminalHandle:'term'}]}
+      throw new Error(name)
+    } } } },
+  })
+  await api.loadOmpSessions()
+  rows.reverse()
+  sessions[1].messages[0].text = 'changed'
+  await api.loadOmpSessions()
+  const m = api.m
+  assert.deepEqual(Array.from(m.rows.keys()), ['omp:p', 'omp:a', 'omp:b'])
+  assert.equal(m.rows.get('omp:b').depth, 1)
+  assert.equal(m.unread.has('omp:b'), true)
+  const row = m.rows.get('omp:b')
+  api.selectTerminal(row)
+  assert.equal(m.unread.has('omp:b'), false)
+  m.drafts.set(row.key, 'please check')
+  m.drafts.set('omp:a', 'other')
+  await api.sendTerminalMessage(row)
+  await api.sendTerminalMessage(row)
+  assert.equal(calls.filter(n => n === 'panel.queueOmpMessage').length, 1)
+  api.document.hidden = true
+  api.startTerminalMonitor()
+  assert.equal(pending.size, 0)
+  assert.equal(calls.includes('panel.getOmpMessageReceipt'), false)
+  clock += 22000
+  api.document.hidden = false
+  api.startTerminalMonitor()
+  await api.receipt()
+  assert.equal(m.deliveries.get(row.key).warning, true)
+  assert.equal(m.drafts.get(row.key), 'please check')
+  api.stopTerminalMonitor()
+  assert.equal(pending.size, 0)
+  await api.sendTerminalMessage(row)
+  api.selectTerminal(m.rows.get('omp:a'))
+  accepted = true
+  api.startTerminalMonitor()
+  await api.receipt()
+  assert.equal(m.drafts.has(row.key), false)
+  assert.equal(m.drafts.get('omp:a'), 'other')
+  api.resetTerminalMonitor()
+  assert.equal(api.get().drafts.size, 0)
+  assert.equal(pending.size, 0)
+})

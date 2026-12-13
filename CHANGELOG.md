@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **会话 → 终端** 按主会话和子代理分组，优先显示待回复、阻塞和未读进展。展开查看最近消息，切换代理保留各自草稿。按项目安装或更新本地扩展并重启 OMP，即可向选中的在线会话发送消息。
+- **消息与阅读器** 共用 Markdown、Mermaid、PNG、JPEG、WebP 和静态 SVG 预览。点击图片可放大、拖动；仅加载受支持的内嵌图片、本机工作区文件和 OMP 附件，不请求网络图片。
+- **会话阅读** 展开会话占满面板，收起回到原列表位置。AI 回复在左，你的消息和图片在右，留白随面板宽度调整。连续的 OMP 公开思考合并为一个 Markdown 折叠框，收起时在标题旁滚动预览最新进展，展开后短进度标签按行排列。每个会话可切换原文和译文，正文与可见思考（含折叠段落）批量翻译，关闭「显示思考」可排除思考。修正了 Orca 终端列表超时和无对话记录时的提示。
+- **Sessions → Terminals** groups agents under their parent and highlights waiting, blocked and unread activity. Expand recent messages without losing drafts when switching agents. Install or update the project extension and restart OMP to message a connected agent.
+- **Messages and readers** share Markdown, Mermaid and zoomable PNG, JPEG, WebP and static SVG previews. Only supported inline images, local workspace files and OMP attachments are loaded, never remote images.
+- **Conversation reading** fills the panel and restores the list position on collapse. AI replies stay on the left and your messages and images sit on the right, with spacing that adapts to the panel. Adjacent visible OMP thoughts share one collapsible Markdown section, with a rolling preview of the latest progress when closed and wrapping progress labels when open. Switch between Original and Translation per session. Translation includes collapsed thoughts unless you turn off Show thinking. Clearer messages explain Orca terminal timeouts and missing transcripts.
+
 ## [0.6.7] - 2026-12-11
 
 ### 简体中文

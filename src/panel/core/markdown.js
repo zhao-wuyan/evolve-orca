@@ -4,6 +4,7 @@ function isMarkdownArtifact(title, meta, text) {
   if (/\.(?:json|jsonl|yaml|yml|toml|log|txt|xml|csv|ts|js|css|html)\b/.test(hint)) return false;
   const src = String(text || '').trim();
   if (!src) return false;
+  if (/^(?:<svg\b|<img\s|```(?:svg|mermaid|mmd)\b|!\[[^\]\n]*\]\()/im.test(src)) return true;
   if (/^\s*[\[{]/.test(src)) {
     try { JSON.parse(src); return false; } catch {}
   }
@@ -26,50 +27,123 @@ function normalizeWikiLinkTarget(rawTarget) {
   return clean;
 }
 
-function renderMarkdownInline(raw, opts = {}) {
-  const enableWikilinks = opts && opts.wikilinks !== false;
-  const codeSlots = [];
-  const withPlaceholders = String(raw || '').replace(/`([^`\n]+)`/g, (_, code) => {
-    const idx = codeSlots.length;
-    codeSlots.push(`<code>${escapeHtml(code)}</code>`);
-    return `\u0000CODE${idx}\u0000`;
-  });
-  let html = escapeHtml(withPlaceholders);
-  if (enableWikilinks) {
-    html = html.replace(/\[\[([^\]|\n]+?)(?:\|([^\]\n]+?))?\]\]/g, (full, rawTarget, rawAlias) => {
-      const target = normalizeWikiLinkTarget(rawTarget);
-      if (!target) return full;
-      let display = rawAlias ? rawAlias.trim() : rawTarget.trim();
-      if (!rawAlias && typeof resolveKnowledgeNodeMeta === 'function') {
-        const meta = resolveKnowledgeNodeMeta(target);
-        if (meta && meta.label && !meta.isFallbackHash) {
-          display = shortLabel(meta.label, 42);
-        }
-      }
-      return `<button type="button" class="md-wikilink" data-open-kb="${escapeHtml(target)}" data-tip="${escapeHtml(target)}">${escapeHtml(display)}</button>`;
-    });
+// The panel and the wide reader use the same renderer. A reader is bound to the
+// workspace that created its document, never to a subsequently focused project.
+function panelMediaScope() {
+  if (typeof getCurrentWsId !== 'function' || typeof getCurrentWsPath !== 'function') return null;
+  const ws = state.status?.workspace;
+  if ((ws?.hostId && ws.hostId !== 'local') || (ws?.hostKind && ws.hostKind !== 'local')) return null;
+  const path = getCurrentWsPath();
+  return path ? { workspaceId: getCurrentWsId(), path } : null;
+}
+
+function richImageSource(src, basePath) {
+  if (/^(?:data:image\/|<svg\b)/i.test(src)) return { kind: 'inline', src };
+  if (/^(?:[a-z][\w+.-]*:|[\\/]{2})/i.test(src) && !/^(?:file:\/\/|[a-z]:[\\/])/i.test(src)) return null;
+  return { kind: 'file', path: src, basePath: basePath || '' };
+}
+
+function renderMessageImages(images, opts) {
+  if (!images?.length || typeof renderRichImage !== 'function') return '';
+  const items = images.map(image => {
+    const source = image.id && opts.target ? { kind: 'omp', target: opts.target, id: image.id }
+      : image.src && richImageSource(image.src, opts.basePath);
+    return source ? renderRichImage(source, image.alt || tr('图片', 'Image'), opts) : '';
+  }).join('');
+  return items ? `<div class="message-images">${items}</div>` : '';
+}
+
+function renderRichMessage(message, opts = {}) {
+  const options = { compact: true, wikilinks: false, ...opts };
+  const text = message.text ? renderArtifactMarkdown(message.text, options) : '';
+  return text + renderMessageImages(message.images, options);
+}
+
+function markdownLink(label, url, full) {
+  const safeLabel = escapeHtml(label);
+  const safeUrl = escapeHtml(url);
+  if (/^(?:https?:|mailto:)/i.test(url)) {
+    return `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" data-ext-url="${safeUrl}">${safeLabel}</a>`;
   }
-  html = html.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (full, label, rawUrl) => {
-    const url = rawUrl.replace(/&amp;/g, '&');
-    if (/^file:\/\//i.test(url)) {
-      let tip = url;
-      try {
-        tip = decodeURIComponent(url.replace(/^file:\/+/i, (m) => (m.length >= 8 ? '/' : '')).replace(/^\/([a-zA-Z]:\/)/, '$1'));
-      } catch {}
-      return `<button type="button" class="md-filelink" data-open-md-file="${escapeHtml(url)}" data-tip="${escapeHtml(tip)}">${label}</button>`;
+  if (!/^file:\/\//i.test(url) && /^(?:#|\/\/|[a-zA-Z][a-zA-Z0-9+.-]*:)/.test(url)) return escapeHtml(full);
+  let tip = url;
+  if (/^file:\/\//i.test(url)) {
+    try { tip = decodeURIComponent(url.replace(/^file:\/+/i, (m) => (m.length >= 8 ? '/' : '')).replace(/^\/([a-zA-Z]:\/)/, '$1')); } catch {}
+  }
+  return `<button type="button" class="md-filelink" data-open-md-file="${safeUrl}" data-tip="${escapeHtml(tip)}">${safeLabel}</button>`;
+}
+
+// Match source text only. Never run emphasis or link substitutions inside
+// generated attributes, image payloads, inline code or other interactive nodes.
+const MD_INLINE_TOKEN = /`([^`\n]+)`|\[\[([^\]|\n]+?)(?:\|([^\]\n]+?))?\]\]|(!?)\[([^\]\n]*)\]\((?:<([^>\n]+)>|((?:[^()\s]|\([^()\n]*\))+))(?:\s+"[^"\n]*")?\)|<img\s+[^>\n]*>|<svg\b[^\n]*?<\/svg\s*>/gi;
+
+function markdownImageParts(match) {
+  if (match[4] === '!') return { alt: match[5], src: match[6] || match[7] };
+  if (/^<svg\b/i.test(match[0])) return { src: match[0], alt: 'SVG' };
+  if (!/^<img\s/i.test(match[0])) return null;
+  const src = /\ssrc\s*=\s*(["'])(.*?)\1/i.exec(match[0])?.[2];
+  return src ? { src, alt: /\salt\s*=\s*(["'])(.*?)\1/i.exec(match[0])?.[2] || '' } : null;
+}
+
+// Avoid leaking XML, fenced diagrams or encoded bytes into single-line previews.
+function richMessagePreview(text) {
+  const excerpt = String(text || '').slice(0, 640)
+    .replace(/```(?:svg|mermaid|mmd)\b[\s\S]*?(?:```|$)/gi, ' ')
+    .replace(/<svg\b[\s\S]*?(?:<\/svg\s*>|$)|<img\s[^>]*(?:>|$)/gi, ' ')
+    .replace(/!\[([^\]\n]*)\]\([^\n]*(?:\)|$)/g, ' $1 ')
+    .replace(/data:image\/\S+/gi, '');
+  return stripMarkdownPreview(excerpt, 150);
+}
+
+function richMessageThumbnails(message, opts) {
+  if (!message || typeof renderRichImage !== 'function') return '';
+  const images = message.images?.slice(0, 2) || [];
+  if (images.length < 2 && message.text) {
+    const excerpt = message.text.slice(0, 1200).replace(/```([^\n]*)\n([\s\S]*?)(?:```|$)/g, (_, lang, code) =>
+      lang.trim().toLowerCase() === 'svg' ? code.replace(/\n/g, ' ') : '');
+    for (const match of excerpt.matchAll(MD_INLINE_TOKEN)) {
+      const image = markdownImageParts(match);
+      if (!image || !richImageSource(image.src)) continue;
+      if (image.alt === 'SVG' && images.some(img => img.mime === 'image/svg+xml')) continue;
+      images.push(image);
+      if (images.length === 2) break;
     }
-    if (/^(?:https?:|mailto:)/i.test(url)) {
-      return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" data-ext-url="${escapeHtml(url)}">${label}</a>`;
+  }
+  return renderMessageImages(images, opts);
+}
+
+function markdownEmphasis(text) {
+  return escapeHtml(text).replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/~~([^~\n]+?)~~/g, '<del>$1</del>')
+    .replace(/(^|[^*\w])\*([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>');
+}
+
+function renderMarkdownInline(raw, opts = {}) {
+  const line = String(raw || '');
+  let html = '', start = 0;
+  for (const match of line.matchAll(MD_INLINE_TOKEN)) {
+    html += markdownEmphasis(line.slice(start, match.index));
+    start = match.index + match[0].length;
+    const [full, code, wiki, alias, mark, label, path, url] = match;
+    if (code) html += `<code>${escapeHtml(code)}</code>`;
+    else if (wiki && opts.wikilinks !== false) {
+      const target = normalizeWikiLinkTarget(wiki);
+      let display = (alias || wiki).trim();
+      if (!alias && typeof resolveKnowledgeNodeMeta === 'function') {
+        const meta = resolveKnowledgeNodeMeta(target);
+        if (meta?.label && !meta.isFallbackHash) display = shortLabel(meta.label, 42);
+      }
+      html += target ? `<button type="button" class="md-wikilink" data-open-kb="${escapeHtml(target)}" data-tip="${escapeHtml(target)}">${escapeHtml(display)}</button>` : escapeHtml(full);
+    } else if (mark === '') html += markdownLink(label, path || url, full);
+    else {
+      const image = markdownImageParts(match);
+      if (!image || typeof renderRichImage !== 'function') { html += escapeHtml(full); continue; }
+      const source = richImageSource(image.src, opts.basePath);
+      html += source ? renderRichImage(source, image.alt || tr('图片', 'Image'), opts)
+        : `<span class="muted">${escapeHtml(image.alt || tr('图片', 'Image'))} · ${tr('不加载外部图片', 'External image not loaded')}</span>`;
     }
-    if (!url.startsWith('#') && !url.startsWith('//') && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(url)) {
-      return `<button type="button" class="md-filelink" data-open-md-file="${escapeHtml(url)}" data-tip="${escapeHtml(url)}">${label}</button>`;
-    }
-    return full;
-  });
-  html = html.replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>');
-  html = html.replace(/~~([^~\n]+?)~~/g, '<del>$1</del>');
-  html = html.replace(/(^|[^*\w])\*([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>');
-  return html.replace(/\u0000CODE(\d+)\u0000/g, (_, idx) => codeSlots[Number(idx)] || '');
+  }
+  return html + markdownEmphasis(line.slice(start));
 }
 
 function splitMarkdownTableRow(line) {
@@ -92,10 +166,11 @@ function renderArtifactMarkdown(rawText, opts = {}) {
 
   const lines = src.split('\n');
   let i = 0;
+  let scanSvg = typeof renderRichImage === 'function';
   const isSpecialStart = (ln, nextLn) => {
     const t = ln.trim();
     if (!t) return true;
-    if (/^```/.test(t)) return true;
+    if (/^```/.test(t) || (scanSvg && /^<svg\b/i.test(t))) return true;
     if (/^#{1,6}\s+/.test(t)) return true;
     if (/^(?:---+|\*\*\*+|___+)\s*$/.test(t)) return true;
     if (/^>\s?/.test(t)) return true;
@@ -111,6 +186,22 @@ function renderArtifactMarkdown(rawText, opts = {}) {
       i += 1;
       continue;
     }
+    if (scanSvg && /^<svg\b/i.test(trimmed)) {
+      let end = i;
+      while (end < lines.length && !/<\/svg\s*>/i.test(lines[end])) end++;
+      if (end < lines.length) {
+        const svg = lines.slice(i, end + 1).join('\n').trim();
+        if (/<\/svg\s*>$/i.test(svg)) {
+          blocks.push(renderRichImage({ kind: 'inline', src: svg }, 'SVG', opts));
+          i = end + 1;
+          continue;
+        }
+        blocks.push(`<p>${renderMarkdownInline(trimmed, opts)}</p>`);
+        i++;
+        continue;
+      }
+      scanSvg = false;
+    }
     const fenceMatch = /^```([^\s`]*)/.exec(trimmed);
     if (fenceMatch) {
       const lang = fenceMatch[1] || '';
@@ -120,15 +211,21 @@ function renderArtifactMarkdown(rawText, opts = {}) {
         codeLines.push(lines[i]);
         i += 1;
       }
-      if (i < lines.length) i += 1;
+      const closed = i < lines.length;
+      if (closed) i += 1;
       const codeBody = codeLines.join('\n');
-      if (lang && typeof renderDiagramBlock === 'function') {
+      if (closed && /^svg$/i.test(lang) && typeof renderRichImage === 'function' && /^<svg\b/i.test(codeBody.trim())) {
+        blocks.push(renderRichImage({ kind: 'inline', src: codeBody.trim() }, 'SVG', opts));
+        continue;
+      }
+      const allowDiagram = closed && codeBody.length <= 32768 && codeLines.length <= 400;
+      if (allowDiagram && lang && typeof renderDiagramBlock === 'function') {
         const diagramHtml = renderDiagramBlock(lang, codeBody);
         if (diagramHtml) {
           blocks.push(diagramHtml);
           continue;
         }
-      } else if (lang.toLowerCase() === 'mermaid' && typeof renderMermaidBlock === 'function') {
+      } else if (allowDiagram && lang.toLowerCase() === 'mermaid' && typeof renderMermaidBlock === 'function') {
         const diagramHtml = renderMermaidBlock(codeBody);
         if (diagramHtml) {
           blocks.push(diagramHtml);

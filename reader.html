@@ -4225,6 +4225,114 @@ justify-content: flex-start;
 transition: none;
 }
 }
+evolve-rich-image {
+display: inline-block;
+max-inline-size: 100%;
+vertical-align: middle;
+overflow-wrap: anywhere;
+}
+.rich-image-status {
+color: var(--muted-fg);
+font-size: 0.92em;
+}
+.rich-image-trigger {
+display: inline-flex;
+align-items: center;
+max-inline-size: 100%;
+min-block-size: 26px;
+appearance: none;
+background: var(--card);
+color: var(--fg);
+border: 1px solid var(--border);
+border-radius: var(--r-ctrl);
+font: inherit;
+text-align: start;
+overflow-wrap: anywhere;
+padding: 3px 8px;
+cursor: pointer;
+}
+.rich-image-trigger:hover {
+background: var(--accent);
+border-color: var(--muted-fg);
+}
+.rich-image-trigger:focus-visible {
+outline: 1.5px solid var(--primary);
+outline-offset: 1px;
+}
+.rich-image-trigger.has-thumbnail {
+display: block;
+padding: 2px;
+cursor: zoom-in;
+}
+.rich-image-trigger img {
+display: block;
+max-inline-size: min(100%, 42rem);
+max-block-size: 16rem;
+inline-size: auto;
+block-size: auto;
+object-fit: contain;
+}
+evolve-rich-image.is-compact .rich-image-trigger img {
+max-inline-size: min(100%, 13rem);
+max-block-size: 7rem;
+}
+dialog.md-mmd-lightbox {
+width: 100%;
+height: 100%;
+max-width: none;
+max-height: none;
+margin: 0;
+border: 0;
+color: var(--fg);
+}
+dialog.md-mmd-lightbox:not([open]) {
+display: none;
+}
+.md-mmd-lb-bar > .md-mermaid-badge {
+min-inline-size: 0;
+overflow: hidden;
+text-overflow: ellipsis;
+white-space: nowrap;
+}
+.md-mmd-lb-bar .md-mermaid-actions {
+flex-shrink: 0;
+}
+.md-mmd-lb-bar .md-mmd-btn {
+min-inline-size: 24px;
+min-block-size: 24px;
+}
+.md-mmd-lb-bar .md-mmd-btn:disabled {
+opacity: 0.5;
+cursor: default;
+}
+.md-mmd-lb-viewport:not(.is-ready) {
+cursor: default;
+}
+.md-mmd-lb-viewport:not(.is-ready) .md-mmd-lb-inner {
+max-inline-size: 100%;
+}
+.md-mmd-lb-viewport.is-ready {
+touch-action: none;
+}
+.md-mmd-lb-status {
+display: block;
+color: var(--muted-fg);
+text-align: center;
+overflow-wrap: anywhere;
+padding: 12px;
+}
+.rich-image-expanded {
+display: block;
+max-width: none;
+max-height: none;
+}
+@media (max-width: 420px) {
+dialog.md-mmd-lightbox { padding: 8px; }
+.md-mmd-lb-bar { padding: 6px 8px; }
+}
+@media (prefers-reduced-motion: reduce) {
+.md-mmd-lb-bar .md-mmd-btn { transition: none; }
+}
 .reader-shell {
 display: flex;
 flex-direction: column;
@@ -4985,112 +5093,152 @@ svg.style.width = `${Math.round((natW * clamped) / 100)}px`;
 svg.style.height = 'auto';
 }
 }
-function closeMermaidLightbox() {
-if (!mmdLightboxState) return;
-const { overlay } = mmdLightboxState;
-if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
-mmdLightboxState = null;
-}
-function openMermaidLightbox(block) {
-if (typeof document === 'undefined' || !document.body) return;
-const svg = block.querySelector('.md-mermaid-canvas svg');
-if (!svg) return;
-closeMermaidLightbox();
-const badgeEl = block.querySelector('.md-mermaid-badge');
-const badgeText = badgeEl ? badgeEl.textContent : 'diagram';
-const overlay = document.createElement('div');
+function openMediaLightbox({ label, trigger, image = false, onClose }) {
+if (typeof document === 'undefined' || !document.body) return null;
+mmdLightboxState?.close(false);
+const overlay = document.createElement('dialog');
 overlay.className = 'md-mmd-lightbox';
-overlay.setAttribute('role', 'dialog');
-overlay.setAttribute('aria-modal', 'true');
+overlay.setAttribute('aria-label', label);
+const button = (action, text, zh, en, cls = '') => {
+const tip = mmdEscape(mmdTr(zh, en));
+return `<button type="button" class="md-mmd-btn${cls}" data-lb-act="${action}" data-tip="${tip}" aria-label="${tip}">${text}</button>`;
+};
 overlay.innerHTML = `<div class="md-mmd-lb-panel">
     <div class="md-mmd-lb-bar">
-      <span class="md-mermaid-badge">${mmdEscape(badgeText)}</span>
+      <span class="md-mermaid-badge">${mmdEscape(label)}</span>
       <div class="md-mermaid-actions">
-        <button type="button" class="md-mmd-btn" data-lb-act="out" data-tip="${mmdEscape(mmdTr('缩小', 'Zoom out'))}">−</button>
-        <button type="button" class="md-mmd-btn md-mmd-zoom-val" data-lb-act="reset" data-tip="${mmdEscape(mmdTr('重置视图', 'Reset view'))}">100%</button>
-        <button type="button" class="md-mmd-btn" data-lb-act="in" data-tip="${mmdEscape(mmdTr('放大', 'Zoom in'))}">+</button>
-        <button type="button" class="md-mmd-btn" data-lb-act="close" data-tip="${mmdEscape(mmdTr('关闭 (Esc)', 'Close (Esc)'))}">✕</button>
+        ${button('out', '−', '缩小', 'Zoom out')}
+        ${button('reset', '100%', '重置视图', 'Reset view', ' md-mmd-zoom-val')}
+        ${button('in', '+', '放大', 'Zoom in')}
+        ${button('close', '✕', '关闭 (Esc)', 'Close (Esc)')}
       </div>
     </div>
-    <div class="md-mmd-lb-viewport">
-      <div class="md-mmd-lb-inner"></div>
-    </div>
+    <div class="md-mmd-lb-viewport"><div class="md-mmd-lb-inner"></div></div>
   </div>`;
 const inner = overlay.querySelector('.md-mmd-lb-inner');
-const cloned = svg.cloneNode(true);
-cloned.style.width = '';
-cloned.style.maxWidth = 'none';
-cloned.style.height = 'auto';
-inner.appendChild(cloned);
-document.body.appendChild(overlay);
-const st = { overlay, inner, scale: 1, tx: 0, ty: 0, dragging: false, sx: 0, sy: 0 };
-mmdLightboxState = st;
-const updateTransform = () => {
-st.inner.style.transform = `translate(${Math.round(st.tx)}px, ${Math.round(st.ty)}px) scale(${st.scale.toFixed(3)})`;
-const zEl = overlay.querySelector('.md-mmd-zoom-val');
-if (zEl) zEl.textContent = `${Math.round(st.scale * 100)}%`;
-};
 const viewport = overlay.querySelector('.md-mmd-lb-viewport');
-if (viewport && typeof viewport.getBoundingClientRect === 'function') {
-const vr = viewport.getBoundingClientRect();
-const stageEl = block.querySelector('.md-mermaid-stage');
-const natW = Number(stageEl && stageEl.dataset ? stageEl.dataset.mmdNatW : 0) || 0;
-const natH = Number(stageEl && stageEl.dataset ? stageEl.dataset.mmdNatH : 0) || 0;
-if (vr.width > 80 && vr.height > 80 && natW > 0 && natH > 0) {
-const fit = Math.min(1.25, (vr.width - 48) / natW, (vr.height - 48) / natH);
-if (fit < 1) st.scale = Math.max(0.35, fit);
+const zoomValue = overlay.querySelector('[data-lb-act="reset"]');
+const closeButton = overlay.querySelector('[data-lb-act="close"]');
+const zoomButtons = overlay.querySelectorAll('[data-lb-act]:not([data-lb-act="close"])');
+const st = { overlay, close, show, status, trigger };
+const fitFloor = image ? 0.02 : 0.35;
+let scale = 1, fit = 1, tx = 0, ty = 0, pointer = null, sx = 0, sy = 0;
+let ready = false;
+mmdLightboxState = st;
+function close(restoreFocus = true) {
+if (mmdLightboxState !== st) return;
+mmdLightboxState = null;
+overlay.close();
+overlay.remove();
+inner.replaceChildren();
+onClose?.();
+if (restoreFocus && trigger?.isConnected) trigger.focus({ preventScroll: true });
 }
+function updateTransform() {
+inner.style.transform = `translate(${Math.round(tx)}px, ${Math.round(ty)}px) scale(${scale.toFixed(3)})`;
+zoomValue.textContent = `${Math.round(scale * 100)}%`;
 }
+function reset(nextScale) {
+scale = nextScale;
+tx = ty = 0;
 updateTransform();
-overlay.addEventListener('click', (e) => {
-if (e.target === overlay) {
-closeMermaidLightbox();
-return;
 }
-const btn = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-lb-act]') : null;
-if (!btn) return;
-const act = btn.dataset.lbAct;
-if (act === 'close') closeMermaidLightbox();
-else if (act === 'in') { st.scale = Math.min(4, st.scale * 1.2); updateTransform(); }
-else if (act === 'out') { st.scale = Math.max(0.25, st.scale / 1.2); updateTransform(); }
-else if (act === 'reset') { st.scale = 1; st.tx = 0; st.ty = 0; updateTransform(); }
+function setReady(value) {
+ready = value;
+viewport.classList.toggle('is-ready', value);
+for (const control of zoomButtons) control.disabled = !value;
+}
+function show(content, width, height) {
+if (mmdLightboxState !== st) return;
+inner.replaceChildren(content);
+setReady(true);
+const { width: vw, height: vh } = viewport.getBoundingClientRect();
+fit = vw > 80 && vh > 80 && width > 0 && height > 0
+? Math.max(fitFloor, Math.min(1, (vw - 48) / width, (vh - 48) / height)) : 1;
+reset(fit);
+}
+function status(message) {
+if (mmdLightboxState !== st) return;
+const text = document.createElement('span');
+text.className = 'md-mmd-lb-status';
+text.setAttribute('role', 'status');
+text.textContent = message;
+inner.replaceChildren(text);
+setReady(false);
+reset(1);
+}
+function zoom(factor) {
+if (!ready) return;
+scale = Math.max(Math.min(0.25, fit), Math.min(4, scale * factor));
+updateTransform();
+}
+overlay.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
+overlay.addEventListener('click', (e) => {
+e.stopPropagation();
+if (e.target === overlay) return close();
+const act = e.target?.closest?.('[data-lb-act]')?.dataset.lbAct;
+if (act === 'close') close();
+else if (act === 'in') zoom(1.2);
+else if (act === 'out') zoom(1 / 1.2);
+else if (act === 'reset') reset(image ? fit : 1);
 });
-if (viewport) {
 viewport.addEventListener('wheel', (e) => {
 e.preventDefault();
-const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
-st.scale = Math.max(0.25, Math.min(4, st.scale * factor));
-updateTransform();
+if (e.deltaY) zoom(e.deltaY < 0 ? 1.12 : 1 / 1.12);
 }, { passive: false });
 viewport.addEventListener('pointerdown', (e) => {
-if (e.button !== 0) return;
-st.dragging = true;
-st.sx = e.clientX - st.tx;
-st.sy = e.clientY - st.ty;
+if (!ready || e.button !== 0 || pointer !== null) return;
+pointer = e.pointerId;
+sx = e.clientX - tx;
+sy = e.clientY - ty;
 viewport.classList.add('is-dragging');
-if (typeof viewport.setPointerCapture === 'function') {
-try { viewport.setPointerCapture(e.pointerId); } catch {}
-}
+viewport.setPointerCapture(pointer);
 });
 viewport.addEventListener('pointermove', (e) => {
-if (!st.dragging) return;
-st.tx = e.clientX - st.sx;
-st.ty = e.clientY - st.sy;
+if (e.pointerId !== pointer) return;
+tx = e.clientX - sx;
+ty = e.clientY - sy;
 updateTransform();
 });
-const endDrag = () => {
-if (!st.dragging) return;
-st.dragging = false;
+const endDrag = (e) => {
+if (e.pointerId !== pointer) return;
+pointer = null;
 viewport.classList.remove('is-dragging');
 };
 viewport.addEventListener('pointerup', endDrag);
 viewport.addEventListener('pointercancel', endDrag);
+viewport.addEventListener('lostpointercapture', endDrag);
+setReady(false);
+document.body.appendChild(overlay);
+overlay.showModal();
+closeButton.focus({ preventScroll: true });
+return st;
 }
+function closeMediaLightboxIn(root) {
+if (!root || (mmdLightboxState?.trigger && root.contains(mmdLightboxState.trigger))) {
+mmdLightboxState?.close(false);
+}
+}
+function openMermaidLightbox(block, trigger) {
+const svg = block.querySelector('.md-mermaid-canvas svg');
+if (!svg) return;
+const badge = block.querySelector('.md-mermaid-badge');
+const stage = block.querySelector('.md-mermaid-stage');
+const lightbox = openMediaLightbox({ label: badge?.textContent || 'diagram', trigger });
+if (!lightbox) return;
+const cloned = svg.cloneNode(true);
+cloned.style.width = '';
+cloned.style.maxWidth = 'none';
+cloned.style.height = 'auto';
+lightbox.show(cloned, Number(stage?.dataset.mmdNatW), Number(stage?.dataset.mmdNatH));
 }
 function initMermaidInteractions() {
 if (mmdInteractionsBound) return;
 if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
 mmdInteractionsBound = true;
+document.addEventListener('visibilitychange', () => {
+if (document.hidden) closeMediaLightboxIn();
+});
 document.addEventListener('click', (e) => {
 const btn = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-mmd-action]') : null;
 if (!btn) return;
@@ -5123,7 +5271,7 @@ applyMermaidBlockZoom(block, 100);
 return;
 }
 if (act === 'expand') {
-openMermaidLightbox(block);
+openMermaidLightbox(block, btn);
 return;
 }
 if (act === 'copy') {
@@ -5140,412 +5288,1132 @@ btn.textContent = mmdTr('复制', 'Copy');
 }
 }
 });
+let consumedEscape = false;
 document.addEventListener('keydown', (e) => {
-if (e.key === 'Escape' && mmdLightboxState) {
+if (e.key !== 'Escape') return;
+if (!mmdLightboxState && !(e.repeat && consumedEscape)) {
+consumedEscape = false;
+return;
+}
+consumedEscape = true;
 e.preventDefault();
-closeMermaidLightbox();
+e.stopImmediatePropagation();
+mmdLightboxState?.close();
+}, true);
+document.addEventListener('keyup', (e) => {
+if (e.key === 'Escape') consumedEscape = false;
+}, true);
+}
+initMermaidInteractions();
+const RICH_PREVIEW_BYTES = 128 * 1024;
+const RICH_TEXT_BYTES = 256 * 1024;
+const RICH_IMAGE_BYTES = 5 * 1024 * 1024;
+const RICH_RASTER_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+const RICH_SVG_TYPE = 'image/svg+xml';
+const RICH_TEXT_TYPES = new Set(['text/markdown', 'text/plain']);
+const RICH_FAILURES = new Set(['unavailable', 'changed', 'unsupported', 'large']);
+function createRichLimiter(limit) {
+const queue = [];
+let active = 0;
+function drain() {
+while (active < limit && queue.length) {
+const job = queue.shift();
+job.signal?.removeEventListener('abort', job.cancel);
+active++;
+void job.run().then(job.resolve, job.reject).finally(() => {
+active--;
+drain();
+});
+}
+}
+return (run, signal) => new Promise((resolve, reject) => {
+if (signal?.aborted) return reject(new Error('unavailable'));
+const job = { run, signal, resolve, reject, cancel() {
+queue.splice(queue.indexOf(job), 1);
+reject(new Error('unavailable'));
+} };
+signal?.addEventListener('abort', job.cancel, { once: true });
+queue.push(job);
+drain();
+});
+}
+const queueRichRead = createRichLimiter(3);
+const queueRichImage = createRichLimiter(2);
+function richByteLimit(mime, preview) {
+const limit = RICH_RASTER_TYPES.has(mime) ? RICH_IMAGE_BYTES
+: mime === RICH_SVG_TYPE || RICH_TEXT_TYPES.has(mime) ? RICH_TEXT_BYTES : 0;
+return preview ? Math.min(limit, RICH_PREVIEW_BYTES) : limit;
+}
+function richBase64Length(data) {
+if (typeof data !== 'string' || data.length % 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) {
+throw new Error('unsupported');
+}
+return data.length * 0.75 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0);
+}
+async function readRichAsset(source, scope, preview = false, signal) {
+if (signal?.aborted) throw new Error('unavailable');
+if (source?.kind === 'inline') return decodeInlineRichAsset(source.src, preview);
+if ((source?.kind !== 'file' && source?.kind !== 'omp') || !scope?.workspaceId || !scope.path) {
+throw new Error('unavailable');
+}
+return queueRichRead(async () => {
+let offset = 0;
+let first;
+let chunks;
+do {
+if (signal?.aborted) throw new Error('unavailable');
+const input = { scope, source, preview };
+if (first) Object.assign(input, { offset, revision: first.revision });
+let reply;
+try {
+reply = await window.orca.plugin.request('panel.readRichAsset', input, { timeoutMs: 10000 });
+} catch {
+throw new Error('unavailable');
+}
+if (signal?.aborted) throw new Error('unavailable');
+if (reply?.ok !== true) throw new Error(RICH_FAILURES.has(reply?.reason) ? reply.reason : 'unavailable');
+if (first && (reply.revision !== first.revision || reply.mime !== first.mime || reply.total !== first.total)) {
+throw new Error('changed');
+}
+const limit = richByteLimit(reply.mime, preview);
+if (!limit || !Number.isSafeInteger(reply.total) || reply.total < 0 || typeof reply.revision !== 'string' || !reply.revision) {
+throw new Error('unsupported');
+}
+if (reply.total > limit) throw new Error('large');
+if (typeof reply.data !== 'string' || reply.data.length > 4 * Math.ceil((reply.total - offset) / 3)) {
+throw new Error('unsupported');
+}
+const size = richBase64Length(reply.data);
+offset += size;
+if (offset > reply.total || (offset < reply.total && (!size || size % 3 || reply.data.endsWith('=')))) {
+throw new Error('unsupported');
+}
+if (!first && offset === reply.total) return { mime: reply.mime, data: reply.data };
+first ??= reply;
+(chunks ??= []).push(reply.data);
+} while (offset < first.total);
+return { mime: first.mime, data: chunks.join('') };
+}, signal);
+}
+function richEncodeBytes(bytes) {
+let binary = '';
+for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+return btoa(binary);
+}
+function richDataUrl(src) {
+return /^data:(image\/(?:png|jpeg|webp|svg\+xml))(?:;charset=utf-8)?(;base64)?,/i.exec(src);
+}
+function decodeInlineRichAsset(src, preview) {
+if (typeof src !== 'string') throw new Error('unsupported');
+const dataUrl = richDataUrl(src);
+const mime = dataUrl ? dataUrl[1].toLowerCase() : RICH_SVG_TYPE;
+const limit = richByteLimit(mime, preview);
+if (dataUrl?.[2]) {
+const start = dataUrl[0].length;
+if (src.length - start > 4 * Math.ceil(limit / 3)) throw new Error('large');
+const data = src.slice(start);
+if (richBase64Length(data) > limit) throw new Error('large');
+return { mime, data };
+}
+if (!dataUrl && !/^\s*(?:<\?xml\s|<svg[\s/>])/.test(src)) throw new Error('unsupported');
+const start = dataUrl?.[0].length ?? 0;
+if (src.length - start > (dataUrl ? 3 : 1) * limit) throw new Error('large');
+if (mime !== RICH_SVG_TYPE) {
+const encoded = src.slice(start);
+if (/%(?![\da-f]{2})|[^\x21-\x7e]/i.test(encoded)) throw new Error('unsupported');
+const raw = encoded.replace(/%([\da-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+if (raw.length > limit) throw new Error('large');
+return { mime, data: btoa(raw) };
+}
+let text;
+try {
+text = dataUrl ? decodeURIComponent(src.slice(start)) : src;
+} catch {
+throw new Error('unsupported');
+}
+const bytes = new TextEncoder().encode(text);
+if (bytes.length > limit) throw new Error('large');
+return { mime, data: richEncodeBytes(bytes) };
+}
+function richDimensions(width, height) {
+if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) throw new Error('unsupported');
+if (width > 8192 || height > 8192 || width * height > 24 * 1024 * 1024) throw new Error('large');
+return { width, height };
+}
+function richRasterDimensions(mime, raw) {
+const byte = (i) => raw.charCodeAt(i);
+const be16 = (i) => byte(i) * 256 + byte(i + 1);
+const be32 = (i) => be16(i) * 65536 + be16(i + 2);
+const le16 = (i) => byte(i) + 256 * byte(i + 1);
+const le24 = (i) => le16(i) + 65536 * byte(i + 2);
+const le32 = (i) => le16(i) + 65536 * le16(i + 2);
+if (mime === 'image/png' && raw.startsWith('\x89PNG\r\n\x1a\n') && be32(8) === 13 && raw.startsWith('IHDR', 12)) {
+let hasData = false;
+for (let p = 33; p + 12 <= raw.length;) {
+const end = p + 12 + be32(p);
+if (end > raw.length || raw.startsWith('acTL', p + 4)) break;
+if (raw.startsWith('IDAT', p + 4)) hasData = true;
+if (raw.startsWith('IEND', p + 4) && hasData) return richDimensions(be32(16), be32(20));
+p = end;
+}
+}
+if (mime === 'image/jpeg' && raw.startsWith('\xff\xd8')) {
+for (let p = 2; p < raw.length && byte(p++) === 0xff;) {
+while (byte(p) === 0xff) p++;
+const tag = byte(p++);
+const length = be16(p);
+if (tag === 0xda || !(length >= 2 && p + length <= raw.length)) break;
+if (tag >= 0xc0 && tag <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(tag) && length >= 8) {
+return richDimensions(be16(p + 5), be16(p + 3));
+}
+p += length;
+}
+}
+if (mime === 'image/webp' && raw.startsWith('RIFF') && raw.startsWith('WEBP', 8) && le32(4) === raw.length - 8) {
+let canvas;
+let bitmap;
+let p = 12;
+for (; p + 8 <= raw.length;) {
+const tag = raw.slice(p, p + 4);
+const size = le32(p + 4);
+const start = p + 8;
+p = start + size + size % 2;
+if (p > raw.length || tag === 'ANIM' || tag === 'ANMF') throw new Error('unsupported');
+if (tag === 'VP8X' && size === 10 && start === 20 && !(byte(start) & 2)) {
+canvas = richDimensions(le24(start + 4) + 1, le24(start + 7) + 1);
+} else if (tag === 'VP8 ' && size >= 10 && raw.startsWith('\x9d\x01\x2a', start + 3) && !bitmap) {
+bitmap = richDimensions(le16(start + 6) & 0x3fff, le16(start + 8) & 0x3fff);
+} else if (tag === 'VP8L' && size >= 5 && byte(start) === 0x2f && !bitmap) {
+const dimensions = le32(start + 1);
+bitmap = richDimensions((dimensions & 0x3fff) + 1, ((dimensions >>> 14) & 0x3fff) + 1);
+} else if (tag === 'VP8X' || tag === 'VP8 ' || tag === 'VP8L') {
+throw new Error('unsupported');
+}
+}
+if (p === raw.length && bitmap && (!canvas || (canvas.width === bitmap.width && canvas.height === bitmap.height))) return bitmap;
+}
+throw new Error('unsupported');
+}
+const RICH_SVG_NS = 'http://www.w3.org/2000/svg';
+const RICH_SVG_TAGS = new Set('svg g defs path rect circle ellipse line polyline polygon text tspan title desc linearGradient radialGradient stop marker clipPath'.split(' '));
+const RICH_SVG_GEOMETRY = new Set(('viewBox width height x y x1 x2 y1 y2 cx cy r rx ry fx fy fr dx dy points d pathLength ' +
+'stroke-width stroke-dasharray stroke-dashoffset stroke-miterlimit stroke-opacity fill-opacity opacity stop-opacity ' +
+'font-size letter-spacing word-spacing textLength rotate transform gradientTransform refX refY markerWidth markerHeight offset').split(' '));
+const RICH_SVG_PRESENTATION = new Set(('preserveAspectRatio fill-rule clip-rule stroke-linejoin stroke-linecap vector-effect ' +
+'text-anchor dominant-baseline alignment-baseline font-family font-style font-weight lengthAdjust ' +
+'gradientUnits spreadMethod markerUnits orient clipPathUnits shape-rendering text-rendering').split(' '));
+const RICH_SVG_PAINT = new Set(['color', 'fill', 'stroke', 'stop-color']);
+const RICH_SVG_REFS = new Set(['marker-start', 'marker-mid', 'marker-end', 'clip-path']);
+const RICH_SVG_STYLE = new Set([...RICH_SVG_PAINT, ...RICH_SVG_REFS, ...RICH_SVG_PRESENTATION,
+...Array.from(RICH_SVG_GEOMETRY).filter(name => /^(?:stroke-|fill-|font-|opacity$|stop-|letter-|word-)/.test(name))]);
+const RICH_SVG_NUMBER = /[+-]?(?:\d*\.\d+|\d+\.?\d*)(?:e[+-]?\d+)?/gi;
+const RICH_PALETTE = ['#60a5fa', '#34d399', '#fbbf24', '#a78bfa', '#f472b6', '#38bdf8'];
+const RICH_THEME = { fg: '--fg', accent: '--primary', muted: '--muted-fg', surface: '--card', border: '--border',
+success: '--ok', warning: '--warn', error: '--danger' };
+const RICH_SVG_THEME_VAR = /^var\(\s*--(fg|accent|muted|surface|border|success|warning|error|c[1-6])\s*\)$/;
+const RICH_COLOR = /^(?:#[0-9a-f]{3,8}|[a-z]+|(?:rgba?|hsla?|oklch|oklab|lab|lch|color)\([\w.+%/,\s-]+\))$/i;
+const RICH_LOCAL_REF = /^url\(\s*(['"]?)#([\w.:-]{1,80})\1\s*\)$/;
+function richSvgPaint(value) {
+return RICH_COLOR.test(value) && CSS.supports('color', value);
+}
+function sanitizeRichSvg(raw, themeOwner) {
+if (/<!(?:DOCTYPE|ENTITY)\b/i.test(raw) || /<\?(?!xml\s)/i.test(raw)) throw new Error('unsupported');
+const root = new DOMParser().parseFromString(raw, 'image/svg+xml').documentElement;
+if (root.localName !== 'svg' || (root.namespaceURI !== null && root.namespaceURI !== RICH_SVG_NS)) {
+throw new Error('unsupported');
+}
+const output = document.implementation.createDocument(RICH_SVG_NS, 'svg');
+const sanitized = output.documentElement;
+const references = new Map();
+const targets = new Map();
+const colors = new Map();
+let computed;
+let count = 0;
+let commands = 0;
+let markers = 0;
+let markerNodes = 0;
+let markerCommands = 0;
+let clipCommands = 0;
+let referencedCommands = 0;
+let usesCurrentColor = false;
+function paint(value) {
+const key = RICH_SVG_THEME_VAR.exec(value)?.[1];
+if (!key) return richSvgPaint(value) ? value : '';
+if (!colors.has(key)) {
+computed ??= getComputedStyle(themeOwner || document.documentElement);
+const fallback = key[0] === 'c' ? RICH_PALETTE[Number(key[1]) - 1] : '';
+const color = computed.getPropertyValue(`--${key}`).trim();
+const alias = computed.getPropertyValue(RICH_THEME[key] ?? `--${key}`).trim();
+const mapped = key === 'accent' || key === 'muted' ? alias : color;
+colors.set(key, richSvgPaint(mapped) ? mapped : richSvgPaint(alias) ? alias : fallback);
+}
+return colors.get(key);
+}
+function setAttribute(dest, name, value, definition) {
+const color = RICH_SVG_PAINT.has(name);
+const reference = RICH_SVG_REFS.has(name);
+if (color || reference) {
+const local = definition ? null : RICH_LOCAL_REF.exec(value);
+const strokeOrFill = name === 'fill' || name === 'stroke';
+if (local && (reference || strokeOrFill)) {
+let refs = references.get(dest);
+if (!refs) references.set(dest, refs = new Map());
+refs.set(name, local[2]);
+} else {
+const lower = value.toLowerCase();
+const safe = (strokeOrFill || reference) && lower === 'none' ? 'none'
+: strokeOrFill && (lower === 'context-fill' || lower === 'context-stroke') ? lower
+: color ? paint(value) : '';
+if (safe) {
+references.get(dest)?.delete(name);
+usesCurrentColor ||= safe.toLowerCase() === 'currentcolor';
+dest.setAttribute(name, safe);
+}
+}
+return;
+}
+if (RICH_SVG_PRESENTATION.has(name)) {
+if (value.length <= 120 && /^[\p{L}\d.,%\s'"+-]+$/u.test(value)) dest.setAttribute(name, value);
+return;
+}
+if (!RICH_SVG_GEOMETRY.has(name) || !value || value.length > 65536 || !/^[\w.,%()+\s-]+$/.test(value)) return;
+if (name === 'd' || name === 'points') {
+commands += value.length;
+if (definition === 'marker') markerCommands += value.length;
+if (definition === 'clipPath') clipCommands += value.length;
+if (commands > 100 * 1024 || markerCommands > 4096 || clipCommands > 12 * 1024) throw new Error('large');
+}
+for (const match of value.matchAll(RICH_SVG_NUMBER)) {
+if (Math.abs(Number(match[0])) > 100000) throw new Error('large');
+}
+dest.setAttribute(name, value);
+}
+function copy(src, dest, depth, definition) {
+if (++count > 2500 || depth > 24) throw new Error('large');
+if (dest.localName === 'marker') {
+if (++markers > 24) throw new Error('large');
+definition = 'marker';
+} else if (dest.localName === 'clipPath') {
+definition = 'clipPath';
+}
+if (definition === 'marker' && ++markerNodes > 96) throw new Error('large');
+for (const { name, value, namespaceURI } of src.attributes) {
+const trimmed = value.trim();
+if (namespaceURI === 'http://www.w3.org/XML/1998/namespace' && name === 'xml:space' &&
+(trimmed === 'default' || trimmed === 'preserve')) {
+dest.setAttributeNS(namespaceURI, name, trimmed);
+} else if (namespaceURI === null) {
+if (name === 'id' && /^[\w.:-]{1,80}$/.test(trimmed) && !targets.has(trimmed)) {
+targets.set(trimmed, dest.localName);
+dest.setAttribute('id', trimmed);
+} else if (name !== 'style') {
+setAttribute(dest, name, trimmed, definition);
+}
+}
+}
+const style = src.getAttribute('style');
+if (style) {
+for (const declaration of style.split(';')) {
+const colon = declaration.indexOf(':');
+if (colon < 0) continue;
+const property = declaration.slice(0, colon).trim();
+const val = declaration.slice(colon + 1).trim();
+if (RICH_SVG_STYLE.has(property)) setAttribute(dest, property, val, definition);
+else if (depth === 0 && (property === 'background' || property === 'background-color')) {
+const safe = paint(val);
+if (safe) dest.setAttribute('style', `background-color:${safe}`);
+}
+}
+}
+if (dest.localName === 'marker') {
+for (const position of ['start', 'mid', 'end']) dest.setAttribute(`marker-${position}`, 'none');
+}
+for (const child of src.childNodes) {
+if ((child.nodeType === 3 || child.nodeType === 4) && /^(?:text|tspan|title|desc)$/.test(src.localName)) {
+dest.appendChild(output.createTextNode(child.nodeValue));
+} else if (child.nodeType === 1 && child.namespaceURI === root.namespaceURI && RICH_SVG_TAGS.has(child.localName)) {
+if ((child.localName === 'svg') || (definition && !/^(?:g|path|rect|circle|ellipse|line|polyline|polygon)$/.test(child.localName))) continue;
+const node = output.createElementNS(RICH_SVG_NS, child.localName);
+copy(child, node, depth + 1, definition);
+dest.appendChild(node);
+}
+}
+}
+copy(root, sanitized, 0, '');
+if (usesCurrentColor && !sanitized.hasAttribute('color')) {
+const fg = paint('var(--fg)');
+if (fg) sanitized.setAttribute('color', fg);
+}
+for (const [dest, refs] of references) {
+for (const [name, id] of refs) {
+const target = targets.get(id);
+if (name.startsWith('marker-') ? target !== 'marker' : name === 'clip-path' ? target !== 'clipPath'
+: target !== 'linearGradient' && target !== 'radialGradient') continue;
+if (name === 'marker-mid') {
+if (!/^(?:path|polyline|polygon)$/.test(dest.localName)) continue;
+referencedCommands += (dest.getAttribute('d') ?? dest.getAttribute('points') ?? '').length;
+if (referencedCommands > 8192) throw new Error('large');
+}
+dest.setAttribute(name, `url(#${id})`);
+}
+}
+const vb = (sanitized.getAttribute('viewBox') ?? '').trim().split(/[\s,]+/).map(Number);
+const validViewBox = vb.length === 4 && vb.every(Number.isFinite) && vb[2] > 0 && vb[3] > 0;
+if (!validViewBox) sanitized.removeAttribute('viewBox');
+const px = (attr) => {
+const value = sanitized.getAttribute(attr);
+return value && /^\d*\.?\d+(?:px)?$/.test(value) ? parseFloat(value) : undefined;
+};
+const widthAttr = px('width');
+const heightAttr = px('height');
+const ratio = validViewBox ? vb[2] / vb[3] : 0;
+const size = richDimensions(widthAttr ?? (heightAttr && ratio ? heightAttr * ratio : validViewBox ? vb[2] : 300),
+heightAttr ?? (widthAttr && ratio ? widthAttr / ratio : validViewBox ? vb[3] : 150));
+sanitized.setAttribute('width', String(size.width));
+sanitized.setAttribute('height', String(size.height));
+return { ...size, src: `data:${RICH_SVG_TYPE},${encodeURIComponent(new XMLSerializer().serializeToString(sanitized))}` };
+}
+function validateRichImage(asset, owner) {
+if (!RICH_RASTER_TYPES.has(asset.mime) && asset.mime !== RICH_SVG_TYPE) throw new Error('unsupported');
+const raw = atob(asset.data);
+if (asset.mime === RICH_SVG_TYPE) {
+const bytes = Uint8Array.from(raw, c => c.charCodeAt(0));
+try {
+return sanitizeRichSvg(new TextDecoder('utf-8', { fatal: true }).decode(bytes), owner);
+} catch (error) {
+throw new Error(error.message === 'large' ? 'large' : 'unsupported');
+}
+}
+const size = richRasterDimensions(asset.mime, raw);
+return { ...size, src: `data:${asset.mime};base64,${asset.data}` };
+}
+function richImageLabel(alt, reason) {
+let message;
+switch (reason) {
+case 'loading': message = tr('正在加载图片…', 'Loading image…'); break;
+case 'offer': message = tr('打开大图', 'Open large image'); break;
+case 'large': message = tr('图片超出预览限制', 'Image exceeds preview limits'); break;
+case 'unsupported': message = tr('不支持此图片', 'Unsupported image'); break;
+case 'changed': message = tr('图片已更改', 'Image changed'); break;
+case 'open': message = tr('查看图片', 'View image'); break;
+default: message = tr('图片不可用', 'Image unavailable');
+}
+return alt ? `${message} · ${alt}` : message;
+}
+function renderRichImage(source, alt, opts = {}) {
+const label = String(alt ?? '').slice(0, 240);
+const scope = opts.scope ?? null;
+const css = opts.compact ? ' class="is-compact"' : '';
+const fallback = (reason) => `<span class="rich-image-status" data-rich-state="${reason}">${escapeHtml(richImageLabel(label, reason))}</span>`;
+if (source?.kind !== 'file' && source?.kind !== 'omp' && source?.kind !== 'inline') return fallback('unsupported');
+if (source.kind !== 'inline' && (!scope?.path || !scope.workspaceId)) return fallback('unavailable');
+if (source.kind === 'inline') {
+if (typeof source.src !== 'string') return fallback('unsupported');
+const url = richDataUrl(source.src);
+if (!url && !/^\s*(?:<\?xml\s|<svg[\s/>])/.test(source.src)) return fallback('unsupported');
+const limit = richByteLimit(url ? url[1].toLowerCase() : RICH_SVG_TYPE, false);
+const payloadSize = source.src.length - (url?.[0].length ?? 0);
+if (payloadSize > (url?.[2] ? 4 * Math.ceil(limit / 3) : url ? 3 * limit : limit)) return fallback('large');
+}
+if (typeof customElements === 'undefined' || !customElements.get('evolve-rich-image')) return fallback('unavailable');
+return `<evolve-rich-image${css} data-input="${escapeHtml(JSON.stringify({ source, scope, label }))}">${fallback('loading')}</evolve-rich-image>`;
+}
+const richMediaElements = new Set();
+let richPreviewObserver;
+function disposeRichMedia(root) {
+closeMediaLightboxIn(root);
+for (const item of richMediaElements) {
+if (!root || root.contains(item)) item.release(true);
+}
+}
+if (typeof document !== 'undefined' && typeof HTMLElement !== 'undefined' && typeof customElements !== 'undefined' &&
+!customElements.get('evolve-rich-image')) {
+customElements.define('evolve-rich-image', class extends HTMLElement {
+connectedCallback() {
+if (this.disposed || richMediaElements.has(this)) return;
+richMediaElements.add(this);
+queueMicrotask(() => {
+if (!this.isConnected || this.disposed) return;
+if (!this.input) {
+try { this.input = JSON.parse(this.getAttribute('data-input')); } catch { return; }
+this.removeAttribute('data-input');
+}
+if (!this.input?.source) return;
+if (!this.firstChild) this.showStatus('loading');
+this.schedulePreview();
+});
+}
+disconnectedCallback() {
+this.release();
+}
+schedulePreview() {
+if (!this.input?.source || document.hidden || this.mode || this.pending) return;
+if (typeof IntersectionObserver === 'undefined') {
+void this.preview();
+return;
+}
+richPreviewObserver ??= new IntersectionObserver(entries => {
+for (const { target, isIntersecting } of entries) {
+if (isIntersecting && target.isConnected && richMediaElements.has(target)) {
+richPreviewObserver.unobserve(target);
+void target.preview();
+}
+}
+});
+richPreviewObserver.observe(this);
+}
+release(permanent = false) {
+richPreviewObserver?.unobserve(this);
+richMediaElements.delete(this);
+this.suspend();
+this.previewAsset = null;
+this.mode = null;
+this.disposed ||= permanent;
+if (permanent) {
+this.input = null;
+this.removeAttribute('data-input');
+}
+this.replaceChildren();
+}
+suspend() {
+this.lightbox?.close(false);
+this.lightbox = null;
+this.pending?.abort();
+this.pending = null;
+this.fullAsset = null;
+this.fullFailure = null;
+}
+showStatus(reason) {
+const status = document.createElement('span');
+status.className = 'rich-image-status';
+status.dataset.richState = reason;
+status.textContent = richImageLabel(this.input.label, reason);
+this.replaceChildren(status);
+}
+makeImage(asset) {
+const img = document.createElement('img');
+img.alt = this.input.label;
+img.draggable = false;
+img.decoding = 'async';
+img.width = Math.round(asset.width);
+img.height = Math.round(asset.height);
+img.src = asset.src;
+return img;
+}
+showButton(asset) {
+const button = document.createElement('button');
+const reason = asset ? 'open' : 'offer';
+button.type = 'button';
+button.className = `rich-image-trigger${asset ? ' has-thumbnail' : ''}`;
+button.dataset.richAction = reason;
+button.setAttribute('aria-label', richImageLabel(this.input.label, reason));
+if (asset) button.appendChild(asset.img);
+else button.textContent = richImageLabel(this.input.label, reason);
+button.addEventListener('click', (e) => {
+e.stopPropagation();
+this.open(button);
+});
+this.replaceChildren(button);
+}
+load(preview, controller) {
+const { signal } = controller;
+return queueRichImage(async () => {
+const { source, scope } = this.input;
+let payload;
+try {
+payload = await readRichAsset(source, scope, preview, signal);
+} catch (error) {
+if (preview && error.message === 'large') throw new Error('offer');
+throw error;
+}
+if (signal.aborted) throw new Error('unavailable');
+const asset = validateRichImage(payload, this);
+if (preview && asset.width * asset.height > 4 * 1024 * 1024) throw new Error('offer');
+const img = this.makeImage(asset);
+const clearImage = () => img.removeAttribute('src');
+signal.addEventListener('abort', clearImage, { once: true });
+try {
+await img.decode();
+} catch {
+throw new Error('unsupported');
+} finally {
+signal.removeEventListener('abort', clearImage);
+}
+if (signal.aborted) throw new Error('unavailable');
+const size = richDimensions(img.naturalWidth, img.naturalHeight);
+if (preview && size.width * size.height > 4 * 1024 * 1024) throw new Error('offer');
+return { src: asset.src, ...size, img };
+}, signal);
+}
+async preview() {
+if (document.hidden || this.mode || this.pending) return;
+const controller = this.pending = new AbortController();
+try {
+const asset = await this.load(true, controller);
+if (this.pending !== controller) return;
+this.previewAsset = asset;
+this.mode = 'preview';
+this.showButton(asset);
+} catch (error) {
+if (this.pending !== controller) return;
+if (error.message === 'offer') {
+this.mode = 'offer';
+this.showButton(null);
+} else {
+this.mode = 'failed';
+this.showStatus(error.message);
+}
+} finally {
+if (this.pending === controller) this.pending = null;
+}
+}
+open(trigger) {
+if (document.hidden || !this.isConnected) return;
+const label = this.input.label || tr('图片预览', 'Image preview');
+const lightbox = this.lightbox = openMediaLightbox({ label, trigger, image: true, onClose: () => {
+this.lightbox = null;
+} });
+if (!lightbox) return;
+const cached = this.previewAsset || this.fullAsset;
+if (cached) this.showInLightbox(cached);
+else if (this.fullFailure) lightbox.status(richImageLabel(this.input.label, this.fullFailure));
+else {
+lightbox.status(richImageLabel('', 'loading'));
+if (!this.pending) void this.loadFull();
+}
+}
+showInLightbox(asset) {
+if (!this.lightbox?.overlay.isConnected) return;
+const img = this.makeImage(asset);
+img.className = 'rich-image-expanded';
+this.lightbox.show(img, asset.width, asset.height);
+}
+async loadFull() {
+const controller = this.pending = new AbortController();
+try {
+const { src, width, height } = await this.load(false, controller);
+if (this.pending !== controller) return;
+this.fullAsset = { src, width, height };
+this.showInLightbox(this.fullAsset);
+} catch (error) {
+if (this.pending !== controller) return;
+this.fullFailure = RICH_FAILURES.has(error.message) ? error.message : 'unsupported';
+this.lightbox?.status(richImageLabel(this.input.label, this.fullFailure));
+} finally {
+if (this.pending === controller) this.pending = null;
+}
+}
+});
+document.addEventListener('visibilitychange', () => {
+for (const item of richMediaElements) {
+if (document.hidden) {
+richPreviewObserver?.unobserve(item);
+item.suspend();
+} else {
+item.schedulePreview();
+}
 }
 });
 }
-initMermaidInteractions();
 function isMarkdownArtifact(title, meta, text) {
 const hint = `${title || ''} ${meta || ''}`.toLowerCase();
 if (/\.(?:md|markdown|mdx)\b/.test(hint)) return true;
 if (/\.(?:json|jsonl|yaml|yml|toml|log|txt|xml|csv|ts|js|css|html)\b/.test(hint)) return false;
 const src = String(text || '').trim();
 if (!src) return false;
-if (/^\s*[\[{]/.test(src)) {
-try { JSON.parse(src); return false; } catch {}
+if (/^(?:<svg\b|<img\s|```(?:svg|mermaid|mmd)\b|!\[[^\]\n]*\]\()/im.test(src)) return true;
+  if (/^\s*[\[{]/.test(src)) {
+    try { JSON.parse(src); return false; } catch {}
+  }
+  if (/^---\r?\n[\s\S]+?\r?\n---\r?\n[\s\S]*^#{1,6}\s+/m.test(src)) return true;
+  let signals = 0;
+  if (/^#{1,6}\s+\S/m.test(src)) signals += 2;
+  if (/^```/m.test(src)) signals += 1;
+if (/^\s*[-*+]\s+\S/m.test(src)) signals += 1;
+if (/^\s*\d+\.\s+\S/m.test(src)) signals += 1;
+if (/\*\*[^*\n]+\*\*/.test(src)) signals += 1;
+if (/`[^`\n]+`/.test(src)) signals += 1;
+  return signals >= 2;
 }
-if (/^---\r?\n[\s\S]+?\r?\n---\r?\n[\s\S]*^#{1,6}\s+/m.test(src)) return true;
-let signals = 0;
-if (/^#{1,6}\s+\S/m.test(src)) signals += 2;
-if (/^```/m.test(src)) signals += 1;
-  if (/^\s*[-*+]\s+\S/m.test(src)) signals += 1;
-  if (/^\s*\d+\.\s+\S/m.test(src)) signals += 1;
-  if (/\*\*[^*\n]+\*\*/.test(src)) signals += 1;
-  if (/`[^`\n]+`/.test(src)) signals += 1;
-return signals >= 2;
-}
+
 function normalizeWikiLinkTarget(rawTarget) {
-const clean = String(rawTarget || '').trim();
-if (!clean) return '';
-if (clean.includes('/')) return clean;
-if (/^entry-/i.test(clean)) return `entries/${clean}`;
-return clean;
+  const clean = String(rawTarget || '').trim();
+  if (!clean) return '';
+  if (clean.includes('/')) return clean;
+  if (/^entry-/i.test(clean)) return `entries/${clean}`;
+  return clean;
+}
+
+// The panel and the wide reader use the same renderer. A reader is bound to the
+// workspace that created its document, never to a subsequently focused project.
+function panelMediaScope() {
+  if (typeof getCurrentWsId !== 'function' || typeof getCurrentWsPath !== 'function') return null;
+  const ws = state.status?.workspace;
+  if ((ws?.hostId && ws.hostId !== 'local') || (ws?.hostKind && ws.hostKind !== 'local')) return null;
+  const path = getCurrentWsPath();
+  return path ? { workspaceId: getCurrentWsId(), path } : null;
+}
+
+function richImageSource(src, basePath) {
+  if (/^(?:data:image\/|<svg\b)/i.test(src)) return { kind: 'inline', src };
+  if (/^(?:[a-z][\w+.-]*:|[\\/]{2})/i.test(src) && !/^(?:file:\/\/|[a-z]:[\\/])/i.test(src)) return null;
+  return { kind: 'file', path: src, basePath: basePath || '' };
+}
+
+function renderMessageImages(images, opts) {
+  if (!images?.length || typeof renderRichImage !== 'function') return '';
+  const items = images.map(image => {
+    const source = image.id && opts.target ? { kind: 'omp', target: opts.target, id: image.id }
+      : image.src && richImageSource(image.src, opts.basePath);
+    return source ? renderRichImage(source, image.alt || tr('图片', 'Image'), opts) : '';
+  }).join('');
+  return items ? `<div class="message-images">${items}</div>` : '';
+}
+
+function renderRichMessage(message, opts = {}) {
+  const options = { compact: true, wikilinks: false, ...opts };
+  const text = message.text ? renderArtifactMarkdown(message.text, options) : '';
+  return text + renderMessageImages(message.images, options);
+}
+
+function markdownLink(label, url, full) {
+  const safeLabel = escapeHtml(label);
+  const safeUrl = escapeHtml(url);
+  if (/^(?:https?:|mailto:)/i.test(url)) {
+    return `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" data-ext-url="${safeUrl}">${safeLabel}</a>`;
+  }
+  if (!/^file:\/\//i.test(url) && /^(?:#|\/\/|[a-zA-Z][a-zA-Z0-9+.-]*:)/.test(url)) return escapeHtml(full);
+  let tip = url;
+  if (/^file:\/\//i.test(url)) {
+    try { tip = decodeURIComponent(url.replace(/^file:\/+/i, (m) => (m.length >= 8 ? '/' : '')).replace(/^\/([a-zA-Z]:\/)/, '$1')); } catch {}
+  }
+  return `<button type="button" class="md-filelink" data-open-md-file="${safeUrl}" data-tip="${escapeHtml(tip)}">${safeLabel}</button>`;
+}
+
+// Match source text only. Never run emphasis or link substitutions inside
+// generated attributes, image payloads, inline code or other interactive nodes.
+const MD_INLINE_TOKEN = /`([^`\n]+)`|\[\[([^\]|\n]+?)(?:\|([^\]\n]+?))?\]\]|(!?)\[([^\]\n]*)\]\((?:<([^>\n]+)>|((?:[^()\s]|\([^()\n]*\))+))(?:\s+"[^"\n]*")?\)|<img\s+[^>\n]*>|<svg\b[^\n]*?<\/svg\s*>/gi;
+function markdownImageParts(match) {
+if (match[4] === '!') return { alt: match[5], src: match[6] || match[7] };
+if (/^<svg\b/i.test(match[0])) return { src: match[0], alt: 'SVG' };
+if (!/^<img\s/i.test(match[0])) return null;
+const src = /\ssrc\s*=\s*(["'])(.*?)\1/i.exec(match[0])?.[2];
+return src ? { src, alt: /\salt\s*=\s*(["'])(.*?)\1/i.exec(match[0])?.[2] || '' } : null;
+}
+function richMessagePreview(text) {
+const excerpt = String(text || '').slice(0, 640)
+.replace(/```(?:svg|mermaid|mmd)\b[\s\S]*?(?:```|$)/gi, ' ')
+.replace(/<svg\b[\s\S]*?(?:<\/svg\s*>|$)|<img\s[^>]*(?:>|$)/gi, ' ')
+.replace(/!\[([^\]\n]*)\]\([^\n]*(?:\)|$)/g, ' $1 ')
+.replace(/data:image\/\S+/gi, '');
+return stripMarkdownPreview(excerpt, 150);
+}
+function richMessageThumbnails(message, opts) {
+if (!message || typeof renderRichImage !== 'function') return '';
+const images = message.images?.slice(0, 2) || [];
+if (images.length < 2 && message.text) {
+const excerpt = message.text.slice(0, 1200).replace(/```([^\n]*)\n([\s\S]*?)(?:```|$)/g, (_, lang, code) =>
+lang.trim().toLowerCase() === 'svg' ? code.replace(/\n/g, ' ') : '');
+for (const match of excerpt.matchAll(MD_INLINE_TOKEN)) {
+const image = markdownImageParts(match);
+if (!image || !richImageSource(image.src)) continue;
+if (image.alt === 'SVG' && images.some(img => img.mime === 'image/svg+xml')) continue;
+images.push(image);
+if (images.length === 2) break;
+}
+}
+return renderMessageImages(images, opts);
+}
+function markdownEmphasis(text) {
+return escapeHtml(text).replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>')
+.replace(/~~([^~\n]+?)~~/g, '<del>$1</del>')
+.replace(/(^|[^*\w])\*([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>');
 }
 function renderMarkdownInline(raw, opts = {}) {
-const enableWikilinks = opts && opts.wikilinks !== false;
-const codeSlots = [];
-const withPlaceholders = String(raw || '').replace(/`([^`\n]+)`/g, (_, code) => {
-    const idx = codeSlots.length;
-    codeSlots.push(`<code>${escapeHtml(code)}</code>`);
-    return `\u0000CODE${idx}\u0000`;
-  });
-  let html = escapeHtml(withPlaceholders);
-  if (enableWikilinks) {
-    html = html.replace(/\[\[([^\]|\n]+?)(?:\|([^\]\n]+?))?\]\]/g, (full, rawTarget, rawAlias) => {
-      const target = normalizeWikiLinkTarget(rawTarget);
-      if (!target) return full;
-      let display = rawAlias ? rawAlias.trim() : rawTarget.trim();
-      if (!rawAlias && typeof resolveKnowledgeNodeMeta === 'function') {
-        const meta = resolveKnowledgeNodeMeta(target);
-        if (meta && meta.label && !meta.isFallbackHash) {
-          display = shortLabel(meta.label, 42);
-        }
-      }
-      return `<button type="button" class="md-wikilink" data-open-kb="${escapeHtml(target)}" data-tip="${escapeHtml(target)}">${escapeHtml(display)}</button>`;
-    });
-  }
-  html = html.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (full, label, rawUrl) => {
-    const url = rawUrl.replace(/&amp;/g, '&');
-    if (/^file:\/\//i.test(url)) {
-      let tip = url;
-      try {
-        tip = decodeURIComponent(url.replace(/^file:\/+/i, (m) => (m.length >= 8 ? '/' : '')).replace(/^\/([a-zA-Z]:\/)/, '$1'));
-      } catch {}
-      return `<button type="button" class="md-filelink" data-open-md-file="${escapeHtml(url)}" data-tip="${escapeHtml(tip)}">${label}</button>`;
-    }
-    if (/^(?:https?:|mailto:)/i.test(url)) {
-      return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" data-ext-url="${escapeHtml(url)}">${label}</a>`;
-    }
-    if (!url.startsWith('#') && !url.startsWith('//') && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(url)) {
-      return `<button type="button" class="md-filelink" data-open-md-file="${escapeHtml(url)}" data-tip="${escapeHtml(url)}">${label}</button>`;
-    }
-    return full;
-  });
-  html = html.replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>');
-  html = html.replace(/~~([^~\n]+?)~~/g, '<del>$1</del>');
-  html = html.replace(/(^|[^*\w])\*([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>');
-  return html.replace(/\u0000CODE(\d+)\u0000/g, (_, idx) => codeSlots[Number(idx)] || '');
+const line = String(raw || '');
+let html = '', start = 0;
+for (const match of line.matchAll(MD_INLINE_TOKEN)) {
+html += markdownEmphasis(line.slice(start, match.index));
+start = match.index + match[0].length;
+const [full, code, wiki, alias, mark, label, path, url] = match;
+if (code) html += `<code>${escapeHtml(code)}</code>`;
+else if (wiki && opts.wikilinks !== false) {
+const target = normalizeWikiLinkTarget(wiki);
+let display = (alias || wiki).trim();
+if (!alias && typeof resolveKnowledgeNodeMeta === 'function') {
+const meta = resolveKnowledgeNodeMeta(target);
+if (meta?.label && !meta.isFallbackHash) display = shortLabel(meta.label, 42);
 }
-
+html += target ? `<button type="button" class="md-wikilink" data-open-kb="${escapeHtml(target)}" data-tip="${escapeHtml(target)}">${escapeHtml(display)}</button>` : escapeHtml(full);
+} else if (mark === '') html += markdownLink(label, path || url, full);
+else {
+const image = markdownImageParts(match);
+if (!image || typeof renderRichImage !== 'function') { html += escapeHtml(full); continue; }
+const source = richImageSource(image.src, opts.basePath);
+html += source ? renderRichImage(source, image.alt || tr('图片', 'Image'), opts)
+: `<span class="muted">${escapeHtml(image.alt || tr('图片', 'Image'))} · ${tr('不加载外部图片', 'External image not loaded')}</span>`;
+}
+}
+return html + markdownEmphasis(line.slice(start));
+}
 function splitMarkdownTableRow(line) {
-  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
-  return trimmed.split('|').map((cell) => cell.trim());
+const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+return trimmed.split('|').map((cell) => cell.trim());
 }
-
 function renderArtifactMarkdown(rawText, opts = {}) {
-  let src = String(rawText || '').replace(/\r\n?/g, '\n');
-  const blocks = [];
-  const fmMatch = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(src);
-  if (fmMatch && /:/.test(fmMatch[1])) {
-    const fmBody = fmMatch[1].trim();
-    const fmLines = fmBody ? fmBody.split('\n').length : 0;
-    blocks.push(
-      `<details class="md-frontmatter"><summary>YAML Frontmatter (${fmLines} ${tr('行', 'lines')})</summary><pre>${escapeHtml(fmBody)}</pre></details>`,
-    );
-    src = src.slice(fmMatch[0].length);
-  }
+let src = String(rawText || '').replace(/\r\n?/g, '\n');
+const blocks = [];
+const fmMatch = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(src);
+if (fmMatch && /:/.test(fmMatch[1])) {
+const fmBody = fmMatch[1].trim();
+const fmLines = fmBody ? fmBody.split('\n').length : 0;
+blocks.push(
+`<details class="md-frontmatter"><summary>YAML Frontmatter (${fmLines} ${tr('行', 'lines')})</summary><pre>${escapeHtml(fmBody)}</pre></details>`,
+);
+src = src.slice(fmMatch[0].length);
+}
+const lines = src.split('\n');
+let i = 0;
+let scanSvg = typeof renderRichImage === 'function';
+const isSpecialStart = (ln, nextLn) => {
+const t = ln.trim();
+if (!t) return true;
+if (/^```/.test(t) || (scanSvg && /^<svg\b/i.test(t))) return true;
+    if (/^#{1,6}\s+/.test(t)) return true;
+    if (/^(?:---+|\*\*\*+|___+)\s*$/.test(t)) return true;
+    if (/^>\s?/.test(t)) return true;
+    if (/^\s*[-*+]\s+/.test(ln) || /^\s*\d+\.\s+/.test(ln)) return true;
+    if (ln.includes('|') && typeof nextLn === 'string' && /^\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(nextLn.trim())) return true;
+    return false;
+  };
 
-  const lines = src.split('\n');
-  let i = 0;
-  const isSpecialStart = (ln, nextLn) => {
-    const t = ln.trim();
-    if (!t) return true;
-    if (/^```/.test(t)) return true;
-if (/^#{1,6}\s+/.test(t)) return true;
-if (/^(?:---+|\*\*\*+|___+)\s*$/.test(t)) return true;
-if (/^>\s?/.test(t)) return true;
-if (/^\s*[-*+]\s+/.test(ln) || /^\s*\d+\.\s+/.test(ln)) return true;
-if (ln.includes('|') && typeof nextLn === 'string' && /^\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(nextLn.trim())) return true;
-return false;
-};
-while (i < lines.length) {
-const line = lines[i];
-const trimmed = line.trim();
-if (!trimmed) {
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+    if (scanSvg && /^<svg\b/i.test(trimmed)) {
+      let end = i;
+      while (end < lines.length && !/<\/svg\s*>/i.test(lines[end])) end++;
+      if (end < lines.length) {
+        const svg = lines.slice(i, end + 1).join('\n').trim();
+        if (/<\/svg\s*>$/i.test(svg)) {
+          blocks.push(renderRichImage({ kind: 'inline', src: svg }, 'SVG', opts));
+          i = end + 1;
+          continue;
+        }
+        blocks.push(`<p>${renderMarkdownInline(trimmed, opts)}</p>`);
+        i++;
+        continue;
+      }
+      scanSvg = false;
+    }
+    const fenceMatch = /^```([^\s`]*)/.exec(trimmed);
+    if (fenceMatch) {
+      const lang = fenceMatch[1] || '';
+      const codeLines = [];
+      i += 1;
+      while (i < lines.length && !/^```\s*$/.test(lines[i].trim())) {
+codeLines.push(lines[i]);
+i += 1;
+}
+const closed = i < lines.length;
+if (closed) i += 1;
+const codeBody = codeLines.join('\n');
+if (closed && /^svg$/i.test(lang) && typeof renderRichImage === 'function' && /^<svg\b/i.test(codeBody.trim())) {
+blocks.push(renderRichImage({ kind: 'inline', src: codeBody.trim() }, 'SVG', opts));
+continue;
+}
+const allowDiagram = closed && codeBody.length <= 32768 && codeLines.length <= 400;
+if (allowDiagram && lang && typeof renderDiagramBlock === 'function') {
+const diagramHtml = renderDiagramBlock(lang, codeBody);
+if (diagramHtml) {
+blocks.push(diagramHtml);
+continue;
+}
+} else if (allowDiagram && lang.toLowerCase() === 'mermaid' && typeof renderMermaidBlock === 'function') {
+const diagramHtml = renderMermaidBlock(codeBody);
+if (diagramHtml) {
+blocks.push(diagramHtml);
+continue;
+}
+}
+blocks.push(
+`<div class="md-code-block">${lang ? `<div class="md-code-lang">${escapeHtml(lang)}</div>` : ''}<pre><code>${escapeHtml(codeBody)}</code></pre></div>`,
+);
+continue;
+}
+const headMatch = /^(#{1,6})\s+(.+?)\s*#*$/.exec(trimmed);
+if (headMatch) {
+const level = headMatch[1].length;
+blocks.push(`<h${level}>${renderMarkdownInline(headMatch[2], opts)}</h${level}>`);
 i += 1;
 continue;
 }
-const fenceMatch = /^```([^\s`]*)/.exec(trimmed);
-if (fenceMatch) {
-const lang = fenceMatch[1] || '';
-const codeLines = [];
+if (/^(?:---+|\*\*\*+|___+)\s*$/.test(trimmed)) {
+blocks.push('<hr/>');
 i += 1;
-while (i < lines.length && !/^```\s*$/.test(lines[i].trim())) {
-        codeLines.push(lines[i]);
-        i += 1;
-      }
-      if (i < lines.length) i += 1;
-      const codeBody = codeLines.join('\n');
-      if (lang && typeof renderDiagramBlock === 'function') {
-        const diagramHtml = renderDiagramBlock(lang, codeBody);
-        if (diagramHtml) {
-          blocks.push(diagramHtml);
-          continue;
-        }
-      } else if (lang.toLowerCase() === 'mermaid' && typeof renderMermaidBlock === 'function') {
-        const diagramHtml = renderMermaidBlock(codeBody);
-        if (diagramHtml) {
-          blocks.push(diagramHtml);
-          continue;
-        }
-      }
-      blocks.push(
-        `<div class="md-code-block">${lang ? `<div class="md-code-lang">${escapeHtml(lang)}</div>` : ''}<pre><code>${escapeHtml(codeBody)}</code></pre></div>`,
-      );
-      continue;
-    }
-    const headMatch = /^(#{1,6})\s+(.+?)\s*#*$/.exec(trimmed);
-    if (headMatch) {
-      const level = headMatch[1].length;
-      blocks.push(`<h${level}>${renderMarkdownInline(headMatch[2], opts)}</h${level}>`);
-      i += 1;
-      continue;
-    }
-    if (/^(?:---+|\*\*\*+|___+)\s*$/.test(trimmed)) {
-      blocks.push('<hr/>');
-      i += 1;
-      continue;
-    }
-    if (/^>\s?/.test(trimmed)) {
-      const qLines = [];
-      while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
-        qLines.push(renderMarkdownInline(lines[i].trim().replace(/^>\s?/, ''), opts));
-        i += 1;
-      }
-      blocks.push(`<blockquote>${qLines.join('<br/>')}</blockquote>`);
-      continue;
-    }
-    if (
-      line.includes('|') &&
-      i + 1 < lines.length &&
-      /^\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(lines[i + 1].trim())
-    ) {
-      const headers = splitMarkdownTableRow(line);
-      i += 2;
-      const rows = [];
-      while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
-        rows.push(splitMarkdownTableRow(lines[i]));
-        i += 1;
-      }
-      const colClasses = headers.map((h, ci) => {
-        const plainH = stripMarkdownPreview(h, 0);
-        let maxCellLen = plainH.length;
-        for (const r of rows) {
-          const cellLen = stripMarkdownPreview(r[ci] || '', 0).length;
-          if (cellLen > maxCellLen) maxCellLen = cellLen;
-        }
-        if (maxCellLen <= 14) return ' class="md-col-compact"';
-        if (maxCellLen <= 28) return ' class="md-col-med"';
-        return '';
-      });
-      const thead = `<thead><tr>${headers.map((h, ci) => `<th${colClasses[ci]}>${renderMarkdownInline(h, opts)}</th>`).join('')}</tr></thead>`;
-      const tbody = rows.length
-        ? `<tbody>${rows.map((r) => `<tr>${headers.map((_, ci) => `<td${colClasses[ci]}>${renderMarkdownInline(r[ci] || '', opts)}</td>`).join('')}</tr>`).join('')}</tbody>`
-        : '';
-      blocks.push(`<div class="md-table-wrap"><table class="md-table">${thead}${tbody}</table></div>`);
-      continue;
-    }
-    const ulMatch = /^(\s*)[-*+]\s+(.+)$/.exec(line);
-    if (ulMatch) {
-      const items = [];
-      while (i < lines.length) {
-        const m = /^(\s*)[-*+]\s+(.+)$/.exec(lines[i]);
-        if (!m) break;
-        const pad = Math.min(Math.floor(m[1].length / 2), 3) * 14;
-        items.push(`<li${pad ? ` style="margin-left:${pad}px;"` : ''}>${renderMarkdownInline(m[2], opts)}</li>`);
-        i += 1;
-      }
-      blocks.push(`<ul>${items.join('')}</ul>`);
-      continue;
-    }
-    const olMatch = /^(\s*)\d+\.\s+(.+)$/.exec(line);
-    if (olMatch) {
-      const items = [];
-      while (i < lines.length) {
-        const m = /^(\s*)\d+\.\s+(.+)$/.exec(lines[i]);
-        if (!m) break;
-        const pad = Math.min(Math.floor(m[1].length / 2), 3) * 14;
-        items.push(`<li${pad ? ` style="margin-left:${pad}px;"` : ''}>${renderMarkdownInline(m[2], opts)}</li>`);
-        i += 1;
-      }
-      blocks.push(`<ol>${items.join('')}</ol>`);
-      continue;
-    }
-    const paraLines = [];
-    while (i < lines.length && !isSpecialStart(lines[i], lines[i + 1])) {
-      paraLines.push(renderMarkdownInline(lines[i], opts));
-      i += 1;
-    }
-    if (paraLines.length) {
-      blocks.push(`<p>${paraLines.join('<br/>')}</p>`);
-    } else {
-      i += 1;
-    }
-  }
-  const extraClass = opts && opts.compact ? ' kb-md-view' : '';
-  return `<div class="md-view${extraClass}">${blocks.join('')}</div>`;
+continue;
+}
+if (/^>\s?/.test(trimmed)) {
+const qLines = [];
+while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+qLines.push(renderMarkdownInline(lines[i].trim().replace(/^>\s?/, ''), opts));
+i += 1;
+}
+blocks.push(`<blockquote>${qLines.join('<br/>')}</blockquote>`);
+continue;
+}
+if (
+line.includes('|') &&
+i + 1 < lines.length &&
+/^\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(lines[i + 1].trim())
+) {
+const headers = splitMarkdownTableRow(line);
+i += 2;
+const rows = [];
+while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+rows.push(splitMarkdownTableRow(lines[i]));
+i += 1;
+}
+const colClasses = headers.map((h, ci) => {
+const plainH = stripMarkdownPreview(h, 0);
+let maxCellLen = plainH.length;
+for (const r of rows) {
+const cellLen = stripMarkdownPreview(r[ci] || '', 0).length;
+if (cellLen > maxCellLen) maxCellLen = cellLen;
+}
+if (maxCellLen <= 14) return ' class="md-col-compact"';
+if (maxCellLen <= 28) return ' class="md-col-med"';
+return '';
+});
+const thead = `<thead><tr>${headers.map((h, ci) => `<th${colClasses[ci]}>${renderMarkdownInline(h, opts)}</th>`).join('')}</tr></thead>`;
+const tbody = rows.length
+? `<tbody>${rows.map((r) => `<tr>${headers.map((_, ci) => `<td${colClasses[ci]}>${renderMarkdownInline(r[ci] || '', opts)}</td>`).join('')}</tr>`).join('')}</tbody>`
+: '';
+blocks.push(`<div class="md-table-wrap"><table class="md-table">${thead}${tbody}</table></div>`);
+continue;
+}
+const ulMatch = /^(\s*)[-*+]\s+(.+)$/.exec(line);
+if (ulMatch) {
+const items = [];
+while (i < lines.length) {
+const m = /^(\s*)[-*+]\s+(.+)$/.exec(lines[i]);
+if (!m) break;
+const pad = Math.min(Math.floor(m[1].length / 2), 3) * 14;
+items.push(`<li${pad ? ` style="margin-left:${pad}px;"` : ''}>${renderMarkdownInline(m[2], opts)}</li>`);
+i += 1;
+}
+blocks.push(`<ul>${items.join('')}</ul>`);
+continue;
+}
+const olMatch = /^(\s*)\d+\.\s+(.+)$/.exec(line);
+if (olMatch) {
+const items = [];
+while (i < lines.length) {
+const m = /^(\s*)\d+\.\s+(.+)$/.exec(lines[i]);
+if (!m) break;
+const pad = Math.min(Math.floor(m[1].length / 2), 3) * 14;
+items.push(`<li${pad ? ` style="margin-left:${pad}px;"` : ''}>${renderMarkdownInline(m[2], opts)}</li>`);
+i += 1;
+}
+blocks.push(`<ol>${items.join('')}</ol>`);
+continue;
+}
+const paraLines = [];
+while (i < lines.length && !isSpecialStart(lines[i], lines[i + 1])) {
+paraLines.push(renderMarkdownInline(lines[i], opts));
+i += 1;
+}
+if (paraLines.length) {
+blocks.push(`<p>${paraLines.join('<br/>')}</p>`);
+} else {
+i += 1;
+}
+}
+const extraClass = opts && opts.compact ? ' kb-md-view' : '';
+return `<div class="md-view${extraClass}">${blocks.join('')}</div>`;
+}
+function stripMarkdownPreview(rawText, maxLen = 160) {
+let src = String(rawText || '').replace(/\r\n?/g, '\n');
+src = src.replace(/^---\n[\s\S]*?\n---(?:\n|$)/, '');
+src = src
+.replace(/```[^\n]*\n([\s\S]*?)```/g, ' $1 ')
+.replace(/^\s{0,3}#{1,6}\s+/gm, '')
+.replace(/^\s*>\s?/gm, '')
+.replace(/^\s*[-*+]\s+/gm, '· ')
+.replace(/\[\[([^\]|\n]+?)\|([^\]\n]+?)\]\]/g, '$2')
+.replace(/\[\[([^\]\n]+?)\]\]/g, '$1')
+.replace(/\[([^\]]+)\]\([^)\s]+\)/g, '$1')
+.replace(/\*\*([^*\n]+?)\*\*/g, '$1')
+.replace(/~~([^~\n]+?)~~/g, '$1')
+.replace(/(^|[^*\w])\*([^*\n]+?)\*(?!\*)/g, '$1$2')
+.replace(/`([^`\n]+)`/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!maxLen || src.length <= maxLen) return src;
+  return `${src.slice(0, maxLen - 1)}…`;
 }
 
-function stripMarkdownPreview(rawText, maxLen = 160) {
-  let src = String(rawText || '').replace(/\r\n?/g, '\n');
-  src = src.replace(/^---\n[\s\S]*?\n---(?:\n|$)/, '');
-  src = src
-    .replace(/```[^\n]*\n([\s\S]*?)```/g, ' $1 ')
-    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
-    .replace(/^\s*>\s?/gm, '')
-    .replace(/^\s*[-*+]\s+/gm, '· ')
-    .replace(/\[\[([^\]|\n]+?)\|([^\]\n]+?)\]\]/g, '$2')
-    .replace(/\[\[([^\]\n]+?)\]\]/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)\s]+\)/g, '$1')
-    .replace(/\*\*([^*\n]+?)\*\*/g, '$1')
-    .replace(/~~([^~\n]+?)~~/g, '$1')
-    .replace(/(^|[^*\w])\*([^*\n]+?)\*(?!\*)/g, '$1$2')
-    .replace(/`([^`\n]+)`/g, '$1')
-.replace(/\s+/g, ' ')
-.trim();
-if (!maxLen || src.length <= maxLen) return src;
-return `${src.slice(0, maxLen - 1)}…`;
-}
 async function copyTextSilently(text) {
-const value = String(text || '');
-if (!value) return false;
-try {
-if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-await navigator.clipboard.writeText(value);
-return true;
+  const value = String(text || '');
+  if (!value) return false;
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function' && document.body) {
+      const ta = document.createElement('textarea');
+      ta.value = value;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = typeof document.execCommand === 'function' ? document.execCommand('copy') : false;
+      ta.remove();
+      return Boolean(ok);
+    }
+  } catch {
+    // Ignore clipboard rejection in restricted frames
+  }
+  return false;
 }
-if (typeof document !== 'undefined' && typeof document.createElement === 'function' && document.body) {
-const ta = document.createElement('textarea');
-ta.value = value;
-ta.style.position = 'fixed';
-ta.style.opacity = '0';
-document.body.appendChild(ta);
-ta.select();
-const ok = typeof document.execCommand === 'function' ? document.execCommand('copy') : false;
-ta.remove();
-return Boolean(ok);
-}
-} catch {
-}
-return false;
-}
+
 function normalizePosixSegments(raw) {
-const parts = String(raw || '').replace(/\\/g, '/').split('/');
-const out = [];
-for (const seg of parts) {
-if (!seg || seg === '.') continue;
-if (seg === '..') {
-if (out.length) out.pop();
-} else {
-out.push(seg);
+  const parts = String(raw || '').replace(/\\/g, '/').split('/');
+  const out = [];
+  for (const seg of parts) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      if (out.length) out.pop();
+    } else {
+      out.push(seg);
+    }
+  }
+  return out.join('/');
 }
-}
-return out.join('/');
-}
+
 function resolveLogicalRelativePath(baseFilePath, rawLink) {
-let clean = String(rawLink || '').trim();
-const hashIdx = clean.indexOf('#');
-if (hashIdx >= 0) clean = clean.slice(0, hashIdx);
-const queryIdx = clean.indexOf('?');
-if (queryIdx >= 0) clean = clean.slice(0, queryIdx);
-clean = clean.replace(/\\/g, '/');
-if (!clean) return '';
-const baseNorm = normalizePosixSegments(baseFilePath || '');
-const baseDir = baseNorm.includes('/') ? baseNorm.slice(0, baseNorm.lastIndexOf('/')) : '';
-return normalizePosixSegments(baseDir ? `${baseDir}/${clean}` : clean);
+  let clean = String(rawLink || '').trim();
+  const hashIdx = clean.indexOf('#');
+  if (hashIdx >= 0) clean = clean.slice(0, hashIdx);
+  const queryIdx = clean.indexOf('?');
+  if (queryIdx >= 0) clean = clean.slice(0, queryIdx);
+  clean = clean.replace(/\\/g, '/');
+  if (!clean) return '';
+  const baseNorm = normalizePosixSegments(baseFilePath || '');
+  const baseDir = baseNorm.includes('/') ? baseNorm.slice(0, baseNorm.lastIndexOf('/')) : '';
+  return normalizePosixSegments(baseDir ? `${baseDir}/${clean}` : clean);
 }
+
 function findMatchingSessionArtifact(artifactMap, rawLink, currentArtifactPath, currentRunId) {
-if (!Array.isArray(artifactMap) || artifactMap.length === 0) return null;
-let clean = String(rawLink || '').trim();
-if (!clean || /^file:\/\//i.test(clean) || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(clean)) return null;
-const hashIdx = clean.indexOf('#');
-if (hashIdx >= 0) clean = clean.slice(0, hashIdx);
-const queryIdx = clean.indexOf('?');
-if (queryIdx >= 0) clean = clean.slice(0, queryIdx);
-const direct = normalizePosixSegments(clean);
-const relativeToCurrent = resolveLogicalRelativePath(currentArtifactPath || '', clean);
-const targets = [relativeToCurrent, direct].filter(Boolean);
-if (!targets.length) return null;
-const matchesPath = (a) => {
-const p = normalizePosixSegments(a && a.path ? a.path : '');
-return Boolean(p && targets.includes(p));
-};
-if (currentRunId) {
-const sameRun = artifactMap.find((a) => a && a.runId === currentRunId && matchesPath(a));
-if (sameRun) return sameRun;
+  if (!Array.isArray(artifactMap) || artifactMap.length === 0) return null;
+  let clean = String(rawLink || '').trim();
+  if (!clean || /^file:\/\//i.test(clean) || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(clean)) return null;
+  const hashIdx = clean.indexOf('#');
+  if (hashIdx >= 0) clean = clean.slice(0, hashIdx);
+  const queryIdx = clean.indexOf('?');
+  if (queryIdx >= 0) clean = clean.slice(0, queryIdx);
+  const direct = normalizePosixSegments(clean);
+  const relativeToCurrent = resolveLogicalRelativePath(currentArtifactPath || '', clean);
+  const targets = [relativeToCurrent, direct].filter(Boolean);
+  if (!targets.length) return null;
+
+  const matchesPath = (a) => {
+    const p = normalizePosixSegments(a && a.path ? a.path : '');
+    return Boolean(p && targets.includes(p));
+  };
+  if (currentRunId) {
+    const sameRun = artifactMap.find((a) => a && a.runId === currentRunId && matchesPath(a));
+    if (sameRun) return sameRun;
+  }
+  const allHits = artifactMap.filter(matchesPath);
+  if (allHits.length === 1) return allHits[0];
+  return null;
 }
-const allHits = artifactMap.filter(matchesPath);
-if (allHits.length === 1) return allHits[0];
-return null;
-}
+
 function parseJsonArtifact(title, meta, text) {
-const src = String(text || '').trim();
-if (!src || src.length > 1500000) return null;
-const first = src[0];
-if (first !== '{' && first !== '[') return null;
-try {
-return { ok: true, value: JSON.parse(src) };
-} catch {
-return null;
+  const src = String(text || '').trim();
+  if (!src || src.length > 1500000) return null;
+  const first = src[0];
+  if (first !== '{' && first !== '[') return null;
+  try {
+    return { ok: true, value: JSON.parse(src) };
+  } catch {
+    return null;
+  }
 }
-}
+
 function renderJsonTree(value, opts = {}) {
-const defaultOpenDepth = typeof opts.defaultOpenDepth === 'number' ? opts.defaultOpenDepth : 2;
-const maxNodes = typeof opts.maxNodes === 'number' ? opts.maxNodes : 2500;
-let renderedCount = 0;
-let truncated = false;
-const renderPrimitive = (v) => {
-if (v === null) return '<span class="json-null">null</span>';
-if (typeof v === 'boolean') return `<span class="json-bool">${v ? 'true' : 'false'}</span>`;
-if (typeof v === 'number') return `<span class="json-num">${escapeHtml(String(v))}</span>`;
-return `<span class="json-str">"${escapeHtml(String(v))}"</span>`;
-};
-const buildNode = (val, keyLabel, depth) => {
-renderedCount += 1;
-if (renderedCount > maxNodes) {
-truncated = true;
-return '';
-}
-const keyHtml = keyLabel !== null
-? `<span class="json-key">"${escapeHtml(String(keyLabel))}"</span><span class="json-punct">: </span>`
-: '';
-if (val === null || typeof val !== 'object') {
-return `<div class="json-leaf">${keyHtml}${renderPrimitive(val)}</div>`;
-}
-const isArr = Array.isArray(val);
-const entries = isArr ? val.map((item, idx) => [idx, item]) : Object.entries(val);
-const openChar = isArr ? '[' : '{';
-const closeChar = isArr ? ']' : '}';
-if (entries.length === 0) {
-return `<div class="json-leaf">${keyHtml}<span class="json-punct">${openChar}${closeChar}</span></div>`;
-}
-const countLabel = isArr
-? tr(`${entries.length} 项`, `${entries.length} items`)
-: tr(`${entries.length} 键`, `${entries.length} keys`);
-const previewHint = !isArr && depth > 0
-? entries.slice(0, 3).map(([k]) => String(k)).join(', ') + (entries.length > 3 ? ', …' : '')
-: '';
-const isOpen = depth < defaultOpenDepth;
-const childrenHtml = entries.map(([k, child]) => buildNode(child, isArr ? null : k, depth + 1)).join('');
-return `<details class="json-node" data-json-depth="${depth}"${isOpen ? ' open' : ''}>
-      <summary class="json-summary">${keyHtml}<span class="json-punct">${openChar}</span><span class="json-meta">${escapeHtml(countLabel)}${previewHint ? ` · ${escapeHtml(previewHint)}` : ''}</span><span class="json-punct json-close-inline">${closeChar}</span></summary>
-      <div class="json-children">${childrenHtml}</div>
-      <div class="json-close-line"><span class="json-punct">${closeChar}</span></div>
-    </details>`;
-};
-const rootSummary = Array.isArray(value)
-? `JSON Array · ${tr(`${value.length} 项`, `${value.length} items`)}`
-: (value && typeof value === 'object')
-? `JSON Object · ${tr(`${Object.keys(value).length} 键`, `${Object.keys(value).length} keys`)}`
-: 'JSON';
-const treeBody = buildNode(value, null, 0);
-const truncBanner = truncated
-? `<div class="muted json-trunc-note">${tr(`节点超过 ${maxNodes} 个已截断，可点击右上角「源码」查看完整 JSON。`, `Truncated after ${maxNodes} nodes; switch to Raw to inspect the full JSON.`)}</div>`
-: '';
-return `<div class="json-view">
-    <div class="json-toolbar">
-      <span class="muted mono json-root-meta">${escapeHtml(rootSummary)}</span>
-      <div class="json-toolbar-actions">
-        <button type="button" class="btn sm ghost" data-json-tree-action="expand-all">${tr('全部展开', 'Expand All')}</button>
-        <button type="button" class="btn sm ghost" data-json-tree-action="collapse-all">${tr('全部折叠', 'Collapse')}</button>
-      </div>
-    </div>
-    <div class="json-tree-root">${treeBody}</div>
-    ${truncBanner}
-  </div>`;
+  const defaultOpenDepth = typeof opts.defaultOpenDepth === 'number' ? opts.defaultOpenDepth : 2;
+  const maxNodes = typeof opts.maxNodes === 'number' ? opts.maxNodes : 2500;
+  let renderedCount = 0;
+  let truncated = false;
+
+  const renderPrimitive = (v) => {
+    if (v === null) return '<span class="json-null">null</span>';
+    if (typeof v === 'boolean') return `<span class="json-bool">${v ? 'true' : 'false'}</span>`;
+    if (typeof v === 'number') return `<span class="json-num">${escapeHtml(String(v))}</span>`;
+    return `<span class="json-str">"${escapeHtml(String(v))}"</span>`;
+  };
+
+  const buildNode = (val, keyLabel, depth) => {
+    renderedCount += 1;
+    if (renderedCount > maxNodes) {
+      truncated = true;
+      return '';
+    }
+    const keyHtml = keyLabel !== null
+      ? `<span class="json-key">"${escapeHtml(String(keyLabel))}"</span><span class="json-punct">: </span>`
+      : '';
+    if (val === null || typeof val !== 'object') {
+      return `<div class="json-leaf">${keyHtml}${renderPrimitive(val)}</div>`;
+    }
+    const isArr = Array.isArray(val);
+    const entries = isArr ? val.map((item, idx) => [idx, item]) : Object.entries(val);
+    const openChar = isArr ? '[' : '{';
+    const closeChar = isArr ? ']' : '}';
+    if (entries.length === 0) {
+      return `<div class="json-leaf">${keyHtml}<span class="json-punct">${openChar}${closeChar}</span></div>`;
+    }
+    const countLabel = isArr
+      ? tr(`${entries.length} 项`, `${entries.length} items`)
+      : tr(`${entries.length} 键`, `${entries.length} keys`);
+    const previewHint = !isArr && depth > 0
+      ? entries.slice(0, 3).map(([k]) => String(k)).join(', ') + (entries.length > 3 ? ', …' : '')
+      : '';
+    const isOpen = depth < defaultOpenDepth;
+    const childrenHtml = entries.map(([k, child]) => buildNode(child, isArr ? null : k, depth + 1)).join('');
+    return `<details class="json-node" data-json-depth="${depth}"${isOpen ? ' open' : ''}>
+<summary class="json-summary">${keyHtml}<span class="json-punct">${openChar}</span><span class="json-meta">${escapeHtml(countLabel)}${previewHint ? ` · ${escapeHtml(previewHint)}` : ''}</span><span class="json-punct json-close-inline">${closeChar}</span></summary>
+<div class="json-children">${childrenHtml}</div>
+<div class="json-close-line"><span class="json-punct">${closeChar}</span></div>
+</details>`;
+  };
+
+  const rootSummary = Array.isArray(value)
+    ? `JSON Array · ${tr(`${value.length} 项`, `${value.length} items`)}`
+    : (value && typeof value === 'object')
+      ? `JSON Object · ${tr(`${Object.keys(value).length} 键`, `${Object.keys(value).length} keys`)}`
+      : 'JSON';
+  const treeBody = buildNode(value, null, 0);
+  const truncBanner = truncated
+    ? `<div class="muted json-trunc-note">${tr(`节点超过 ${maxNodes} 个已截断，可点击右上角「源码」查看完整 JSON。`, `Truncated after ${maxNodes} nodes; switch to Raw to inspect the full JSON.`)}</div>`
+    : '';
+  return `<div class="json-view">
+<div class="json-toolbar">
+<span class="muted mono json-root-meta">${escapeHtml(rootSummary)}</span>
+<div class="json-toolbar-actions">
+<button type="button" class="btn sm ghost" data-json-tree-action="expand-all">${tr('全部展开', 'Expand All')}</button>
+<button type="button" class="btn sm ghost" data-json-tree-action="collapse-all">${tr('全部折叠', 'Collapse')}</button>
+</div>
+</div>
+<div class="json-tree-root">${treeBody}</div>
+${truncBanner}
+</div>`;
 }
 const READER_META_RE = /^<!--\s*EVOLVE_READER_META:(\{[\s\S]*?\})\s*-->\r?\n?/;
 const READER_WIKI_ICON_SVG = '<svg class="storage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2.5h5.2L12.5 5.8V13.5H4V2.5z"/><path d="M9 2.5v3.5h3.5"/><path d="M6.2 8.8h3.6M6.2 11h2.4"/></svg>';
@@ -5699,8 +6567,10 @@ if (sc && typeof sc.scrollTop === 'number') sc.scrollTop = 0;
 renderReader();
 }
 function applyRawDocument(docText) {
+if (typeof disposeRichMedia === 'function') disposeRichMedia();
 const { meta, body } = parseReaderDocumentText(docText);
 readerState.history = [];
+readerState.mediaScope = meta.mediaScope || null;
 if (meta.previewPath) {
 startPreviewHeartbeat(meta.previewPath);
 }
@@ -5863,7 +6733,10 @@ bodyEl.innerHTML = `<div class="reader-error">${escapeHtml(readerState.error)}</
 } else if (useJsonRender && typeof renderJsonTree === 'function') {
 bodyEl.innerHTML = renderJsonTree(parsedJson.value);
 } else if (useMdRender) {
-bodyEl.innerHTML = renderArtifactMarkdown(displayText, { wikilinks: true });
+bodyEl.innerHTML = renderArtifactMarkdown(displayText, {
+wikilinks: true, basePath: readerState.sourcePath,
+scope: readerState.kbScope === 'global' ? null : readerState.mediaScope,
+});
 } else {
 bodyEl.innerHTML = `<pre class="reader-raw-pre${showingTranslated ? ' is-translated' : ''}">${escapeHtml(displayText)}</pre>`;
 }

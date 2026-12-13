@@ -1,9 +1,15 @@
+/// <reference lib="esnext.promise" />
+
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
+import { assert, hostError, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
+import type { PanelRequestContext } from 'orca/worker'
+import { installOmpBridge } from './omp/host'
+import type { TerminalScope, TranslateTextInput, TranslateTextResponse } from './protocol'
 import * as main from './worker'
 
 const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -728,6 +734,11 @@ test('spawnEvolveSubprocess resets idle timeout on serial stderr progress and ti
       }),
     (err: Error & { code?: string }) => err.code === 'timeout' && /no progress/i.test(err.message),
   )
+  await assert.rejects(main.spawnEvolveSubprocess({
+    command: process.execPath, prefixArgs: ['-e', 'setTimeout(() => {}, 3000)', '--'], cliName: 'orca',
+    cliArgs: ['terminal', 'list', '--worktree', 'path:private'], cwd: repoRoot,
+    signal: new AbortController().signal, timeoutMs: 100,
+  }), /^Error: Timed out running orca terminal list \(\d+s\)$/)
 })
 
 test('harvest-pending runs pending sessions serially with per-session timeout reset', async () => {
@@ -2264,6 +2275,7 @@ test('sessions and doctor skill governance tabs render dedicated skill action me
     'src/panel/core/api.js',
     'src/panel/core/navigation.js',
     'src/panel/core/agent-launch.js',
+    'src/panel/core/markdown.js',
     'src/panel/tabs/sessions.js',
     'src/panel/tabs/doctor.js',
   ]
@@ -2848,6 +2860,8 @@ test('manual refresh button shows loading feedback and bypasses cache', async ()
     'src/panel/core/charts.js',
     'src/panel/core/agent-launch.js',
     'src/panel/tabs/telemetry.js',
+    'src/panel/core/terminal-reading.js',
+    'src/panel/tabs/terminals.js',
     'src/panel/main.js',
   ]
   const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
@@ -4690,6 +4704,8 @@ test('status bar panel open key resolution, workspace terminal merging, and sess
     'src/panel/core/navigation.js',
     'src/panel/core/markdown.js',
     'src/panel/core/agent-launch.js',
+    'src/panel/core/terminal-reading.js',
+    'src/panel/tabs/terminals.js',
     'src/panel/tabs/sessions.js',
   ]
   const combined = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
@@ -4698,7 +4714,6 @@ test('status bar panel open key resolution, workspace terminal merging, and sess
     `(function(body) {
       ${combined}
       function loadActiveTab() {}
-      function loadWorkspaceTerminals() {}
       function renderBody() {}
       function renderTabs() {}
       function refreshAll() {}
@@ -4989,6 +5004,258 @@ test('artifact reader modal supports locale-default multi-language read-only LLM
   assert.ok(result.plainBody.includes('class="artifact-doc-text"') && result.plainRawHidden === true, 'Plain text artifacts should remain preformatted with raw toggle hidden')
   assert.equal(translateCalls.length, 2, 'Cached language re-click should not trigger redundant LLM calls')
 })
+
+const translationFixtureUrl = 'https://translation.invalid/v1'
+const translationFixtureSession = 'offline-shared-session'
+
+type TranslationHandler = (input: TranslateTextInput, ctx: PanelRequestContext) => Promise<TranslateTextResponse>
+type TranslationFetchRecord = {
+  credential: string | null
+  body: { model: string; messages: Array<{ role: string; content: string }> }
+  signal: AbortSignal | null | undefined
+  reply(text: string): void
+}
+
+async function withTranslationWorker(run: (fixture: {
+  scopes: [TerminalScope, TerminalScope]
+  startSession(scope: TerminalScope): Promise<void>
+  focus(scope: TerminalScope, notify?: boolean): Promise<void>
+  writeConfig(scope: TerminalScope, apiKey: string): void
+  list(scope: TerminalScope): Promise<void>
+  translate(input: TranslateTextInput, signal?: AbortSignal): Promise<TranslateTextResponse>
+  request(input: TranslateTextInput): Promise<TranslateTextResponse>
+  calls: TranslationFetchRecord[]
+}) => Promise<void>, deferred = false) {
+  const tmp = mkdtempSync(resolve(tmpdir(), 'evolve-translation-worker-'))
+  const previousFetch = globalThis.fetch
+  const envKeys = ['HOME', 'USERPROFILE', ...['BASE_URL', 'MODEL', 'API_KEY', 'REASONING_EFFORT', 'TIMEOUT_MS'].map(key => `AGENT_MEMORY_LLM_${key}`)]
+  const previousEnv = envKeys.map(key => process.env[key])
+  const scopes: [TerminalScope, TerminalScope] = [
+    { workspaceId: 'translation-a', path: resolve(tmp, 'workspace-a') },
+    { workspaceId: 'translation-b', path: resolve(tmp, 'workspace-b') },
+  ]
+  const writeConfig = (scope: TerminalScope, apiKey: string) => {
+    const folder = resolve(scope.path, '.evolve')
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(resolve(folder, 'config.json'), JSON.stringify({ baseUrl: translationFixtureUrl, model: 'fixture-model', apiKey }))
+  }
+  let focused = scopes[0]
+  const context = () => ({ workspaceId: focused.workspaceId, branch: 'main', displayName: focused.workspaceId, terminals: [] })
+  const host = mockHost({
+    settings: { autoFollowWorkspace: true },
+    results: {
+      'workspace.readContext': context(),
+      'workspace.list': {
+        workspaces: scopes.map(({ workspaceId, path }) => ({ id: workspaceId, path, name: workspaceId, kind: 'worktree', branch: 'main', hostId: 'local' })),
+        truncated: false,
+      },
+    },
+  })
+  const calls: TranslationFetchRecord[] = []
+  const pending: Promise<TranslateTextResponse>[] = []
+  const shutdown: Array<() => void> = []
+  let handler: TranslationHandler | undefined
+  let worker: TestWorker | undefined
+  let closing = false
+  try {
+    for (const key of envKeys) delete process.env[key]
+    process.env.HOME = process.env.USERPROFILE = tmp
+    for (const scope of scopes) writeConfig(scope, 'fixture-key')
+    globalThis.fetch = async (url, init) => {
+      const { promise, resolve: respond } = Promise.withResolvers<Response>()
+      const credential = new Headers(init?.headers).get('Authorization')
+      calls.push({
+        credential,
+        body: JSON.parse(String(init?.body)),
+        signal: init?.signal,
+        reply: text => respond(new Response(JSON.stringify({ choices: [{ message: { content: text } }] }))),
+      })
+      assert.equal(String(url), `${translationFixtureUrl}/chat/completions`)
+      if (!deferred || closing) {
+        const call = calls.at(-1)!
+        const result = `translated #${calls.length}`
+        call.reply(call.body.messages[1].content.startsWith('{"items":')
+          ? JSON.stringify({ items: [{ id: 0, text: result }] }) : result)
+      }
+      return promise
+    }
+    worker = await mountWorker({
+      default(orca) {
+        // TestWorker.request does not accept a signal. Capture the real registered handler.
+        const handle = ((name: string, callback: TranslationHandler) => {
+          if (name === 'panel.translateText') handler = callback
+          return Reflect.apply(orca.panels.handle, orca.panels, [name, callback])
+        }) as typeof orca.panels.handle
+        // Activation's warmup timer is unrelated to translation and would launch the CLI.
+        const schedule = globalThis.setTimeout
+        try {
+          globalThis.setTimeout = (() => 0) as unknown as typeof schedule
+          main.default({ ...orca, panels: { ...orca.panels, handle } })
+        } finally {
+          globalThis.setTimeout = schedule
+        }
+      },
+      deactivate: main.deactivate,
+    }, { host })
+    const mounted = worker
+    await run({
+      scopes, calls, writeConfig,
+      async focus(scope, notify = false) {
+        focused = scope
+        host.respond('workspace.readContext', context())
+        if (notify) await mounted.emit('workspace.changed', { context: context() })
+      },
+      async startSession(scope) {
+        const installed = installOmpBridge(scope.path)
+        assert.ok(installed.installed, installed.error)
+        writeFileSync(resolve(scope.path, 'package.json'), '{"type":"module"}')
+        // The test imports the installed extension from the temporary workspace.
+        const extension = (await import(pathToFileURL(resolve(scope.path, '.omp/extensions/evolve-studio-bridge.js')).href)).default
+        const events = new Map<string, (event: object, ctx: object) => void>()
+        extension({ on: (name: string, fn: (event: object, ctx: object) => void) => events.set(name, fn), registerCommand() {} })
+        const ctx = {
+          cwd: scope.path, agent: { kind: 'main', id: 'fixture-agent' },
+          sessionManager: { getSessionId: () => translationFixtureSession, getBranch: () => [] },
+          setInterval() { return 0 }, clearTimer() {},
+        }
+        shutdown.push(() => events.get('session_shutdown')!({}, ctx))
+        events.get('session_start')!({}, ctx)
+      },
+      async list(scope) {
+        const listed = await mounted.request('panel.listOmpSessions', { scope })
+        assert.equal(listed.supported, true, `Expected focused workspace ${scope.workspaceId}`)
+        assert.equal(listed.install?.installed, true, `Expected bridge in ${scope.workspaceId}`)
+        assert.ok(listed.sessions.some(session => session.sessionId === translationFixtureSession), `Missing fixture in ${scope.workspaceId}`)
+      },
+      request(input) { return mounted.request('panel.translateText', input) },
+      translate(input, signal = new AbortController().signal) {
+        assert.ok(handler)
+        const result = handler(input, { signal, panel: { id: 'translation-test', contributionId: 'evolve', surface: 'panel' } })
+        // A test assertion can fail before an overlapping request is awaited.
+        void result.catch(() => {})
+        pending.push(result)
+        return result
+      },
+    })
+  } finally {
+    closing = true
+    try {
+      for (const call of calls) call.reply('fixture teardown')
+      await Promise.allSettled(pending)
+      await worker?.deactivate()
+    } finally {
+      globalThis.fetch = previousFetch
+      try {
+        for (const stop of shutdown) stop()
+      } finally {
+        envKeys.forEach((key, i) => {
+          if (previousEnv[i] === undefined) delete process.env[key]
+          else process.env[key] = previousEnv[i]
+        })
+        rmSync(tmp, { recursive: true, force: true, maxRetries: 5 })
+      }
+    }
+  }
+}
+
+function terminalTranslationInput(scope: TerminalScope, ...texts: string[]) {
+  const items = (texts.length ? texts : ['Selected assistant reply']).map(text => ({ text, part: 'body' as const }))
+  return { targetLang: 'en' as const, terminal: { scope, sessionId: translationFixtureSession, items } }
+}
+
+test('terminal translation rejects stale scopes and isolates identical text by workspace and config', () => withTranslationWorker(async ({ scopes: [a, b], startSession, list, request: translate, focus, writeConfig, calls }) => {
+  await startSession(a)
+  await startSession(b)
+  await focus(b, true)
+  await list(b)
+  await focus(a, true)
+  await list(a)
+  const input = terminalTranslationInput(a)
+  assert.equal((await translate(input)).items?.[0].text, 'translated #1')
+  assert.equal((await translate(input)).cached, true)
+
+  // A request can arrive after host focus moves but before the panel receives the event.
+  await focus(b)
+  assert.equal((await translate(input)).translated, false)
+  assert.equal((await translate(terminalTranslationInput({ ...b, path: a.path }))).translated, false)
+  const other = terminalTranslationInput(b)
+  assert.equal((await translate({ ...other, terminal: { ...other.terminal!, sessionId: 'unlisted-session' } })).translated, false)
+  assert.equal(calls.length, 1, 'invalid scopes and sessions must not reach the model, even with a warm cache')
+
+  assert.equal((await translate(other)).items?.[0].text, 'translated #2', 'another workspace requires a separate translation')
+  writeConfig(b, 'fixture-key-rotated')
+  assert.equal((await translate(other)).items?.[0].text, 'translated #3')
+  const repeated = await translate({ ...other, terminal: { ...other.terminal, items: [{ part: 'thinking', text: other.terminal.items[0].text }] } })
+  assert.equal(repeated.items?.[0].text, 'translated #3')
+  assert.deepEqual(calls.map(call => call.credential), ['Bearer fixture-key', 'Bearer fixture-key', 'Bearer fixture-key-rotated'])
+}))
+
+test('terminal batches map by ID and never cache missing, duplicate, invalid or expanded output', () => withTranslationWorker(async ({ scopes: [scope], startSession, list, translate, calls }) => {
+  await startSession(scope)
+  await list(scope)
+  const batch = { ...terminalTranslationInput(scope, 'Ready', 'Check.', 'Waiting', 'Next', 'Ready', 'Test.'), targetLang: 'zh-CN' as const }
+  const run = translate(batch)
+  await nextTurn()
+  const sent = (index: number) => JSON.parse(calls[index].body.messages[1].content).items
+  assert.deepEqual(sent(0).map((row: { id: number }) => row.id), [0, 1, 2, 3, 5])
+  calls[0].reply(JSON.stringify({ items: [
+    { id: 5, text: '测试。' }, { id: 0, text: '就绪' }, { id: 1, text: '额外的无关回答'.repeat(12) },
+    { id: 2, text: '等待' }, { id: 2, text: '冲突' }, { id: 9, text: '未知' },
+  ] }))
+  assert.deepEqual((await run).items, [{ id: 0, text: '就绪' }, { id: 4, text: '就绪' }, { id: 5, text: '测试。' }])
+  const retry = translate(batch)
+  await nextTurn()
+  assert.deepEqual(sent(1).map((row: { id: number }) => row.id), [1, 2, 3])
+  calls[1].reply('non-JSON answer')
+  assert.deepEqual((await retry).items?.map(row => row.id), [0, 4, 5])
+  assert.equal((await translate(terminalTranslationInput(scope, 'data:image/png;base64,AAAA'))).translated, false)
+  assert.equal((await translate(terminalTranslationInput(scope, ...Array(49).fill('Ready')))).translated, false)
+  assert.equal(calls.length, 2)
+}, true))
+
+test('terminal translation shares live requests but discards a cancelled generation after rapid re-enable', () => withTranslationWorker(async ({ scopes: [scope], startSession, list, translate, calls }) => {
+  await startSession(scope)
+  await list(scope)
+  const input = terminalTranslationInput(scope)
+  const first = new AbortController()
+  const second = new AbortController()
+  // The mock host and local config resolve before the next event-loop turn.
+  const old = translate(input, first.signal)
+  await nextTurn()
+  assert.equal(calls.length, 1)
+  const overlap = translate(input, second.signal)
+  await nextTurn()
+  assert.equal(calls.length, 1)
+  first.abort()
+  assert.equal(calls[0].signal?.aborted, false, 'one abort must not cancel a live subscriber')
+  second.abort()
+  const current = translate(input)
+  const currentOverlap = translate(input)
+  await nextTurn()
+  assert.equal(calls[0].signal?.aborted, true)
+  assert.equal(calls.length, 2, 're-enable must start a fresh request, shared by its overlapping subscribers')
+  calls[1].reply(JSON.stringify({ items: [{ id: 0, text: 'current translation' }] }))
+  assert.equal((await current).items?.[0].text, 'current translation')
+  assert.equal((await currentOverlap).items?.[0].text, 'current translation')
+  // Simulate a model completing even after its transport was aborted.
+  calls[0].reply(JSON.stringify({ items: [{ id: 0, text: 'superseded translation' }] }))
+  assert.equal((await old).translated, false)
+  assert.equal((await overlap).translated, false)
+  await nextTurn()
+  const cached = await translate(input)
+  assert.equal(cached.items?.[0].text, 'current translation')
+  assert.equal(cached.cached, true)
+  assert.equal(calls.length, 2)
+}, true))
+
+test('artifact translation still works without terminal metadata', () => withTranslationWorker(async ({ request, calls }) => {
+  const input = { text: '# Report\n\nResult', targetLang: 'en', title: 'Run report' }
+  assert.equal((await request(input)).text, 'translated #1')
+  assert.equal((await request(input)).cached, true)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].body.model, 'fixture-model')
+  assert.equal(calls[0].body.messages.find(message => message.role === 'user')?.content, `Document: ${input.title}\n\n${input.text}`)
+}))
 
 test('run-005 review regressions: null status doctor render, workflow complete stale detail guard, hostFilter escaping, and partial lint.summary', async () => {
   const vm = await import('node:vm')
@@ -5879,6 +6146,8 @@ test('panel switches workspace immediately with cold skeleton and hot cached pro
     'src/panel/tabs/triage.js',
     'src/panel/tabs/kb.js',
     'src/panel/tabs/telemetry.js',
+    'src/panel/core/terminal-reading.js',
+    'src/panel/tabs/terminals.js',
     'src/panel/tabs/sessions.js',
     'src/panel/tabs/codegraph.js',
     'src/panel/tabs/doctor.js',
@@ -7008,6 +7277,8 @@ test('workspace switch preserves expanded workflow session detail, step, wave pr
     'src/panel/core/api.js',
     'src/panel/core/navigation.js',
     'src/panel/core/agent-launch.js',
+    'src/panel/core/terminal-reading.js',
+    'src/panel/tabs/terminals.js',
     'src/panel/tabs/sessions.js',
     'src/panel/main.js',
   ]
@@ -7647,6 +7918,8 @@ test('panel api sets default timeoutMs, normalizes Windows paths, avoids silent 
     readPart('core/api.js'),
     readPart('core/navigation.js'),
     readPart('core/agent-launch.js'),
+    readPart('core/terminal-reading.js'),
+    readPart('tabs/terminals.js'),
     readPart('tabs/sessions.js'),
     readPart('main.js'),
   ].join('\n;\n')

@@ -280,6 +280,7 @@ function renderArtifactModal() {
   const m = state.artifactModal;
   if (!m || !m.open) {
     backdrop.hidden = true;
+    $('artifact-modal-body')?.replaceChildren?.();
     return;
   }
   backdrop.hidden = false;
@@ -401,7 +402,7 @@ function renderArtifactModal() {
       const truncHtml = (!showingTranslated && m.truncated)
         ? `<div class="muted" style="margin-top:8px;font-size:11px;">${escapeHtml(tr('…（后端返回内容已截断）', '…(truncated by backend)'))}</div>`
         : '';
-      bodyEl.innerHTML = `${renderArtifactMarkdown(displayText)}${truncHtml}`;
+      bodyEl.innerHTML = `${renderArtifactMarkdown(displayText, { basePath: m.sourcePath, scope: m.kbScope === 'global' ? null : panelMediaScope() })}${truncHtml}`;
     } else if (useJsonRender && typeof renderJsonTree === 'function') {
       const truncHtml = (!showingTranslated && m.truncated)
         ? `<div class="muted" style="margin-top:8px;font-size:11px;">${escapeHtml(tr('…（后端返回内容已截断）', '…(truncated by backend)'))}</div>`
@@ -1462,6 +1463,26 @@ function renderSessionManagedDetailInner(ag) {
     </div>` : `<div class="muted">${tr('尚无执行回合', 'No turns recorded yet')}</div>`}`;
 }
 
+function bindSessionMessageLinks(root) {
+  root.addEventListener('click', event => {
+    const link = event.target.closest('a[data-ext-url], [data-open-md-file]');
+    if (!link) return;
+    event.preventDefault();
+    const { extUrl, openMdFile } = link.dataset;
+    if (extUrl) void window.orca.shell?.openExternal?.(extUrl).catch(() => {});
+    else if (openMdFile) void openFileInOrca(openMdFile, { basePath: '' });
+  });
+}
+
+function hostMessageBody(ent, index, expanded = false) {
+  const text = String(ent.content || ent.text || '');
+  if (!expanded && text.length > 480) {
+    return `<details data-host-message="${index}"><summary>${escapeHtml(richMessagePreview(text) || tr('查看完整消息', 'Show message'))}</summary></details>`;
+  }
+  return renderRichMessage({ text, images: Array.isArray(ent.images) ? ent.images.slice(0, 4).filter(img => typeof img?.src === 'string') : [] },
+    { scope: state.sessionAllProjects ? null : panelMediaScope() });
+}
+
 function renderSessionHostDetailInner(hostDet) {
   if (!hostDet) return '';
   if (hostDet.loading) return `<div class="muted">${tr('正在读取会话记录…', 'Loading transcript…')}</div>`;
@@ -1488,10 +1509,10 @@ function renderSessionHostDetailInner(hostDet) {
       </div>
     </div>
     ${hostDet.data.path ? `<div class="muted mono" style="font-size:10.5px;word-break:break-all;">${escapeHtml(hostDet.data.path)}</div>` : ''}
-    <div class="detail-body" style="max-height:260px;">
-      ${entries.length ? entries.map((ent) => `<div style="margin-bottom:6px;padding-bottom:6px;border-bottom:1px solid var(--border);">
+    <div class="detail-body host-messages">
+      ${entries.length ? entries.map((ent, index) => `<div class="host-message">
         <div class="mono muted">${escapeHtml(ent.role || ent.type || 'msg')}${ent.kind ? ` (${escapeHtml(ent.kind)})` : ''}${ent.timestamp ? ` · ${escapeHtml(formatDisplayTime(ent.timestamp))}` : ''}</div>
-        <div>${escapeHtml(String(ent.content || ent.text || '').slice(0, 480))}</div>
+        ${hostMessageBody(ent, index)}
       </div>`).join('') : `<div class="muted">${tr('无对话正文', 'No transcript messages')}</div>`}
     </div>
     ${totalPages > 1 ? `<div class="card-foot">
@@ -1554,6 +1575,19 @@ function renderSessionsTab(body, d, counts) {
   const hostSignals = (d && d.host && Array.isArray(d.host.signals)) ? d.host.signals : [];
   const hostCursors = (d && d.host && d.host.cursors && typeof d.host.cursors === 'object') ? d.host.cursors : {};
   const tier = state.sessionTier || 'workflow';
+  // Keep the focused composer and message scroll position through unrelated tab refreshes.
+  if (tier === 'terminals' && body.querySelector('#terminal-monitor')) {
+    for (const [name, label, count] of [
+      ['workflow', tr('工作流', 'Workflow'), wf.length],
+      ['managed', tr('后台代理', 'Agents'), managedSessions.length],
+      ['host', tr('宿主历史', 'Host'), host.length],
+    ]) {
+      body.querySelector(`[data-session-tier="${name}"]`).textContent = `${label} (${count})`;
+    }
+    updateTerminalCard();
+    startTerminalMonitor();
+    return;
+  }
   const wfDet = state.wfDetail;
   const wfArt = state.wfArtifact;
   const hostDet = state.hostDetail;
@@ -1584,7 +1618,7 @@ function renderSessionsTab(body, d, counts) {
     ${renderNoticeBanner()}
     <div class="chip-bar" role="group" aria-label="${tr('会话层级切换', 'Session tier')}">
       <button type="button" class="chip ${tier === 'workflow' ? 'active' : ''}" data-session-tier="workflow">${tr('工作流', 'Workflow')} (${wf.length})</button>
-      <button type="button" class="chip ${tier === 'terminals' ? 'active' : ''}" data-session-tier="terminals">${tr('终端', 'Terminals')} (${workspaceTerminals.length})</button>
+      <button type="button" id="terminal-tier" class="chip ${tier === 'terminals' ? 'active' : ''}" data-session-tier="terminals">${tr('终端', 'Terminals')} (${state.workspaceTerminalsLoaded ? workspaceTerminals.length : '…'})</button>
       <button type="button" class="chip ${tier === 'managed' ? 'active' : ''}" data-session-tier="managed">${tr('后台代理', 'Agents')} (${managedSessions.length})</button>
       <button type="button" class="chip ${tier === 'host' ? 'active' : ''}" data-session-tier="host">${tr('宿主历史', 'Host')} (${host.length})</button>
     </div>
@@ -1610,51 +1644,7 @@ function renderSessionsTab(body, d, counts) {
         }).join('') : `<div class="muted">${tr('暂无工作流会话', 'No workflow sessions yet')}</div>`}
       </div>
     ` : ''}
-    ${tier === 'terminals' ? `
-      <div class="card">
-        <div class="card-head">
-          <span class="card-title">${tr('当前工作区终端会话', 'Workspace Terminal Sessions')} ${helpIcon(tr('列出当前 Orca 工作区中活跃的终端与 Agent 会话，点击「跳终端」可直接聚焦切换到对应终端标签页。', 'Lists active terminals and agent sessions in the current Orca workspace. Click Focus to jump straight to that terminal tab.'))}</span>
-          <div style="display:flex;gap:6px;align-items:center;">
-            <button class="btn sm" type="button" id="btn-term-refresh" ${state.workspaceTerminalsLoading ? 'disabled' : ''} data-tip="${tr('重新扫描当前工作区正在运行的 Orca 终端与 Agent 会话', 'Rescan active Orca terminals and agent sessions in this workspace')}">${state.workspaceTerminalsLoading ? tr('刷新中…', 'Refreshing…') : tr('刷新终端', 'Refresh')}</button>
-            <span class="pill">${workspaceTerminals.length}</span>
-          </div>
-        </div>
-        ${state.workspaceTerminalsError ? `<div class="err-box">${escapeHtml(state.workspaceTerminalsError)}</div>` : ''}
-        ${state.workspaceTerminalsLoading && !workspaceTerminals.length
-          ? `<div class="muted">${tr('正在读取当前工作区终端…', 'Loading workspace terminals…')}</div>`
-          : (workspaceTerminals.length ? workspaceTerminals.map((term) => {
-            const stKey = String(term.state || '').toLowerCase();
-            const stText = stKey === 'working'
-              ? tr('运行中', 'Working')
-              : (stKey === 'blocked' || stKey === 'waiting')
-                ? tr('待处理', 'Waiting')
-                : stKey === 'done'
-                  ? tr('已完成', 'Done')
-                  : (term.connected === false ? tr('已断开', 'Offline') : tr('终端', 'Terminal'));
-            const stCls = stKey === 'working'
-              ? 'warn'
-              : (stKey === 'blocked' || stKey === 'waiting')
-                ? 'err'
-                : stKey === 'done'
-                  ? 'ok'
-                  : '';
-            const busyFocus = state.runningKey === `focus-term:${term.terminalHandle}`;
-            return `<div class="row-item">
-              <div class="row-main">
-                <div class="row-body">
-                  <span class="row-title clamp-2">${escapeHtml(term.title || term.terminalHandle)}</span>
-                  <div class="mono muted">${escapeHtml([term.agent || 'shell', term.orcaSessionId ? shortLabel(term.orcaSessionId, 16) : shortLabel(term.terminalHandle, 18)].filter(Boolean).join(' · '))}</div>
-                  ${term.preview ? `<div class="muted clamp-2" style="font-size:11px;">${escapeHtml(term.preview)}</div>` : ''}
-                </div>
-                <div class="row-aside">
-                  <span class="pill ${stCls}">${escapeHtml(stText)}</span>
-                  <button class="btn sm" type="button" data-focus-terminal="${escapeHtml(term.terminalHandle)}" ${busyFocus ? 'disabled' : ''} data-tip="${tr('一键切换到此 Orca 终端标签页', 'Jump directly to this Orca terminal tab')}">${busyFocus ? tr('切换中…', 'Focusing…') : tr('跳终端', 'Focus')}</button>
-                </div>
-              </div>
-            </div>`;
-          }).join('') : `<div class="muted">${tr('当前工作区暂未检测到活跃的 Orca 终端', 'No active Orca terminals detected in this workspace')}</div>`)}
-      </div>
-    ` : ''}
+    ${tier === 'terminals' ? renderTerminalCard() : ''}
     ${tier === 'managed' ? `
       <div class="card">
         <div class="card-head">
@@ -1798,9 +1788,6 @@ function bindSessionsTabEvents(body) {
       }
       if (nextTier === 'terminals') {
         renderBody();
-        if (typeof loadWorkspaceTerminals === 'function') {
-          void loadWorkspaceTerminals(!state.workspaceTerminalsLoaded);
-        }
         return;
       }
       if (hasBase && nextTier === 'host' && !state.hostFilter && !state.hostSignalsOnly) {
@@ -2291,44 +2278,28 @@ function bindSessionsTabEvents(body) {
       renderBody();
     });
   }
-  const termRefreshBtn = $('btn-term-refresh');
-  if (termRefreshBtn) {
-    termRefreshBtn.addEventListener('click', () => {
-      if (typeof loadWorkspaceTerminals === 'function') {
-        void loadWorkspaceTerminals(true);
-      }
+  const hostMessages = body.querySelector('.host-messages');
+  if (hostMessages) {
+    const entries = state.hostDetail.data.entries;
+    bindSessionMessageLinks(hostMessages);
+    hostMessages.querySelectorAll('[data-host-message]').forEach(details => {
+      details.addEventListener('toggle', () => {
+        if (!details.isConnected) return;
+        if (!details.open) {
+          while (details.children.length > 1) details.lastElementChild.remove();
+          return;
+        }
+        if (details.children.length > 1) return;
+        const index = Number(details.dataset.hostMessage);
+        details.insertAdjacentHTML('beforeend', hostMessageBody(entries[index], index, true));
+      });
     });
   }
-  body.querySelectorAll('[data-focus-terminal]').forEach((btn) => {
-    btn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      const handle = btn.dataset.focusTerminal;
-      if (!handle || !window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') return;
-      const runKey = `focus-term:${handle}`;
-      state.runningKey = runKey;
-      state.notice = null;
-      renderBody();
-      try {
-        const res = await window.orca.plugin.request('panel.focusTerminal', { terminalHandle: handle }, { timeoutMs: 12000 });
-        state.runningKey = null;
-        if (!res || !res.focused) {
-          state.notice = {
-            tone: 'err',
-            title: tr('切换终端失败', 'Failed to focus terminal'),
-            detail: (res && res.error) || tr('目标终端可能已关闭，请刷新终端列表', 'Target terminal may have closed; refresh the terminal list'),
-          };
-        }
-      } catch (err) {
-        state.runningKey = null;
-        state.notice = {
-          tone: 'err',
-          title: tr('切换终端失败', 'Failed to focus terminal'),
-          detail: err instanceof Error ? err.message : String(err),
-        };
-      } finally {
-        if (state.runningKey === runKey) state.runningKey = null;
-        renderBody();
-      }
+  if (state.sessionTier === 'terminals') bindTerminalCard(body);
+  else body.querySelectorAll('[data-focus-terminal]').forEach((btn) => {
+    btn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      void focusSessionTerminal(btn);
     });
   });
   body.querySelectorAll('[data-host-harvest]').forEach((btn) => {

@@ -265,17 +265,90 @@ export interface WorkspaceTerminalSession {
   paneKey?: string
   title: string
   agent?: string
+  agentKind?: 'chat' | 'terminal'
   state?: string
   orcaSessionId?: string
+  lastAssistantMessage?: string
   updatedAt?: number
   preview?: string
   connected?: boolean
 }
 
+export interface OmpBridgeMessage {
+  role: 'user' | 'assistant' | 'toolResult'
+  text: string
+  timestamp?: number
+  images?: Array<{ id: string; mime: string }>
+  richId?: string
+  richTruncated?: true
+  truncated?: true
+  /** Explicit visible assistant thinking; only available in selected detail. */
+  thinking?: string[]
+  thinkingTruncated?: true
+}
+
+export interface OmpBridgeSession {
+  bridgeId: string
+  sessionId: string
+  agentId: string
+  agentName: string
+  terminalHandle?: string | null
+  parentAgentId?: string | null
+  parentSessionId?: string | null
+  parentBridgeId?: string | null
+  canSend: boolean
+  kind: 'main' | 'sub'
+  state: 'running' | 'idle' | 'parked' | 'blocked' | 'waiting'
+  currentTool?: string
+  updatedAt: number
+  messages: OmpBridgeMessage[]
+}
+
+export type OmpTarget = Pick<OmpBridgeSession, 'bridgeId' | 'sessionId' | 'agentId'>
+export type TerminalScope = { workspaceId: string; path: string }
+
+export interface ReadRichAssetInput {
+  scope: TerminalScope
+  source: { kind: 'file'; path: string; basePath?: string } | { kind: 'omp'; target: OmpTarget; id: string }
+  /** Raw byte offset. Request successive chunks using the number of bytes received. */
+  offset?: number
+  /** Omit on the initial read. Echo the returned revision on continuation. */
+  revision?: string
+  preview?: boolean
+}
+
+export type ReadRichAssetResponse =
+  | { ok: true; mime: string; data: string; total: number; revision: string }
+  | { ok: false; reason: 'large' | 'unavailable' | 'changed' | 'unsupported' }
+
 export interface WorkspaceTerminalsResponse {
   available: boolean
   terminals: WorkspaceTerminalSession[]
+  agentListUnavailable?: boolean
   reason?: string
+}
+
+export interface AgentConversationResponse {
+  available: boolean
+  sessionId: string
+  entries: Array<{ role: 'assistant'; text: string; images?: Array<{ src: string; mime: string }>; truncated?: true }>
+  reason?: string
+}
+
+export interface OmpBridgeInstallResponse {
+  installed: boolean
+  alreadyInstalled?: boolean
+  needsUpdate?: boolean
+  updated?: boolean
+  error?: string
+}
+
+export interface OmpBridgeSendResponse {
+  queued: boolean
+  accepted?: boolean
+  pending?: boolean
+  requestId?: string
+  error?: string
 }
 
 export interface FocusTerminalResponse {
@@ -284,15 +357,19 @@ export interface FocusTerminalResponse {
   error?: string
 }
 
-export interface TranslateTextInput {
-  text: string
-  targetLang: string
-  title?: string
-}
+export type TranslateTextInput =
+  | { targetLang: string; text: string; title?: string; terminal?: never }
+  | { targetLang: 'zh-CN' | 'en'; terminal: {
+      scope: TerminalScope
+      sessionId: string
+      /** The zero-based position is the ID, even when only cache misses go to the model. */
+      items: Array<{ part: 'body' | 'thinking'; text: string }>
+    } }
 
 export interface TranslateTextResponse {
   translated: boolean
   text?: string
+  items?: Array<{ id: number; text: string }>
   targetLang: string
   model?: string
   cached?: boolean
@@ -479,7 +556,19 @@ declare module 'orca' {
     'panel.listOrcaAgents': { input?: { force?: boolean }; output: OrcaAgentsListResponse }
     'panel.listOrcaAgentModels': { input: { agent: string; force?: boolean }; output: OrcaAgentModelsResponse }
     'panel.launchOrcaAgent': { input: LaunchOrcaAgentInput; output: LaunchOrcaAgentResponse }
-    'panel.listWorkspaceTerminals': { input?: { force?: boolean }; output: WorkspaceTerminalsResponse }
+    'panel.listWorkspaceTerminals': { input?: { force?: boolean; scope?: TerminalScope }; output: WorkspaceTerminalsResponse }
+    'panel.readAgentConversation': { input: { scope: TerminalScope; sessionId: string }; output: AgentConversationResponse }
+    'panel.readRichAsset': { input: ReadRichAssetInput; output: ReadRichAssetResponse }
+    'panel.listOmpSessions': {
+      input: { scope: TerminalScope; selected?: OmpTarget }
+      output: { supported: boolean; sessions: OmpBridgeSession[]; install?: OmpBridgeInstallResponse }
+    }
+    'panel.queueOmpMessage': { input: OmpTarget & { scope: TerminalScope; text: string }; output: OmpBridgeSendResponse }
+    'panel.getOmpMessageReceipt': {
+      input: OmpTarget & { scope: TerminalScope; requestId: string }
+      output: { found: boolean; pending?: boolean; accepted?: boolean; error?: string }
+    }
+    'panel.installOmpBridge': { input: { scope: TerminalScope }; output: OmpBridgeInstallResponse }
     'panel.focusTerminal': { input: { terminalHandle: string }; output: FocusTerminalResponse }
     'panel.translateText': { input: TranslateTextInput; output: TranslateTextResponse }
     'panel.getAgentLaunchPref': { output: OrcaAgentLaunchPref | null }
@@ -497,6 +586,7 @@ declare module 'orca' {
     'backend.status': BackendStatus
     'panel.event': { event: string; data: unknown }
     'workspace.switched': WorkspaceSnapshot
+    'workspace.agent': { workspaceId: string; paneKey: string; state: string; receivedAt: number }
     'panel.command': PanelCommandPayload
   }
 }
