@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { ensureProjectPluginGitignore } from './project-ignore.mjs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { runInNewContext } from 'node:vm'
@@ -15,6 +16,22 @@ import type { OmpBridgeSession } from './protocol'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const pngData = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMwbPr2HwAFOgKpyNxwqgAAAABJRU5ErkJggg=='
+test('project integration ignore rules preserve existing content and add only generated files', () => isolated(async (_dir, project) => {
+  const file = join(project, '.gitignore')
+  const original = '# existing rules\nnode_modules/'
+  writeFileSync(file, original)
+  ensureProjectPluginGitignore(project, 'omp')
+  const once = readFileSync(file, 'utf8')
+  assert.ok(once.startsWith(original + '\n'))
+  ensureProjectPluginGitignore(project, 'omp')
+  ensureProjectPluginGitignore(project, 'pi')
+  ensureProjectPluginGitignore(project, 'agy')
+  const lines = readFileSync(file, 'utf8').split(/\r?\n/)
+  assert.equal(lines.filter(line => line === '.omp/extensions/evolve-studio-bridge.js').length, 1)
+  assert.equal(lines.filter(line => line === '.pi/extensions/evolve-studio-bridge.js').length, 1)
+  assert.equal(lines.filter(line => line === '.agents/evolve-studio-agy.cjs').length, 1)
+  assert.ok(!lines.includes('.agents/hooks.json'))
+}))
 
 async function isolated(run: (dir: string, project: string) => Promise<void>) {
   const dir = mkdtempSync(join(tmpdir(), 'evolve-workspace-'))
@@ -41,7 +58,11 @@ test('terminal agent reads use the listed workspace identity and ignore older pr
   writeFileSync(cli, `
     const [cmd, op, id] = process.argv.slice(2)
     let result
-    if (cmd === 'terminal' && op === 'list') result = { terminals: [{ handle: 'term_fixture', tabId: 't', leafId: 'p' }] }
+    if (cmd === 'terminal' && op === 'list') {
+      const { appendFileSync } = await import('node:fs')
+      appendFileSync(new URL('./terminal-calls', import.meta.url), '1')
+      result = { terminals: [{ handle: 'term_fixture', tabId: 't', leafId: 'p' }] }
+    }
     else if (cmd === 'agent' && op === 'list') result = { agents: [{ paneKey: 't:p', state: 'working', updatedAt: 1, kind: 'terminal', orcaSessionId: 'orca-123', lastAssistantMessage: 'Last' }] }
     else if (cmd === 'agent' && op === 'read' && process.env.ORCA_FIXTURE_EMPTY) {
       console.error(JSON.stringify({ ok:false, error:{ code:'agent_no_transcript', message:'private detail' } }))
@@ -69,7 +90,13 @@ test('terminal agent reads use the listed workspace identity and ignore older pr
     const events = { workspaceId: scope.workspaceId, paneKey: 't:p', receivedAt: Date.now(), sessionId: 'provider-123' }
     await worker.emit('agent.status.changed', { ...events, state: 'waiting' })
     await worker.emit('agent.status.changed', { ...events, receivedAt: events.receivedAt - 1, state: 'done' })
-    const list = await worker.request('panel.listWorkspaceTerminals', { scope, force: true })
+    const [list, otherList] = await Promise.all([
+      worker.request('panel.listWorkspaceTerminals', { scope, force: true }),
+      worker.request('panel.listWorkspaceTerminals', { scope, force: true }),
+    ])
+    assert.ok(!('transfer' in list))
+    assert.deepEqual(otherList, list)
+    assert.equal(readFileSync(join(dir, 'terminal-calls'), 'utf8'), '1')
     assert.equal(list.terminals[0]?.state, 'waiting', list.reason)
     assert.equal(list.terminals[0]?.orcaSessionId, 'orca-123')
     assert.equal(list.terminals[0]?.lastAssistantMessage, 'Last')
@@ -83,14 +110,25 @@ test('terminal agent reads use the listed workspace identity and ignore older pr
       assert.deepEqual(missing, { available: false, sessionId: 'orca-123', entries: [], reason: 'agent_no_transcript' })
     } finally { delete process.env.ORCA_FIXTURE_EMPTY }
     const other = { ...scope, workspaceId: 'other' }
+    const mismatch = await worker.request('panel.listWorkspaceTerminals', { scope: other })
+    assert.ok(!('transfer' in mismatch))
+    assert.equal(mismatch.reason, 'workspace_changed')
+    assert.deepEqual(mismatch.terminals, [])
+    const bridge = await worker.request('panel.listOmpSessions', { scope: other })
+    assert.ok(!('transfer' in bridge))
+    assert.equal(bridge.reason, 'workspace')
+    assert.equal(bridge.install, undefined)
     assert.equal((await worker.request('panel.readAgentConversation', { scope: other, sessionId: 'orca-123' })).available, false)
     assert.equal((await worker.request('panel.readAgentConversation', { scope, sessionId: 'provider-123' })).available, false)
     assert.equal((await worker.request('panel.installOmpBridge', { scope: other })).installed, false)
     assert.equal((await worker.request('panel.configureAgyHooks', { scope: other, enable: true })).error, 'workspace')
     assert.equal(existsSync(join(project, '.agents')), false)
     assert.equal((await worker.request('panel.configureAgyHooks', { scope, enable: true })).installed, true)
-    assert.equal((await worker.request('panel.listAgySessions', { scope })).install?.installed, true)
-    assert.equal((await worker.request('panel.listAgySessions', { scope: other })).install, undefined)
+    const agy = await worker.request('panel.listAgySessions', { scope })
+    const outside = await worker.request('panel.listAgySessions', { scope: other })
+    assert.ok(!('transfer' in agy) && !('transfer' in outside))
+    assert.equal(agy.install?.installed, true)
+    assert.equal(outside.install, undefined)
     assert.equal((await worker.request('panel.configureAgyHooks', { scope, enable: false })).installed, false)
     assert.equal(existsSync(join(project, '.omp')), false)
     assert.equal((await worker.request('panel.installOmpBridge', { scope })).installed, true)
@@ -110,6 +148,7 @@ test('terminal agent reads use the listed workspace identity and ignore older pr
     assert.equal(existsSync(join(project, '.pi')), false)
     assert.equal((await worker.request('panel.installOmpBridge', pi)).installed, true)
     const both = await worker.request('panel.listOmpSessions', { scope })
+    assert.ok(!('transfer' in both))
     assert.equal(both.piInstall?.installed, true)
     assert.ok(both.install?.error)
     assert.equal((await worker.request('panel.uninstallOmpBridge', pi)).installed, false)
@@ -121,6 +160,54 @@ test('terminal agent reads use the listed workspace identity and ignore older pr
   } finally { await worker.deactivate() }
 }))
 
+test('a late focus read cannot replace a confirmed workspace or mislabel local tools as remote', () => isolated(async (_dir, project) => {
+  const local = { workspaceId: 'local-project', path: project }
+  const remote = { workspaceId: 'remote-project', path: '\\\\wsl.localhost\\Ubuntu\\repo' }
+  const context = (workspaceId: string) => ({ workspaceId, branch: 'main', displayName: 'test', terminals: [] })
+  const slow = Promise.withResolvers<ReturnType<typeof context>>()
+  let delayFocus = false
+  const host = mockHost({ settings: { autoFollowWorkspace: true }, results: {
+    'workspace.readContext': null,
+    'workspace.list': { workspaces: [local, remote].map(ws => ({ id: ws.workspaceId, kind: 'worktree' as const, name: 'test', path: ws.path, branch: 'main', hostId: 'local' })), truncated: false },
+  } })
+  const worker = await mountWorker({
+    default(orca) {
+      // Hold the async host call itself. Mock results are JSON values, not a scheduling primitive.
+      const call = new Proxy(orca.host.call, {
+        apply(target, _receiver, args) {
+          if (delayFocus && args[0] === 'workspace.readContext') {
+            delayFocus = false
+            return slow.promise
+          }
+          return Reflect.apply(target, orca.host, args)
+        },
+      })
+      main.default({ ...orca, host: { ...orca.host, call } })
+    },
+    deactivate: main.deactivate,
+  }, { host })
+  try {
+    const missing = await worker.request('panel.listWorkspaceTerminals', { scope: local })
+    assert.ok(!('transfer' in missing))
+    assert.equal(missing.reason, 'workspace_unavailable')
+    delayFocus = true
+    const pending = worker.request('panel.listOmpSessions', { scope: remote })
+    await delay(0)
+    assert.equal(delayFocus, false, 'the pending terminal read must have reached the host')
+    host.respond('workspace.readContext', context(local.workspaceId))
+    await worker.emit('workspace.changed', { context: context(local.workspaceId) })
+    slow.resolve(context(remote.workspaceId))
+    const stale = await pending
+    assert.ok(!('transfer' in stale))
+    assert.equal(stale.reason, 'workspace')
+    const current = await worker.request('panel.listOmpSessions', { scope: local })
+    assert.ok(!('transfer' in current) && current.supported && current.install)
+  } finally {
+    slow.resolve(context(remote.workspaceId))
+    await worker.deactivate()
+  }
+}))
+
 test('AGY observes only this CLI project and preserves other hook groups', () => isolated(async (dir, project) => {
   const agents = join(project, '.agents')
   const file = join(agents, 'hooks.json')
@@ -129,6 +216,7 @@ test('AGY observes only this CLI project and preserves other hook groups', () =>
   mkdirSync(agents)
   writeFileSync(file, JSON.stringify(original))
   assert.deepEqual(agyHooks(project, true), { installed: true })
+  assert.match(readFileSync(join(project, '.gitignore'), 'utf8'), /^\.agents\/evolve-studio-agy\.cjs$/m)
   const installed = readFileSync(file, 'utf8')
   assert.deepEqual(JSON.parse(installed).custom, original.custom)
   const group = JSON.parse(installed)['evolve-studio-agy']
@@ -312,7 +400,10 @@ test('installed OMP extension targets one of two same-name agents, handles refus
   assert.equal(inspectOmpBridgeInstall(project).installed, false)
   const installed = installOmpBridge(project)
   assert.equal(installed.installed, true, installed.error)
+  assert.match(readFileSync(join(project, '.gitignore'), 'utf8'), /^\.omp\/extensions\/evolve-studio-bridge\.js$/m)
+  writeFileSync(join(project, '.gitignore'), '# restored')
   assert.equal(installOmpBridge(project).alreadyInstalled, true)
+  assert.equal(readFileSync(join(project, '.gitignore'), 'utf8'), '# restored\n.omp/extensions/evolve-studio-bridge.js\n')
   writeFileSync(join(project, 'package.json'), '{"type":"module"}')
   const entry = join(project, '.omp', 'extensions', 'evolve-studio-bridge.js')
   writeFileSync(entry, '// Evolve Studio local OMP bridge v1\n// previous project extension')
@@ -548,7 +639,7 @@ test('installed OMP extension links a worker child even when Windows temporarily
       const hooks = new Map();
       extension({ on: (name, handler) => hooks.set(name, handler), registerCommand() {} });
       hooks.get('session_start')({}, {
-        cwd: workerData.project, agent: { id: 'test-child', kind: 'sub', parentId: 'Main' },
+        cwd: workerData.project, agent: { id: 'test_child', kind: 'sub', parentId: 'Main' },
         sessionManager: { getSessionId: () => 'child', getBranch: () => [] },
         setInterval, clearTimer: clearInterval,
       });
@@ -582,6 +673,7 @@ test('Pi targets only the active TUI branch and never routes a child reply to it
   writeFileSync(join(project, 'package.json'), '{"type":"module"}')
   const installed = installOmpBridge(project, 'pi')
   assert.ok(installed.installed, installed.error)
+  assert.match(readFileSync(join(project, '.gitignore'), 'utf8'), /^\.pi\/extensions\/evolve-studio-bridge\.js$/m)
   assert.equal(inspectOmpBridgeInstall(project).installed, false)
   // The installed Pi extension exists only in this test's temporary workspace.
   const extension = (await import(pathToFileURL(join(project, '.pi/extensions/evolve-studio-bridge.js')).href)).default
@@ -633,6 +725,39 @@ test('Pi targets only the active TUI branch and never routes a child reply to it
     assert.equal(rows.find(row => row.kind === 'main')?.messages[0].text, answer)
     const running = rows.find(row => row.agentId === 'b')!
     assert.equal(running.state, 'running')
+    const acpRun = 'del_acp_fixture'
+    events.get('message_end')!({ message: { role: 'toolResult', toolName: 'acp_delegate', content: [{ type: 'text', text: 'Full result: C:\\private\\delegate.out' }], details: {
+      kind: 'delegate', runId: acpRun, agent: 'worker', status: 'completed', exitLabel: 'exit 0',
+      preview: 'worker result preview', file: 'C:\\private\\delegate.out',
+    } } })
+    await delay(800)
+    const withAcp = list()
+    const acpChild = withAcp.find(row => row.agentId === acpRun)!
+    assert.ok(acpChild, 'ACP delegate result should create a Pi child snapshot')
+    assert.equal(acpChild.parentBridgeId, main.bridgeId)
+    assert.equal(acpChild.parentSessionId, main.sessionId)
+    assert.equal(acpChild.agentName, 'worker')
+    assert.equal(acpChild.state, 'idle')
+    assert.equal(acpChild.canSend, false)
+    assert.equal(acpChild.messages[0].text, 'worker result preview')
+    assert.doesNotMatch(JSON.stringify(acpChild), /private|delegate\.out/)
+    const tree = runInNewContext(`(() => {
+      ${terminalPanelSource()}
+      const tr = (_, en) => en, escapeHtml = String, SESSIONS_CHEVRON_SVG = '';
+      const state = { workspaceTerminals: [{ terminalHandle: 'term_fixture', agent: 'pi', state: 'working' }] };
+      terminalMonitor.bridge = { sessions };
+      const rows = terminalRows(terminalMonitor);
+      const mainRow = [...rows.values()].find(row => row.omp?.kind === 'main');
+      const childRow = [...rows.values()].find(row => row.omp?.agentId === runId);
+      const branch = terminalBranch(mainRow);
+      const collapsed = visibleTerminalRows(terminalMonitor).map(row => row.key);
+      terminalMonitor.expandedBranches.add(mainRow.key);
+      const expanded = visibleTerminalRows(terminalMonitor).map(row => row.key);
+      return { mainKey: mainRow.key, childKey: childRow.key, branch, collapsed, expanded };
+    })()`, { sessions: withAcp, runId: acpRun })
+    assert.match(tree.branch, /3 subagents/)
+    assert.ok(!Array.from(tree.collapsed).includes(tree.childKey), 'children stay hidden by default')
+    assert.ok(Array.from(tree.expanded).includes(tree.childKey), 'expanding the branch reveals its child row')
     const steer = queueOmpBridgeMessage(project, running, 'check again')
     assert.ok(steer.queued)
     await delay(1000)
@@ -652,7 +777,7 @@ test('Pi targets only the active TUI branch and never routes a child reply to it
 test('Pi indicator reflects its own heartbeat, update, failure and disabled states', () => {
   const setup = runInNewContext(`(() => {
     ${terminalPanelSource()}
-    const tr = (_, en) => en, escapeHtml = String;
+    const tr = (_, en) => en, escapeHtml = String, state = { workspacePending: false };
     return (piInstall, sessions) => terminalSetup({ bridge: { install: { installed: true }, piInstall, sessions } }).split('data-tool="pi"')[1];
   })()`)
   const pi = { kind: 'main', provider: 'pi', state: 'idle' }
@@ -664,8 +789,38 @@ test('Pi indicator reflects its own heartbeat, update, failure and disabled stat
 })
 
 function terminalPanelSource() {
-  return ['core/terminal-reading', 'tabs/terminals'].map(file => readFileSync(join(root, `src/panel/${file}.js`), 'utf8')).join('\n')
+  return ['core/api', 'core/terminal-reading', 'tabs/terminals'].map(file => readFileSync(join(root, `src/panel/${file}.js`), 'utf8')).join('\n')
 }
+
+test('terminal timeout preserves rows, backs off automatic requests and permits immediate manual recovery', async () => {
+  let now = 100000
+  let calls = 0
+  const state = { tab: 'sessions', sessionTier: 'terminals', workspaceTerminals: [{ terminalHandle: 'previous' }], workspaceTerminalsError: '' }
+  const load = runInNewContext(`(() => {
+    ${terminalPanelSource()}
+    const tr = (_, en) => en, getCurrentWsId = () => 'ws', getCurrentWsPath = () => '/project';
+    updateTerminalCard = () => {};
+    return loadWorkspaceTerminals;
+  })()`, {
+    state, document: { hidden: false }, Date: { now: () => now },
+    window: { orca: { plugin: { async request() {
+      if (++calls === 1) throw new Error('Timed out running orca terminal list (10s)')
+      if (calls === 2) return { available: false, terminals: [], reason: 'timeout' }
+      return { available: true, terminals: [{ terminalHandle: 'new' }] }
+    } } } },
+  })
+  await load()
+  assert.match(state.workspaceTerminalsError, /previous results/)
+  assert.equal(state.workspaceTerminals[0].terminalHandle, 'previous')
+  now += 8000
+  await load()
+  now += 8000
+  await load()
+  assert.equal(calls, 2)
+  await load(true)
+  assert.equal(state.workspaceTerminals[0].terminalHandle, 'new')
+  assert.equal(state.workspaceTerminalsError, null)
+})
 
 test('AGY keeps observed replies through an empty turn and switches from Orca to the correct family', async () => {
   const term = { terminalHandle: 'one', orcaSessionId: 'orca-a', agent: 'antigravity', lastAssistantMessage: 'first reply', state: 'done' }
@@ -766,7 +921,14 @@ test('AGY setup recovers from a failed initial read alongside OMP and sends only
   assert.match(api.frames.at(-1), /data-tool="agy"[^]*?role="switch" aria-checked="true" aria-disabled="false"/)
   assert.match(api.setup({ agy: { install: { error: 'conflict' } } }), /Nothing was overwritten/)
   assert.match(api.setup({ agy: { install: { error: 'config' } } }), /project permissions/)
-  assert.match(api.setup({ agy: { sessions: [] }, bridge: { supported: false } }), /Local workspaces only/)
+  assert.match(api.setup({ bridge: { supported: false, reason: 'workspace' } }), /Checking workspace/)
+  const setup = api.setup({ bridge: { supported: true, install: { installed: false }, piInstall: { installed: true }, sessions: [] }, agy: { install: { installed: true } } })
+  for (const provider of ['omp', 'pi', 'agy']) {
+    const button = setup.split(`data-tool="${provider}"`)[1]?.split('</button>')[0]
+    assert.match(button, /role="switch"/)
+    assert.match(button, /aria-disabled="false"/)
+    assert.ok(button.includes(`aria-checked="${provider !== 'omp'}"`))
+  }
 })
 
 test('terminal reading drops superseded translations, separates sessions and never translates inline media', async () => {
@@ -961,13 +1123,16 @@ test('terminal panel keeps sibling order, unread state and drafts independent ac
   let clock = 100000
   let accepted = false
   const pending = new Set<Function>()
-  const sessions = ['a', 'b'].map(id => ({ kind: 'sub', agentId: id, sessionId: id, bridgeId: id, parentAgentId: 'main', parentBridgeId: 'p', parentSessionId: 'root', canSend: true, messages: [{ role: 'assistant', text: id }] }))
+  const sessions = ['a', 'b'].map(id => ({
+    kind: 'sub', agentName: 'scout', agentId: id, sessionId: id, bridgeId: id, state: 'running',
+    parentAgentId: 'main', parentBridgeId: 'p', parentSessionId: 'root', canSend: true, messages: [{ role: 'assistant', text: id }],
+  }))
   const rows = [{kind:'main', agentId:'main', sessionId:'root', bridgeId:'p', terminalHandle:'term', messages:[]}, ...sessions]
   const api = runInNewContext(`(() => {
     ${js}
     const getCurrentWsId = () => 'ws', getCurrentWsPath = () => 'project';
     const $ = id => id === 'terminal-monitor' && !document.hidden ? {} : null;
-    const tr = (_, en) => en, escapeHtml = String;
+    const tr = (_, en) => en, escapeHtml = String, SESSIONS_CHEVRON_SVG = '';
     updateTerminalCard = () => terminalRows(terminalMonitor);
     const check = checkTerminalReceipt;
     let receipt;
@@ -975,7 +1140,7 @@ test('terminal panel keeps sibling order, unread state and drafts independent ac
     const m = terminalMonitor;
     m.listAt = Date.now();
     return { m, visible: () => visibleTerminalRows(m).map(row => row.key), get: () => terminalMonitor, receipt: () => receipt, startTerminalMonitor, stopTerminalMonitor, loadOmpSessions,
-      resetTerminalMonitor, selectTerminal, sendTerminalMessage, document, family: terminalFamily };
+      resetTerminalMonitor, selectTerminal, sendTerminalMessage, document, family: terminalFamily, branch: terminalBranch };
   })()`, {
     state: { tab:'sessions', sessionTier:'terminals', status:{state:'connected'}, workspaceTerminals:[{terminalHandle:'term'}] },
     document: { hidden:false }, Date: { now: () => clock },
@@ -997,11 +1162,17 @@ test('terminal panel keeps sibling order, unread state and drafts independent ac
   assert.deepEqual(Array.from(m.rows.keys()), ['omp:p', 'omp:a', 'omp:b'])
   assert.equal(m.rows.get('omp:b').depth, 1)
   assert.match(api.family(m.rows.get('omp:b')), /Main ·/)
-  assert.match(api.family(m.rows.get('omp:p')), /data-term-target="omp:b"/)
+  const family = api.family(m.rows.get('omp:p'))
+  assert.match(family, /data-term-target="omp:a"[^>]*>.*?scout #1/)
+  assert.match(family, /data-term-target="omp:b"[^>]*>.*?scout #2/)
   assert.equal(m.unread.has('omp:b'), true)
   assert.deepEqual(Array.from(api.visible()), ['omp:p'])
+  const collapsed = api.branch(m.rows.get('omp:p'))
+  assert.match(collapsed, /aria-expanded="false"/)
+  assert.match(collapsed, /2 subagents · 1 new/)
   m.expandedBranches.add('omp:p')
   await api.loadOmpSessions()
+  assert.match(api.branch(m.rows.get('omp:p')), /aria-expanded="true"/)
   assert.deepEqual(Array.from(api.visible()), ['omp:p', 'omp:a', 'omp:b'])
   const row = m.rows.get('omp:b')
   api.selectTerminal(row)

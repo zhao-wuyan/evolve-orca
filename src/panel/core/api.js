@@ -43,6 +43,22 @@ const LONG_API_PATHS = new Set([
   '/api/v1/code/rebuild',
 ]);
 
+async function requestPanelData(name, payload, options) {
+  const reply = await window.orca.plugin.request(name, payload, options);
+  if (!reply || !reply.transfer) return reply;
+  const parts = [reply.json];
+  let offset = reply.json.length;
+  while (offset < reply.length) {
+    const part = await window.orca.plugin.request('panel.readChunk', { transfer: reply.transfer, offset });
+    if (part.offset !== offset || !part.json || offset + part.json.length > reply.length) {
+      throw new Error(tr('响应分块不完整，请刷新', 'Incomplete response. Please refresh.'));
+    }
+    parts.push(part.json);
+    offset += part.json.length;
+  }
+  return JSON.parse(parts.join(''));
+}
+
 async function api(method, path, options = {}) {
   const payload = { method, path };
   if (options.query && typeof options.query === 'object') {
@@ -63,7 +79,7 @@ async function api(method, path, options = {}) {
   const effectiveTimeoutMs = typeof options.timeoutMs === 'number'
     ? options.timeoutMs
     : (LONG_API_PATHS.has(path) ? LONG_API_TIMEOUT_MS : DEFAULT_API_TIMEOUT_MS);
-  const res = await window.orca.plugin.request('panel.request', payload, { timeoutMs: effectiveTimeoutMs });
+  const res = await requestPanelData('panel.request', payload, { timeoutMs: effectiveTimeoutMs });
   if (res.status >= 400) {
     const msg = res.data && typeof res.data === 'object' && 'error' in res.data
       ? res.data.error
@@ -154,7 +170,7 @@ function shortHash(sha) {
 }
 
 async function runCliJsonAction(payload, timeoutMs = 115000) {
-  const res = await window.orca.plugin.request('panel.runAction', payload, { timeoutMs });
+  const res = await requestPanelData('panel.runAction', payload, { timeoutMs });
   let parsed = null;
   if (res && res.stdout) {
     const trimmed = String(res.stdout).trim();

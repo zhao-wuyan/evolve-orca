@@ -395,7 +395,7 @@ async function openLinkedArtifactInReader(hit) {
   readerState.error = null;
   renderReader();
   try {
-    const res = await window.orca.plugin.request('panel.request', {
+    const res = await requestPanelData('panel.request', {
       method: 'GET',
       path: '/api/v1/sessions/artifact',
       query: { sessionId: readerState.sessionId, artifactId: hit.id },
@@ -454,7 +454,7 @@ async function openLinkedKbInReader(targetId) {
   readerState.error = null;
   renderReader();
   try {
-    const res = await window.orca.plugin.request('panel.request', {
+    const res = await requestPanelData('panel.request', {
       method: 'GET',
       path: '/api/v1/kb/item',
       query: { id: targetId, resolved: true, includeMembers: true, scope: readerState.kbScope || 'local' },

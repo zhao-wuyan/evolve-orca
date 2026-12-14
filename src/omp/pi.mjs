@@ -135,9 +135,18 @@ export default function evolvePiBridge(pi) {
   }
 
   function recordResults(root, message) {
-    if (message?.role !== 'toolResult' || !['subagent', 'subagent_workflow'].includes(message.toolName)) return;
+    if (message?.role !== 'toolResult') return;
     const details = message.details;
-    if (!Array.isArray(details?.results)) return;
+    if (message.toolName === 'acp_delegate' && details?.kind === 'delegate' && safeId(details.runId)) {
+      const child = childFor(root, details.runId, details.agent);
+      if (!child) return;
+      child.session.canSend = false;
+      child.session.state = details.status === 'completed' && details.exitLabel === 'exit 0' ? 'idle' : 'blocked';
+      if (typeof details.preview === 'string' && details.preview.trim()) child.session.messages = [childReply(details.preview)];
+      changed(child);
+      return;
+    }
+    if (!['subagent', 'subagent_workflow'].includes(message.toolName) || !Array.isArray(details?.results)) return;
     for (const result of details.results.slice(0, 24)) {
       if (!result || result.detached) continue;
       const run = details.runId || message.toolCallId;

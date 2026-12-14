@@ -1,3 +1,4 @@
+import { ensureProjectPluginGitignore } from './project-ignore.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -161,6 +162,7 @@ export function agyHooks(root: string, enable?: boolean): AgyInstall {
     const installed = owned && config[name].enabled === true && existing !== undefined
     const needsUpdate = legacyScript || legacyGroup
     if (enable === undefined) return needsUpdate ? { installed, needsUpdate } : { installed }
+    if (enable) ensureProjectPluginGitignore(root, 'agy')
     if (enable ? installed && !needsUpdate : !owned && existing === undefined) return { installed }
     if (enable) config[name] = group
     else delete config[name]

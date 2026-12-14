@@ -204,10 +204,12 @@ function renderTabs() {
     btn.addEventListener('click', () => {
       const nextTab = btn.dataset.tab;
       state.tab = nextTab;
+      state.error = null;
       state.kbTopicDropdownOpen = false;
       state.kbTopicFilter = '';
       renderTabs();
       if (!state.tabDirty[nextTab] && state.data[nextTab]) {
+        if (nextTab === 'sessions' && state.sessionTier === 'host') void loadWorkspaceTerminals();
         renderBody();
         return;
       }
@@ -224,6 +226,7 @@ function renderDisconnected() {
   const hostSuffix = hostLabel ? ` (${hostLabel})` : '';
   const errCode = (st && st.errorCode) || '';
   const rawErr = (st && st.error) || '';
+  const bridgeClosed = isRemote && /^Remote Evolve bridge terminal (closed|exited)\.$/.test(rawErr);
   const triedBin = (st && st.remoteBin) || 'evolve';
   const isEnvMissing = errCode === 'evolve_missing' || errCode === 'node_missing' || errCode === 'cli_outdated';
   const retryLabel = isEnvMissing ? tr('重新检测', 'Re-check') : tr('重新连接', 'Reconnect');
@@ -293,6 +296,9 @@ function renderDisconnected() {
       tr('在 <code>Settings → Plugins → Evolve Studio</code> 的 <code>remoteSshTargets</code> 或本机 <code>~/.ssh/config</code> 中配置免密 SSH 目标。', 'Configure passwordless SSH in plugin setting <code>remoteSshTargets</code> or <code>~/.ssh/config</code>.'),
       tr('若是 Orca Paired Server，也可将 <code>remoteTransport</code> 设为 <code>auto</code> 或 <code>terminal</code> 走零 SSH 桥接。', 'For Orca Paired Servers, you can also set <code>remoteTransport</code> to <code>auto</code> or <code>terminal</code> for zero-SSH bridging.'),
     ];
+  } else if (bridgeClosed) {
+    title = tr('远程桥接终端已关闭', 'Remote bridge terminal closed');
+    summary = tr('需要继续使用时，点击「重新连接」即可打开新的桥接终端。', 'When you need the connection again, click Reconnect to open a new bridge terminal.');
   } else if (st && st.state === 'error') {
     title = isRemote
       ? tr(`无法连接远程 Evolve 服务${hostSuffix}`, `Cannot connect to remote Evolve backend${hostSuffix}`)
@@ -334,7 +340,7 @@ function renderDisconnected() {
       </div>`
     : '';
 
-  const showRawInline = !steps.length && !isEnvMissing && errCode !== 'ssh_failed' && rawErr;
+  const showRawInline = !bridgeClosed && !steps.length && !isEnvMissing && errCode !== 'ssh_failed' && rawErr;
   const detailsHtml = rawErr && !showRawInline
     ? `<details class="disconnect-details">
         <summary>${tr('查看原始错误信息', 'Show raw error details')}</summary>
@@ -411,6 +417,7 @@ function normalizeWsPathForCompare(p) {
 function isSameWorkspaceRef(reqPath, reqId) {
   const curPath = getCurrentWsPath();
   const curId = getCurrentWsId();
+  if (reqId && curId && reqId !== curId) return false;
   if (reqPath && curPath) return normalizeWsPathForCompare(curPath) === normalizeWsPathForCompare(reqPath);
   if (reqId && curId) return curId === reqId;
   if (!reqPath && !reqId) return true;
@@ -428,9 +435,13 @@ function saveWorkspaceToMemory(wsPath, wsId) {
     || (state.data && Object.keys(state.data).some((k) => Boolean(state.data[k]))),
   );
   if (!hasAnyData) return;
-  if (workspaceMemoryCache.has(wsPath)) workspaceMemoryCache.delete(wsPath);
-  workspaceMemoryCache.set(wsPath, {
+  const key = effectiveId || wsPath;
+  workspaceMemoryCache.delete(key);
+  workspaceMemoryCache.set(key, {
+    path: wsPath,
+    hostId: state.status?.workspace?.hostId || 'local',
     workspaceId: effectiveId,
+    sessionAllProjects: state.sessionAllProjects,
     overview: state.overview,
     data: { ...state.data },
     wikiChanges: Array.isArray(state.wikiChanges) ? [...state.wikiChanges] : [],
@@ -468,30 +479,16 @@ function saveWorkspaceToMemory(wsPath, wsId) {
 }
 
 function findSnapshotSource(wsPath, wsId) {
-  let resolvedPath = wsPath || (wsId && workspaceIdToPath.get(wsId)) || '';
-  if (resolvedPath) {
-    const mem = workspaceMemoryCache.get(resolvedPath);
-    if (mem) return { path: resolvedPath, src: mem };
-    const stored = persistedSnapshots && persistedSnapshots[resolvedPath];
-    if (stored) return { path: resolvedPath, src: stored };
-  }
-  if (wsId) {
-    for (const [p, entry] of workspaceMemoryCache.entries()) {
-      if (entry && entry.workspaceId === wsId) {
-        workspaceIdToPath.set(wsId, p);
-        return { path: p, src: entry };
-      }
-    }
-    if (persistedSnapshots && typeof persistedSnapshots === 'object') {
-      for (const [p, entry] of Object.entries(persistedSnapshots)) {
-        if (entry && entry.workspaceId === wsId) {
-          workspaceIdToPath.set(wsId, p);
-          return { path: p, src: entry };
-        }
-      }
-    }
-  }
-  return null;
+  const path = wsPath || (wsId && workspaceIdToPath.get(wsId));
+  if (!path) return null;
+  const host = state.status?.workspace?.hostId;
+  const matches = (entry) => entry && (entry.workspaceId || '') === (wsId || '')
+    && (!host || (entry.hostId || 'local') === host)
+    && (!entry.path || normalizeWsPathForCompare(entry.path) === normalizeWsPathForCompare(path));
+  const mem = workspaceMemoryCache.get(wsId || path);
+  if (matches(mem)) return { path, src: mem };
+  const stored = persistedSnapshots[path];
+  return matches(stored) ? { path, src: stored } : null;
 }
 
 function hydrateWorkspaceSnapshot(wsPath, wsId) {
@@ -508,6 +505,8 @@ function hydrateWorkspaceSnapshot(wsPath, wsId) {
   const srcData = src.data && typeof src.data === 'object' ? src.data : null;
   if (srcData) {
     for (const key of ['triage', 'kb', 'telemetry', 'exporters', 'sessions', 'codegraph', 'doctor']) {
+      if (key === 'sessions' && (Boolean(src.sessionAllProjects) !== state.sessionAllProjects
+        || (src.sessionPreview && state.sessionTier !== 'workflow'))) continue;
       if (!state.data[key] && srcData[key]) {
         state.data[key] = srcData[key];
         restored = true;
@@ -564,7 +563,15 @@ function hydrateWorkspaceSnapshot(wsPath, wsId) {
 
 function buildPersistableSnapshot() {
   const data = {};
-  if (state.data.triage) data.triage = state.data.triage;
+  // Persist only workflow row metadata, never terminal replies, drafts or agent turns.
+  const workflows = state.data.sessions?.workflow?.sessions;
+  if (!state.sessionAllProjects && Array.isArray(workflows) && workflows.length) {
+    const sessions = sortSessionsByPriority(workflows).slice(0, 20).map(s => ({
+      id: s.id, title: String(s.objective || s.title || s.id).slice(0, 160), status: s.status,
+      completed_steps: s.completed_steps, step_count: s.step_count, pending_decision: Boolean(s.pending_decision),
+    }));
+    data.sessions = { workflow: { sessions } };
+  }
   if (state.data.kb && !state.kbQuery && (state.kbPage || 1) === 1 && state.kbScope === 'local' && state.kbKind === 'all' && state.kbStatus === 'active' && state.kbTier === 'top' && !state.kbTopic && !state.kbWithinFuzzyId) {
     const rawResults = Array.isArray(state.data.kb.results) ? state.data.kb.results : [];
     data.kb = {
@@ -581,6 +588,8 @@ function buildPersistableSnapshot() {
   if (state.codeOverview) data.codegraph = [];
   const snap = {
     workspaceId: getCurrentWsId() || '',
+    hostId: state.status?.workspace?.hostId || 'local',
+    sessionPreview: Boolean(data.sessions),
     overview: state.overview || null,
     data,
     wikiChanges: Array.isArray(state.wikiChanges) ? state.wikiChanges.slice(0, 15).map((ch) => ({
@@ -592,16 +601,30 @@ function buildPersistableSnapshot() {
     exportersLoaded: Boolean(state.exportersLoaded),
     savedAt: Date.now(),
   };
-  try {
-    if (JSON.stringify(snap).length > 48_000) {
-      delete snap.data.kb;
-      snap.wikiChanges = [];
-      snap.codeOverview = null;
-    }
-    if (JSON.stringify(snap).length > 48_000) {
-      delete snap.data.triage;
-    }
-  } catch {}
+  // A large triage must not evict unrelated previews. Keep the entire storage
+  // value within the bridge limit even for multibyte strings.
+  const encoder = new TextEncoder();
+  const bytes = value => {
+    const json = JSON.stringify(value);
+    return json.length > 48000 ? json.length : encoder.encode(json).length;
+  };
+  let size = bytes(snap);
+  if (size > 48000) {
+    delete data.kb;
+    delete data.doctor;
+    delete data.exporters;
+    delete data.codegraph;
+    snap.wikiChanges = [];
+    snap.codeOverview = null;
+    snap.exportersLoaded = false;
+    size = bytes(snap);
+  }
+  if (size > 48000) {
+    snap.overview = null;
+    size = bytes(snap);
+    if (size > 48000) delete data.sessions;
+  }
+  if (state.data.triage && size < 47900 && bytes(state.data.triage) + size < 47900) data.triage = state.data.triage;
   return snap;
 }
 
@@ -634,7 +657,8 @@ function applyBootstrapSnapshot(boot, force) {
     state.kbPagination = (snap.kb && snap.kb.pagination) || null;
     if (!force && fresh.kb) state.tabDirty.kb = false;
   }
-  if (snap.sessions && !state.sessionAllProjects) {
+  if (snap.sessions && !state.sessionAllProjects && state.sessionTier !== 'managed'
+      && !(state.sessionTier === 'host' && (state.hostFilter || state.hostSignalsOnly))) {
     state.data.sessions = snap.sessions;
     if (!force && fresh.sessions) state.tabDirty.sessions = false;
   }
@@ -659,7 +683,7 @@ function applyBootstrapSnapshot(boot, force) {
   }
   return {
     overviewFresh: Boolean(!force && fresh.overview && snap.overview),
-    activeTabFresh: Boolean(!force && fresh[state.tab] && state.data[state.tab]),
+    activeTabFresh: Boolean(!force && fresh[state.tab] && !state.tabDirty[state.tab] && state.data[state.tab]),
   };
 }
 
@@ -792,7 +816,7 @@ async function prefetchOneTab(tabId, wsPath, gen) {
 }
 
 async function runIdlePrefetch(wsPath, gen) {
-  const priority = ['kb', 'triage', 'sessions', 'doctor', 'codegraph', 'telemetry'].filter((id) => id !== state.tab);
+  const priority = ['sessions', 'kb', 'triage', 'doctor', 'codegraph', 'telemetry'].filter((id) => id !== state.tab);
   for (let i = 0; i < priority.length; i += 2) {
     if (gen !== prefetchGen || getCurrentWsPath() !== wsPath) return;
     if (isInteractiveFormActive()) return;
@@ -915,7 +939,7 @@ async function loadKbTopics(scope, force = false) {
 }
 
 async function loadActiveTab(opts = {}) {
-  if (!state.status || state.status.state !== 'connected') {
+  if (state.workspacePending || !state.status || state.status.state !== 'connected') {
     renderBody();
     return;
   }
@@ -939,6 +963,7 @@ async function loadActiveTab(opts = {}) {
       ]);
       if (seq !== tabLoadSeq || !isSameWorkspaceRef(reqWs, reqWsId)) return;
       if (triageRes.status === 'rejected') throw triageRes.reason;
+      if (force) state.conflictItemCache = {};
       state.data.triage = triageRes.value;
       state.wikiChanges = changesRes.status === 'fulfilled' && Array.isArray(changesRes.value)
         ? changesRes.value
@@ -1101,7 +1126,7 @@ async function loadActiveTab(opts = {}) {
         state.exportersLoaded = true;
       }
     } else if (reqTab === 'sessions') {
-      void loadWorkspaceTerminals(force);
+      if (state.sessionTier === 'host' || (state.sessionTier === 'terminals' && force)) void loadWorkspaceTerminals(force);
       const tasks = [
         api('GET', '/api/v1/sessions', {
           ...reqExtra,
@@ -1205,40 +1230,41 @@ async function refreshAll(force = false, opts = {}) {
       state.kbTopics = null;
       state.kbTopicsScope = '';
     }
-    const hasExplicitStatus = Boolean(opts && opts.status);
-    const needStatusCheck = !hasExplicitStatus && (
-      !state.status
-      || state.status.state !== 'connected'
-      || Boolean(opts && opts.checkStatus)
-    );
     let bootstrapFresh = { overviewFresh: false, activeTabFresh: false };
-    if (hasExplicitStatus) {
-      state.status = opts.status;
-    } else if (needStatusCheck) {
-      try {
-        const boot = await window.orca.plugin.request('panel.bootstrap');
-        if (myRefreshSeq !== refreshSeq) return;
-        if (boot && boot.status) {
-          state.status = boot.status;
-          bootstrapFresh = applyBootstrapSnapshot(boot, force);
-        } else {
-          const nextStatus = await window.orca.plugin.request('panel.status');
-          if (myRefreshSeq !== refreshSeq) return;
-          state.status = nextStatus;
+    if (opts.status || state.workspacePending || state.status?.state !== 'connected' || opts.checkStatus) {
+      let boot;
+      let nextStatus = opts.status;
+      if (!nextStatus) {
+        try {
+          boot = await window.orca.plugin.request('panel.bootstrap', { tab: state.tab });
+        } catch {
+          // Older workers only expose panel.status.
         }
-      } catch {
         if (myRefreshSeq !== refreshSeq) return;
         try {
-          const nextStatus = await window.orca.plugin.request('panel.status');
-          if (myRefreshSeq !== refreshSeq) return;
-          state.status = nextStatus;
+          nextStatus = boot?.status || await window.orca.plugin.request('panel.status');
         } catch (err) {
           if (myRefreshSeq !== refreshSeq) return;
           state.error = err instanceof Error ? err.message : String(err);
+          if (!state.workspacePending) {
+            renderBody();
+            return;
+          }
         }
+        if (myRefreshSeq !== refreshSeq) return;
       }
+      if ((state.workspacePending || state.switchingWorkspace) && (!nextStatus ||
+          (activeWsId && nextStatus.workspace?.workspaceId !== activeWsId))) {
+        state.workspacePending = true;
+        scheduleWorkspaceConfirmation((opts.confirmAttempt || 0) + 1);
+        return;
+      }
+      clearWsSwitchFallbackTimer();
+      state.workspacePending = false;
+      state.error = null;
+      state.status = nextStatus;
+      if (boot?.status) bootstrapFresh = applyBootstrapSnapshot(boot, force);
     }
-    if (myRefreshSeq !== refreshSeq) return;
     const wsPath = (state.status && state.status.workspace && state.status.workspace.path) || '';
     const wsId = (state.status && state.status.workspace && state.status.workspace.workspaceId) || '';
     if (wsPath) activeWsPath = wsPath;
@@ -1290,22 +1316,27 @@ async function refreshAll(force = false, opts = {}) {
             }
           });
 
-    const tabPromise = bootstrapFresh.activeTabFresh
-      ? Promise.resolve()
-      : loadActiveTab({ force });
-    await Promise.allSettled([overviewPromise, tabPromise]);
+    if (bootstrapFresh.activeTabFresh && state.tab === 'sessions' && state.sessionTier === 'host') void loadWorkspaceTerminals();
+    if (!bootstrapFresh.activeTabFresh) await loadActiveTab({ force });
     if (myRefreshSeq !== refreshSeq || getCurrentWsPath() !== wsPath) return;
-    state.switchingWorkspace = false;
-    state.switchingFromCache = false;
-    state.lastRefreshFinishedAt = Date.now();
-    renderHeader();
-    schedulePersistSnapshot();
-    scheduleIdlePrefetch(wsPath);
-  } finally {
-    if (myRefreshSeq === refreshSeq && state.switchingWorkspace) {
+    // Do not keep the switch spinner up while only badge counts are pending.
+    if (state.switchingWorkspace) {
       state.switchingWorkspace = false;
       state.switchingFromCache = false;
       renderHeader();
+      if (!state.data[state.tab]) renderBody();
+    }
+    scheduleIdlePrefetch(wsPath);
+    await overviewPromise;
+    if (myRefreshSeq !== refreshSeq || getCurrentWsPath() !== wsPath) return;
+    state.lastRefreshFinishedAt = Date.now();
+    schedulePersistSnapshot();
+  } finally {
+    if (myRefreshSeq === refreshSeq && state.switchingWorkspace && !wsSwitchFallbackTimer) {
+      state.switchingWorkspace = false;
+      state.switchingFromCache = false;
+      renderHeader();
+      renderBody();
     }
     if (isManual) {
       state.refreshing = false;
@@ -1600,6 +1631,22 @@ function clearWsSwitchFallbackTimer() {
   }
 }
 
+// The host can return to the original project before the worker emits a switch.
+// Retry past the worker's 2 s focus cache, without accepting another project's data.
+function scheduleWorkspaceConfirmation(attempt = 0) {
+  clearWsSwitchFallbackTimer();
+  if (attempt >= 3) {
+    state.loading = false;
+    state.error = tr('未能确认当前工作区，请点击顶部刷新。', 'Could not confirm the current workspace. Refresh the panel.');
+    renderBody();
+    return;
+  }
+  wsSwitchFallbackTimer = setTimeout(() => {
+    wsSwitchFallbackTimer = null;
+    if (state.workspacePending) return refreshAll(false, { checkStatus: true, confirmAttempt: attempt });
+  }, 700 * (attempt + 1));
+}
+
 function resetWorkspaceViewState() {
   if (typeof disposeRichMedia === 'function') disposeRichMedia();
   state.overview = null;
@@ -1669,8 +1716,14 @@ function resetWorkspaceViewState() {
 
 function beginWorkspaceSwitch(nextWs, opts = {}) {
   const fromHostEvent = Boolean(opts && opts.fromHostEvent);
+  // A host preview can paint cached data before the worker confirms its scope.
+  state.workspacePending = fromHostEvent;
   clearWsSwitchFallbackTimer();
   cancelIdlePrefetch();
+  if (persistSnapshotTimer) {
+    clearTimeout(persistSnapshotTimer);
+    persistSnapshotTimer = null;
+  }
   if (sseMutationTimer) {
     clearTimeout(sseMutationTimer);
     sseMutationTimer = null;
@@ -1718,34 +1771,30 @@ function beginWorkspaceSwitch(nextWs, opts = {}) {
       },
       error: null,
     };
-    const hydrated = hydrateWorkspaceSnapshot(knownPath, nextId);
-    state.switchingFromCache = Boolean(hydrated);
-    state.loading = !hydrated;
+    hydrateWorkspaceSnapshot(knownPath, nextId);
+    state.switchingFromCache = Boolean(state.data[state.tab]);
+    state.loading = !state.switchingFromCache;
   }
 
   renderHeader();
   renderTabs();
   renderBody();
 
-  if (fromHostEvent && !isDisconnectedNext) {
-    wsSwitchFallbackTimer = setTimeout(() => {
-      wsSwitchFallbackTimer = null;
-      if (state.switchingWorkspace) {
-        void refreshAll(false, { checkStatus: true });
-      }
-    }, 700);
-  }
+  if (fromHostEvent) scheduleWorkspaceConfirmation();
 }
 
 window.orca.plugin.on('backend.status', (next) => {
   if (
-    state.switchingWorkspace
+    (state.switchingWorkspace || state.workspacePending)
     && activeWsId
-    && next
-    && next.workspace
-    && next.workspace.workspaceId
-    && next.workspace.workspaceId !== activeWsId
+    && next?.workspace?.workspaceId !== activeWsId
   ) {
+    return;
+  }
+  if (state.workspacePending) {
+    if (next?.state === 'connected' && next.workspace?.path) {
+      void refreshAll(false, { status: next });
+    }
     return;
   }
   state.status = next;
@@ -1812,7 +1861,9 @@ window.orca.plugin.on('workspace.switched', (nextWs) => {
     workspaceIdToPath.set(nextId, nextPath);
     workspaceMetaCache.set(nextId, { ...nextWs });
   }
-  const alreadyPrepared = Boolean(state.switchingWorkspace && nextId && activeWsId === nextId);
+  const alreadyPrepared = Boolean(state.switchingWorkspace && nextId && activeWsId === nextId
+    && (!activeWsPath || normalizeWsPathForCompare(activeWsPath) === normalizeWsPathForCompare(nextPath))
+    && (!state.status?.workspace?.hostId || state.status.workspace.hostId === nextWs.hostId));
   if (nextWs && (nextWs.remoteReason || !nextWs.path)) {
     beginWorkspaceSwitch(nextWs, { fromHostEvent: false });
     return;
@@ -1820,14 +1871,16 @@ window.orca.plugin.on('workspace.switched', (nextWs) => {
   if (!alreadyPrepared) {
     beginWorkspaceSwitch(nextWs, { fromHostEvent: false });
   } else {
+    state.workspacePending = false;
+    state.error = null;
     activeWsPath = nextPath;
     state.status = {
       ...(state.status || { state: 'connected', version: null, apiVersion: null, capabilities: [] }),
       workspace: nextWs,
     };
     if (!state.data[state.tab] && nextPath) {
-      const hydrated = hydrateWorkspaceSnapshot(nextPath, nextId);
-      if (hydrated) {
+      hydrateWorkspaceSnapshot(nextPath, nextId);
+      if (state.data[state.tab]) {
         state.switchingFromCache = true;
         state.loading = false;
       }
@@ -1971,13 +2024,11 @@ applyStaticI18n();
       if (state.tab === 'doctor' && state.data.doctor) renderBody();
     }
 
-    await hydrateAgentLaunchPrefFromStores(savedAgentLaunchPref);
-
     if (savedSnapshots && typeof savedSnapshots === 'object' && !Array.isArray(savedSnapshots)) {
       persistedSnapshots = savedSnapshots;
       for (const [p, entry] of Object.entries(savedSnapshots)) {
         if (entry && typeof entry.workspaceId === 'string' && entry.workspaceId) {
-          workspaceIdToPath.set(entry.workspaceId, p);
+          if (!workspaceIdToPath.has(entry.workspaceId)) workspaceIdToPath.set(entry.workspaceId, p);
         }
       }
       const wsPath = getCurrentWsPath();
@@ -1987,6 +2038,7 @@ applyStaticI18n();
         renderBody();
       }
     }
+    await hydrateAgentLaunchPrefFromStores(savedAgentLaunchPref);
   } catch {}
 })();
 void refreshAll(false, { checkStatus: true });

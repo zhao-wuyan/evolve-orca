@@ -75,6 +75,15 @@ export interface PanelProxyRequest {
   bypassCache?: boolean
 }
 
+// The first piece travels with the original reply. Continuations never replay the request.
+export interface PanelTransfer {
+  transfer: string
+  json: string
+  length: number
+  status?: never
+  data?: never
+}
+
 export interface PanelProxyResponse {
   status: number
   data: unknown
@@ -324,6 +333,23 @@ export interface AgySession {
 
 export type OmpTarget = Pick<OmpBridgeSession, 'bridgeId' | 'sessionId' | 'agentId' | 'provider'>
 export type TerminalScope = { workspaceId: string; path: string }
+export type RemoteIntegrationTarget = 'omp' | 'pi' | 'agy'
+export type RemoteIntegrationRequest =
+  | { action: 'install' | 'uninstall'; target: RemoteIntegrationTarget }
+  | { action: 'sessions'; target: 'omp'; selected?: OmpTarget }
+  | { action: 'sessions'; target: 'agy'; selected?: string }
+  | { action: 'queue'; target: OmpTarget; text: string }
+  | { action: 'receipt'; target: OmpTarget; requestId: string }
+  | { action: 'asset'; input: ReadRichAssetInput }
+
+export type RemoteIntegrationResponse =
+  | OmpBridgeInstallResponse
+  | AgyInstall
+  | { supported: true; sessions: OmpBridgeSession[]; install?: OmpBridgeInstallResponse; piInstall?: OmpBridgeInstallResponse }
+  | { sessions: AgySession[]; install?: AgyInstall }
+  | OmpBridgeSendResponse
+  | { found: boolean; pending?: boolean; accepted?: boolean; error?: string }
+  | ReadRichAssetResponse
 
 export interface ReadRichAssetInput {
   scope: TerminalScope
@@ -341,6 +367,7 @@ export type ReadRichAssetResponse =
 
 export interface WorkspaceTerminalsResponse {
   available: boolean
+  stale?: boolean
   terminals: WorkspaceTerminalSession[]
   agentListUnavailable?: boolean
   reason?: string
@@ -558,9 +585,10 @@ export interface WorkflowExecutionProgressResponse {
 declare module 'orca' {
   interface PluginRequests {
     'panel.status': { output: BackendStatus }
-    'panel.bootstrap': { output: PanelBootstrapPayload }
-    'panel.request': { input: PanelProxyRequest; output: PanelProxyResponse }
-    'panel.runAction': { input: PanelCliAction; output: PanelActionResult }
+    'panel.bootstrap': { input?: { tab: string }; output: PanelBootstrapPayload }
+    'panel.request': { input: PanelProxyRequest; output: PanelProxyResponse | PanelTransfer }
+    'panel.readChunk': { input: { transfer: string; offset: number }; output: { json: string; offset: number } }
+    'panel.runAction': { input: PanelCliAction; output: PanelActionResult | PanelTransfer }
     'panel.startAction': { input: PanelCliAction; output: { taskId: string; started: boolean } }
     'panel.tasks': { output: PanelTasksSnapshot }
     'panel.cancelTask': { input: { taskId: string }; output: { cancelled: boolean } }
@@ -574,17 +602,17 @@ declare module 'orca' {
     'panel.listOrcaAgents': { input?: { force?: boolean }; output: OrcaAgentsListResponse }
     'panel.listOrcaAgentModels': { input: { agent: string; force?: boolean }; output: OrcaAgentModelsResponse }
     'panel.launchOrcaAgent': { input: LaunchOrcaAgentInput; output: LaunchOrcaAgentResponse }
-    'panel.listWorkspaceTerminals': { input?: { force?: boolean; scope?: TerminalScope }; output: WorkspaceTerminalsResponse }
+    'panel.listWorkspaceTerminals': { input?: { force?: boolean; scope?: TerminalScope }; output: WorkspaceTerminalsResponse | PanelTransfer }
     'panel.readAgentConversation': { input: { scope: TerminalScope; sessionId: string }; output: AgentConversationResponse }
     'panel.readRichAsset': { input: ReadRichAssetInput; output: ReadRichAssetResponse }
     'panel.listAgySessions': {
       input: { scope: TerminalScope; selected?: string }
-      output: { sessions: AgySession[]; install?: AgyInstall }
+      output: { sessions: AgySession[]; install?: AgyInstall } | PanelTransfer
     }
     'panel.configureAgyHooks': { input: { scope: TerminalScope; enable: boolean }; output: AgyInstall }
     'panel.listOmpSessions': {
       input: { scope: TerminalScope; selected?: OmpTarget }
-      output: { supported: boolean; sessions: OmpBridgeSession[]; install?: OmpBridgeInstallResponse; piInstall?: OmpBridgeInstallResponse }
+      output: { supported: boolean; reason?: 'workspace' | 'remote'; sessions: OmpBridgeSession[]; install?: OmpBridgeInstallResponse; piInstall?: OmpBridgeInstallResponse } | PanelTransfer
     }
     'panel.queueOmpMessage': { input: OmpTarget & { scope: TerminalScope; text: string }; output: OmpBridgeSendResponse }
     'panel.getOmpMessageReceipt': {
@@ -599,11 +627,11 @@ declare module 'orca' {
     'panel.saveAgentLaunchPref': { input: OrcaAgentLaunchPref; output: { saved: boolean; pref: OrcaAgentLaunchPref } }
     'panel.getWorkflowExecutionProgress': {
       input: WorkflowExecutionProgressInput
-      output: WorkflowExecutionProgressResponse
+      output: WorkflowExecutionProgressResponse | PanelTransfer
     }
     'panel.readRunFile': {
       input: ReadRunFileInput
-      output: ReadRunFileResponse
+      output: ReadRunFileResponse | PanelTransfer
     }
   }
   interface PluginPanelEvents {
