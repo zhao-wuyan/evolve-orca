@@ -6,6 +6,44 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-15
+
+### 简体中文
+
+#### 新增
+- Pi 的 ACP 委派任务会显示为只读子代理，可查看完成状态和结果摘要。更新项目扩展后请重启 Pi 或执行 `/reload`。
+- [中文演示视频](https://github.com/zhao-wuyan/evolve-orca/releases/download/v0.7.1/evolve-studio-zh-v5.mp4)作为独立附件提供，无需随插件下载。
+
+#### 修复
+- 远程项目可以开关 OMP、Pi 和 AGY。安装时，本地和远程项目都会将生成的插件脚本加入 `.gitignore`，保留已有规则和共享 Hook 配置。
+- 关闭 Orca 桥接终端后，可直接点击「重新连接」恢复，无需切换工作区。
+- 修复远程 Windows 项目因路径分隔符不同导致 OMP、Pi 和 AGY 开关同时无法读取的问题。
+- 修复远程桥接启动较快时，重新连接仍等待 25 秒并超时的问题。
+- 使用 LAN 直连时，OMP、Pi 和 AGY 的状态查询、安装和会话操作改走加密的局域网连接，桥接终端不再因轮询持续刷屏。
+- LAN 连接成功后自动关闭启动终端。同一远程环境下切换或重连不同项目共用一个后台服务，断开后五分钟未续连自动退出。无法直连时保留终端中转。
+- 待处理等页面和阅读器可加载超过 1 MiB 的响应。切回工作区时优先显示已有会话列表，后台更新计数。终端列表超时会保留上次结果并自动重试，工作流页不再查询终端。
+- 切换项目时，终端页会等待工作区确认，避免把本地项目误报为远程只读。
+- 待处理页中，冲突详情加载失败后不再反复请求，可单独重试或刷新页面。
+
+---
+
+### English
+
+#### Added
+- Pi shows ACP delegates as read-only subagents with their final status and a result preview. After updating the project extension, restart Pi or run `/reload`.
+- The [Chinese demo video](https://github.com/zhao-wuyan/evolve-orca/releases/download/v0.7.1/evolve-studio-zh-v5.mp4) is available separately from the plugin.
+
+#### Fixed
+- Remote projects now support the OMP, Pi and AGY switches. Both local and remote installs add generated scripts to `.gitignore` while preserving existing rules and shared hook settings.
+- After closing an Orca bridge terminal, click Reconnect to resume without switching workspaces.
+- Fixed OMP, Pi and AGY switches failing to load when Orca and a remote Windows host use different path separators.
+- Fixed a 25-second reconnect timeout when a cached remote bridge was already ready.
+- OMP, Pi and AGY now use encrypted LAN requests for status, installation and session operations, keeping the bridge terminal quiet during polling.
+- LAN connections now close the launcher tab automatically. Workspaces in the same remote environment share one background service across switches and reconnects until it expires after five minutes without renewal. Terminal relay remains available when LAN is unreachable.
+- Triage, other tabs and the reader can load responses larger than 1 MiB. Switching back restores cached sessions while counts refresh. Terminal timeouts keep previous results and retry automatically. The Workflow view no longer queries terminals.
+- The Terminals view waits for workspace confirmation when switching projects so local projects no longer appear as remote and read-only.
+- Failed conflict details in Triage no longer trigger repeated requests. Retry an entry or refresh the page.
+
 ## [0.7.0] - 2026-12-14
 
 ### 简体中文

@@ -1,3 +1,4 @@
+import { ensureProjectPluginGitignore } from '../project-ignore.mjs'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import {
   existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync,
@@ -102,6 +103,7 @@ function publish(file: string, data: string, replace = false) {
 export function installOmpBridge(root: string, provider?: Provider): OmpBridgeInstallResponse {
   try {
     const info = extension(root, provider)
+    ensureProjectPluginGitignore(info.real, provider ?? 'omp')
     if (info.installed && !info.needsUpdate) return { installed: true, alreadyInstalled: true }
     const source = gunzipSync(Buffer.from(info.asset.bridgeGzip, 'base64'), { maxOutputLength: MAX_BYTES }).toString('utf8')
     if (!source.startsWith(info.marker) || digest(source, 64) !== info.asset.bridgeHash) throw new Error('Invalid extension. Reinstall Evolve Studio.')

@@ -1,13 +1,20 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { createHash, randomBytes } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { arch, homedir, hostname, platform, userInfo } from 'node:os'
 import { resolve } from 'node:path'
-import { deflateRawSync } from 'node:zlib'
-import type { BackendErrorCode, RemoteTransportKind } from './protocol'
+import { deflateRawSync, gunzipSync } from 'node:zlib'
+import type { BackendErrorCode, RemoteTransportKind, RemoteIntegrationRequest, RemoteIntegrationResponse } from './protocol'
+import { projectRuntimeGzip } from './project-runtime'
 
-export const REMOTE_BRIDGE_SCRIPT_VERSION = 1
+// Keep the shell command small. Both the fixed program and its input travel on stdin.
+const projectRunner = `const {program,root,request}=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+const src=require('node:zlib').gunzipSync(Buffer.from(program,'base64')).toString('utf8');
+const run=new Function('require','return '+src)(require);
+process.stdout.write(JSON.stringify(run(root,request)))`
+
+export const REMOTE_BRIDGE_SCRIPT_VERSION = 6
 export const REMOTE_BRIDGE_DIR_NAME = 'orca-bridges'
 export const REMOTE_BRIDGE_FILE_NAME = 'orca-bridge.cjs'
 export const REMOTE_BRIDGE_META_FILE_NAME = 'client.json'
@@ -264,6 +271,8 @@ export interface RemoteBackendClient {
   readConfig(root: string): Promise<{ project: Record<string, unknown>; global: Record<string, unknown> }>
   writePreview(input: { root: string; fileName: string; content: string }): Promise<{ ok: boolean; error?: string }>
   readFile(input: { root: string; relPath: string; maxBytes?: number }): Promise<BridgeReadFileResult>
+  checkAlive(): Promise<boolean>
+  remoteIntegration(request: RemoteIntegrationRequest): Promise<RemoteIntegrationResponse>
   startEventStream(onEvent: (event: 'agent' | 'mutation', data: unknown) => void): () => void
   onUnexpectedExit(listener: (reason: string) => void): void
   stop(): Promise<void>
@@ -726,15 +735,62 @@ export function buildTerminalBridgeModuleSource(): string {
     `const os=require('node:os');`,
     `const path=require('node:path');`,
     `module.exports=function startBridge(cfg){`,
+    // Only the launcher owns a terminal. Until LAN takeover, pipe both ways so
+    // an unreachable LAN still has the ordinary terminal RPC transport.
+    `if(cfg.enableLanRelay&&!cfg.background&&cfg.bridgePath&&require.cache[cfg.bridgePath]===module){`,
+    `const entry="process.once('message',cfg=>require(cfg.bridgePath)(cfg))";`,
+    `const child=spawn(process.execPath,['-e',entry],{detached:true,windowsHide:true,stdio:['pipe','pipe','ignore','ipc']});`,
+    `child.once('message',msg=>{if(msg==='released')process.exit(0);});child.once('error',()=>process.exit(1));child.once('exit',code=>process.exit(code||0));`,
+    `child.stdin.on('error',()=>{});process.stdin.pipe(child.stdin);child.stdout.pipe(process.stdout);`,
+    `process.stdin.once('end',()=>{if(child.connected)child.disconnect();});`,
+    `child.send({...cfg,background:true});return;`,
+    `}`,
+    `let leased=false,idleTimer,closing=false;`,
+    `function renew(){`,
+    `if(!cfg.background||!process.connected&&!leased)return false;`,
+    `leased=true;clearTimeout(idleTimer);idleTimer=setTimeout(shutdown,cfg.idleTimeoutMs??300000);return true;`,
+    `}`,
+    `if(cfg.background){`,
+    `process.once('disconnect',()=>{if(!leased)shutdown();});`,
+    `process.stdout.on('error',()=>{if(!leased)shutdown();});`,
+    `}`,
+    `const integration=${gunzipSync(Buffer.from(projectRuntimeGzip, 'base64')).toString('utf8')};`,
     `if(process.platform!=='win32'){`,
     `const h=os.homedir(),add=[h+'/.local/share/mise/shims',h+'/.local/bin',h+'/.npm-global/bin',h+'/.nvm/current/bin','/usr/local/bin','/opt/homebrew/bin'];`,
     `process.env.PATH=add.join(':')+':'+(process.env.PATH||'');`,
     `}`,
     `const panelToken=crypto.randomBytes(24).toString('hex');`,
     `const relayToken=crypto.randomBytes(32).toString('hex');`,
+    // A fresh key per bridge, handed over only in Orca's READY frame. The
+    // relay header travels over HTTP and must not double as the project key.
+    `const projectKey=crypto.randomBytes(32),seen=new Set();let highest=0;`,
+    `async function projectCall({seq,data}){`,
+    `if(!Number.isSafeInteger(seq)||seq<1||seq<=highest-128||seen.has(seq))throw Error('Invalid project sequence');`,
+    `const iv=Buffer.alloc(12);iv.writeUIntBE(seq,4,6);`,
+    `const bytes=Buffer.from(data,'base64'),dec=crypto.createDecipheriv('aes-256-gcm',projectKey,iv,{authTagLength:16});`,
+    `dec.setAuthTag(bytes.subarray(-16));`,
+    `const input=JSON.parse(Buffer.concat([dec.update(bytes.subarray(0,-16)),dec.final()]).toString('utf8'));`,
+    // Independent concurrent polls can arrive out of order. Consume each ID once.
+    `highest=Math.max(highest,seq);seen.add(seq);for(const id of seen)if(id<=highest-128)seen.delete(id);`,
+    `let reply;try{`,
+    `let result;`,
+    `switch(input.type){`,
+    `case 'lease':result={active:renew()};break;`,
+    `case 'release':if(!leased||!process.connected)throw Error('Missing launcher');process.send('released');result=true;break;`,
+    `case 'select':result=await selectWorkspace(input.root);break;`,
+    `case 'readConfig':result=readConfig(input.root);break;`,
+    `case 'writeApiKey':writeApiKey(input);result=true;break;`,
+    `default:result=integration(input.root,input.request);`,
+    `}`,
+    `reply={result};`,
+    `}catch(e){reply={error:String(e.message||e)};}`,
+    `iv[0]=1;const enc=crypto.createCipheriv('aes-256-gcm',projectKey,iv);`,
+    `return {data:Buffer.concat([enc.update(JSON.stringify(reply)),enc.final(),enc.getAuthTag()]).toString('base64')};`,
+    `}`,
     `const ALLOWED_CLI=new Set(['kb','skill','search','code','history','session']);`,
     `let evolveUrl='',evolvePort=0,evolveRoot=cfg.root,evolveChild=null,relaySrv=null,sseAbort=null,frameEvents=false,pinnedIp=null,authFails=0;`,
     `function emit(p,id,obj){`,
+    `if(cfg.background&&!process.connected)return;`,
     `const b=Buffer.from(JSON.stringify(obj),'utf8').toString('base64');`,
     `const n=Math.max(1,Math.ceil(b.length/56));`,
     `for(let i=0;i<n;i++)process.stdout.write(p+':'+id+':'+(i+1)+':'+n+':'+b.slice(i*56,(i+1)*56)+'\\n');`,
@@ -817,6 +873,11 @@ export function buildTerminalBridgeModuleSource(): string {
     `const buf=fs.readFileSync(tp);const trunc=buf.length>max;`,
     `return{found:true,content:(trunc?buf.subarray(0,max):buf).toString('utf8'),truncated:trunc,size:buf.length};`,
     `}`,
+    `async function selectWorkspace(root){`,
+    `const r=await doHttp('POST','/api/v1/workspaces/select','',{root},5000);`,
+    `if(r.status<200||r.status>=300||r.data?.ok===false)throw Error('Remote workspace selection failed ('+r.status+')');`,
+    `evolveRoot=root;return true;`,
+    `}`,
     `async function doHttp(m,p,qs,body,to){`,
     `if(typeof p!=='string'||!p.startsWith('/api/v1/')||p.includes('..')||p.includes('://'))throw new Error('Invalid API path');`,
     `const res=await fetch(evolveUrl+p+(qs||''),{method:m==='POST'?'POST':'GET',headers:{'X-Evolve-Token':panelToken,...(m==='POST'?{'Content-Type':'application/json'}:{})},...(m==='POST'?{body:JSON.stringify(body||{})}:{}),signal:AbortSignal.timeout(Math.min(Math.max(to||30000,1000),115000))});`,
@@ -833,9 +894,15 @@ export function buildTerminalBridgeModuleSource(): string {
     `}catch{}finally{if(sseAbort===ac)sseAbort=null;}`,
     `}`,
     `function shutdown(){`,
+    `if(closing)return;closing=true;clearTimeout(idleTimer);`,
     `try{sseAbort&&sseAbort.abort();}catch{}try{relaySrv&&relaySrv.close();}catch{}`,
-    `try{evolveChild&&evolveChild.exitCode===null&&evolveChild.kill();}catch{}`,
-    `setTimeout(()=>process.exit(0),120).unref();`,
+    `if(evolveChild&&evolveChild.pid&&evolveChild.exitCode===null){`,
+    `if(process.platform==='win32'){`,
+    `const killer=spawn('taskkill.exe',['/PID',String(evolveChild.pid),'/T','/F'],{windowsHide:true,stdio:'ignore'});`,
+    `killer.once('error',()=>evolveChild.kill());killer.once('exit',c=>{if(c)evolveChild.kill();});`,
+    `}else evolveChild.kill();`,
+    `}`,
+    `setTimeout(()=>process.exit(0),cfg.background?1500:120).unref();`,
     `}`,
     `process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);`,
     `function hasBinOnPath(c){`,
@@ -885,6 +952,8 @@ export function buildTerminalBridgeModuleSource(): string {
     `if(u==='/_bridge/cli')out=await runCli(Array.isArray(body.args)?body.args:[],body.cwd||evolveRoot,body.timeoutMs);`,
     `else if(u==='/_bridge/write-preview')out=writePreview(body);`,
     `else if(u==='/_bridge/read-file')out=readFileSafe(body);`,
+    `else if(u==='/_bridge/integration'&&req.method==='POST'){`,
+    `try{out=await projectCall(body);}catch{res.writeHead(400);res.end('{"error":"Invalid project request"}');return;}}`,
     `else{res.writeHead(404);res.end('{}');return;}`,
     `res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(out));`,
     `}catch(e){res.writeHead(500,{'Content-Type':'application/json'});res.end(JSON.stringify({error:String(e&&e.message||e)}));}`,
@@ -905,13 +974,15 @@ export function buildTerminalBridgeModuleSource(): string {
     `let ib='';`,
     `async function onReq(id,q){`,
     `try{`,
-    `if(q.type==='http')emit('EVR',id,{ok:true,result:await doHttp(q.method,q.path,q.qs,q.body,q.timeoutMs)});`,
-    `else if(q.type==='select'){const r=await doHttp('POST','/api/v1/workspaces/select','',{root:q.root},5000);evolveRoot=q.root;emit('EVR',id,{ok:true,result:r});}`,
+    `if(q.type==='health')emit('EVR',id,{ok:true,result:{alive:true}});`,
+    `else if(q.type==='http')emit('EVR',id,{ok:true,result:await doHttp(q.method,q.path,q.qs,q.body,q.timeoutMs)});`,
+    `else if(q.type==='select'){const result=await selectWorkspace(q.root);emit('EVR',id,{ok:true,result});}`,
     `else if(q.type==='cli')emit('EVR',id,{ok:true,result:await runCli(q.args||[],q.cwd||evolveRoot,q.timeoutMs)});`,
     `else if(q.type==='writeApiKey')emit('EVR',id,{ok:true,result:writeApiKey(q)});`,
     `else if(q.type==='readConfig')emit('EVR',id,{ok:true,result:readConfig(q.root)});`,
     `else if(q.type==='writePreview')emit('EVR',id,{ok:true,result:writePreview(q)});`,
     `else if(q.type==='readFile')emit('EVR',id,{ok:true,result:readFileSafe(q)});`,
+    `else if(q.type==='integration')emit('EVR',id,{ok:true,result:integration(q.root,q.request)});`,
     `else if(q.type==='enableEvents'){frameEvents=Boolean(q.enabled);if(frameEvents)void startSse();emit('EVR',id,{ok:true});}`,
     `else if(q.type==='shutdown'){emit('EVR',id,{ok:true});shutdown();}`,
     `else emit('EVR',id,{ok:false,error:'Unknown type'});`,
@@ -928,9 +999,9 @@ export function buildTerminalBridgeModuleSource(): string {
     `e.p.set(seq,ch);if(e.p.size===tot){pend.delete(id);let s='';for(let k=1;k<=tot;k++)s+=e.p.get(k)||'';try{void onReq(id,JSON.parse(Buffer.from(s,'base64').toString('utf8')));}catch{}}`,
     `}}});`,
     `process.stdin.resume();`,
-    `emit('EVB','READY',{ok:true,relayPort,relayToken,version:health.version||null,apiVersion:health.apiVersion||1,capabilities:health.capabilities||[],root:evolveRoot,platform:process.platform,bridgeCached:Boolean(cfg.bridgeCached),bridgePath:cfg.bridgePath||null,clientId:cfg.client&&cfg.client.clientId||null});`,
+    `emit('EVB','READY',{ok:true,background:!!cfg.background,relayPort,relayToken,projectKey:relayPort?projectKey.toString('base64'):undefined,version:health.version||null,apiVersion:health.apiVersion||1,capabilities:health.capabilities||[],root:evolveRoot,platform:process.platform,bridgeCached:Boolean(cfg.bridgeCached),bridgePath:cfg.bridgePath||null,clientId:cfg.client&&cfg.client.clientId||null});`,
     `}`,
-    `main().catch(e=>{emit('EVB','ERR',{code:e&&e.evCode||'',bin:cfg.cmd,error:String(e&&e.message||e)});setTimeout(()=>process.exit(1),200);});`,
+    `main().catch(e=>{emit('EVB','ERR',{code:e&&e.evCode||'',bin:cfg.cmd,error:String(e&&e.message||e)});shutdown();});`,
     `};`,
   ].join('')
 }
@@ -952,44 +1023,6 @@ export function getTerminalBridgeScriptArtifact(): TerminalBridgeScriptArtifact 
   return cachedBridgeArtifact
 }
 
-export function buildTerminalBridgeScript(options: {
-  root: string
-  remoteBin?: string
-  enableLanRelay?: boolean
-  bindHost?: string | null
-  client?: Partial<RemoteClientIdentity>
-}): string {
-  const { cmd, prefixArgs } = splitRemoteBin(options.remoteBin ?? '')
-  const client = resolveLocalClientIdentity(options.client)
-  const artifact = getTerminalBridgeScriptArtifact()
-  const cfgJson = JSON.stringify({
-    root: options.root,
-    cmd,
-    prefixArgs,
-    enableLanRelay: options.enableLanRelay !== false,
-    bindHost: options.bindHost ?? null,
-    client,
-    scriptVersion: artifact.version,
-    scriptHash: artifact.hash,
-    bridgeCached: false,
-    bridgeDir: null,
-    bridgePath: null,
-  })
-  return `const m={exports:{}};((require,module,exports)=>{${buildTerminalBridgeModuleSource()}})(require,m,m.exports);m.exports(${cfgJson});`
-}
-
-export function buildTerminalBridgeLaunchCommand(options: {
-  root: string
-  remoteBin?: string
-  enableLanRelay?: boolean
-  bindHost?: string | null
-  client?: Partial<RemoteClientIdentity>
-}): string {
-  const script = buildTerminalBridgeScript(options)
-  const b64 = deflateRawSync(Buffer.from(script, 'utf8')).toString('base64')
-  return `node -e "eval(require('node:zlib').inflateRawSync(Buffer.from('${b64}','base64')).toString('utf8'))"`
-}
-
 /**
  * Compact, shell-metacharacter-safe Node.js bootstrapper typed into `orca terminal create`.
  * Avoids Linux PTY MAX_CANON (4096 B) and Windows cmd.exe (8191 B) single-line limits:
@@ -1007,6 +1040,7 @@ export function buildTerminalBridgeBootstrapCommand(options?: {
   enableLanRelay?: boolean
   bindHost?: string | null
   client?: Partial<RemoteClientIdentity>
+  idleTimeoutMs?: number
 }): string {
   const artifact = getTerminalBridgeScriptArtifact()
   const client = resolveLocalClientIdentity(options?.client)
@@ -1018,6 +1052,7 @@ export function buildTerminalBridgeBootstrapCommand(options?: {
     enableLanRelay: options?.enableLanRelay !== false,
     bindHost: options?.bindHost ?? null,
     client,
+    idleTimeoutMs: options?.idleTimeoutMs,
     scriptVersion: artifact.version,
     scriptHash: artifact.hash,
   }
@@ -1046,11 +1081,18 @@ export function encodeTerminalBridgeBootstrapChunks(
   chunkSize = 2048,
 ): string[] {
   const artifact = getTerminalBridgeScriptArtifact()
-  const wrapped = `EVBOOT_BEGIN:${artifact.compressedBase64}:EVBOOT_END`
+  const begin = 'EVBOOT_BEGIN:'
+  const end = ':EVBOOT_END'
+  if (!Number.isInteger(chunkSize) || chunkSize < begin.length) throw new RangeError('Invalid bootstrap chunk size')
+  // Orca inserts a newline between sends. Only the base64 payload can span lines.
+  const payload = begin + artifact.compressedBase64
   const chunks: string[] = []
-  for (let i = 0; i < wrapped.length; i += chunkSize) {
-    chunks.push(wrapped.slice(i, i + chunkSize))
+  for (let i = 0; i < payload.length; i += chunkSize) {
+    chunks.push(payload.slice(i, i + chunkSize))
   }
+  const last = chunks.length - 1
+  if (chunks[last].length + end.length <= chunkSize) chunks[last] += end
+  else chunks.push(end)
   return chunks
 }
 
@@ -1225,12 +1267,8 @@ function runRemoteNodeScriptViaSpawn(
       resolveRun({ exitCode: 124, stdout, stderr: stderr || `Timed out after ${timeoutMs}ms` })
     }, timeoutMs)
 
-    child.stdout?.on('data', (c: Buffer) => {
-      stdout += c.toString('utf8')
-    })
-    child.stderr?.on('data', (c: Buffer) => {
-      stderr += c.toString('utf8')
-    })
+    child.stdout?.setEncoding('utf8').on('data', (c: string) => { stdout += c })
+    child.stderr?.setEncoding('utf8').on('data', (c: string) => { stderr += c })
     child.once('error', (err) => {
       if (finished) return
       finished = true
@@ -1244,6 +1282,9 @@ function runRemoteNodeScriptViaSpawn(
       clearTimeout(timer)
       signal?.removeEventListener('abort', onAbort)
       resolveRun({ exitCode: code, stdout, stderr })
+    })
+    child.stdin?.on('error', err => {
+      if (!finished && (err as NodeJS.ErrnoException).code !== 'EPIPE') rejectRun(err)
     })
     child.stdin?.end(stdinPayload, 'utf8')
   })
@@ -1288,6 +1329,12 @@ function createPosixRemoteHelpers(
   }
 
   return {
+    async remoteIntegration(request: RemoteIntegrationRequest, root: string): Promise<RemoteIntegrationResponse> {
+      const result = await runRemoteNode(projectRunner, { request, root, program: projectRuntimeGzip }, 30_000)
+      if (result.exitCode !== 0) throw new Error(result.stderr.slice(0, 16_384) || 'Remote integration operation failed')
+      if (Buffer.byteLength(result.stdout) > 8 * 1024 * 1024) throw new Error('Remote integration result too large')
+      return JSON.parse(result.stdout) as RemoteIntegrationResponse
+    },
     async runCli(input: {
       args: string[]
       cwd?: string
@@ -1622,6 +1669,15 @@ export async function spawnSshTunnelBackend(options: {
       }
       return { status: res.status, data }
     },
+    async checkAlive() {
+      try {
+        const res = await fetch(`${localUrl}/api/v1/health`, {
+          headers: { 'X-Evolve-Token': token }, signal: AbortSignal.timeout(2_000),
+        })
+        return res.ok
+      } catch { return false }
+    },
+    async remoteIntegration(request) { return helpers.remoteIntegration(request, client.root) },
     async selectWorkspace(root: string) {
       await fetch(`${localUrl}/api/v1/workspaces/select`, {
         method: 'POST',
@@ -1781,6 +1837,15 @@ export async function spawnWslBackend(options: {
       }
       return { status: res.status, data }
     },
+    async checkAlive() {
+      try {
+        const res = await fetch(`${startup.url}/api/v1/health`, {
+          headers: { 'X-Evolve-Token': token }, signal: AbortSignal.timeout(2_000),
+        })
+        return res.ok
+      } catch { return false }
+    },
+    async remoteIntegration(request) { return helpers.remoteIntegration(request, client.root) },
     async selectWorkspace(root: string) {
       await fetch(`${startup.url}/api/v1/workspaces/select`, {
         method: 'POST',
@@ -1815,6 +1880,27 @@ export async function spawnWslBackend(options: {
   return client
 }
 
+interface BridgeReady {
+  relayPort?: number
+  relayToken?: string
+  projectKey?: string
+  version?: string | null
+  apiVersion?: number | null
+  capabilities?: string[]
+  root?: string
+  platform?: string
+  bridgeCached?: boolean
+  bridgePath?: string | null
+  clientId?: string | null
+  background?: boolean
+}
+
+// Only stopped LAN clients are eligible for reuse. Keep the sequence shared
+// across reconnects: a new client must never reuse a nonce with the same key.
+type ParkedRelay = { ready: BridgeReady; sequence: number; expiry?: ReturnType<typeof setTimeout> }
+const parkedRelays = new Map<string, ParkedRelay>()
+
+
 /**
  * Tier 2 + Tier 3: Zero-SSH Orca Terminal Bridge.
  * 1. Spawns remote Node bridge inside `orca terminal create --environment <envId>`.
@@ -1836,70 +1922,86 @@ export async function spawnOrcaTerminalBridgeBackend(options: {
   const enableLanRelay = isPrivateOrTailscaleHost(options.remoteEndpointHost)
   const clientIdentity = resolveLocalClientIdentity(options.client)
   const artifact = getTerminalBridgeScriptArtifact()
-  const { cmd: expectedBin } = splitRemoteBin(options.remoteBin ?? '')
-  const bootstrapCmd = buildTerminalBridgeBootstrapCommand({
-    root: options.root,
-    remoteBin: options.remoteBin,
-    enableLanRelay,
-    bindHost: enableLanRelay ? options.remoteEndpointHost : null,
-    client: clientIdentity,
-  })
-  const bootstrapChunks = encodeTerminalBridgeBootstrapChunks()
-  options.log?.(
-    `Starting Orca terminal bridge on environment ${options.environmentId} for ${options.root} (client=${clientIdentity.clientId}, script=v${artifact.version}:${artifact.hash})`,
-  )
-
-  const bridgeTitle = `Evolve Bridge (${clientIdentity.hostname || 'remote'})`
-  const createRes = await options.runOrcaCli(
-    [
-      'terminal',
-      'create',
-      '--environment',
-      options.environmentId,
-      '--worktree',
-      `path:${options.root}`,
-      '--title',
-      bridgeTitle,
-      '--command',
-      bootstrapCmd,
-      '--json',
-    ],
-    20_000,
-  )
-  const createParsed = parseJsonSafe(createRes.stdout)
-  const createResult =
-    createParsed && createParsed.ok === true && createParsed.result && typeof createParsed.result === 'object'
-      ? (createParsed.result as Record<string, unknown>)
-      : null
-  const terminalObj =
-    createResult?.terminal && typeof createResult.terminal === 'object'
-      ? (createResult.terminal as Record<string, unknown>)
-      : null
-  const terminalHandle = String(
-    createResult?.terminalHandle ??
-      createResult?.handle ??
-      terminalObj?.handle ??
-      terminalObj?.id ??
-      '',
-  ).trim()
-  if (createRes.exitCode !== 0 || !terminalHandle) {
-    const errMsg =
-      (createParsed?.error && typeof createParsed.error === 'object'
-        ? String((createParsed.error as Record<string, unknown>).message ?? '')
-        : '') ||
-      createRes.stderr.trim() ||
-      createRes.stdout.trim() ||
-      'Failed to create remote bridge terminal'
-    throw new Error(`Orca terminal bridge failed: ${errMsg}`)
+  // The environment owns the relay. A workspace is selected on the live service, not part of its identity.
+  const reuseKey = JSON.stringify([
+    options.environmentId, options.hostKey, options.remoteEndpointHost, clientIdentity.clientId, options.remoteBin, artifact.hash,
+  ])
+  const parked = parkedRelays.get(reuseKey)
+  if (parked) {
+    parkedRelays.delete(reuseKey)
+    clearTimeout(parked.expiry)
+  }
+  let readyPayload: BridgeReady | null = parked?.ready ?? null
+  let terminalHandle = ''
+  const closeTerminal = async () => {
+    if (!terminalHandle) return true
+    const closed = await options.runOrcaCli(
+      ['terminal', 'close', '--environment', options.environmentId, '--terminal', terminalHandle, '--tab', '--json'],
+      8_000,
+    ).catch(() => null)
+    if (!closed || closed.exitCode !== 0 || parseJsonSafe(closed.stdout)?.ok === false) return false
+    terminalHandle = ''
+    return true
   }
 
-  const closeTerminal = async () => {
-    await options
-      .runOrcaCli(
-        ['terminal', 'close', '--environment', options.environmentId, '--terminal', terminalHandle, '--tab', '--json'],
-        8_000,
-      )
-      .catch(() => undefined)
+  const launchTerminal = async () => {
+    const { cmd: expectedBin } = splitRemoteBin(options.remoteBin ?? '')
+    const bootstrapCmd = buildTerminalBridgeBootstrapCommand({
+      root: options.root,
+      remoteBin: options.remoteBin,
+      enableLanRelay,
+      bindHost: enableLanRelay ? options.remoteEndpointHost : null,
+      client: clientIdentity,
+    })
+    const bootstrapChunks = encodeTerminalBridgeBootstrapChunks()
+    options.log?.(
+      `Starting Orca terminal bridge on environment ${options.environmentId} for ${options.root} (client=${clientIdentity.clientId}, script=v${artifact.version}:${artifact.hash})`,
+    )
+
+    const bridgeTitle = `Evolve Bridge (${clientIdentity.hostname || 'remote'})`
+    const createRes = await options.runOrcaCli(
+      [
+        'terminal',
+        'create',
+        '--environment',
+        options.environmentId,
+        '--worktree',
+        `path:${options.root}`,
+        '--title',
+        bridgeTitle,
+        '--command',
+        bootstrapCmd,
+        '--json',
+      ],
+      20_000,
+    )
+    const createParsed = parseJsonSafe(createRes.stdout)
+    const createResult =
+      createParsed && createParsed.ok === true && createParsed.result && typeof createParsed.result === 'object'
+        ? (createParsed.result as Record<string, unknown>)
+        : null
+    const terminalObj =
+      createResult?.terminal && typeof createResult.terminal === 'object'
+        ? (createResult.terminal as Record<string, unknown>)
+        : null
+    terminalHandle = String(
+      createResult?.terminalHandle ??
+        createResult?.handle ??
+        terminalObj?.handle ??
+        terminalObj?.id ??
+        '',
+    ).trim()
+    if (createRes.exitCode !== 0 || !terminalHandle) {
+      const errMsg =
+        (createParsed?.error && typeof createParsed.error === 'object'
+          ? String((createParsed.error as Record<string, unknown>).message ?? '')
+          : '') ||
+        createRes.stderr.trim() ||
+        createRes.stdout.trim() ||
+        'Failed to create remote bridge terminal'
+      throw new Error(`Orca terminal bridge failed: ${errMsg}`)
+    }
+    return bootstrapChunks
   }
 
   const parseCursor = (val: unknown): string | null => {
@@ -1921,6 +2023,23 @@ export async function spawnOrcaTerminalBridgeBackend(options: {
   let pollInFlight = false
   let sendQueue: Promise<void> = Promise.resolve()
   const recentTailLines: string[] = []
+
+  const terminalGone = (res: { stdout: string; stderr: string }) =>
+    /terminal[_ -](?:not[_ -]found|closed|exited)|no such terminal|terminal [^\n]{0,120} (?:not found|has exited)/i.test(res.stderr + res.stdout)
+
+  function bridgeExited(reason: string) {
+    if (stopped) return
+    stopped = true
+    clearInterval(heartbeat)
+    clearTimeout(pollTimer ?? undefined)
+    eventCallback = null
+    for (const waiter of pendingRpc.values()) {
+      clearTimeout(waiter.timer)
+      waiter.reject(new Error(reason))
+    }
+    pendingRpc.clear()
+    exitListener?.(reason)
+  }
 
   const readDelta = async (): Promise<{ frames: AssembledBridgeFrame[]; status: string }> => {
     const allFrames: AssembledBridgeFrame[] = []
@@ -1947,6 +2066,7 @@ export async function spawnOrcaTerminalBridgeBackend(options: {
           ? ((parsed.result as Record<string, unknown>).terminal as Record<string, unknown> | undefined)
           : undefined
       if (!term) {
+        if (terminalGone(res)) return { frames: allFrames, status: 'exited' }
         if (res.exitCode !== 0) {
           throw new Error(res.stderr.trim() || 'Failed to read remote bridge terminal')
         }
@@ -1976,18 +2096,6 @@ export async function spawnOrcaTerminalBridgeBackend(options: {
     return { frames: allFrames, status }
   }
 
-  let readyPayload: {
-    relayPort?: number
-    relayToken?: string
-    version?: string | null
-    apiVersion?: number | null
-    capabilities?: string[]
-    root?: string
-    platform?: string
-    bridgeCached?: boolean
-    bridgePath?: string | null
-    clientId?: string | null
-  } | null = null
 
   const formatTailHint = (): string => {
     const snippet = recentTailLines.slice(-4).join(' | ').slice(0, 260)
@@ -2012,130 +2120,139 @@ export async function spawnOrcaTerminalBridgeBackend(options: {
     throw new RemoteBackendError(classified.code, msg, classified.bin)
   }
 
-  let needScriptUpload = true
+  let needScriptUpload = !parked
   let remoteCachedVersion = ''
-  try {
-    // Phase 1: Wait for compact bootstrapper to start Node and report EVB:BOOT (cache hit vs needScript)
-    let booted = false
-    const bootDeadline = Date.now() + 12_000
-    while (Date.now() < bootDeadline) {
-      const { frames, status } = await readDelta()
-      for (const f of frames) {
-        if (f.prefix === 'EVB' && f.id === 'BOOT') {
-          booted = true
-          if (f.payload && typeof f.payload === 'object') {
-            const bp = f.payload as { needScript?: unknown; cur?: unknown }
-            if (bp.needScript === 0 || bp.needScript === false) {
-              needScriptUpload = false
+  if (!readyPayload) {
+    try {
+      const bootstrapChunks = await launchTerminal()
+      // Phase 1: Wait for compact bootstrapper to start Node and report EVB:BOOT (cache hit vs needScript)
+      let booted = false
+      const bootDeadline = Date.now() + 12_000
+      while (Date.now() < bootDeadline) {
+        const { frames, status } = await readDelta()
+        for (const f of frames) {
+          if (f.prefix === 'EVB' && f.id === 'BOOT') {
+            booted = true
+            if (f.payload && typeof f.payload === 'object') {
+              const bp = f.payload as { needScript?: unknown; cur?: unknown }
+              if (bp.needScript === 0 || bp.needScript === false) {
+                needScriptUpload = false
+              }
+              if (typeof bp.cur === 'string') {
+                remoteCachedVersion = bp.cur
+              }
             }
-            if (typeof bp.cur === 'string') {
-              remoteCachedVersion = bp.cur
-            }
+            // readDelta already advanced the cursor past this entire batch. A
+            // cached bridge can report READY or ERR in the same read as BOOT.
+            continue
           }
-          break
+          if (f.prefix === 'EVB' && f.id === 'READY' && f.payload && typeof f.payload === 'object') {
+            readyPayload = f.payload as typeof readyPayload
+            needScriptUpload = false
+            booted = true
+            break
+          }
+          if (f.prefix === 'EVB' && f.id === 'ERR') {
+            throwBridgeErrFrame(f.payload)
+          }
         }
-        if (f.prefix === 'EVB' && f.id === 'READY' && f.payload && typeof f.payload === 'object') {
-          readyPayload = f.payload as typeof readyPayload
-          needScriptUpload = false
-          booted = true
-          break
+        if (booted) break
+        if (status === 'exited') {
+          const msg = `Remote Evolve bridge terminal exited before bootstrap ready. Ensure Node.js is installed on the remote host.${formatTailHint()}`
+          const classified = classifyBackendError(new Error(msg), { isRemote: true, bin: expectedBin })
+          throw new RemoteBackendError(
+            classified.code === 'unknown' ? 'node_missing' : classified.code,
+            msg,
+            expectedBin,
+          )
         }
-        if (f.prefix === 'EVB' && f.id === 'ERR') {
-          throwBridgeErrFrame(f.payload)
-        }
+        await new Promise((r) => setTimeout(r, 250))
       }
-      if (booted) break
-      if (status === 'exited') {
-        const msg = `Remote Evolve bridge terminal exited before bootstrap ready. Ensure Node.js is installed on the remote host.${formatTailHint()}`
-        const classified = classifyBackendError(new Error(msg), { isRemote: true, bin: expectedBin })
+      if (!booted) {
         throw new RemoteBackendError(
-          classified.code === 'unknown' ? 'node_missing' : classified.code,
-          msg,
+          'node_missing',
+          `Timed out waiting for Node.js bootstrap in remote terminal (12s). Ensure \`node\` is on PATH on the remote host.${formatTailHint()}`,
           expectedBin,
         )
       }
-      await new Promise((r) => setTimeout(r, 250))
-    }
-    if (!booted) {
-      throw new RemoteBackendError(
-        'node_missing',
-        `Timed out waiting for Node.js bootstrap in remote terminal (12s). Ensure \`node\` is on PATH on the remote host.${formatTailHint()}`,
-        expectedBin,
-      )
-    }
 
-    // Phase 2: Stream compressed bridge module only when missing or version/hash differs on remote host
-    if (!readyPayload && needScriptUpload) {
-      options.log?.(
-        remoteCachedVersion
-          ? `Updating remote bridge script (~/.evolve/${REMOTE_BRIDGE_DIR_NAME}/${clientIdentity.clientId}/${REMOTE_BRIDGE_FILE_NAME}: ${remoteCachedVersion} -> ${artifact.version}:${artifact.hash})`
-          : `Installing remote bridge script (~/.evolve/${REMOTE_BRIDGE_DIR_NAME}/${clientIdentity.clientId}/${REMOTE_BRIDGE_FILE_NAME}, v${artifact.version}:${artifact.hash})`,
-      )
-      for (const chunk of bootstrapChunks) {
-        const sendRes = await options.runOrcaCli(
-          [
-            'terminal',
-            'send',
-            '--environment',
-            options.environmentId,
-            '--terminal',
-            terminalHandle,
-            '--text',
-            chunk,
-            '--enter',
-            '--json',
-          ],
-          12_000,
+      // Phase 2: Stream compressed bridge module only when missing or version/hash differs on remote host
+      if (!readyPayload && needScriptUpload) {
+        options.log?.(
+          remoteCachedVersion
+            ? `Updating remote bridge script (~/.evolve/${REMOTE_BRIDGE_DIR_NAME}/${clientIdentity.clientId}/${REMOTE_BRIDGE_FILE_NAME}: ${remoteCachedVersion} -> ${artifact.version}:${artifact.hash})`
+            : `Installing remote bridge script (~/.evolve/${REMOTE_BRIDGE_DIR_NAME}/${clientIdentity.clientId}/${REMOTE_BRIDGE_FILE_NAME}, v${artifact.version}:${artifact.hash})`,
         )
-        if (sendRes.exitCode !== 0) {
-          throw new Error(sendRes.stderr.trim() || 'Failed to upload bridge payload to remote terminal')
+        for (const chunk of bootstrapChunks) {
+          const sendRes = await options.runOrcaCli(
+            [
+              'terminal',
+              'send',
+              '--environment',
+              options.environmentId,
+              '--terminal',
+              terminalHandle,
+              '--text',
+              chunk,
+              '--enter',
+              '--json',
+            ],
+            12_000,
+          )
+          if (sendRes.exitCode !== 0) {
+            throw new Error(sendRes.stderr.trim() || 'Failed to upload bridge payload to remote terminal')
+          }
         }
+      } else if (!readyPayload) {
+        options.log?.(
+          `Reusing cached remote bridge script (~/.evolve/${REMOTE_BRIDGE_DIR_NAME}/${clientIdentity.clientId}/${REMOTE_BRIDGE_FILE_NAME}, v${artifact.version}:${artifact.hash})`,
+        )
       }
-    } else if (!readyPayload) {
-      options.log?.(
-        `Reusing cached remote bridge script (~/.evolve/${REMOTE_BRIDGE_DIR_NAME}/${clientIdentity.clientId}/${REMOTE_BRIDGE_FILE_NAME}, v${artifact.version}:${artifact.hash})`,
-      )
-    }
 
-    // Phase 3: Wait for bridge to start `evolve kb ui` and emit EVB:READY
-    const deadline = Date.now() + 25_000
-    while (!readyPayload && Date.now() < deadline) {
-      const { frames, status } = await readDelta()
-      for (const f of frames) {
-        if (f.prefix === 'EVB' && f.id === 'READY' && f.payload && typeof f.payload === 'object') {
-          readyPayload = f.payload as typeof readyPayload
-          break
+      // Phase 3: Wait for bridge to start `evolve kb ui` and emit EVB:READY
+      const deadline = Date.now() + 25_000
+      while (!readyPayload && Date.now() < deadline) {
+        const { frames, status } = await readDelta()
+        for (const f of frames) {
+          if (f.prefix === 'EVB' && f.id === 'READY' && f.payload && typeof f.payload === 'object') {
+            readyPayload = f.payload as typeof readyPayload
+            break
+          }
+          if (f.prefix === 'EVB' && f.id === 'ERR') {
+            throwBridgeErrFrame(f.payload)
+          }
         }
-        if (f.prefix === 'EVB' && f.id === 'ERR') {
-          throwBridgeErrFrame(f.payload)
+        if (readyPayload) break
+        if (status === 'exited') {
+          const msg = `Remote Evolve bridge terminal exited before ready. Ensure Node.js and \`evolve\` CLI are installed on the remote host.${formatTailHint()}`
+          const classified = classifyBackendError(new Error(msg), { isRemote: true, bin: expectedBin })
+          throw new RemoteBackendError(
+            classified.code === 'unknown' ? 'evolve_missing' : classified.code,
+            msg,
+            expectedBin,
+          )
         }
+        await new Promise((r) => setTimeout(r, 350))
       }
-      if (readyPayload) break
-      if (status === 'exited') {
-        const msg = `Remote Evolve bridge terminal exited before ready. Ensure Node.js and \`evolve\` CLI are installed on the remote host.${formatTailHint()}`
-        const classified = classifyBackendError(new Error(msg), { isRemote: true, bin: expectedBin })
+      if (!readyPayload) {
         throw new RemoteBackendError(
-          classified.code === 'unknown' ? 'evolve_missing' : classified.code,
-          msg,
+          'host_unreachable',
+          `Timed out waiting for remote Evolve bridge handshake (25s). Ensure \`node\` and \`evolve\` are on PATH on the remote host.${formatTailHint()}`,
           expectedBin,
         )
       }
-      await new Promise((r) => setTimeout(r, 350))
+    } catch (err) {
+      await closeTerminal()
+      throw err
     }
-    if (!readyPayload) {
-      throw new RemoteBackendError(
-        'host_unreachable',
-        `Timed out waiting for remote Evolve bridge handshake (25s). Ensure \`node\` and \`evolve\` are on PATH on the remote host.${formatTailHint()}`,
-        expectedBin,
-      )
-    }
-  } catch (err) {
-    await closeTerminal()
-    throw err
   }
 
   const relayPort = typeof readyPayload.relayPort === 'number' ? readyPayload.relayPort : 0
   const relayToken = typeof readyPayload.relayToken === 'string' ? readyPayload.relayToken : ''
+  const projectKey = Buffer.from(readyPayload.projectKey ?? '', 'base64')
+  const lease: ParkedRelay = parked ?? { ready: readyPayload, sequence: 0 }
+  let heartbeat: ReturnType<typeof setInterval> | undefined
+  let handedOff = false
   let lanRelayUrl: string | null = null
 
   // Tier 2 handshake probe: upgrade to direct LAN HTTP + SSE if reachable
@@ -2161,6 +2278,7 @@ export async function spawnOrcaTerminalBridgeBackend(options: {
     }
   }
 
+  if (parked && !lanRelayUrl) return spawnOrcaTerminalBridgeBackend(options)
   const transport: RemoteTransportKind = lanRelayUrl ? 'lan-relay' : 'terminal-relay'
 
   const dispatchFrames = (frames: AssembledBridgeFrame[]) => {
@@ -2187,10 +2305,7 @@ export async function spawnOrcaTerminalBridgeBackend(options: {
           f.payload && typeof f.payload === 'object' && 'error' in f.payload
             ? String((f.payload as { error?: unknown }).error ?? 'Remote bridge stopped')
             : 'Remote bridge stopped'
-        if (!stopped) {
-          stopped = true
-          exitListener?.(msg)
-        }
+        bridgeExited(msg)
       }
     }
   }
@@ -2204,15 +2319,7 @@ export async function spawnOrcaTerminalBridgeBackend(options: {
       void readDelta()
         .then(({ frames, status }) => {
           dispatchFrames(frames)
-          if (status === 'exited' && !stopped) {
-            stopped = true
-            for (const [id, waiter] of pendingRpc.entries()) {
-              clearTimeout(waiter.timer)
-              waiter.reject(new Error('Remote Evolve bridge terminal closed'))
-              pendingRpc.delete(id)
-            }
-            exitListener?.('Remote Evolve bridge terminal exited.')
-          }
+          if (status === 'exited' || status === 'closed') bridgeExited('Remote Evolve bridge terminal exited.')
         })
         .catch(() => {
           // retry on next cycle
@@ -2231,7 +2338,8 @@ export async function spawnOrcaTerminalBridgeBackend(options: {
     if (stopped) return Promise.reject(new Error('Remote bridge is closed'))
     if (signal?.aborted) return Promise.reject(new Error('Request aborted'))
     const id = `r${++rpcSeq}_${randomBytes(3).toString('hex')}`
-    const frames = encodeBridgeFrames('EVQ', id, payload)
+    // Input goes directly to stdin. Only output frames need to fit 80-column terminal reads.
+    const frames = encodeBridgeFrames('EVQ', id, payload, payload.type === 'integration' ? 2048 : 56)
 
     return new Promise<T>((resolveRpc, rejectRpc) => {
       const onAbort = () => {
@@ -2264,6 +2372,7 @@ export async function spawnOrcaTerminalBridgeBackend(options: {
       sendQueue = sendQueue
         .then(async () => {
           for (const frame of frames) {
+            if (!pendingRpc.has(id)) return
             if (stopped) throw new Error('Remote bridge closed')
             const sendRes = await options.runOrcaCli(
               [
@@ -2281,6 +2390,7 @@ export async function spawnOrcaTerminalBridgeBackend(options: {
               12_000,
             )
             if (sendRes.exitCode !== 0) {
+              if (terminalGone(sendRes)) return bridgeExited('Remote Evolve bridge terminal closed.')
               throw new Error(sendRes.stderr.trim() || 'Failed to send frame to remote bridge terminal')
             }
           }
@@ -2320,6 +2430,56 @@ export async function spawnOrcaTerminalBridgeBackend(options: {
       throw new Error(parsed?.error || `Remote bridge HTTP ${res.status}`)
     }
     return parsed
+  }
+
+  async function encryptedCall<T>(payload: Record<string, unknown>, timeoutMs: number): Promise<T> {
+    if (stopped) throw new Error('Remote bridge is closed')
+    // Never retry a possibly applied write on the terminal after a LAN error.
+    const seq = ++lease.sequence
+    const iv = Buffer.alloc(12)
+    iv.writeUIntBE(seq, 4, 6)
+    const cipher = createCipheriv('aes-256-gcm', projectKey, iv)
+    const input = JSON.stringify(payload)
+    const data = Buffer.concat([cipher.update(input), cipher.final(), cipher.getAuthTag()]).toString('base64')
+    const reply = await callLanBridge<{ data: string }>('/_bridge/integration', { seq, data }, timeoutMs)
+    const bytes = Buffer.from(reply.data, 'base64')
+    iv[0] = 1
+    const decipher = createDecipheriv('aes-256-gcm', projectKey, iv, { authTagLength: 16 })
+    decipher.setAuthTag(bytes.subarray(-16))
+    const body = Buffer.concat([decipher.update(bytes.subarray(0, -16)), decipher.final()])
+    const decoded = JSON.parse(body.toString('utf8')) as { result: T } | { error: string }
+    if ('error' in decoded) throw new Error(decoded.error)
+    return decoded.result
+  }
+
+  const renew = async () => {
+    try {
+      const reply = await encryptedCall<{ active: boolean }>({ type: 'lease' }, 3_000)
+      return reply.active
+    } catch { return false }
+  }
+  if (lanRelayUrl && readyPayload.background && projectKey.length === 32) {
+    if (await renew()) {
+      // Some terminal hosts terminate the entire process tree. Confirm the
+      // independent service after closing, and fall back only once if needed.
+      if (!parked) {
+        await encryptedCall<boolean>({ type: 'release' }, 3000).catch(() => false)
+        if (!(await closeTerminal())) options.log?.('Could not close the LAN launcher tab')
+      }
+      if (!parked && !(await renew())) {
+        options.log?.('Background relay stopped with the launcher; using terminal relay')
+        return spawnOrcaTerminalBridgeBackend({ ...options, remoteEndpointHost: null })
+      }
+      handedOff = true
+      heartbeat = setInterval(() => {
+        void renew().then(alive => {
+          if (!alive && !stopped) bridgeExited('Remote LAN bridge is unavailable.')
+        })
+      }, 60_000)
+      heartbeat.unref()
+    } else if (parked) {
+      return spawnOrcaTerminalBridgeBackend(options)
+    }
   }
 
   const client: RemoteBackendClient = {
@@ -2372,16 +2532,44 @@ export async function spawnOrcaTerminalBridgeBackend(options: {
         input.signal,
       )
     },
-    async selectWorkspace(root: string) {
+    async checkAlive() {
+      if (stopped) return false
       if (lanRelayUrl) {
-        await fetch(`${lanRelayUrl}/api/v1/workspaces/select`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Evolve-Relay-Token': relayToken },
-          body: JSON.stringify({ root }),
-          signal: AbortSignal.timeout(6_000),
-        }).catch(() => undefined)
+        try {
+          const res = await fetch(`${lanRelayUrl}/_bridge/ping`, {
+            headers: { 'X-Evolve-Relay-Token': relayToken }, signal: AbortSignal.timeout(2_000),
+          })
+          if (!res.ok) return false
+          const data = await res.json() as { ok?: boolean }
+          return data?.ok === true
+        } catch { return false }
+      }
+      try {
+        const result = await sendTerminalRpc<{ alive?: boolean }>({ type: 'health' }, 4_000)
+        return result?.alive === true
+      } catch { return false }
+    },
+    async remoteIntegration(request) {
+      if (stopped) throw new Error('Remote bridge is closed')
+      if (!lanRelayUrl || projectKey.length !== 32) {
+        return sendTerminalRpc<RemoteIntegrationResponse>({ type: 'integration', root: client.root, request }, 40_000)
+      }
+      // Request and response use distinct nonces, both bound to this call.
+      return encryptedCall<RemoteIntegrationResponse>({ root: client.root, request }, 40_000)
+    },
+    async selectWorkspace(root: string) {
+      if (handedOff) {
+        await encryptedCall({ type: 'select', root }, 12_000)
+      } else if (lanRelayUrl) {
+        const { status, data } = await client.request({
+          method: 'POST', path: '/api/v1/workspaces/select', queryString: '', body: { root },
+          signal: AbortSignal.timeout(6_000), timeoutMs: 6_000,
+        })
+        if (status < 200 || status >= 300 || (data as { ok?: boolean } | null)?.ok === false) {
+          throw new Error('Remote workspace selection failed (' + status + ')')
+        }
       } else {
-        await sendTerminalRpc({ type: 'select', root }, 12_000).catch(() => undefined)
+        await sendTerminalRpc({ type: 'select', root }, 12_000)
       }
       client.root = root
     },
@@ -2403,11 +2591,18 @@ export async function spawnOrcaTerminalBridgeBackend(options: {
       return res
     },
     async writeApiKey(input) {
-      // Always prefer E2EE Orca terminal channel for API keys when available
+      if (handedOff) {
+        await encryptedCall({ ...input, type: 'writeApiKey' }, 15_000)
+        return
+      }
       await sendTerminalRpc({ type: 'writeApiKey', ...input }, 15_000)
     },
     async readConfig(root: string) {
-      // Always read config (which may contain apiKey) over the E2EE Orca terminal channel
+      if (handedOff) {
+        return encryptedCall<{ project: Record<string, unknown>; global: Record<string, unknown> }>(
+          { type: 'readConfig', root }, 12_000,
+        )
+      }
       return sendTerminalRpc<{ project: Record<string, unknown>; global: Record<string, unknown> }>(
         { type: 'readConfig', root },
         12_000,
@@ -2460,8 +2655,25 @@ export async function spawnOrcaTerminalBridgeBackend(options: {
         waiter.reject(new Error('Remote bridge stopped'))
         pendingRpc.delete(id)
       }
+      clearInterval(heartbeat)
+      if (handedOff && !terminalHandle) {
+        lease.ready = { ...lease.ready, root: client.root }
+        clearTimeout(parkedRelays.get(reuseKey)?.expiry)
+        parkedRelays.set(reuseKey, lease)
+        lease.expiry = setTimeout(() => parkedRelays.delete(reuseKey), 300_000)
+        lease.expiry.unref()
+      }
       await closeTerminal()
     },
+  }
+  if (parked) {
+    // Reconfirm even the last root: a previous selection may have timed out after being applied.
+    try {
+      await client.selectWorkspace(options.root)
+    } catch (err) {
+      await client.stop()
+      throw err
+    }
   }
   return client
 }

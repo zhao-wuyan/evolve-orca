@@ -11,3 +11,7 @@ node_modules/
 !/.evolve/agents/
 /.agent-memory/
 /.codegraph/
+.pi/extensions/evolve-studio-bridge.js
+
+# Published separately as a GitHub Release asset
+/docs/videos/evolve-studio-zh-v5.mp4

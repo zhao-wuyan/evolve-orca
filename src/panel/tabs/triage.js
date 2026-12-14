@@ -31,24 +31,25 @@ function buildConflictCandidateLookup(harvestCandidates) {
   };
 }
 
-let conflictKbFetchGen = 0;
 function ensureConflictKbItemsLoaded(rawIds, force) {
+  const cache = state.conflictItemCache;
   const uniqueIds = [];
   const seen = new Set();
   for (const raw of rawIds || []) {
     const id = String(raw || '').trim();
     if (!id || id.startsWith('candidate:') || seen.has(id)) continue;
     seen.add(id);
-    const cached = state.conflictItemCache[id];
-    if (!force && cached && (cached.status === 'ok' || cached.status === 'loading')) continue;
+    // Rendering a failed item must not schedule its next request.
+    const cached = cache[id];
+    if (cached && (!force || cached.status === 'loading')) continue;
     uniqueIds.push(id);
   }
   if (!uniqueIds.length) return;
-  const gen = ++conflictKbFetchGen;
+  // Workspace switches replace the cache. Independent batches in one workspace can finish in either order.
   const reqWs = typeof getCurrentWsPath === 'function' ? getCurrentWsPath() : '';
-  const isStale = () => gen !== conflictKbFetchGen || (typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs);
+  const isStale = () => cache !== state.conflictItemCache || (typeof getCurrentWsPath === 'function' && getCurrentWsPath() !== reqWs);
   for (const id of uniqueIds) {
-    state.conflictItemCache[id] = { status: 'loading' };
+    cache[id] = { status: 'loading' };
   }
   void (async () => {
     const concurrency = 4;
@@ -59,12 +60,13 @@ function ensureConflictKbItemsLoaded(rawIds, force) {
         const id = uniqueIds[cursor++];
         try {
           const detail = await api('GET', '/api/v1/kb/item', {
+            bypassCache: force,
             query: { id, resolved: true, includeMembers: false },
           });
           if (isStale()) return;
           const rec = (detail && detail.record) || detail || null;
           if (rec && typeof rec === 'object') {
-            state.conflictItemCache[id] = {
+            cache[id] = {
               status: 'ok',
               id: rec.id || id,
               rawId: rec.rawId || id,
@@ -74,14 +76,14 @@ function ensureConflictKbItemsLoaded(rawIds, force) {
               scope: rec.scope || 'project',
             };
           } else {
-            state.conflictItemCache[id] = {
+            cache[id] = {
               status: 'err',
               error: tr('未找到条目内容', 'Entry content not found'),
             };
           }
         } catch (err) {
           if (isStale()) return;
-          state.conflictItemCache[id] = {
+          cache[id] = {
             status: 'err',
             error: err instanceof Error ? err.message : String(err),
           };

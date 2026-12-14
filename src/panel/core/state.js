@@ -157,6 +157,7 @@ const state = {
   },
   loading: false,
   switchingWorkspace: false,
+  workspacePending: false,
   switchingFromCache: false,
   autoFollowWorkspace: true,
   refreshing: false,

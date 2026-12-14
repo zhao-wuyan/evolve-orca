@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createConnection } from 'node:net'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { assert, test } from 'orca/testing'
@@ -7,7 +8,6 @@ import {
   BridgeFrameAssembler,
   buildRemoteWatchdogScript,
   buildTerminalBridgeBootstrapCommand,
-  buildTerminalBridgeLaunchCommand,
   classifyBackendError,
   encodeBridgeFrames,
   encodeTerminalBridgeBootstrapChunks,
@@ -173,6 +173,7 @@ test('terminal bridge executes end-to-end: LAN handshake, token/IP hardening, lo
       const args = process.argv.slice(2);
       if (args[0] === 'kb' && args[1] === 'ui') {
         const token = process.env.EVOLVE_PANEL_TOKEN || '';
+        let selectedRoot = process.cwd();
         const srv = http.createServer((req, res) => {
           const host = String(req.headers.host || '');
           if (!/^127\\.0\\.0\\.1(?::\\d+)?$/i.test(host)) {
@@ -186,9 +187,21 @@ test('terminal bridge executes end-to-end: LAN handshake, token/IP hardening, lo
             res.end(JSON.stringify({ version: '0.12.0-test', apiVersion: 1, capabilities: ['kb', 'triage'] }));
             return;
           }
+          if (req.url === '/api/v1/workspaces/select' && req.method === 'POST') {
+            let data = '';
+            req.on('data', chunk => { data += chunk; });
+            req.on('end', () => {
+              const { root } = JSON.parse(data);
+              if (!require('node:fs').existsSync(root)) { res.writeHead(404); res.end('{}'); return; }
+              selectedRoot = root;
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ ok: true }));
+            });
+            return;
+          }
           if (req.url === '/api/v1/overview') {
             res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ counts: { pending: 3 }, root: process.cwd() }));
+            res.end(JSON.stringify({ counts: { pending: 3 }, root: selectedRoot }));
             return;
           }
           res.writeHead(404); res.end('{}');
@@ -219,6 +232,7 @@ test('terminal bridge executes end-to-end: LAN handshake, token/IP hardening, lo
     enableLanRelay: true,
     bindHost: '127.0.0.1',
     client: clientA,
+    idleTimeoutMs: 3000,
   })
   assert.ok(bootstrapCmd.length < 3200, `bootstrap command too long for PTY MAX_CANON: ${bootstrapCmd.length}`)
   const innerMatch = /^node -e "([^"]+)"$/.exec(bootstrapCmd)
@@ -228,17 +242,15 @@ test('terminal bridge executes end-to-end: LAN handshake, token/IP hardening, lo
   const echoCheck = new BridgeFrameAssembler()
   assert.deepEqual(echoCheck.feedLine(bootstrapCmd), [])
 
-  const launchCmd = buildTerminalBridgeLaunchCommand({
-    root: tmp,
-    remoteBin: `"${process.execPath}" "${mockEvolveJs}"`,
-    enableLanRelay: true,
-    bindHost: '127.0.0.1',
-    client: clientA,
-  })
-  assert.ok(launchCmd.length < 8192, `compressed launch command should stay compact: ${launchCmd.length}`)
-
+  // A PTY newline inside the end marker leaves the launcher waiting forever.
+  const upload = 'EVBOOT_BEGIN:' + getTerminalBridgeScriptArtifact().compressedBase64
+  const boundary = upload.length + 1
+  const split = encodeTerminalBridgeBootstrapChunks(undefined, boundary)
+  assert.ok(split.every(line => line.length <= boundary))
+  assert.ok(split.join('\n').endsWith(':EVBOOT_END'))
+  assert.equal(split.join(''), upload + ':EVBOOT_END')
   const chunks = encodeTerminalBridgeBootstrapChunks()
-  assert.ok(chunks.length >= 2 && chunks.length <= 6)
+  assert.ok(chunks.length >= 2 && chunks.length <= 32, 'cold bootstrap must fit the bounded upload budget')
   for (const ch of chunks) {
     assert.ok(ch.length <= 2048, `bootstrap chunk too long: ${ch.length}`)
   }
@@ -378,6 +390,28 @@ test('terminal bridge executes end-to-end: LAN handshake, token/IP hardening, lo
       }
       return waitForFrame(`EVR:${id}`)
     }
+    const project = async (id: string, action: string, target: string) => {
+      const reply = await sendFrameRpc(id, { type: 'integration', root: tmp, request: { action, target } }) as {
+        ok: boolean; result: { installed?: boolean; install?: { installed: boolean }; piInstall?: { installed: boolean } }
+      }
+      assert.equal(reply.ok, true)
+      return reply.result
+    }
+    const ignore = resolve(tmp, '.gitignore')
+    writeFileSync(ignore, '# keep\r\nexisting/')
+    for (const target of ['omp', 'pi', 'agy']) {
+      assert.equal((await project('install' + target, 'install', target)).installed, true)
+      assert.equal((await project('repeat' + target, 'install', target)).installed, true)
+    }
+    assert.equal(readFileSync(ignore, 'utf8'), '# keep\r\nexisting/\r\n.omp/extensions/evolve-studio-bridge.js\r\n.pi/extensions/evolve-studio-bridge.js\r\n.agents/evolve-studio-agy.cjs\r\n')
+    const tools = await project('tools', 'sessions', 'omp')
+    assert.equal(tools.install?.installed, true)
+    assert.equal(tools.piInstall?.installed, true)
+    assert.equal((await project('hooks', 'sessions', 'agy')).install?.installed, true)
+    for (const target of ['omp', 'pi', 'agy']) assert.equal((await project('off' + target, 'uninstall', target)).installed, false)
+    assert.equal((await project('offpi2', 'sessions', 'omp')).piInstall?.installed, false)
+    assert.equal((await project('offagy2', 'sessions', 'agy')).install?.installed, false)
+
     const rpcOv = (await sendFrameRpc('t1', {
       type: 'http',
       method: 'GET',
@@ -415,16 +449,113 @@ test('terminal bridge executes end-to-end: LAN handshake, token/IP hardening, lo
     })) as { ok: boolean; result: { found: boolean } }
     assert.equal(rpcTraversal.result.found, false)
 
-    await sendFrameRpc('t5', { type: 'shutdown' })
-    await new Promise<void>((res) => {
-      if (child.exitCode !== null) {
-        res()
-        return
-      }
-      const t = setTimeout(res, 1500)
-      child.once('exit', () => {
-        clearTimeout(t)
-        res()
+    // Drive the real LAN client against this bridge. No terminal reads or
+    // writes should be needed after the initial handshake, including on errors.
+    const terminalOps: string[] = []
+    let delivered = false
+    let launches = 0
+    let closed = 0
+    const connect = (root = tmp) => spawnOrcaTerminalBridgeBackend({
+      environmentId: 'env-lan', hostKey: 'env:env-lan', root, remoteEndpointHost: '127.0.0.1',
+      runOrcaCli: async args => {
+        const op = args[1]
+        if (op === 'create') launches++
+        if (op === 'close') {
+          assert.equal(args[args.indexOf('--terminal') + 1], 'lan_test')
+          assert.ok(args.includes('--tab'))
+          closed++
+          // Wait for the actual launcher to exit before allowing the second lease check.
+          if (child.exitCode === null && !child.signalCode) await new Promise<void>((done, reject) => {
+            const timer = setTimeout(() => reject(new Error('launcher remained alive')), 3000)
+            child.once('exit', () => { clearTimeout(timer); done() })
+          })
+        }
+        if (op === 'read' && !delivered) {
+          delivered = true
+          const tail = encodeBridgeFrames('EVB', 'READY', ready)
+          return { exitCode: 0, stdout: JSON.stringify({ ok: true, result: { terminal: { status: 'running', tail } } }), stderr: '' }
+        }
+        if (op !== 'create' && op !== 'close') {
+          terminalOps.push(op)
+          throw new Error('Unexpected terminal traffic')
+        }
+        return { exitCode: 0, stdout: JSON.stringify({ ok: true, result: { terminal: { handle: 'lan_test' } } }), stderr: '' }
+      },
+    })
+    const lan = await connect()
+    try {
+      assert.equal(closed, 1)
+      assert.equal(child.exitCode, 0)
+      assert.equal(await lan.checkAlive(), true)
+      const config = await lan.readConfig(tmp)
+      assert.equal(config.project.apiKey, writtenCfg.apiKey)
+      assert.equal(lan.transport, 'lan-relay')
+      const on = await lan.remoteIntegration({ action: 'install', target: 'pi' })
+      assert.ok('installed' in on && on.installed)
+      const [tools, hooks] = await Promise.all([
+        lan.remoteIntegration({ action: 'sessions', target: 'omp' }),
+        lan.remoteIntegration({ action: 'sessions', target: 'agy' }),
+      ])
+      assert.ok('supported' in tools && tools.piInstall?.installed && !tools.install?.installed)
+      assert.ok('install' in hooks && hooks.install?.installed === false)
+      const off = await lan.remoteIntegration({ action: 'uninstall', target: 'pi' })
+      assert.ok('installed' in off && !off.installed && !off.error)
+      assert.deepEqual(terminalOps, [])
+    } finally { await lan.stop() }
+    const other = mkdtempSync(resolve(tmp, 'second-'))
+    const missing = resolve(tmp, 'missing-project')
+    const overviewRoot = async (client: typeof lan) => {
+      const response = await client.request({
+        method: 'GET', path: '/api/v1/overview', queryString: '', signal: AbortSignal.timeout(3000), timeoutMs: 3000,
+      })
+      assert.equal(response.status, 200)
+      return (response.data as { root: string }).root
+    }
+    const second = await connect(other)
+    try {
+      assert.equal(second.url, lan.url)
+      assert.equal(second.root, other)
+      assert.equal(await overviewRoot(second), other)
+      const installed = await second.remoteIntegration({ action: 'install', target: 'pi' })
+      assert.ok('installed' in installed && installed.installed)
+      await assert.rejects(second.selectWorkspace(missing), /workspace selection failed/i)
+      assert.equal(second.root, other)
+      assert.equal(await overviewRoot(second), other)
+    } finally { await second.stop() }
+    await assert.rejects(connect(missing), /workspace selection failed/i)
+    const resumed = await connect()
+    try {
+      assert.equal(await overviewRoot(resumed), tmp)
+      assert.equal(await resumed.checkAlive(), true)
+      assert.equal(resumed.url, lan.url)
+      assert.equal(launches, 1)
+      assert.equal(closed, 1)
+      const tools = await resumed.remoteIntegration({ action: 'sessions', target: 'omp' })
+      assert.ok('supported' in tools && tools.piInstall?.installed === false)
+      assert.deepEqual(terminalOps, [])
+    } finally { await resumed.stop() }
+
+    // An idle TCP connection must not keep the relay alive without lease renewals.
+    await new Promise<void>((done, reject) => {
+      const socket = createConnection(ready.relayPort, '127.0.0.1')
+      const deadline = setTimeout(() => {
+        reject(new Error('Background relay did not expire'))
+        socket.destroy()
+      }, 8000)
+      socket.once('error', (err: NodeJS.ErrnoException) => {
+        if (err.code !== 'ECONNRESET') reject(err)
+      })
+      socket.once('close', () => { clearTimeout(deadline); done() })
+    })
+    await new Promise<void>((done, reject) => {
+      const probe = createConnection(ready.relayPort, '127.0.0.1')
+      probe.once('connect', () => {
+        probe.destroy()
+        reject(new Error('Expired relay still accepts connections'))
+      })
+      probe.once('error', (err: NodeJS.ErrnoException) => {
+        if (err.code === 'ECONNREFUSED') done()
+        else reject(err)
       })
     })
   } finally {
@@ -496,6 +627,45 @@ test('remote watchdog passes EVOLVE_PANEL_TOKEN via stdin (never argv) and exits
     }
     rmSync(tmp, { recursive: true, force: true })
   }
+})
+
+test('a closed Orca terminal fails pending requests and a new connection can use the cached bridge', async () => {
+  let creates = 0
+  let closed = false
+  let response: string[] = []
+  const connect = () => spawnOrcaTerminalBridgeBackend({
+    environmentId: '11111111-2222-3333-4444-555555555555', hostKey: 'env:test', root: '/srv/project',
+    runOrcaCli: async args => {
+      const ok = (terminal = {}) => ({ exitCode: 0, stderr: '', stdout: JSON.stringify({ ok: true, result: { terminal } }) })
+      if (args[1] === 'create') {
+        creates++
+        response = encodeBridgeFrames('EVB', 'READY', { ok: true, root: '/srv/project', relayPort: 0, bridgeCached: true })
+        return ok({ handle: 'bridge_' + creates })
+      }
+      if (args[1] === 'read') {
+        if (closed) return { exitCode: 1, stdout: JSON.stringify({ ok: false, error: { code: 'terminal_not_found' } }), stderr: '' }
+        return ok({ status: 'running', tail: response.splice(0), limited: false })
+      }
+      if (args[1] === 'send') {
+        const id = args[args.indexOf('--text') + 1].split(':')[1]
+        response = encodeBridgeFrames('EVR', id, { ok: true, result: { alive: true } })
+      }
+      return ok()
+    },
+  })
+  const first = await connect()
+  const exits: string[] = []
+  first.onUnexpectedExit(reason => exits.push(reason))
+  closed = true
+  assert.equal(await first.checkAlive(), false)
+  assert.equal(exits.length, 1)
+  assert.equal(creates, 1)
+  closed = false
+  const second = await connect()
+  try {
+    assert.equal(await second.checkAlive(), true)
+    assert.equal(creates, 2)
+  } finally { await second.stop() }
 })
 
 test('spawnOrcaTerminalBridgeBackend handles string cursors from orca terminal read and cleans up tab on stop', async () => {
@@ -780,6 +950,44 @@ test('remote bridge persists per client device, reuses matching version without 
   }
 })
 
+test('cached Windows bridge can report BOOT and READY together before the first project read', async () => {
+  const root = 'C:/Projects/demo'
+  const nativeRoot = String.raw`C:\Projects\demo`
+  const boot = encodeBridgeFrames('EVB', 'BOOT', { needScript: 0 })
+  const ready = encodeBridgeFrames('EVB', 'READY', { ok: true, root: nativeRoot, platform: 'win32', bridgeCached: true })
+  let pending = [...boot, ...ready]
+  const client = await spawnOrcaTerminalBridgeBackend({
+    environmentId: 'env-batch', hostKey: 'env:env-batch', root,
+    runOrcaCli: async args => {
+      const terminal = { handle: 'term_batch', status: 'running', tail: [] as string[] }
+      if (args[1] === 'send') {
+        const frame = new BridgeFrameAssembler().feedLine(args[args.indexOf('--text') + 1]!)[0]!
+        const body = frame.payload as { type: string; root: string; request: { target: string } }
+        assert.equal(body.type, 'integration')
+        assert.equal(body.root, nativeRoot)
+        const result = body.request.target === 'agy'
+          ? { install: { installed: true }, sessions: [] }
+          : { supported: true, install: { installed: false }, piInstall: { installed: true }, sessions: [] }
+        pending.push(...encodeBridgeFrames('EVR', frame.id, { ok: true, result }))
+      }
+      if (args[1] === 'read') {
+        assert.ok(pending.length, 'terminal cursor already passed the startup frames')
+        terminal.tail = pending
+        pending = []
+      }
+      return { exitCode: 0, stdout: JSON.stringify({ ok: true, result: { terminal } }), stderr: '' }
+    },
+  })
+  try {
+    const [tools, agy] = await Promise.all([
+      client.remoteIntegration({ action: 'sessions', target: 'omp' }),
+      client.remoteIntegration({ action: 'sessions', target: 'agy' }),
+    ])
+    assert.ok('supported' in tools && tools.supported && tools.install?.installed === false && tools.piInstall?.installed)
+    assert.ok('install' in agy && agy.install?.installed)
+  } finally { await client.stop() }
+})
+
 test('spawnOrcaTerminalBridgeBackend skips upload on cache HIT and throws typed RemoteBackendError on evolve_missing', async () => {
   const sendCalls: string[] = []
   let readIdx = 0
@@ -831,7 +1039,6 @@ test('spawnOrcaTerminalBridgeBackend skips upload on cache HIT and throws typed 
   await client.stop()
 
   // Missing evolve error frame propagates as typed RemoteBackendError('evolve_missing')
-  let errReadIdx = 0
   let caught: unknown = null
   try {
     await spawnOrcaTerminalBridgeBackend({
@@ -844,15 +1051,16 @@ test('spawnOrcaTerminalBridgeBackend skips upload on cache HIT and throws typed 
           return { exitCode: 0, stdout: JSON.stringify({ ok: true, result: { terminal: { handle: 'term_err' } } }), stderr: '' }
         }
         if (cliArgs[0] === 'terminal' && cliArgs[1] === 'read') {
-          errReadIdx += 1
-          const lines = errReadIdx === 1
-            ? encodeBridgeFrames('EVB', 'BOOT', { needScript: 0, cur: '1:abcdef012345', clientId: 'test-client' })
-            : encodeBridgeFrames('EVB', 'ERR', { code: 'evolve_missing', bin: 'evolve', error: 'Command "evolve" not found (ENOENT)' })
+          assert.ok(!cliArgs.includes('--cursor'), 'startup error must be handled in the first read')
+          const lines = [
+            ...encodeBridgeFrames('EVB', 'BOOT', { needScript: 0, cur: '1:abcdef012345', clientId: 'test-client' }),
+            ...encodeBridgeFrames('EVB', 'ERR', { code: 'evolve_missing', bin: 'evolve', error: 'Command "evolve" not found (ENOENT)' }),
+          ]
           return {
             exitCode: 0,
             stdout: JSON.stringify({
               ok: true,
-              result: { terminal: { handle: 'term_err', status: 'running', tail: lines, limited: false, nextCursor: String(errReadIdx), latestCursor: String(errReadIdx) } },
+              result: { terminal: { handle: 'term_err', status: 'running', tail: lines, limited: false, nextCursor: '1', latestCursor: '1' } },
             }),
             stderr: '',
           }

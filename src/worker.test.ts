@@ -1102,6 +1102,11 @@ test('worker HTTP GET cache deduplicates concurrent in-flight requests, serves w
             res.end(JSON.stringify({ ok: true, version: '0.10.0-test', apiVersion: 1, capabilities: ['kb'] }));
             return;
           }
+          if (url.pathname === '/api/v1/triage' || url.pathname === '/api/v1/doctor') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ text: ('界' + String.fromCodePoint(0x20000) + '"').repeat(180000), hits: hits[key] }));
+            return;
+          }
           if (url.pathname === '/api/v1/kb/list') {
             setTimeout(() => {
               res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1205,6 +1210,32 @@ test('worker HTTP GET cache deduplicates concurrent in-flight requests, serves w
     assert.equal(bootFresh.fresh.overview, true)
     assert.ok(bootFresh.snapshot.overview)
 
+    const vm = await import('node:vm')
+    const calls: string[] = []
+    const request = async (name: 'panel.request' | 'panel.readChunk', input: any) => {
+      calls.push(name)
+      const answer = await worker.request(name, input)
+      assert.ok(Buffer.byteLength(JSON.stringify(answer)) < 1024 * 1024)
+      return answer
+    }
+    const api = vm.runInNewContext(readFileSync(resolve(repoRoot, 'src/panel/core/api.js'), 'utf8') + '\napi', {
+      window: { orca: { plugin: { request } } }, state: {},
+    })
+    const expected = ('界' + String.fromCodePoint(0x20000) + '"').repeat(180000)
+    const [triage, doctor] = await Promise.all([api('GET', '/api/v1/triage'), api('POST', '/api/v1/doctor')])
+    assert.equal(triage.text, expected)
+    assert.equal(doctor.text, expected)
+    assert.equal(doctor.hits, 1)
+    assert.equal(calls.filter(name => name === 'panel.request').length, 2)
+    assert.ok(calls.includes('panel.readChunk'))
+    const smallBoot = await worker.request('panel.bootstrap', { tab: 'triage' })
+    assert.ok(Buffer.byteLength(JSON.stringify(smallBoot)) < 1024 * 1024)
+    assert.equal(smallBoot.snapshot.triage, undefined)
+    assert.equal(smallBoot.fresh.triage, false)
+    const partial = await worker.request('panel.request', { method: 'GET', path: '/api/v1/triage' })
+    assert.ok('transfer' in partial)
+    await assert.rejects(() => worker.request('panel.readChunk', { transfer: partial.transfer, offset: 0 }))
+
     // POST marks dynamic read cache stale (retaining SWR snapshot for bootstrap) while preserving static exporters
     const ack = await worker.request('panel.request', { method: 'POST', path: '/api/v1/reminders/ack', body: {} })
     assert.equal(ack.status, 200)
@@ -1272,7 +1303,6 @@ test('panel loading optimizations: domain-scoped mutation dirtying, SWR/prefetch
     'function hydrateWorkspaceSnapshot(',
     'function applyBootstrapSnapshot(',
     'function markDirtyForMutation(',
-    "plugin.request('panel.bootstrap')",
     'panelSnapshotsV1',
     'workspaceMemoryCache',
     'bypassCache: true',
@@ -1897,6 +1927,42 @@ test('resolveOrcaCliSpec, parseOrcaCliJson, and buildOrcaAgentLaunchArgs validat
   assert.throws(() => main.buildOrcaAgentLaunchArgs({ agent: '--bad', prompt: 'hi' }, '/repo'))
   assert.throws(() => main.buildOrcaAgentLaunchArgs({ agent: 'claude', prompt: '   ' }, '/repo'))
   assert.throws(() => main.buildOrcaAgentLaunchArgs({ agent: 'claude', prompt: 'hi', model: '-evil' }, '/repo'))
+})
+
+test('failed conflict details stop after one render and manual retry leaves other reads intact', async () => {
+  const vm = await import('node:vm')
+  const src = readFileSync(resolve(repoRoot, 'src/panel/tabs/triage.js'), 'utf8')
+  const slow = Promise.withResolvers<{ title: string }>()
+  const calls: string[] = []
+  const state = { tab: 'triage', conflictItemCache: {} as Record<string, { status: string; title?: string }> }
+  const ctx = vm.createContext({
+    state, document: { activeElement: null },
+    api: async (_method: string, _path: string, opts: { query: { id: string }; bypassCache: boolean }) => {
+      const id = opts.query.id
+      calls.push(id)
+      if (id === 'slow') return slow.promise
+      if (!opts.bypassCache) throw new Error('HTTP 404')
+      return { title: 'Restored' }
+    },
+  })
+  const load = vm.runInContext(`${src}
+    let renders = 0;
+    function renderBody() {
+      if (++renders < 4) ensureConflictKbItemsLoaded(['missing'], false);
+    }
+    ensureConflictKbItemsLoaded`, ctx)
+  load(['missing'], false)
+  await nextTurn()
+  assert.deepEqual(calls, ['missing'])
+  assert.equal(state.conflictItemCache.missing.status, 'err')
+  load(['slow'], false)
+  load(['missing'], true)
+  await nextTurn()
+  assert.equal(state.conflictItemCache.missing.title, 'Restored')
+  slow.resolve({ title: 'Second entry' })
+  await nextTurn()
+  assert.equal(state.conflictItemCache.slow.title, 'Second entry')
+  assert.deepEqual(calls, ['missing', 'slow', 'missing'])
 })
 
 test('renderTriageTab conflicts view groups by target, shows side-by-side texts, and wires Launch Agent modal', async () => {
@@ -5123,6 +5189,7 @@ async function withTranslationWorker(run: (fixture: {
       },
       async list(scope) {
         const listed = await mounted.request('panel.listOmpSessions', { scope })
+        assert.ok(!('transfer' in listed))
         assert.equal(listed.supported, true, `Expected focused workspace ${scope.workspaceId}`)
         assert.equal(listed.install?.installed, true, `Expected bridge in ${scope.workspaceId}`)
         assert.ok(listed.sessions.some(session => session.sessionId === translationFixtureSession), `Missing fixture in ${scope.workspaceId}`)
@@ -6021,6 +6088,8 @@ test('panel switches workspace immediately with cold skeleton and hot cached pro
 
   const hostEventHandlers = new Map<string, Array<(payload: unknown) => void>>()
   const pluginEventHandlers = new Map<string, Array<(payload: unknown) => void>>()
+  let terminalReads = 0
+  const bootstrapTabs: string[] = []
   let currentBootWorkspace = {
     workspaceId: 'ws-a',
     kind: 'worktree',
@@ -6061,7 +6130,11 @@ test('panel switches workspace immediately with cold skeleton and hot cached pro
             return { dispose() {} }
           },
           async request(method: string, payload?: unknown) {
+            if (method === 'panel.listWorkspaceTerminals') terminalReads++
             if (method === 'panel.bootstrap') {
+              if (payload && typeof payload === 'object' && 'tab' in payload && typeof payload.tab === 'string') {
+                bootstrapTabs.push(payload.tab)
+              }
               if (bootGate) await bootGate
               return {
                 status: { state: 'connected', version: '0.12.0', apiVersion: 2, capabilities: ['telemetry'], workspace: currentBootWorkspace },
@@ -6072,6 +6145,12 @@ test('panel switches workspace immediately with cold skeleton and hot cached pro
             if (method === 'panel.tasks') return { tasks: [], externalLocks: [], modelContext: null }
             if (method === 'panel.request') {
               const p = payload as { path?: string }
+              if (p?.path === '/api/v1/sessions') {
+                return { status: 200, data: {
+                  workflow: { sessions: [{ id: 'a1', objective: 'Workflow A', status: 'open', secretDetail: 'private-turn' }] },
+                  managed: { sessions: [{ id: 'agent', turns: ['private-turn'] }] },
+                } }
+              }
               if (p?.path === '/api/v1/overview') {
                 return { status: 200, data: { counts: { pendingChanges: currentBootWorkspace.workspaceId === 'ws-a' ? 2 : 0 } } }
               }
@@ -6162,6 +6241,7 @@ test('panel switches workspace immediately with cold skeleton and hot cached pro
   }
   await tick()
 
+  ctx.TextEncoder = TextEncoder
   // Initial load renders Workspace A
   assert.equal(getEl('ws-name').textContent, 'proj-a')
   assert.equal(getEl('ws-progress').hidden, true)
@@ -6239,6 +6319,94 @@ test('panel switches workspace immediately with cold skeleton and hot cached pro
   await tick()
   assert.equal(getEl('ws-progress').hidden, true)
   assert.match(getEl('status-dot').className, /\bok\b/)
+
+  await vm.runInContext(`state.tab = 'sessions'; loadActiveTab()`, ctx)
+  assert.equal(terminalReads, 0, 'workflow tier should not spawn terminal discovery')
+  for (const fn of hostEventHandlers.get('workspace.changed') || []) {
+    fn({ context: { workspaceId: 'ws-b', displayName: 'proj-b', terminals: [] } })
+  }
+  const previewSetup = vm.runInContext(`state.sessionTier = 'terminals'; terminalSetup(terminalMonitor)`, ctx)
+  assert.match(previewSetup, /正在确认工作区/)
+  await vm.runInContext(`Promise.all([loadWorkspaceTerminals(true), loadOmpSessions(), loadAgySessions()])`, ctx)
+  assert.equal(terminalReads, 0, 'cached host preview must wait for worker confirmation')
+  vm.runInContext(`state.sessionTier = 'workflow'`, ctx)
+  // Deliver the old bootstrap without a worker switch, then advance only the confirmation timers.
+  const timers = new Map<number, () => Promise<void>>()
+  const clock = vm.runInContext(`(() => {
+    const realSet = setTimeout, realClear = clearTimeout;
+    return { install(timers) {
+      setTimeout = (fn, ms) => {
+        if (![700, 1400, 2100].includes(ms)) return realSet(fn, ms);
+        timers.set(ms, fn);
+        return ms;
+      };
+      clearTimeout = id => { if (!timers.delete(id)) realClear(id); };
+    }, restore() { setTimeout = realSet; clearTimeout = realClear; } };
+  })()`, ctx)
+  const advance = async (ms: number) => {
+    const callback = timers.get(ms)
+    assert.ok(callback, `expected confirmation after ${ms} ms`)
+    timers.delete(ms)
+    await callback()
+  }
+  clock.install(timers)
+  const wsA = currentBootWorkspace
+  try {
+    await vm.runInContext(`refreshAll(false, { checkStatus: true })`, ctx)
+    assert.equal(getEl('ws-progress').hidden, false)
+    assert.doesNotMatch(getEl('body').innerHTML, /Workflow A/)
+    currentBootWorkspace = wsB
+    await advance(1400)
+    assert.equal(getEl('ws-progress').hidden, true)
+    assert.doesNotMatch(vm.runInContext(`terminalSetup(terminalMonitor)`, ctx), /正在确认工作区|远程工作区只读/)
+    const preview = (workspaceId: string) => {
+      for (const fn of hostEventHandlers.get('workspace.changed') || []) fn({ context: { workspaceId, terminals: [] } })
+    }
+    preview('ws-a')
+    await advance(700)
+    await advance(1400)
+    await advance(2100)
+    assert.match(getEl('body').innerHTML, /未能确认当前工作区/)
+    assert.equal(timers.size, 0)
+    preview('ws-b')
+    await advance(700)
+    preview('ws-a')
+    await advance(700)
+    preview('ws-b')
+    assert.equal(timers.has(1400), false, 'new preview cancels the old project retry')
+    currentBootWorkspace = wsA
+    for (const fn of pluginEventHandlers.get('workspace.switched') || []) fn(wsA)
+    await tick()
+    assert.equal(timers.size, 0)
+  } finally { clock.restore() }
+  const preview = vm.runInContext(`state.data.triage = { large: '界'.repeat(500000) }; buildPersistableSnapshot()`, ctx)
+  assert.match(JSON.stringify(preview), /Workflow A/)
+  assert.doesNotMatch(JSON.stringify(preview), /private-turn|界/)
+  // Recreate a storage-only cache hit with no worker response available.
+  vm.runInContext(`cancelIdlePrefetch(); persistedSnapshots['/repo-a'] = buildPersistableSnapshot();
+    beginWorkspaceSwitch({workspaceId:'ws-other', hostId:'local', path:'/repo-a'});
+    workspaceMemoryCache.clear()`, ctx)
+  assert.doesNotMatch(getEl('body').innerHTML, /Workflow A/)
+  const start = performance.now()
+  vm.runInContext(`beginWorkspaceSwitch({workspaceId:'ws-a', hostId:'local', path:'/repo-a'})`, ctx)
+  const elapsed = performance.now() - start
+  assert.match(getEl('body').innerHTML, /Workflow A/)
+  assert.doesNotMatch(getEl('body').innerHTML, /skel-card/)
+  console.log(`Cached workflow preview rendered synchronously in ${elapsed.toFixed(1)} ms`)
+  assert.equal(vm.runInContext(`isSameWorkspaceRef('/repo-a', 'ws-other')`, ctx), false)
+  const pendingOverview = vm.runInContext(`(() => {
+    const original = window.orca.plugin.request;
+    const { promise: gate, resolve: release } = Promise.withResolvers();
+    window.orca.plugin.request = (name, payload) => payload?.path === '/api/v1/overview' ? gate : original(name, payload);
+    const done = refreshAll(false, { checkStatus: true });
+    return { done, release };
+  })()`, ctx)
+  await nextTurn()
+  assert.equal(getEl('ws-progress').hidden, true, 'badge counts must not hold the active page open')
+  assert.equal(bootstrapTabs.at(-1), 'sessions')
+  pendingOverview.release({ status: 200, data: { counts: {} } })
+  await pendingOverview.done
+  vm.runInContext(`cancelIdlePrefetch(); clearTimeout(persistSnapshotTimer)`, ctx)
 })
 
 test('sealed artifacts collapse by default when many, apply dynamic prefix/suffix ellipsis, and expose full name on hover', async () => {
@@ -7757,6 +7925,18 @@ test('renderDisconnected displays guided remote evolve_missing steps, cache noti
   assert.ok(html.includes('重新检测'))
 })
 
+test('remote project tools accept Windows bridge separators but refuse a different project', () => {
+  const windows = { platform: 'win32', root: String.raw`C:\Projects\demo` }
+  assert.equal(main.matchesRemoteProjectRoot(windows, 'C:/Projects/demo'), true)
+  assert.equal(main.matchesRemoteProjectRoot(windows, 'c:/Projects/demo/'), true)
+  assert.equal(main.matchesRemoteProjectRoot({ root: windows.root }, 'C:/Projects/demo'), true)
+  assert.equal(main.matchesRemoteProjectRoot(windows, 'C:/Projects/demo-other'), false)
+  assert.equal(main.matchesRemoteProjectRoot(windows, 'D:/Projects/demo'), false)
+  const linux = { platform: 'linux', root: '/srv/Demo' }
+  assert.equal(main.matchesRemoteProjectRoot(linux, '/srv/Demo'), true)
+  assert.equal(main.matchesRemoteProjectRoot(linux, '/srv/demo'), false)
+})
+
 test('local GET transient fetch failure never triggers unhandledRejection, retries once, and auto-restarts dead local backend', async () => {
   assert.equal(main.sameWorkspaceRoot('C:\\Users\\Demo\\Repo\\', 'c:/users/demo/repo'), true)
   assert.equal(main.sameWorkspaceRoot('/srv/repo-a/', '/srv/repo-a'), true)
@@ -8523,6 +8703,7 @@ async function renderRunReportForTest(runId: string, found: boolean) {
   const files = [
     'src/panel/core/i18n.js',
     'src/panel/core/state.js',
+    'src/panel/core/api.js',
     'src/panel/core/mermaid.js',
     'src/panel/core/markdown.js',
     'src/panel/tabs/sessions.js',

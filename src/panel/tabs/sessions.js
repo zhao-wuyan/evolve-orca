@@ -224,7 +224,7 @@ async function loadWorkflowExecutionProgress(wfData, force = false, opts = {}) {
     if (executeRuns.length) payload.executeRuns = executeRuns;
     if (executeRun && executeRun.status) payload.executeRunStatus = String(executeRun.status);
     if (executeRun && executeRun.started_at) payload.executeStartedAt = String(executeRun.started_at);
-    const data = await window.orca.plugin.request('panel.getWorkflowExecutionProgress', payload, { timeoutMs: 12000 });
+    const data = await requestPanelData('panel.getWorkflowExecutionProgress', payload, { timeoutMs: 12000 });
     if (
       seq !== wfProgressSeq
       || !matchesSessionWorkspace(reqWs, reqWsId)
@@ -679,7 +679,7 @@ async function openArtifactModal(sessionId, artifactId, displayTitle, explicitRu
       if (!canReadRunLocal) {
         throw new Error(tr('无法读取本轮 Run 文件', 'Cannot read files for this Run'));
       }
-      const localRes = await window.orca.plugin.request('panel.readRunFile', {
+      const localRes = await requestPanelData('panel.readRunFile', {
         sessionId,
         runId: String(explicitRunId),
         relativePath: cleanTargetRel,
@@ -700,7 +700,7 @@ async function openArtifactModal(sessionId, artifactId, displayTitle, explicitRu
         });
       } catch (apiErr) {
         if (canReadRunLocal) {
-          const fallbackRes = await window.orca.plugin.request('panel.readRunFile', {
+          const fallbackRes = await requestPanelData('panel.readRunFile', {
             sessionId,
             runId: String(explicitRunId),
             relativePath: cleanTargetRel,
@@ -1781,6 +1781,7 @@ function bindSessionsTabEvents(body) {
       const nextTier = btn.dataset.sessionTier || 'workflow';
       if (nextTier === state.sessionTier) return;
       state.sessionTier = nextTier;
+      if (nextTier === 'host' && !state.tabDirty.sessions) void loadWorkspaceTerminals();
       const hasBase = Boolean(state.data.sessions && !state.tabDirty.sessions);
       if (hasBase && nextTier === 'workflow') {
         renderBody();

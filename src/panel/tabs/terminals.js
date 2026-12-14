@@ -4,7 +4,7 @@ function newTerminalMonitor() {
     rows: new Map(), seen: new Map(), unread: new Map(), drafts: new Map(), deliveries: new Map(),
     expandedBranches: new Set(), showQuiet: new Set(),
     selected: '', conversation: null, bridge: null, bridgeSelected: '', installing: false, agentListUnavailable: false,
-    running: false, timer: null, eventTimer: null, listAt: 0, bridgeAt: 0, bridgePending: false,
+    running: false, timer: null, eventTimer: null, listAt: 0, retryDelay: 0, bridgeAt: 0, bridgePending: false,
     focusError: '', installError: '', bridgeError: '', bridgeRevision: 0, agyRevision: 0,
     agy: null, agyAt: 0, agyPending: false, agyInstalling: false, agyError: '',
     agyReplies: new Map(),
@@ -18,7 +18,7 @@ function terminalScope() {
 
 function terminalViewVisible() {
   return state.tab === 'sessions' && state.sessionTier === 'terminals' && !document.hidden &&
-    state.status?.state === 'connected' && !state.error;
+    state.status?.state === 'connected' && !state.workspacePending && !state.error;
 }
 
 function stopTerminalMonitor() {
@@ -54,7 +54,7 @@ function startTerminalMonitor() {
     if (m !== terminalMonitor || !m.running) return;
     if (!terminalViewVisible() || !$('terminal-monitor')) return stopTerminalMonitor();
     const now = Date.now();
-    if (now - m.listAt >= 12000) void loadWorkspaceTerminals();
+    if (now - m.listAt >= (m.retryDelay || 12000)) void loadWorkspaceTerminals();
     const installed = m.bridge?.install?.installed || m.bridge?.piInstall?.installed;
     if (now - m.bridgeAt >= (installed ? 1800 : 12000)) void loadOmpSessions();
     for (const [key, delivery] of m.deliveries) {
@@ -84,24 +84,27 @@ function onTerminalAgentStatus(event) {
   if (m.eventTimer || (term && event.state === 'working' && term.orcaSessionId)) return;
   m.eventTimer = setTimeout(() => {
     m.eventTimer = null;
-    if (m === terminalMonitor && terminalViewVisible()) void loadWorkspaceTerminals(true);
+    if (m === terminalMonitor && terminalViewVisible() && !m.retryDelay && Date.now() - m.listAt >= 2000) void loadWorkspaceTerminals(true);
   }, 500);
 }
 
 async function loadWorkspaceTerminals(force = false) {
   const m = terminalMonitor;
-  if (document.hidden) return;
-  if (state.workspaceTerminalsLoading) {
-    if (force) m.refreshPending = true;
-    return;
-  }
+  if (document.hidden || state.workspacePending) return;
+  if (state.workspaceTerminalsLoading || (!force && Date.now() - m.listAt < m.retryDelay)) return;
   const scope = terminalScope();
   if (!scope.path) return;
   state.workspaceTerminalsLoading = true;
   if (force) updateTerminalCard();
   try {
-    const res = await window.orca.plugin.request('panel.listWorkspaceTerminals', { force, scope }, { timeoutMs: 12000 });
+    const res = await requestPanelData('panel.listWorkspaceTerminals', { force, scope }, { timeoutMs: 22000 });
     if (m !== terminalMonitor) return;
+    if (res?.stale || res?.reason === 'timeout') {
+      if (res.stale && !state.workspaceTerminals.length) state.workspaceTerminals = res.terminals;
+      throw new Error('timeout');
+    }
+    if (res?.reason === 'workspace_changed') throw new Error(tr('工作区已切换，请刷新面板。', 'Workspace changed. Refresh the panel.'));
+    if (res?.reason === 'workspace_unavailable') throw new Error(tr('暂时无法获取当前工作区。', 'The current workspace is temporarily unavailable.'));
     if (!res?.available) throw new Error(res?.reason || tr('终端列表暂不可用。', 'Terminals are unavailable.'));
     // Preserve the order of existing rows while someone is reading or typing.
     if (m.selected) {
@@ -121,19 +124,23 @@ async function loadWorkspaceTerminals(force = false) {
     state.workspaceTerminalsAvailable = true;
     state.workspaceTerminalsError = null;
     m.agentListUnavailable = res.agentListUnavailable;
+    m.retryDelay = 0;
   } catch (err) {
     if (m !== terminalMonitor) return;
     state.workspaceTerminalsAvailable = false;
-    state.workspaceTerminalsError = err.message || String(err);
+    m.retryDelay = Math.min(60000, (m.retryDelay || 4000) * 2);
+    const timeout = err?.code === 'timeout' || /timeout|timed out/i.test(err?.message || String(err));
+    state.workspaceTerminalsError = timeout
+      ? (state.workspaceTerminals.length
+        ? tr('终端列表更新超时，暂时显示上次结果。将自动重试。', 'Terminal refresh timed out. Showing previous results until the next retry.')
+        : tr('读取终端列表超时，将自动重试。', 'Terminal list timed out. Retrying automatically.'))
+      : err?.message || String(err);
   } finally {
     if (m === terminalMonitor) {
       m.listAt = Date.now();
       state.workspaceTerminalsLoaded = true;
       state.workspaceTerminalsLoading = false;
-      if (m.refreshPending) {
-        m.refreshPending = false;
-        if (terminalViewVisible()) return void loadWorkspaceTerminals(true);
-      }
+      if (state.tab === 'sessions' && state.sessionTier === 'host' && state.data.sessions && !isInteractiveFormActive()) renderBody();
       if (state.tab === 'sessions') {
         updateTerminalCard();
         const row = m.rows.get(m.selected);
@@ -219,7 +226,7 @@ async function loadOmpSessions() {
   if (selected) input.selected = ompTarget(selected);
   m.bridgePending = true;
   try {
-    const res = await window.orca.plugin.request('panel.listOmpSessions', input, { timeoutMs: 5000 });
+    const res = await requestPanelData('panel.listOmpSessions', input, { timeoutMs: 15000 });
     if (m !== terminalMonitor || revision !== m.bridgeRevision) return;
     // Heartbeats update mtimes independently. They must never reshuffle siblings.
     res.sessions.sort((a, b) => (m.rows.get(bridgeKey(a))?.order ?? m.rows.size) - (m.rows.get(bridgeKey(b))?.order ?? m.rows.size));
@@ -251,7 +258,7 @@ async function configureOmpBridge(enable, provider) {
   updateTerminalCard();
   try {
     const method = enable ? 'panel.installOmpBridge' : 'panel.uninstallOmpBridge';
-    const result = await window.orca.plugin.request(method, { scope: terminalScope(), provider }, { timeoutMs: 10000 });
+    const result = await window.orca.plugin.request(method, { scope: terminalScope(), provider }, { timeoutMs: 45000 });
     if (result?.error || result?.installed !== enable) throw new Error(result?.error || tr('请检查项目写权限。', 'Check project write access.'));
     m.bridge[field] = result;
     if (!enable) m.bridge.sessions = m.bridge.sessions.filter(s => (s.provider || 'omp') !== provider);
@@ -276,7 +283,7 @@ async function loadAgySessions() {
   m.agyPending = true;
   try {
     if (!m.agy?.install || m.agyError || m.agy.install.error) updateTerminalCard();
-    const result = await window.orca.plugin.request('panel.listAgySessions', input, { timeoutMs: 5000 });
+    const result = await requestPanelData('panel.listAgySessions', input, { timeoutMs: 15000 });
     if (m !== terminalMonitor || revision !== m.agyRevision) return;
     m.agy = result;
     m.agySelected = selected;
@@ -305,7 +312,7 @@ async function configureAgyHooks(enable) {
   m.agyRevision++;
   updateTerminalCard();
   try {
-    const install = await window.orca.plugin.request('panel.configureAgyHooks', { scope: terminalScope(), enable }, { timeoutMs: 10000 });
+    const install = await window.orca.plugin.request('panel.configureAgyHooks', { scope: terminalScope(), enable }, { timeoutMs: 45000 });
     if (install.error) throw new Error(install.error);
     m.agy = { install, sessions: enable ? m.agy.sessions : [] };
     m.agyAt = 0;
@@ -1075,19 +1082,19 @@ function agySetupError(m) {
 }
 
 function terminalSetup(m) {
-  const remote = m.bridge?.supported === false;
-  if (remote) return `<span class="muted">${tr('远程工作区只读，工具仅支持本机项目。', 'Remote workspace is read only. Local workspaces only.')}</span>`;
+  if (state.workspacePending || m.bridge?.reason === 'workspace') return `<span class="muted">${tr('正在确认工作区…', 'Checking workspace…')}</span>`;
+
   return terminalTool('omp', m.bridge?.install, {
     busy: Boolean(m.installing), pending: m.bridgePending, error: m.bridgeError || m.bridge?.install?.error || (m.failedProvider === 'omp' && m.installError),
     connected: m.bridge?.sessions?.some(s => s.provider !== 'pi' && s.state !== 'parked'),
-    description: tr('查看并回复主会话和子代理，本机缓存最近 8 条消息摘要、图片和富文本。更改后重启 OMP，用 /extensions 启用 evolve-studio-bridge，/evolve-bridge 检查连接。', 'Read and reply to sessions and subagents. Up to 8 previews, images and rich text are cached locally. Restart OMP after changes. Enable evolve-studio-bridge in /extensions and check /evolve-bridge.'),
+    description: tr('查看并回复主会话和子代理，最近 8 条消息摘要和媒体缓存在当前主机。更改后重启 OMP，用 /extensions 启用 evolve-studio-bridge，/evolve-bridge 检查连接。', 'Read and reply to sessions and subagents. Recent message previews and media are cached on the workspace host. Restart OMP after changes, enable evolve-studio-bridge in /extensions and check /evolve-bridge.'),
   }) + terminalTool('agy', m.agy?.install, {
     busy: m.agyInstalling, pending: m.agyPending, error: agySetupError(m), connected: m.agy?.sessions?.some(s => s.state !== 'parked'),
-    description: tr('只读监控主会话和子代理，本机缓存最近 8 条文字消息。需要 Node.js。更改项目 Hook 后重启 AGY，用 /hooks 检查连接。', 'Read-only monitoring of sessions and subagents. Up to 8 text messages are cached locally. Requires Node.js. Restart AGY after hook changes and check /hooks.'),
+    description: tr('只读监控主会话和子代理，在当前主机缓存最近 8 条文字消息。需要 Node.js。更改项目 Hook 后重启 AGY，用 /hooks 检查连接。', 'Read-only monitoring of sessions and subagents. Recent text previews are cached on the workspace host. Requires Node.js. Restart AGY after hook changes and check /hooks.'),
   }) + terminalTool('pi', m.bridge?.piInstall, {
     busy: Boolean(m.installing), pending: m.bridgePending, error: m.bridgeError || m.bridge?.piInstall?.error || (m.failedProvider === 'pi' && m.installError),
     connected: m.bridge?.sessions?.some(s => s.provider === 'pi' && s.kind === 'main' && s.state !== 'parked'),
-    description: tr('查看最近 8 条消息并回复主会话，图片和富文本缓存在本机。子代理需兼容扩展。更改后在项目根目录的 Pi 中执行 /reload，用 /evolve-bridge 检查连接。', 'Read up to 8 recent messages and reply to the main session. Rich content is cached locally. Children require a compatible extension. Run /reload and /evolve-bridge in Pi at the project root.'),
+    description: tr('查看最近 8 条消息并回复主会话，媒体缓存在当前主机。子代理需兼容扩展。更改后在项目根目录的 Pi 中执行 /reload，用 /evolve-bridge 检查连接。', 'Read up to 8 recent messages and reply to the main session. Media is cached on the workspace host. Children require a compatible extension. Run /reload and /evolve-bridge in Pi at the project root.'),
   });
 }
 
@@ -1157,7 +1164,7 @@ function updateTerminalCard() {
   }
   if (!rows) return;
   const refresh = $('btn-term-refresh');
-  refresh.disabled = state.workspaceTerminalsLoading || m.installing;
+  refresh.disabled = state.workspacePending || state.workspaceTerminalsLoading || m.installing;
   patchTerminalPart(card.querySelector('.term-counts'), terminalCounts(rows));
   const settings = card.querySelector('.term-setup');
   const setup = terminalSetup(m);
@@ -1174,6 +1181,7 @@ function updateTerminalCard() {
   const empty = card.querySelector('.term-empty');
   empty.hidden = rows.size > 0;
   if (!rows.size) empty.textContent = !state.workspaceTerminalsLoaded ? tr('正在读取终端…', 'Loading terminals…')
+    : state.workspaceTerminalsError ? ''
     : tr('在当前工作区启动终端，再点刷新。', 'Open a terminal in this workspace, then refresh.');
   const list = $('term-rows');
   const body = card.parentElement;
