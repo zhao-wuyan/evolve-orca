@@ -1,0 +1,19 @@
+src/protocol.ts
+  s_01d7b185920c2d::t_52e5389c969281 11
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "72b74d93b3c95c72ceeeb1067dfaf5aa1aecdd16",
+  "prompts": {},
+  "sessions": {
+    "s_01d7b185920c2d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27917-deca-7781-911c-75db6c460df7",
+        "model": "group/work-gpt-6.3-astra"
+      },
+      "human_author": "诏无言 <59789646+zhao-wuyan@users.noreply.github.com>"
+    }
+  }
+}
