@@ -6,6 +6,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-15
+
+### 简体中文
+
+#### 优化
+- 为尚未初始化 `.evolve/`、`wiki/`、`.workflow/` 或 `.git/` 的工作区及 Orca Bot 目录增加未初始化引导卡片与一键复制命令（`evolve kb init`、`evolve skill install --scope project --yes`）和「重新检测」入口，帮助快速启用插件能力。
+- 中文 README 新增内置演示视频播放器与视频截图预览，并忽略本地临时演示视频与代理扩展产物。
+
+#### 修复
+- 修复在 Orca Bot 或未初始化目录中浏览 Evolve Studio 时误沿用上一个本地项目后端、导致跨项目数据串台与状态栏错乱的问题；未初始化或未绑定代码项目的工作区现会保持断开并清理残留状态栏显示。
+- 切换工作区时在 Worker 与前端快照缓存两侧严格校验后端根目录（`backendRoot` / `overview.root`），拒绝并自动淘汰根目录不匹配的持久化或内存快照，禁止缓存串台结果。
+- 传播本机与远程（SSH / WSL / LAN / 终端桥接）`POST /api/v1/workspaces/select` 失败错误而不覆盖当前后端根目录，避免静默吞错后继续读取旧项目数据；无分支的 `folder:` 上下文不再仅凭显示名错误匹配远程 Worktree。
+
+---
+
+### English
+
+#### Changed
+- Added a guided disconnected state with copyable setup commands (`evolve kb init` and optional `evolve skill install --scope project --yes`) and a Re-check action for Orca Bot folders and workspaces without `.evolve/`, `wiki/`, `.workflow/`, or `.git/`.
+- Embedded the Chinese demo walkthrough and updated preview screenshots in the Chinese README while ignoring local demo video exports and agent bridge artifacts.
+
+#### Fixed
+- Prevented cross-project data bleed when switching to Orca Bot pages or uninitialized directories: the plugin now pre-checks workspace markers, stays cleanly disconnected without poisoning the host failure cache, and clears stale status bar state.
+- Enforced backend root alignment across worker routing, bootstrap, and cached panel snapshots (`backendRoot` / `overview.root`), rejecting and evicting mismatched cached snapshots on workspace switches.
+- Propagated `POST /api/v1/workspaces/select` failures across local and remote transports (SSH, WSL, LAN, and terminal bridge) instead of silently continuing against a prior backend root, and stopped unmatched branchless `folder:` contexts from matching remote worktrees by display name alone.
+
 ## [0.7.1] - 2026-12-15
 
 ### 简体中文
