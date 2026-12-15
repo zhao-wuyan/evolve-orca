@@ -9207,3 +9207,349 @@ test('triage harvest candidates support capability-gated dismiss/restore, reason
     ],
   )
 })
+
+test('Orca Bot and non-Evolve workspaces never leak previous backend data, preserve pool reuse, and reconnect once initialized', async () => {
+  const tmpRoot = mkdtempSync(resolve(tmpdir(), 'evolve-bot-isolation-'))
+  const projRoot = resolve(tmpRoot, 'proj-a')
+  const plainDir = resolve(tmpRoot, 'plain-folder')
+  const botDir = resolve(tmpRoot, '.orca', 'bots', 'bot')
+  mkdirSync(resolve(projRoot, '.evolve'), { recursive: true })
+  mkdirSync(plainDir, { recursive: true })
+  mkdirSync(botDir, { recursive: true })
+
+  const spawnLog = resolve(tmpRoot, 'spawns.log')
+  const mockCliPath = resolve(tmpRoot, 'mock-isolation-cli.cjs')
+  writeFileSync(
+    mockCliPath,
+    `
+      const fs = require('node:fs');
+      const path = require('node:path');
+      const http = require('node:http');
+      fs.appendFileSync(${JSON.stringify(spawnLog)}, 'spawn\\n');
+      const token = process.env.EVOLVE_PANEL_TOKEN || '';
+      const rootIdx = process.argv.indexOf('--root');
+      let currentRoot = rootIdx !== -1 ? process.argv[rootIdx + 1] : process.cwd();
+      const looksLikeWorkspace = (dir) => ['.evolve', '.agent-memory', 'wiki', '.workflow', '.git']
+        .some((m) => fs.existsSync(path.join(dir, m)));
+      const srv = http.createServer((req, res) => {
+        if (req.headers['x-evolve-token'] !== token) { res.writeHead(401); res.end('no'); return; }
+        const url = new URL(req.url || '/', 'http://127.0.0.1');
+        if (url.pathname === '/api/v1/health') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ version: '0.14.1-test', apiVersion: 1, capabilities: ['triage', 'kb'] }));
+          return;
+        }
+        if (url.pathname === '/api/v1/events') {
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write(': ok\\n\\n');
+          return;
+        }
+        if (url.pathname === '/api/v1/workspaces/select' && req.method === 'POST') {
+          let body = '';
+          req.on('data', (c) => { body += c; });
+          req.on('end', () => {
+            const parsed = JSON.parse(body || '{}');
+            const next = String(parsed.root || '');
+            if (!looksLikeWorkspace(next)) {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: 'Directory is not an Evolve/Git workspace: ' + next }));
+              return;
+            }
+            currentRoot = next;
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ current: currentRoot }));
+          });
+          return;
+        }
+        if (url.pathname === '/api/v1/overview') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ root: currentRoot, counts: { pendingChanges: 7, constraints: 3 } }));
+          return;
+        }
+        if (url.pathname === '/api/v1/triage') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ root: currentRoot, pendingChanges: [{ id: 'leak-1' }] }));
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end('{}');
+      });
+      srv.listen(0, '127.0.0.1', () => {
+        process.stdout.write(JSON.stringify({ url: 'http://127.0.0.1:' + srv.address().port, root: currentRoot, apiVersion: 1 }) + '\\n');
+      });
+    `,
+    'utf8',
+  )
+
+  const workspaces = [
+    { id: 'ws-proj-a', kind: 'worktree' as const, name: 'proj-a', project: 'proj-a', path: projRoot, branch: 'main', hostId: 'local' },
+    { id: 'folder:plain-1', kind: 'folder' as const, name: 'plain-folder', project: null, path: plainDir, branch: '', hostId: 'local' },
+    { id: 'folder:bot-share', kind: 'folder' as const, name: '个人分享会', project: null, path: botDir, branch: '', hostId: 'local' },
+  ]
+  let activeCtx = { workspaceId: 'ws-proj-a', branch: 'main', displayName: 'proj-a', terminals: [] as Array<{ id: string }> }
+  const statusBarUpdates: Array<{ text?: string; tone?: string }> = []
+  const host = mockHost({
+    settings: { evolveBin: `"${process.execPath}" "${mockCliPath}"`, autoFollowWorkspace: true },
+    results: {
+      'workspace.readContext': () => activeCtx,
+      'workspace.list': { workspaces, truncated: false },
+      'statusBar.update': (p: { text?: string; tone?: string }) => {
+        statusBarUpdates.push(p)
+        return { ok: true }
+      },
+    },
+  })
+
+  try {
+    main.resetWorkerCachesForTest()
+    main.resetTrackedTasksForTest()
+    const worker = await mountWorker(main, { host })
+    try {
+      // 1. Connect valid project A
+      const stA = await worker.request('panel.status')
+      assert.equal(stA.state, 'connected')
+      assert.equal(stA.workspace.path, projRoot)
+      const ovA = await worker.request('panel.request', { method: 'GET', path: '/api/v1/overview' })
+      assert.equal((ovA.data as { root: string }).root, projRoot)
+      assert.equal(readFileSync(spawnLog, 'utf8').trim().split('\n').length, 1)
+
+      // 2. Switch to non-Evolve plain folder -> workspaces/select returns 400 -> must NOT stay connected to projA
+      activeCtx = { workspaceId: 'folder:plain-1', branch: '', displayName: 'plain-folder', terminals: [] }
+      await worker.emit('workspace.changed', { context: activeCtx })
+      const bootPlain = await worker.request('panel.bootstrap', { tab: 'triage' })
+      assert.equal(bootPlain.status.state, 'disconnected')
+      assert.equal(bootPlain.status.errorCode, 'workspace_uninitialized')
+      assert.deepEqual(bootPlain.snapshot, {})
+      await assert.rejects(
+        worker.request('panel.request', { method: 'GET', path: '/api/v1/overview' }),
+        /not an Evolve\/Git workspace/i,
+      )
+
+      // 3. Switch to Orca Bot dir without markers -> disconnected immediately without spawning or leaking projA
+      activeCtx = { workspaceId: 'folder:bot-share', branch: '', displayName: '个人分享会', terminals: [] }
+      await worker.emit('workspace.changed', { context: activeCtx })
+      const stBot = await worker.request('panel.status')
+      assert.equal(stBot.state, 'disconnected')
+      assert.equal(stBot.errorCode, 'workspace_uninitialized')
+      assert.equal(stBot.workspace.name, '个人分享会')
+      await assert.rejects(
+        worker.request('panel.request', { method: 'GET', path: '/api/v1/overview' }),
+        /Orca Bot directory has not initialized Evolve or Git/i,
+      )
+      assert.equal(readFileSync(spawnLog, 'utf8').trim().split('\n').length, 1)
+
+      // 4. Switch to unmatched Bot without path (folder:...) -> disconnected cleanly
+      activeCtx = { workspaceId: 'folder:unmatched-bot', branch: '', displayName: 'qmx压力测试指挥官', terminals: [] }
+      await worker.emit('workspace.changed', { context: activeCtx })
+      const stUnmatched = await worker.request('panel.status')
+      assert.equal(stUnmatched.state, 'disconnected')
+      assert.equal(stUnmatched.workspace.path, null)
+
+      // 5. Switch back to project A -> pooled backend reuses cleanly (not blocked by hostFailureCache!)
+      activeCtx = { workspaceId: 'ws-proj-a', branch: 'main', displayName: 'proj-a', terminals: [] }
+      await worker.emit('workspace.changed', { context: activeCtx })
+      const stBack = await worker.request('panel.status')
+      assert.equal(stBack.state, 'connected')
+      const ovBack = await worker.request('panel.request', { method: 'GET', path: '/api/v1/overview' })
+      assert.equal((ovBack.data as { root: string }).root, projRoot)
+      assert.equal(readFileSync(spawnLog, 'utf8').trim().split('\n').length, 1)
+
+      // 6. Initialize .evolve inside Bot dir -> panel.reconnect connects cleanly to botDir
+      activeCtx = { workspaceId: 'folder:bot-share', branch: '', displayName: '个人分享会', terminals: [] }
+      await worker.emit('workspace.changed', { context: activeCtx })
+      mkdirSync(resolve(botDir, '.evolve'), { recursive: true })
+      const stRec = await worker.request('panel.reconnect')
+      assert.equal(stRec.state, 'connected')
+      assert.equal(stRec.workspace.path, botDir)
+      const ovBot = await worker.request('panel.request', { method: 'GET', path: '/api/v1/overview' })
+      assert.equal((ovBot.data as { root: string }).root, botDir)
+      assert.ok(statusBarUpdates.some((u) => u.tone === 'neutral'))
+    } finally {
+      await worker.deactivate()
+    }
+  } finally {
+    rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+  }
+})
+
+test('renderDisconnected displays enabling steps for Orca Bot / uninitialized workspaces and evicts poisoned snapshots', async () => {
+  const vm = await import('node:vm')
+  const makeStubEl = () => {
+    const el: Record<string, any> = {
+      textContent: '',
+      innerHTML: '',
+      value: '',
+      className: '',
+      disabled: false,
+      hidden: false,
+      style: {} as Record<string, string>,
+      dataset: {} as Record<string, string>,
+      attributes: {} as Record<string, string>,
+      classList: { add() {}, remove() {}, toggle() {}, contains() { return false } },
+      setAttribute(k: string, v: string) { el.attributes[k] = v },
+      removeAttribute(k: string) { delete el.attributes[k] },
+      getAttribute(k: string) { return el.attributes[k] ?? null },
+      addEventListener() {},
+      removeEventListener() {},
+      querySelector() { return null },
+      querySelectorAll() { return [] },
+      getBoundingClientRect() { return { left: 0, top: 0, width: 100, height: 20, bottom: 20 } },
+      closest() { return null },
+      matches() { return false },
+    }
+    return el
+  }
+  const elements = new Map<string, ReturnType<typeof makeStubEl>>()
+  const getEl = (id: string) => {
+    let el = elements.get(id)
+    if (!el) {
+      el = makeStubEl()
+      if (id === 'ws-progress' || id === 'floating-tooltip') el.hidden = true
+      elements.set(id, el)
+    }
+    return el
+  }
+  const botPath = 'C:\\Users\\demo\\.orca\\bots\\bot'
+  const poisonedStorage: Record<string, unknown> = {
+    panelSnapshotsV1: {
+      [botPath]: {
+        workspaceId: 'folder:bot-share',
+        hostId: 'local',
+        backendRoot: 'E:\\other\\project',
+        overview: { root: 'E:\\other\\project', counts: { constraints: 308 } },
+        data: { triage: { pendingChanges: [{ id: 'leaked-change' }] } },
+        savedAt: Date.now(),
+      },
+    },
+  }
+  let storedSnapshotWrites = 0
+  const ctx: Record<string, any> = {
+    console,
+    Date,
+    Math,
+    JSON,
+    Promise,
+    Set,
+    Map,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Error,
+    TextEncoder,
+    URLSearchParams,
+    encodeURIComponent,
+    decodeURIComponent,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    requestAnimationFrame: (cb: () => void) => cb(),
+    navigator: { language: 'zh-CN', clipboard: { writeText: async () => {} } },
+    document: {
+      documentElement: { lang: 'zh-CN' },
+      title: '',
+      activeElement: null,
+      getElementById: getEl,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      createElement: () => makeStubEl(),
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    window: {
+      orca: {
+        locale: 'zh-CN',
+        on() {},
+        settings: { get: async () => null, onDidChange() {} },
+        storage: {
+          get: async (k: string) => poisonedStorage[k] ?? null,
+          set: async (k: string, v: unknown) => {
+            poisonedStorage[k] = v
+            if (k === 'panelSnapshotsV1') storedSnapshotWrites += 1
+          },
+        },
+        plugin: {
+          on() {},
+          request: async (method: string) => {
+            if (method === 'panel.bootstrap') {
+              return {
+                status: {
+                  state: 'disconnected',
+                  errorCode: 'workspace_uninitialized',
+                  error: 'Orca Bot directory has not initialized Evolve or Git',
+                  workspace: { workspaceId: 'folder:bot-share', kind: 'folder', name: '个人分享会', path: botPath, hostId: 'local' },
+                },
+                snapshot: {},
+                fresh: {},
+              }
+            }
+            if (method === 'panel.tasks') return { tasks: [], externalLocks: [], modelContext: null }
+            return {}
+          },
+        },
+      },
+      addEventListener() {},
+      innerWidth: 800,
+      innerHeight: 600,
+      location: { search: '' },
+    },
+  }
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/controls.js',
+    'src/panel/core/capabilities.js',
+    'src/panel/core/api.js',
+    'src/panel/core/navigation.js',
+    'src/panel/core/markdown.js',
+    'src/panel/core/charts.js',
+    'src/panel/core/command-bar.js',
+    'src/panel/core/activity.js',
+    'src/panel/core/agent-launch.js',
+    'src/panel/tabs/triage.js',
+    'src/panel/tabs/kb.js',
+    'src/panel/tabs/telemetry.js',
+    'src/panel/core/terminal-reading.js',
+    'src/panel/tabs/terminals.js',
+    'src/panel/tabs/sessions.js',
+    'src/panel/tabs/codegraph.js',
+    'src/panel/tabs/doctor.js',
+    'src/panel/main.js',
+  ]
+  const src = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+  vm.createContext(ctx)
+  vm.runInContext(src, ctx)
+  await new Promise((r) => setTimeout(r, 40))
+
+  const out = vm.runInContext(
+    `(() => {
+      const botHtml = document.getElementById('body').innerHTML;
+      const hydratedPoison = hydrateWorkspaceSnapshot(${JSON.stringify(botPath)}, 'folder:bot-share');
+      state.status = {
+        state: 'disconnected',
+        workspace: { workspaceId: 'folder:unmatched-bot', kind: 'folder', name: 'qmx压力测试指挥官', path: null, hostId: 'local' },
+        error: null,
+      };
+      renderDisconnected();
+      const unmatchedHtml = document.getElementById('body').innerHTML;
+      return { botHtml, unmatchedHtml, hydratedPoison, persistedKeys: Object.keys(persistedSnapshots || {}) };
+    })()`,
+    ctx,
+  ) as { botHtml: string; unmatchedHtml: string; hydratedPoison: boolean; persistedKeys: string[] }
+
+  assert.match(out.botHtml, /Orca Bot 未启用 Evolve Studio/)
+  assert.match(out.botHtml, /evolve kb init/)
+  assert.match(out.botHtml, /git init/)
+  assert.match(out.botHtml, /evolve skill install --scope project --yes/)
+  assert.match(out.botHtml, /重新检测/)
+  assert.match(out.botHtml, /btn-copy-check-cmd/)
+  assert.equal(out.hydratedPoison, false, 'poisoned snapshot from another project root must be evicted')
+  assert.equal(out.persistedKeys.includes(botPath), false, 'poisoned snapshot key should be removed')
+  assert.ok(storedSnapshotWrites >= 1)
+  assert.match(out.unmatchedHtml, /未连接到本地工作区/)
+  assert.match(out.unmatchedHtml, /evolve kb init/)
+  assert.match(out.unmatchedHtml, /autoFollowWorkspace/)
+})

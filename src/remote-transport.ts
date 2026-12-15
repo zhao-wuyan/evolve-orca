@@ -164,6 +164,13 @@ export function classifyBackendError(
   }
 
   if (
+    /not an Evolve\/Git workspace/i.test(message) ||
+    /Orca Bot directory has not initialized Evolve or Git/i.test(message)
+  ) {
+    return { code: 'workspace_uninitialized', message, bin }
+  }
+
+  if (
     /No active (?:local )?Orca workspace/i.test(message) ||
     /Workspace unavailable/i.test(message)
   ) {
@@ -191,6 +198,42 @@ export function classifyBackendError(
   }
 
   return { code: 'unknown', message, bin }
+}
+
+export function parseJsonResponseSafe(raw: string): unknown {
+  if (!raw) return null
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return { raw }
+  }
+}
+
+export function buildWorkspaceSelectionError(status: number, data: unknown, remote = true): Error {
+  const errMsg =
+    data && typeof data === 'object' && 'error' in data && typeof (data as { error?: unknown }).error === 'string'
+      ? (data as { error: string }).error.trim()
+      : ''
+  const base = remote ? 'Remote workspace selection failed' : 'Workspace selection failed'
+  const message = errMsg ? `${base} (${status}): ${errMsg}` : `${base} (${status})`
+  if (status === 400 && /not an Evolve\/Git workspace/i.test(errMsg)) {
+    return new RemoteBackendError('workspace_uninitialized', message)
+  }
+  return new Error(message)
+}
+
+async function postHttpWorkspaceSelect(baseUrl: string, token: string, root: string): Promise<void> {
+  const res = await fetch(`${baseUrl}/api/v1/workspaces/select`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Evolve-Token': token },
+    body: JSON.stringify({ root }),
+    signal: AbortSignal.timeout(6_000),
+  })
+  const raw = await res.text()
+  const data = parseJsonResponseSafe(raw)
+  if (!res.ok || (data && typeof data === 'object' && (data as { ok?: unknown }).ok === false)) {
+    throw buildWorkspaceSelectionError(res.status, data, true)
+  }
 }
 
 export interface SshConfigHostEntry {
@@ -555,6 +598,9 @@ export function matchRemoteWorktree(
 
   const ctxName = (context.displayName ?? '').trim()
   const ctxBranch = stripGitBranchPrefix(context.branch)
+  if (!ctxBranch && /^folder:/i.test(context.workspaceId ?? '')) {
+    return null
+  }
   const candidates = worktrees.filter((wt) => {
     const wtName = (wt.displayName ?? '').trim()
     const wtBranch = stripGitBranchPrefix(wt.branch)
@@ -875,7 +921,7 @@ export function buildTerminalBridgeModuleSource(): string {
     `}`,
     `async function selectWorkspace(root){`,
     `const r=await doHttp('POST','/api/v1/workspaces/select','',{root},5000);`,
-    `if(r.status<200||r.status>=300||r.data?.ok===false)throw Error('Remote workspace selection failed ('+r.status+')');`,
+    `if(r.status<200||r.status>=300||r.data?.ok===false){const msg=typeof r.data?.error==='string'&&r.data.error.trim()?': '+r.data.error.trim():'';throw Error('Remote workspace selection failed ('+r.status+')'+msg);}`,
     `evolveRoot=root;return true;`,
     `}`,
     `async function doHttp(m,p,qs,body,to){`,
@@ -1679,12 +1725,7 @@ export async function spawnSshTunnelBackend(options: {
     },
     async remoteIntegration(request) { return helpers.remoteIntegration(request, client.root) },
     async selectWorkspace(root: string) {
-      await fetch(`${localUrl}/api/v1/workspaces/select`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Evolve-Token': token },
-        body: JSON.stringify({ root }),
-        signal: AbortSignal.timeout(6_000),
-      }).catch(() => undefined)
+      await postHttpWorkspaceSelect(localUrl, token, root)
       client.root = root
     },
     runCli: helpers.runCli,
@@ -1847,12 +1888,7 @@ export async function spawnWslBackend(options: {
     },
     async remoteIntegration(request) { return helpers.remoteIntegration(request, client.root) },
     async selectWorkspace(root: string) {
-      await fetch(`${startup.url}/api/v1/workspaces/select`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Evolve-Token': token },
-        body: JSON.stringify({ root }),
-        signal: AbortSignal.timeout(6_000),
-      }).catch(() => undefined)
+      await postHttpWorkspaceSelect(startup.url, token, root)
       client.root = root
     },
     runCli: helpers.runCli,
@@ -2566,7 +2602,7 @@ export async function spawnOrcaTerminalBridgeBackend(options: {
           signal: AbortSignal.timeout(6_000), timeoutMs: 6_000,
         })
         if (status < 200 || status >= 300 || (data as { ok?: boolean } | null)?.ok === false) {
-          throw new Error('Remote workspace selection failed (' + status + ')')
+          throw buildWorkspaceSelectionError(status, data, true)
         }
       } else {
         await sendTerminalRpc({ type: 'select', root }, 12_000)

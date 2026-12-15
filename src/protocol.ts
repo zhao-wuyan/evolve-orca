@@ -8,6 +8,7 @@ export type BackendErrorCode =
   | 'ssh_failed'
   | 'host_unreachable'
   | 'workspace_missing'
+  | 'workspace_uninitialized'
   | 'unknown'
 
 export interface WorkspaceSnapshot {

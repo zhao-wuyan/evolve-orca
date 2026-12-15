@@ -1,0 +1,55 @@
+---
+title: 终端阅读、翻译与子代理状态隔离
+mode: reference
+status: active
+scope:
+  - project
+categories:
+  - debug
+  - coding
+keywords:
+  - 终端阅读
+  - 会话翻译
+  - OMP
+  - Pi ACP
+  - AGY
+sources:
+  - candidate:020e88c85a54dca24d687cc496eab116fc22fd35c7e4824faafd06a07315e3e9:0750f6b651a341c0e5b7a1395f681df5782c5da7f08e9b1ea62d25986338ff13
+  - candidate:020e88c85a54dca24d687cc496eab116fc22fd35c7e4824faafd06a07315e3e9:274bf02fc784ca2b0a327564254396934db355cfcb603556ba9019b42fdceff8
+  - candidate:020e88c85a54dca24d687cc496eab116fc22fd35c7e4824faafd06a07315e3e9:3952cbbe3d58c5e4b396e8a4f9ad44e7767b718f59179c3a3fae504891beba1f
+  - candidate:020e88c85a54dca24d687cc496eab116fc22fd35c7e4824faafd06a07315e3e9:49ffc7cfe79306c2b3d4f903fd3697a5b34d03be21d5d6db42bd609c83074346
+  - candidate:020e88c85a54dca24d687cc496eab116fc22fd35c7e4824faafd06a07315e3e9:52b70d36b4c71d5855ad1fe65109bd3ea91b956eefd60bbd38766d2a6f47ddfd
+  - candidate:020e88c85a54dca24d687cc496eab116fc22fd35c7e4824faafd06a07315e3e9:7ebd2279689b98afa0f0309112be453b9197ecdf974f7f432ac364bf7190350f
+  - candidate:020e88c85a54dca24d687cc496eab116fc22fd35c7e4824faafd06a07315e3e9:908230fa0241e59bcae4a9af8e7c6bb2ec3965cef6c754d7c6dd516f95d641f0
+  - candidate:020e88c85a54dca24d687cc496eab116fc22fd35c7e4824faafd06a07315e3e9:b73fc273a431e4ac916e85dddff0e67b8d767f3c9232616ae1852ee8cd7837f9
+  - candidate:020e88c85a54dca24d687cc496eab116fc22fd35c7e4824faafd06a07315e3e9:de08e78da8a1105a72e2ec3c4686c04ec51d97f1c4391011e8382cd05f236b55
+  - candidate:020e88c85a54dca24d687cc496eab116fc22fd35c7e4824faafd06a07315e3e9:f5ae272dd25f7ce728defb5fd7a37cbaf5b4d08468ce407c3c6beceb7c294bcd
+  - candidate:6a8063ae7b52588fa1830201c5be863a52761cba6310c3ef08313acdeae6b127:29cfb79ac152b36eb927f10f38f7e6163f97aef717267e86d58c5de35b1d5738
+  - candidate:6a8063ae7b52588fa1830201c5be863a52761cba6310c3ef08313acdeae6b127:30482bc23f31659c66a50a6da19fafcb538951cda102d0f3b8751ddbc80d360c
+  - candidate:6a8063ae7b52588fa1830201c5be863a52761cba6310c3ef08313acdeae6b127:959e4d37f0e45b2e321cce464c3c77ff45533a9e662bd1623775e462a71ba238
+  - candidate:a96b04e6bac8904e8225bfc0fc77c0099be692eadfdb8f81e073d6772e7b51e3:8a7c2d8bbdec90db7dafe3a6e7d0e6319c1caef6815b3679814439e9a11affeb
+  - candidate:b424e5a9829218079a16954e763b11142858eb8b0d30601cf950f28b06e63f49:a42b7f8c319cc6c908b6ea44f8fe0e4acb992e2f0031a1d1729b61698ed87925
+  - candidate:b424e5a9829218079a16954e763b11142858eb8b0d30601cf950f28b06e63f49:afa5245b74c360100e3f5a8667320a4b241f673ccdce61e1e09cd642ed973f91
+  - candidate:b424e5a9829218079a16954e763b11142858eb8b0d30601cf950f28b06e63f49:ef5c031188610a15eb8404a9e4991f043a7f5c04bce091fb9c2d069b1db8e42e
+  - candidate:b424e5a9829218079a16954e763b11142858eb8b0d30601cf950f28b06e63f49:f786d4fb4d93d63b104c56c0481fe36871e542ea81a7b74eeedc1e137733586d
+  - candidate:b7d7e9eb79bc550104cdef34aa88629c612071b23ad23901f38430ee865b272c:ec4bcd22f2e647e32696bffc1a15f49e976f642c963e96a4db87c0b9396a4f46
+  - evolve-orca@967e82b:src/terminals.test.ts
+  - evolve-orca@967e82b:src/worker.test.ts
+  - receipt:evolve-orca:008ce2d4bd1d2dbfa1afb4698be90b12d7beac069dfb077bc4c094b5a6af8833#art-f7f261ca-adec-4292-befe-9418c9154713
+---
+
+2026-12-15 整理，代码基线 `evolve-orca@967e82b`。
+
+## 会话与翻译范围
+
+- 在当前展开的会话中按需翻译 AI 正文。只有用户展开、且宿主明确提供的可见思考字段才进入相应的翻译请求。不要从普通文本推断思考内容，也不发送输入、草稿、图片或折叠内容。
+- 原文与译文分开保存，原位切换。主会话与子代理各自保留正文、回复目标和草稿。工作区、会话、模型配置或目标语言改变后，旧请求返回的译文不能覆盖新状态。
+- 批量结果按消息标识对应。缺失项留原文，关闭翻译后丢弃迟到结果。重点回归同文跨会话、关闭后返回和未完成回复。
+
+## 子代理与宿主差异
+
+- 核对 OMP 子代理时分开看桥接快照、实时树和历史会话。历史列表不足以判断当前是否丢失子代理。
+- Pi ACP 的委派结果按结构化委派记录和运行标识归组。同名子代理要能单独选择，保留未读与折叠状态。
+- AGY 读取失败时保留设置与重试入口。在已匹配当前工作区的日志目录内兼容 `transcript.jsonl` 与 `transcript_full.jsonl`。
+
+相关条目见 [[entry-20b81f3571]] 与 [[studio-ui-design-system]]。

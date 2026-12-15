@@ -229,7 +229,9 @@ function renderDisconnected() {
   const bridgeClosed = isRemote && /^Remote Evolve bridge terminal (closed|exited)\.$/.test(rawErr);
   const triedBin = (st && st.remoteBin) || 'evolve';
   const isEnvMissing = errCode === 'evolve_missing' || errCode === 'node_missing' || errCode === 'cli_outdated';
-  const retryLabel = isEnvMissing ? tr('重新检测', 'Re-check') : tr('重新连接', 'Reconnect');
+  const retryLabel = (isEnvMissing || errCode === 'workspace_uninitialized')
+    ? tr('重新检测', 'Re-check')
+    : tr('重新连接', 'Reconnect');
   const body = $('body');
 
   let title = '';
@@ -296,6 +298,27 @@ function renderDisconnected() {
       tr('在 <code>Settings → Plugins → Evolve Studio</code> 的 <code>remoteSshTargets</code> 或本机 <code>~/.ssh/config</code> 中配置免密 SSH 目标。', 'Configure passwordless SSH in plugin setting <code>remoteSshTargets</code> or <code>~/.ssh/config</code>.'),
       tr('若是 Orca Paired Server，也可将 <code>remoteTransport</code> 设为 <code>auto</code> 或 <code>terminal</code> 走零 SSH 桥接。', 'For Orca Paired Servers, you can also set <code>remoteTransport</code> to <code>auto</code> or <code>terminal</code> for zero-SSH bridging.'),
     ];
+  } else if (errCode === 'workspace_uninitialized') {
+    const wsPath = (ws && ws.path) || '';
+    const isBotDir = /(?:^|[\\/])\.orca[\\/]bots(?:[\\/]|$)/i.test(wsPath);
+    title = isBotDir
+      ? tr('当前 Orca Bot 未启用 Evolve Studio', 'Evolve Studio not enabled for this Orca Bot')
+      : tr('当前工作区尚未初始化 Evolve / Git', 'Workspace not initialized for Evolve / Git');
+    summary = isBotDir
+      ? tr(
+          'Orca Bot 目录默认不是项目代码仓，尚未初始化 .evolve/、wiki/ 或 .git/。为避免串台显示其他项目或全局数据，面板已保持断开。',
+          'Orca Bot folders are not project repositories by default and have no .evolve/, wiki/, or .git/. To prevent cross-project data bleed, Evolve Studio stays disconnected here.',
+        )
+      : tr(
+          '该目录未检测到 .evolve/、wiki/、.workflow/ 或 .git/。为防止串台显示上一个项目的数据，面板已保持断开。',
+          'No .evolve/, wiki/, .workflow/, or .git/ was found in this directory. To prevent showing another project’s data, Evolve Studio stays disconnected.',
+        );
+    steps = [
+      tr('切换已有项目：在 Orca 左侧「项目」中点击对应的代码仓库或 worktree，即可自动连接。', 'Switch to an existing project: select a repository or worktree under Projects in Orca.'),
+      tr('在当前目录启用插件功能：在该目录终端运行下方命令初始化 <code>wiki/</code>（或先运行 <code>git init</code>）；如需完整编排技能，可继续执行 <code>evolve skill install --scope project --yes</code>。', 'Enable plugin features in this directory: run the command below here to initialize <code>wiki/</code> (or run <code>git init</code>); optionally run <code>evolve skill install --scope project --yes</code> for orchestration skills.'),
+      tr('初始化完成后，点击下方「重新检测」即可启用面板。', 'Once initialized, click Re-check below to connect.'),
+    ];
+    checkCmd = 'evolve kb init';
   } else if (bridgeClosed) {
     title = tr('远程桥接终端已关闭', 'Remote bridge terminal closed');
     summary = tr('需要继续使用时，点击「重新连接」即可打开新的桥接终端。', 'When you need the connection again, click Reconnect to open a new bridge terminal.');
@@ -312,7 +335,15 @@ function renderDisconnected() {
       : tr('未连接到本地工作区', 'No local workspace connected');
     summary = isRemote
       ? tr('请确保远程主机在线并已安装 Node.js 与 evolve CLI；若需静默 SSH 隧道，可在插件设置中配置 remoteSshTargets 或 ~/.ssh/config。', 'Ensure the remote host is online with Node.js and evolve CLI installed. For silent SSH tunnels, configure remoteSshTargets or ~/.ssh/config.')
-      : tr('请先在 Orca 左侧选择一个工作区，并确保已安装 self-evolving-workflow（evolve CLI）。', 'Select a workspace in Orca and ensure self-evolving-workflow (evolve CLI) is installed.');
+      : tr('当前聚焦页面未绑定本地代码项目或 Evolve 工作区（为避免串台，不会自动显示其他项目的数据）。', 'The focused view is not bound to a local repository or Evolve workspace (staying disconnected to avoid cross-project data bleed).');
+    if (!isRemote) {
+      steps = [
+        tr('切换到代码项目：在 Orca 左侧「项目」中选择一个本地或远程代码仓库 / worktree，即可自动连接。', 'Switch to a project: select a local or remote repository/worktree under Projects in Orca to connect automatically.'),
+        tr('在空目录或 Bot 目录启用插件功能：先在对应目录终端运行 <code>evolve kb init</code>（或 <code>git init</code>）创建工作区标记，再切换到该目录。', 'Enable plugin features in a folder or Bot directory: run <code>evolve kb init</code> (or <code>git init</code>) there and select that workspace.'),
+        tr('确认本机已安装 <code>self-evolving-workflow</code>（<code>evolve</code> CLI）且插件设置已开启 <code>autoFollowWorkspace</code>，随后点击下方「重新连接」。', 'Ensure <code>self-evolving-workflow</code> (<code>evolve</code> CLI) is installed and <code>autoFollowWorkspace</code> is enabled, then click Reconnect.'),
+      ];
+      checkCmd = 'evolve kb init';
+    }
   }
 
   const cacheNote = st && st.errorCached
@@ -340,7 +371,7 @@ function renderDisconnected() {
       </div>`
     : '';
 
-  const showRawInline = !bridgeClosed && !steps.length && !isEnvMissing && errCode !== 'ssh_failed' && rawErr;
+  const showRawInline = !bridgeClosed && !steps.length && !isEnvMissing && errCode !== 'ssh_failed' && errCode !== 'workspace_uninitialized' && rawErr;
   const detailsHtml = rawErr && !showRawInline
     ? `<details class="disconnect-details">
         <summary>${tr('查看原始错误信息', 'Show raw error details')}</summary>
@@ -424,8 +455,35 @@ function isSameWorkspaceRef(reqPath, reqId) {
   return normalizeWsPathForCompare(curPath) === normalizeWsPathForCompare(reqPath) && curId === reqId;
 }
 
+function isLocalNonWslWorkspace(ws, wsPath) {
+  const path = typeof wsPath === 'string' ? wsPath : ((ws && ws.path) || '');
+  if (!path || /^\\\\wsl(?:\.localhost|\$)\\|^\/\/wsl\.localhost\//i.test(path)) return false;
+  const hostKind = ws && typeof ws.hostKind === 'string' ? ws.hostKind : '';
+  const hostId = ws && typeof ws.hostId === 'string' ? ws.hostId : '';
+  if (hostKind && hostKind !== 'local') return false;
+  if (hostId && hostId !== 'local') return false;
+  return true;
+}
+
+function snapshotMatchesWorkspaceRoot(entry, wsPath, hostId) {
+  if (!entry || typeof entry !== 'object') return false;
+  if ((hostId || 'local') !== 'local') return true;
+  if (!wsPath || /^\\\\wsl(?:\.localhost|\$)\\|^\/\/wsl\.localhost\//i.test(wsPath)) return true;
+  const ovRoot = (typeof entry.backendRoot === 'string' && entry.backendRoot)
+    || (entry.overview && typeof entry.overview.root === 'string' && entry.overview.root)
+    || '';
+  if (!ovRoot) return true;
+  return normalizeWsPathForCompare(ovRoot) === normalizeWsPathForCompare(wsPath);
+}
+
 function saveWorkspaceToMemory(wsPath, wsId) {
   if (!wsPath) return;
+  if (!state.status || state.status.state !== 'connected') return;
+  const backendRoot = (state.overview && typeof state.overview.root === 'string' && state.overview.root) || '';
+  if (isLocalNonWslWorkspace(state.status.workspace, wsPath) && backendRoot
+      && normalizeWsPathForCompare(backendRoot) !== normalizeWsPathForCompare(wsPath)) {
+    return;
+  }
   const effectiveId = wsId || (state.status && state.status.workspace && state.status.workspace.workspaceId) || '';
   if (effectiveId) workspaceIdToPath.set(effectiveId, wsPath);
   const hasAnyData = Boolean(
@@ -439,6 +497,7 @@ function saveWorkspaceToMemory(wsPath, wsId) {
   workspaceMemoryCache.delete(key);
   workspaceMemoryCache.set(key, {
     path: wsPath,
+    backendRoot,
     hostId: state.status?.workspace?.hostId || 'local',
     workspaceId: effectiveId,
     sessionAllProjects: state.sessionAllProjects,
@@ -484,10 +543,25 @@ function findSnapshotSource(wsPath, wsId) {
   const host = state.status?.workspace?.hostId;
   const matches = (entry) => entry && (entry.workspaceId || '') === (wsId || '')
     && (!host || (entry.hostId || 'local') === host)
-    && (!entry.path || normalizeWsPathForCompare(entry.path) === normalizeWsPathForCompare(path));
-  const mem = workspaceMemoryCache.get(wsId || path);
-  if (matches(mem)) return { path, src: mem };
+    && (!entry.path || normalizeWsPathForCompare(entry.path) === normalizeWsPathForCompare(path))
+    && snapshotMatchesWorkspaceRoot(entry, path, entry.hostId || host || 'local');
+  const memKey = wsId || path;
+  const mem = workspaceMemoryCache.get(memKey);
+  if (mem && !snapshotMatchesWorkspaceRoot(mem, path, mem.hostId || host || 'local')) {
+    workspaceMemoryCache.delete(memKey);
+  } else if (matches(mem)) {
+    return { path, src: mem };
+  }
   const stored = persistedSnapshots[path];
+  if (stored && !snapshotMatchesWorkspaceRoot(stored, path, stored.hostId || host || 'local')) {
+    delete persistedSnapshots[path];
+    try {
+      if (window.orca && window.orca.storage && typeof window.orca.storage.set === 'function') {
+        void window.orca.storage.set(SNAPSHOT_STORAGE_KEY, persistedSnapshots).catch(() => {});
+      }
+    } catch {}
+    return null;
+  }
   return matches(stored) ? { path, src: stored } : null;
 }
 
@@ -588,6 +662,7 @@ function buildPersistableSnapshot() {
   if (state.codeOverview) data.codegraph = [];
   const snap = {
     workspaceId: getCurrentWsId() || '',
+    backendRoot: (state.overview && typeof state.overview.root === 'string' && state.overview.root) || '',
     hostId: state.status?.workspace?.hostId || 'local',
     sessionPreview: Boolean(data.sessions),
     overview: state.overview || null,
@@ -689,7 +764,12 @@ function applyBootstrapSnapshot(boot, force) {
 
 function schedulePersistSnapshot() {
   const wsPath = getCurrentWsPath();
-  if (!wsPath) return;
+  if (!wsPath || !state.status || state.status.state !== 'connected') return;
+  const backendRoot = (state.overview && typeof state.overview.root === 'string' && state.overview.root) || '';
+  if (isLocalNonWslWorkspace(state.status.workspace, wsPath) && backendRoot
+      && normalizeWsPathForCompare(backendRoot) !== normalizeWsPathForCompare(wsPath)) {
+    return;
+  }
   saveWorkspaceToMemory(wsPath, getCurrentWsId());
   if (persistSnapshotTimer) clearTimeout(persistSnapshotTimer);
   persistSnapshotTimer = setTimeout(() => {
@@ -1302,6 +1382,19 @@ async function refreshAll(force = false, opts = {}) {
       : api('GET', '/api/v1/overview', force ? { bypassCache: true } : {})
           .then((ov) => {
             if (myRefreshSeq !== refreshSeq || getCurrentWsPath() !== wsPath) return;
+            if (
+              isLocalNonWslWorkspace(state.status && state.status.workspace, wsPath)
+              && ov && typeof ov.root === 'string' && ov.root
+              && normalizeWsPathForCompare(ov.root) !== normalizeWsPathForCompare(wsPath)
+            ) {
+              state.overview = null;
+              state.data = {};
+              state.wikiChanges = [];
+              state.error = tr('工作区与后端目录不一致，请点击顶部刷新重试。', 'Workspace root does not match backend root. Click Refresh to retry.');
+              renderTabs();
+              renderBody();
+              return;
+            }
             state.overview = ov;
             renderTabs();
             if (state.tab === 'triage' && state.data.triage && !isInteractiveFormActive()) {

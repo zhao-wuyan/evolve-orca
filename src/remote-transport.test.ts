@@ -142,6 +142,13 @@ test('matchRemoteWorktree matches by exact ID, instance UUID, or displayName+bra
     )?.path,
     '/srv/demo-repo',
   )
+  assert.equal(
+    matchRemoteWorktree(
+      { workspaceId: 'folder:3f151152-a90e-4d5b-8734-0c9403ab2f5f', displayName: 'main', branch: '' },
+      rows,
+    ),
+    null,
+  )
 })
 
 test('BridgeFrameAssembler encodes short PTY-safe lines (<80 cols) and reassembles cleanly amid noisy output', () => {
@@ -1081,4 +1088,5 @@ test('spawnOrcaTerminalBridgeBackend skips upload on cache HIT and throws typed 
   assert.equal(classifyBackendError(new Error('Health check returned HTTP 401')).code, 'cli_outdated')
   assert.equal(classifyBackendError(new Error('Permission denied (publickey)')).code, 'ssh_failed')
   assert.equal(classifyBackendError(new Error('Failed to create remote bridge terminal')).code, 'host_unreachable')
+  assert.equal(classifyBackendError(new Error('Remote workspace selection failed (400): Directory is not an Evolve/Git workspace: /tmp/bot')).code, 'workspace_uninitialized')
 })
