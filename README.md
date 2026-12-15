@@ -13,7 +13,18 @@
 
 面向 [`self-evolving-workflow`](https://github.com/catlog22/self-evolving-workflow) 的 Orca 原生侧边栏工作台，零外部依赖，开箱即用，支持本机及远程 Paired Server / SSH / WSL 工作区自动连接。
 
+## 功能演示
+
+https://github.com/user-attachments/assets/7b82e978-9d3c-4402-85d5-2c4efc63fc63
+
+中文解说 · 4 分 04 秒 · [下载原片（31 MB）](https://github.com/zhao-wuyan/evolve-orca/releases/download/v0.7.1/evolve-studio-zh-v5.mp4)
+
+<details>
+<summary>查看工作台全景图</summary>
+
 ![Evolve Studio 全景总览](docs/images/zh-CN/00-overview.png)
+
+</details>
 
 ---
 

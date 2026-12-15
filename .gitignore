@@ -13,5 +13,9 @@ node_modules/
 /.codegraph/
 .pi/extensions/evolve-studio-bridge.js
 
-# Published separately as a GitHub Release asset
-/docs/videos/evolve-studio-zh-v5.mp4
+# Demo videos stay local; the README embeds a GitHub attachment.
+/docs/videos/*.mp4
+.pi/extensions
+.omp/extensions
+.agents/evolve-studio-agy.cjs
+.agents/hooks.json
