@@ -698,15 +698,15 @@ test('check-upstream-sync.mjs detects breaking routes, new routes, and missing e
 test('spawnEvolveSubprocess resets idle timeout on serial stderr progress and times out when stalled', async () => {
   const controller = new AbortController()
   const progressScript = `
+    // Report startup immediately; three more gaps still span longer than the idle timeout.
     let step = 0;
-    const iv = setInterval(() => {
+    function progress() {
       step++;
       process.stderr.write('[harvest] demo extract ' + step + '/4 done\\n');
-      if (step >= 4) {
-        clearInterval(iv);
-        process.stdout.write(JSON.stringify({ ok: true, steps: step }));
-      }
-    }, 110);
+      if (step < 4) setTimeout(progress, 110);
+      else process.stdout.write(JSON.stringify({ ok: true, steps: step }));
+    }
+    progress();
   `
   const res = await main.spawnEvolveSubprocess({
     command: process.execPath,
