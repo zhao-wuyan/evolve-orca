@@ -57,6 +57,7 @@ async function loadWorkflowDetail(id, opts = {}) {
   if (!id) return;
   const silent = Boolean(opts && opts.silent);
   const forceProgress = Boolean(opts && opts.forceProgress);
+  const bypassCache = Boolean(forceProgress || (opts && opts.bypassCache));
   const reqWs = typeof getCurrentWsPath === 'function' ? getCurrentWsPath() : '';
   const reqWsId = typeof getCurrentWsId === 'function' ? getCurrentWsId() : '';
   const cached = (state.wfDetailCache && state.wfDetailCache[id])
@@ -91,7 +92,7 @@ async function loadWorkflowDetail(id, opts = {}) {
   try {
     const data = await api('GET', '/api/v1/sessions/workflow', {
       query: { id },
-      ...(forceProgress ? { bypassCache: true } : {}),
+      ...(bypassCache ? { bypassCache: true } : {}),
     });
     if (seq !== wfDetailSeq || !matchesSessionWorkspace(reqWs, reqWsId) || !state.wfDetail || state.wfDetail.id !== id) return;
     const nextSerialized = (() => { try { return JSON.stringify(data); } catch { return ''; } })();

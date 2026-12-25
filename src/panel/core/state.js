@@ -172,6 +172,7 @@ const state = {
   sseRefreshPending: false,
   lastRefreshFinishedAt: 0,
   lastLocalMutationAt: 0,
+  lastLocalMutationPath: '',
   exportersLoaded: false,
 };
 

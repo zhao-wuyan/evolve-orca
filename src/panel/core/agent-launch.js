@@ -525,7 +525,7 @@ function closeLaunchAgentModal() {
   }
   if (state.sseRefreshPending && !isInteractiveFormActive()) {
     state.sseRefreshPending = false;
-    void refreshAll();
+    void refreshAll(false, { bypassCache: true });
   }
 }
 

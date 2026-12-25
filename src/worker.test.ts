@@ -1738,7 +1738,7 @@ test('CLI capability matrix dynamically enables/disables features across v0.10, 
   assert.equal(plainV12.kbHtml.includes('data-kb-tier='), false, 'plain v0.12.0 must hide tier filter chips')
   assert.equal(plainV12.kbHtml.includes('id="kb-topic-trigger"'), false, 'plain v0.12.0 must hide topic dropdown')
   assert.ok(plainV12.telHtml.includes('id="btn-consolidate-run"'), 'plain v0.12.0 keeps CLI consolidate controls in Telemetry')
-  assert.ok(plainV12.docHtml.includes('id="doctor-feature-support-card"') && plainV12.docHtml.includes('5/8'), 'Doctor card should show 5/8 enabled on plain v0.12.0')
+  assert.ok(plainV12.docHtml.includes('id="doctor-feature-support-card"') && plainV12.docHtml.includes('5/9'), 'Doctor card should show 5/9 enabled on plain v0.12.0')
 
   // 2) v0.12.0 + PR #6 (with kb-tiers and kb-consolidate)
   const pr6V12 = evalScenario(
@@ -1753,7 +1753,7 @@ test('CLI capability matrix dynamically enables/disables features across v0.10, 
   )
   assert.equal(pr6V12.flags.kbTierFilter, true)
   assert.equal(pr6V12.sanitizedState.kbTier, 'fuzzy')
-  assert.ok(pr6V12.docHtml.includes('6/8'), 'Doctor card should show 6/8 enabled when kb-tiers is present without hook/candidate dismiss')
+  assert.ok(pr6V12.docHtml.includes('6/9'), 'Doctor card should show 6/9 enabled when kb-tiers is present without hook/candidate dismiss')
 
   // 2b) v0.12.0 + PR #6 + PR #14 (with hook-jobs-dismiss)
   const pr14V12 = evalScenario(
@@ -1766,7 +1766,7 @@ test('CLI capability matrix dynamically enables/disables features across v0.10, 
     },
     { makeEl: makeStubEl, withLintTiers: true },
   )
-  assert.ok(pr14V12.docHtml.includes('7/8'), 'Doctor card should show 7/8 enabled when hook-jobs-dismiss is present without candidates-dismiss')
+  assert.ok(pr14V12.docHtml.includes('7/9'), 'Doctor card should show 7/9 enabled when hook-jobs-dismiss is present without candidates-dismiss')
 
   // 2c) v0.12.0 + PR #6 + PR #14 + PR #15 (with candidates-dismiss)
   const pr15V12 = evalScenario(
@@ -1779,7 +1779,20 @@ test('CLI capability matrix dynamically enables/disables features across v0.10, 
     },
     { makeEl: makeStubEl, withLintTiers: true },
   )
-  assert.ok(pr15V12.docHtml.includes('8/8'), 'Doctor card should show 8/8 enabled when candidates-dismiss is also present')
+  assert.ok(pr15V12.docHtml.includes('8/9'), 'Doctor card should show 8/9 enabled when candidates-dismiss is present without external-mutation-events')
+
+  // 2d) v0.12.0 + PR #6 + PR #14 + PR #15 + PR #21 (with external-mutation-events)
+  const pr21V12 = evalScenario(
+    {
+      state: 'connected',
+      version: '0.12.0',
+      apiVersion: 1,
+      capabilities: ['triage', 'hook-jobs-dismiss', 'candidates-dismiss', 'kb', 'kb-tiers', 'kb-consolidate', 'telemetry', 'sessions', 'codegraph', 'doctor', 'events', 'external-mutation-events'],
+      workspace: { path: '/repo' },
+    },
+    { makeEl: makeStubEl, withLintTiers: true },
+  )
+  assert.ok(pr21V12.docHtml.includes('9/9'), 'Doctor card should show 9/9 enabled when external-mutation-events is also present')
 
   // 3) Legacy v0.10.0 (no capabilities, no apiVersion)
   const legacyV10 = evalScenario(
@@ -1802,7 +1815,7 @@ test('CLI capability matrix dynamically enables/disables features across v0.10, 
   })
   assert.equal(legacyV10.telHtml.includes('id="btn-consolidate-run"'), false, 'legacy v0.10.0 must hide consolidate controls')
   assert.equal(legacyV10.docHtml.includes('name="batchCompare"'), false, 'legacy v0.10.0 must hide batchCompare setting')
-  assert.ok(legacyV10.docHtml.includes('0/8'), 'Doctor card should report 0/8 enabled on legacy v0.10.0')
+  assert.ok(legacyV10.docHtml.includes('0/9'), 'Doctor card should report 0/9 enabled on legacy v0.10.0')
 })
 
 test('resolveOrcaCliSpec, parseOrcaCliJson, and buildOrcaAgentLaunchArgs validate safely', () => {
@@ -9552,4 +9565,217 @@ test('renderDisconnected displays enabling steps for Orca Bot / uninitialized wo
   assert.match(out.unmatchedHtml, /未连接到本地工作区/)
   assert.match(out.unmatchedHtml, /evolve kb init/)
   assert.match(out.unmatchedHtml, /autoFollowWorkspace/)
+})
+
+test('panel SSE mutation handling preserves external events, bypasses cache for workflow details, and flushes pending refresh on focusout', async () => {
+  const vm = await import('node:vm')
+  const wsPath = 'C:\\Users\\demo\\project-live'
+  const listeners = new Map<string, Array<(payload: unknown) => void>>()
+  const docListeners = new Map<string, Array<(ev: unknown) => void>>()
+  const requests: Array<{ method: string; path: string; bypassCache: boolean }> = []
+  const elements = new Map<string, Record<string, unknown>>()
+  const makeEl = (id: string) => {
+    const el: Record<string, unknown> = {
+      id,
+      innerHTML: '',
+      textContent: '',
+      className: '',
+      hidden: false,
+      disabled: false,
+      dataset: {},
+      style: {},
+      classList: { add() {}, remove() {}, toggle() {}, contains() { return false } },
+      addEventListener() {},
+      removeEventListener() {},
+      setAttribute() {},
+      removeAttribute() {},
+      querySelector() { return null },
+      querySelectorAll() { return [] },
+      closest() { return null },
+      focus() {},
+      select() {},
+    }
+    elements.set(id, el)
+    return el
+  }
+  const docObj: Record<string, unknown> = {
+    activeElement: null,
+    documentElement: { lang: 'zh-CN', setAttribute() {}, dataset: {} },
+    body: makeEl('doc-body'),
+    getElementById(id: string) {
+      return elements.get(id) ?? makeEl(id)
+    },
+    querySelector() { return null },
+    querySelectorAll() { return [] },
+    createElement(tag: string) { return makeEl(`el-${tag}`) },
+    addEventListener(type: string, fn: (ev: unknown) => void) {
+      const list = docListeners.get(type) ?? []
+      list.push(fn)
+      docListeners.set(type, list)
+    },
+    removeEventListener() {},
+  }
+  const connectedStatus = {
+    state: 'connected',
+    version: '0.14.1',
+    apiVersion: 1,
+    capabilities: [],
+    transport: 'local',
+    workspace: { workspaceId: 'ws-live', kind: 'worktree', name: 'project-live', path: wsPath, hostId: 'local' },
+    error: null,
+  }
+  const ctx: Record<string, unknown> = {
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    URL,
+    URLSearchParams,
+    Date,
+    Math,
+    JSON,
+    Map,
+    Set,
+    WeakMap,
+    WeakSet,
+    Promise,
+    Error,
+    RegExp,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    document: docObj,
+    navigator: { clipboard: { writeText: async () => {} } },
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+    requestAnimationFrame: (fn: () => void) => setTimeout(fn, 0),
+    window: {
+      orca: {
+        settings: { get: async () => null, onDidChange: () => () => {} },
+        storage: { get: async () => null, set: async () => {} },
+        plugin: {
+          on(ev: string, fn: (payload: unknown) => void) {
+            const list = listeners.get(ev) ?? []
+            list.push(fn)
+            listeners.set(ev, list)
+            return () => {}
+          },
+          async request(method: string, payload?: Record<string, unknown>) {
+            if (method === 'panel.bootstrap') {
+              return { status: connectedStatus, snapshot: {}, fresh: {} }
+            }
+            if (method === 'panel.status') return connectedStatus
+            if (method === 'panel.tasks') return { tasks: [], externalLocks: [], modelContext: null }
+            if (method === 'panel.getWorkflowExecutionProgress') {
+              return { available: false, sessionId: 's-1', waves: [], worktrees: [], totalTasks: 0, completedTasks: 0, scannedAt: Date.now() }
+            }
+            if (method === 'panel.request') {
+              const reqMethod = String(payload?.method ?? 'GET')
+              const reqPath = String(payload?.path ?? '')
+              requests.push({ method: reqMethod, path: reqPath, bypassCache: Boolean(payload?.bypassCache) })
+              if (reqPath === '/api/v1/overview') return { status: 200, data: { root: wsPath, counts: {} } }
+              if (reqPath === '/api/v1/sessions') return { status: 200, data: { workflow: { sessions: [{ id: 's-1', status: 'running' }] }, host: { sessions: [] } } }
+              if (reqPath === '/api/v1/sessions/workflow') return { status: 200, data: { id: 's-1', status: 'running', steps: [] } }
+              if (reqPath === '/api/v1/triage') return { status: 200, data: {} }
+              if (reqPath === '/api/v1/wiki/changes') return { status: 200, data: [] }
+              return { status: 200, data: { ok: true } }
+            }
+            return {}
+          },
+        },
+      },
+      addEventListener() {},
+      innerWidth: 800,
+      innerHeight: 600,
+      location: { search: '' },
+    },
+  }
+  const files = [
+    'src/panel/core/i18n.js',
+    'src/panel/core/state.js',
+    'src/panel/core/controls.js',
+    'src/panel/core/capabilities.js',
+    'src/panel/core/api.js',
+    'src/panel/core/navigation.js',
+    'src/panel/core/markdown.js',
+    'src/panel/core/charts.js',
+    'src/panel/core/command-bar.js',
+    'src/panel/core/activity.js',
+    'src/panel/core/agent-launch.js',
+    'src/panel/tabs/triage.js',
+    'src/panel/tabs/kb.js',
+    'src/panel/tabs/telemetry.js',
+    'src/panel/core/terminal-reading.js',
+    'src/panel/tabs/terminals.js',
+    'src/panel/tabs/sessions.js',
+    'src/panel/tabs/codegraph.js',
+    'src/panel/tabs/doctor.js',
+    'src/panel/main.js',
+  ]
+  const src = files.map((f) => readFileSync(resolve(repoRoot, f), 'utf8')).join('\n;\n')
+  vm.createContext(ctx)
+  vm.runInContext(src, ctx)
+  await new Promise((r) => setTimeout(r, 60))
+
+  // Switch to sessions tab with an open workflow detail and simulate a recent local POST on another path
+  vm.runInContext(
+    `(() => {
+      cancelIdlePrefetch();
+      state.tab = 'sessions';
+      state.data.sessions = { workflow: { sessions: [{ id: 's-1', status: 'running' }] }, host: { sessions: [] } };
+      state.wfDetail = { loading: false, error: null, id: 's-1', data: { id: 's-1', status: 'running', steps: [] } };
+      state.lastLocalMutationAt = Date.now();
+      state.lastLocalMutationPath = '/api/v1/reminders/ack';
+      state.lastRefreshFinishedAt = state.lastLocalMutationAt + 5;
+    })()`,
+    ctx,
+  )
+  requests.length = 0
+
+  const emitPanelEvent = (payload: unknown) => {
+    for (const fn of listeners.get('panel.event') ?? []) fn(payload)
+  }
+
+  // 1. Same-path local echo within 1200ms should be suppressed
+  emitPanelEvent({ event: 'mutation', data: { path: '/api/v1/reminders/ack' } })
+  await new Promise((r) => setTimeout(r, 420))
+  assert.equal(requests.length, 0, 'duplicate echo for same local POST path should be suppressed')
+
+  // 2. External fs-watch mutation within 1200ms must NOT be suppressed and must bypass cache on sessions & workflow detail
+  vm.runInContext(
+    `(() => {
+      state.lastLocalMutationAt = Date.now();
+      state.lastLocalMutationPath = '/api/v1/reminders/ack';
+      state.lastRefreshFinishedAt = state.lastLocalMutationAt + 5;
+    })()`,
+    ctx,
+  )
+  emitPanelEvent({ event: 'mutation', data: { path: '/api/v1/sessions/external', source: 'fs-watch' } })
+  await new Promise((r) => setTimeout(r, 450))
+  const sessionsReq = requests.find((r) => r.path === '/api/v1/sessions')
+  const detailReq = requests.find((r) => r.path === '/api/v1/sessions/workflow')
+  assert.ok(sessionsReq && sessionsReq.bypassCache, 'external mutation should refresh /api/v1/sessions with bypassCache')
+  assert.ok(detailReq && detailReq.bypassCache, 'external mutation should silently refresh open workflow detail with bypassCache')
+
+  // 3. External mutation while an input is focused should queue sseRefreshPending and flush after focusout
+  requests.length = 0
+  docObj.activeElement = { tagName: 'INPUT' }
+  emitPanelEvent({ event: 'mutation', data: { path: '/api/v1/sessions/external', source: 'fs-watch' } })
+  await new Promise((r) => setTimeout(r, 60))
+  assert.equal(vm.runInContext('state.sseRefreshPending', ctx), true)
+  assert.equal(requests.length, 0, 'must not refresh while user is typing in an input')
+
+  // Simulate focusout: activeElement changes to null right after the event dispatches
+  for (const fn of docListeners.get('focusout') ?? []) fn({})
+  docObj.activeElement = null
+  await new Promise((r) => setTimeout(r, 80))
+  assert.equal(vm.runInContext('state.sseRefreshPending', ctx), false, 'pending SSE refresh should flush after focusout')
+  assert.ok(requests.some((r) => r.path === '/api/v1/sessions' && r.bypassCache), 'flushed refresh should fetch /api/v1/sessions with bypassCache')
+
+  // 4. Capability gating for external-mutation-events
+  assert.equal(vm.runInContext("isFeatureSupported('externalMutationEvents')", ctx), false)
+  vm.runInContext("state.status.capabilities = ['events', 'external-mutation-events']", ctx)
+  assert.equal(vm.runInContext("isFeatureSupported('externalMutationEvents')", ctx), true)
 })

@@ -41,6 +41,8 @@ import type {
   ReadRunFileInput,
   ReadRunFileResponse,
   RemoteTransportKind,
+  SendAgentMessageInput,
+  SendAgentMessageResponse,
   TaskResultSummary,
   TaskSnapshot,
   TranslateTextInput,
@@ -151,6 +153,8 @@ const WORKSPACE_CACHE_TTL_MS = 2_000
 const WARMUP_DELAY_MS = 250
 const STATUS_BAR_DEBOUNCE_MS = 600
 const STATUS_BAR_FALLBACK_DELAY_MS = 1_500
+const SSE_RECONNECT_BASE_MS = 1_000
+const SSE_RECONNECT_MAX_MS = 15_000
 const CMD_SHIM_CACHE_TTL_MS = 300_000
 const STATUS_BAR_ITEM_ID = 'triage-badge'
 
@@ -182,6 +186,7 @@ const cliActionCache = new Map<string, CachedActionEntry>()
 const inFlightCliActions = new Map<string, Promise<PanelActionResult>>()
 const httpGetCache = new Map<string, CachedHttpEntry>()
 const inFlightHttpGets = new Map<string, Promise<{ status: number; data: unknown }>>()
+let httpCacheEpoch = 0
 const resolvedCommandCache = new Map<string, CachedShimSpec>()
 const orcaAgentsCache = new Map<string, { cachedAt: number; response: OrcaAgentsListResponse }>()
 const orcaAgentModelsCache = new Map<string, { cachedAt: number; response: OrcaAgentModelsResponse }>()
@@ -557,6 +562,7 @@ function setHttpGetCache(key: string, ttlMs: number, response: { status: number;
 }
 
 export function invalidateHttpGetCache(root?: string | null, includeStatic = false, hard = false): void {
+  httpCacheEpoch += 1
   const prefix = root ? `${normalizeWorkspaceRootKey(root)}|` : ''
   for (const [key, entry] of Array.from(httpGetCache.entries())) {
     if (prefix && !key.startsWith(prefix)) continue
@@ -566,6 +572,11 @@ export function invalidateHttpGetCache(root?: string | null, includeStatic = fal
     } else {
       entry.stale = true
     }
+  }
+  for (const key of Array.from(inFlightHttpGets.keys())) {
+    if (prefix && !key.startsWith(prefix)) continue
+    if (!includeStatic && key.endsWith('|/api/v1/exporters')) continue
+    inFlightHttpGets.delete(key)
   }
 }
 
@@ -617,6 +628,7 @@ function collectWorkspaceBootstrap(backend: RunningBackend, tab = 'triage') {
 export function resetWorkerCachesForTest(): void {
   httpGetCache.clear()
   inFlightHttpGets.clear()
+  httpCacheEpoch = 0
   cliActionCache.clear()
   inFlightCliActions.clear()
   resolvedCommandCache.clear()
@@ -789,6 +801,7 @@ interface RunningBackend {
   apiVersion: number | null
   capabilities: string[]
   sseAbort: AbortController | null
+  sseReconnectTimer?: ReturnType<typeof setTimeout> | null
   stopEventStream?: (() => void) | null
   idleTimer?: ReturnType<typeof setTimeout> | null
   lastUsedAt: number
@@ -2314,6 +2327,10 @@ async function getFocusedWorkspace(orca: OrcaWorkerApi, force = false): Promise<
 
 function pauseBackendEvents(backend: RunningBackend | null | undefined): void {
   if (!backend) return
+  if (backend.sseReconnectTimer) {
+    clearTimeout(backend.sseReconnectTimer)
+    backend.sseReconnectTimer = null
+  }
   backend.sseAbort?.abort()
   backend.sseAbort = null
   try {
@@ -2471,6 +2488,31 @@ function buildErrorStatus(err: unknown, isRemote: boolean): BackendStatus {
   })
 }
 
+async function waitForSseRetry(
+  delayMs: number,
+  signal: AbortSignal,
+  onTimer?: (timer: ReturnType<typeof setTimeout> | null) => void,
+): Promise<boolean> {
+  if (signal.aborted) return false
+  return new Promise<boolean>((resolveWait) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      onTimer?.(null)
+      resolveWait(false)
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      onTimer?.(null)
+      resolveWait(!signal.aborted)
+    }, delayMs)
+    if (typeof (timer as NodeJS.Timeout).unref === 'function') {
+      ;(timer as NodeJS.Timeout).unref()
+    }
+    onTimer?.(timer)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 async function subscribeSse(orca: OrcaWorkerApi, backend: RunningBackend): Promise<void> {
   pauseBackendEvents(backend)
   if (backend.stopped || activeBackend !== backend) return
@@ -2487,61 +2529,95 @@ async function subscribeSse(orca: OrcaWorkerApi, backend: RunningBackend): Promi
   }
   const controller = new AbortController()
   backend.sseAbort = controller
-  try {
-    const res = await fetch(`${backend.url}/api/v1/events?token=${encodeURIComponent(backend.token)}`, {
-      signal: controller.signal,
-    })
-    if (!res.ok || !res.body) return
-    const reader = res.body.getReader()
-    const decoder = new TextDecoder()
-    let buffer = ''
-    let eventName = 'message'
-    let dataLines: string[] = []
+  const canKeepAlive = () =>
+    !controller.signal.aborted &&
+    activeBackend === backend &&
+    !backend.stopped &&
+    isBackendAlive(backend)
 
-    const flushEvent = () => {
-      if (dataLines.length === 0) return
-      const raw = dataLines.join('\n')
-      dataLines = []
-      if (activeBackend !== backend || backend.stopped) {
-        eventName = 'message'
-        return
-      }
-      if (eventName === 'agent' || eventName === 'mutation') {
-        let parsed: unknown = raw
-        try {
-          parsed = JSON.parse(raw)
-        } catch {
-          // keep raw text
-        }
-        orca.panels.post('panel.event', { event: eventName, data: parsed })
-        if (eventName === 'mutation') {
+  let attempt = 0
+  let everConnected = false
+
+  while (canKeepAlive()) {
+    let authRejected = false
+    try {
+      const res = await fetch(`${backend.url}/api/v1/events?token=${encodeURIComponent(backend.token)}`, {
+        signal: controller.signal,
+      })
+      if (res.status === 401 || res.status === 403) {
+        authRejected = true
+      } else if (res.ok && res.body) {
+        const isReconnect = everConnected
+        everConnected = true
+        attempt = 0
+        if (isReconnect && canKeepAlive()) {
           invalidateHttpGetCache(backend.root)
+          orca.panels.post('panel.event', {
+            event: 'mutation',
+            data: { source: 'sse-reconnect' },
+          })
           scheduleStatusBarSync(orca, STATUS_BAR_DEBOUNCE_MS)
         }
+        const reader = res.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ''
+        let eventName = 'message'
+        let dataLines: string[] = []
+
+        const flushEvent = () => {
+          if (dataLines.length === 0) return
+          const raw = dataLines.join('\n')
+          dataLines = []
+          if (activeBackend !== backend || backend.stopped) {
+            eventName = 'message'
+            return
+          }
+          if (eventName === 'agent' || eventName === 'mutation') {
+            let parsed: unknown = raw
+            try {
+              parsed = JSON.parse(raw)
+            } catch {
+              // keep raw text
+            }
+            orca.panels.post('panel.event', { event: eventName, data: parsed })
+            if (eventName === 'mutation') {
+              invalidateHttpGetCache(backend.root)
+              scheduleStatusBarSync(orca, STATUS_BAR_DEBOUNCE_MS)
+            }
+          }
+          eventName = 'message'
+        }
+
+        while (canKeepAlive()) {
+          const { value, done } = await reader.read()
+          if (done) break
+          buffer += decoder.decode(value, { stream: true })
+          let idx = buffer.indexOf('\n')
+          while (idx !== -1) {
+            const line = buffer.slice(0, idx).replace(/\r$/, '')
+            buffer = buffer.slice(idx + 1)
+            if (line === '') {
+              flushEvent()
+            } else if (line.startsWith('event:')) {
+              eventName = line.slice(6).trim()
+            } else if (line.startsWith('data:')) {
+              dataLines.push(line.slice(5).trim())
+            }
+            idx = buffer.indexOf('\n')
+          }
+        }
       }
-      eventName = 'message'
+    } catch {
+      // Expected on abort, transient stream drop, or backend restart
     }
 
-    while (!controller.signal.aborted) {
-      const { value, done } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true })
-      let idx = buffer.indexOf('\n')
-      while (idx !== -1) {
-        const line = buffer.slice(0, idx).replace(/\r$/, '')
-        buffer = buffer.slice(idx + 1)
-        if (line === '') {
-          flushEvent()
-        } else if (line.startsWith('event:')) {
-          eventName = line.slice(6).trim()
-        } else if (line.startsWith('data:')) {
-          dataLines.push(line.slice(5).trim())
-        }
-        idx = buffer.indexOf('\n')
-      }
-    }
-  } catch {
-    // Expected on abort or backend restart
+    if (authRejected || !canKeepAlive()) break
+    const delayMs = Math.min(SSE_RECONNECT_BASE_MS * 2 ** Math.min(attempt, 5), SSE_RECONNECT_MAX_MS)
+    attempt += 1
+    const shouldRetry = await waitForSseRetry(delayMs, controller.signal, (timer) => {
+      backend.sseReconnectTimer = timer
+    })
+    if (!shouldRetry) break
   }
 }
 
@@ -3218,6 +3294,7 @@ async function fetchBackendGet(
     return { status: res.status, data }
   }
 
+  const requestEpoch = httpCacheEpoch
   const flight = (async (): Promise<{ status: number; data: unknown }> => {
     let response: { status: number; data: unknown }
     if (backend.remote) {
@@ -3240,7 +3317,7 @@ async function fetchBackendGet(
       }
     }
     const ok = response.status >= 200 && response.status < 300
-    if (ttlMs > 0 && ok) {
+    if (ttlMs > 0 && ok && requestEpoch === httpCacheEpoch) {
       setHttpGetCache(key, ttlMs, response)
     } else if (query && (query.syncLint === true || query.syncLint === 'true') && ok) {
       invalidateHttpGetCache(backend.root)
@@ -4841,6 +4918,21 @@ export default function activate(orca: OrcaWorkerApi): void {
     return readAgentConversation(ws, sessionId, signal)
   })
 
+  orca.panels.handle('panel.sendAgentMessage', async (input, { signal }) => {
+    const ws = await getFocusedWorkspace(orca)
+    const sessionId = typeof input?.sessionId === 'string' ? input.sessionId.trim() : ''
+    const text = typeof input?.text === 'string' ? input.text.trim() : ''
+    if (!text) return { accepted: false, error: 'Message text is empty.' }
+    if (text.length > 4_000) return { accepted: false, error: 'Message exceeds 4000 characters.' }
+    const listed = orcaTerminalsCache.get(terminalCacheKey(ws))
+    if (!matchesTerminalScope(ws, input?.scope) || !/^[a-z0-9][a-z0-9_-]{0,127}$/i.test(sessionId)
+      || !listed || Date.now() - listed.cachedAt > 60_000
+      || !listed.response.terminals.some((row) => row.orcaSessionId === sessionId && row.agentKind === 'chat')) {
+      return { accepted: false, error: 'Chat session changed or unavailable. Refresh the list and retry.' }
+    }
+    return sendAgentChatMessage(ws, sessionId, text, Boolean(input?.now), signal)
+  })
+
   orca.panels.handle('panel.readRichAsset', async (input): Promise<ReadRichAssetResponse> => {
     const scope = input?.scope
     const source = input?.source
@@ -6111,6 +6203,8 @@ export function mergeWorkspaceTerminalsAndAgents(
   }
 
   const out: WorkspaceTerminalSession[] = []
+  const matchedPanes = new Set<string>()
+  const matchedSessions = new Set<string>()
   for (const item of rawTerminals) {
     if (!item || typeof item !== 'object') continue
     const term = item as Record<string, unknown>
@@ -6120,6 +6214,7 @@ export function mergeWorkspaceTerminalsAndAgents(
     const leafId = typeof term.leafId === 'string' ? term.leafId.trim() : ''
     const paneKey = tabId && leafId ? `${tabId}:${leafId}` : ''
     const matchedAgent = paneKey ? agentByPane.get(paneKey) : undefined
+    if (paneKey) matchedPanes.add(paneKey)
     const agentName =
       (typeof matchedAgent?.agent === 'string' && matchedAgent.agent.trim()) ||
       (typeof term.agentIdentity === 'string' && term.agentIdentity.trim()) ||
@@ -6132,6 +6227,7 @@ export function mergeWorkspaceTerminalsAndAgents(
     const orcaSessionId = typeof matchedAgent?.orcaSessionId === 'string' && matchedAgent.orcaSessionId.trim()
       ? matchedAgent.orcaSessionId.trim()
       : undefined
+    if (orcaSessionId) matchedSessions.add(orcaSessionId)
     const updatedAt =
       (typeof matchedAgent?.updatedAt === 'number' && Number.isFinite(matchedAgent.updatedAt) ? matchedAgent.updatedAt : undefined) ??
       (typeof term.lastOutputAt === 'number' && Number.isFinite(term.lastOutputAt) ? term.lastOutputAt : undefined)
@@ -6150,6 +6246,43 @@ export function mergeWorkspaceTerminalsAndAgents(
       ...(updatedAt !== undefined ? { updatedAt } : {}),
       ...(preview ? { preview } : {}),
       ...(typeof term.connected === 'boolean' ? { connected: term.connected } : {}),
+    })
+  }
+
+  for (const item of rawAgents) {
+    if (!item || typeof item !== 'object') continue
+    const ag = item as Record<string, unknown>
+    if (ag.kind !== 'chat') continue
+    const orcaSessionId = typeof ag.orcaSessionId === 'string' ? ag.orcaSessionId.trim() : ''
+    if (!orcaSessionId || !/^[a-z0-9][a-z0-9_-]{0,127}$/i.test(orcaSessionId)) continue
+    const paneKey = typeof ag.paneKey === 'string' ? ag.paneKey.trim() : ''
+    if ((paneKey && matchedPanes.has(paneKey)) || matchedSessions.has(orcaSessionId)) continue
+    if (paneKey) matchedPanes.add(paneKey)
+    matchedSessions.add(orcaSessionId)
+    const live = paneKey ? agentByPane.get(paneKey) : undefined
+    const agentName = typeof ag.agent === 'string' && ag.agent.trim() ? ag.agent.trim() : undefined
+    const agentTitle = typeof ag.title === 'string' ? ag.title.trim() : ''
+    const title = (agentTitle || agentName || orcaSessionId).slice(0, 240)
+    const state =
+      (typeof live?.state === 'string' && live.state.trim()) ||
+      (typeof ag.state === 'string' && ag.state.trim()) ||
+      undefined
+    const updatedAt =
+      (typeof live?.updatedAt === 'number' && Number.isFinite(live.updatedAt) ? live.updatedAt : undefined) ??
+      (typeof ag.updatedAt === 'number' && Number.isFinite(ag.updatedAt) ? ag.updatedAt : undefined)
+    out.push({
+      terminalHandle: '',
+      ...(paneKey ? { paneKey } : {}),
+      title,
+      ...(agentName ? { agent: agentName } : {}),
+      agentKind: 'chat',
+      ...(state ? { state } : {}),
+      orcaSessionId,
+      ...(typeof ag.lastAssistantMessage === 'string' && ag.lastAssistantMessage.trim()
+        ? { lastAssistantMessage: ag.lastAssistantMessage.replace(INLINE_IMAGE_DATA, 'inline-image-omitted').trim().slice(0, 420) }
+        : {}),
+      ...(updatedAt !== undefined ? { updatedAt } : {}),
+      connected: true,
     })
   }
 
@@ -6224,7 +6357,7 @@ async function readAgentConversation(ws: WorkspaceSnapshot, sessionId: string, s
   const unavailable = { available: false, sessionId, entries: [], reason: 'transcript_unavailable' }
   try {
     const run = await runLocalOrcaCli(
-      ['agent', 'read', `orca_session_id:${sessionId}`, '--limit', '20', ...remoteEnvCliArgs(ws), '--json'],
+      ['agent', 'read', `orca_session_id:${sessionId}`, '--limit', '60', ...remoteEnvCliArgs(ws), '--json'],
       ORCA_AGENT_READ_TIMEOUT_MS, signal, ORCA_AGENT_READ_MAX_OUTPUT,
     )
     const parsed = parseOrcaCliJson(run.stdout) ?? parseOrcaCliJson(run.stderr)
@@ -6248,6 +6381,31 @@ async function readAgentConversation(ws: WorkspaceSnapshot, sessionId: string, s
   } catch (err) {
     // Do not forward raw CLI output: it may contain an unparsed transcript.
     return (err as NodeJS.ErrnoException)?.code === 'timeout' ? { ...unavailable, reason: 'transcript_timeout' } : unavailable
+  }
+}
+
+async function sendAgentChatMessage(
+  ws: WorkspaceSnapshot,
+  sessionId: string,
+  text: string,
+  now: boolean,
+  signal: AbortSignal,
+): Promise<SendAgentMessageResponse> {
+  try {
+    const run = await runLocalOrcaCli(
+      ['agent', 'send', '--id', `orca_session_id:${sessionId}`, '--text', text, ...(now ? ['--now'] : []), ...remoteEnvCliArgs(ws), '--json'],
+      ORCA_TERMINAL_OP_TIMEOUT_MS,
+      signal,
+    )
+    const parsed = parseOrcaCliJson(run.stdout) ?? parseOrcaCliJson(run.stderr)
+    if (run.exitCode === 0 && parsed?.ok === true) {
+      const result = parsed.result && typeof parsed.result === 'object' ? (parsed.result as Record<string, unknown>) : null
+      const requestId = typeof result?.requestId === 'string' && result.requestId.trim() ? result.requestId.trim() : undefined
+      return { accepted: true, ...(requestId ? { requestId } : {}) }
+    }
+    return { accepted: false, error: extractOrcaCliError(parsed, run.stderr, run.stdout) }
+  } catch (err) {
+    return { accepted: false, error: err instanceof Error ? err.message : String(err) }
   }
 }
 

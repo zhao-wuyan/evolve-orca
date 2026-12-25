@@ -28,6 +28,7 @@ import {
   resolveLocalClientIdentity,
   resolveSshTargetCandidates,
   spawnOrcaTerminalBridgeBackend,
+  startHttpSseLoop,
 } from './remote-transport'
 
 test('parses SSH config, target map, private/virtual-LAN hosts, WSL UNC paths, and resolves SSH candidates in priority order', () => {
@@ -1089,4 +1090,93 @@ test('spawnOrcaTerminalBridgeBackend skips upload on cache HIT and throws typed 
   assert.equal(classifyBackendError(new Error('Permission denied (publickey)')).code, 'ssh_failed')
   assert.equal(classifyBackendError(new Error('Failed to create remote bridge terminal')).code, 'host_unreachable')
   assert.equal(classifyBackendError(new Error('Remote workspace selection failed (400): Directory is not an Evolve/Git workspace: /tmp/bot')).code, 'workspace_uninitialized')
+})
+
+test('startHttpSseLoop reconnects with backoff after transient drop, emits sse-reconnect mutation, and stops on 401', async () => {
+  const received: Array<{ event: string; data: unknown }> = []
+  let calls = 0
+  const makeStream = (chunks: string[]) =>
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        const enc = new TextEncoder()
+        for (const chunk of chunks) controller.enqueue(enc.encode(chunk))
+        controller.close()
+      },
+    })
+
+  let releaseFinalStream: (() => void) | null = null
+  const stop = startHttpSseLoop(
+    'http://127.0.0.1:1/api/v1/events?token=test',
+    {},
+    (event, data) => {
+      received.push({ event, data })
+    },
+    {
+      baseReconnectMs: 15,
+      maxReconnectMs: 40,
+      fetchImpl: (async (_input: unknown, init?: RequestInit) => {
+        calls += 1
+        if (calls === 1) {
+          return new Response(makeStream(['event: mutation\ndata: {"path":"/api/v1/sessions/external"}\n\n']), { status: 200 })
+        }
+        if (calls === 2) {
+          throw new Error('ECONNRESET')
+        }
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            const enc = new TextEncoder()
+            controller.enqueue(enc.encode('event: mutation\ndata: {"path":"/api/v1/kb/external"}\n\n'))
+            releaseFinalStream = () => {
+              try {
+                controller.close()
+              } catch {
+                // ignore
+              }
+            }
+            init?.signal?.addEventListener('abort', () => {
+              try {
+                controller.close()
+              } catch {
+                // ignore
+              }
+            })
+          },
+        })
+        return new Response(stream, { status: 200 })
+      }) as typeof fetch,
+    },
+  )
+
+  const deadline = Date.now() + 2000
+  while (received.length < 3 && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 15))
+  }
+  stop()
+  releaseFinalStream?.()
+
+  assert.equal(calls, 3, 'should retry after initial stream close and transient network error')
+  assert.deepEqual(received, [
+    { event: 'mutation', data: { path: '/api/v1/sessions/external' } },
+    { event: 'mutation', data: { source: 'sse-reconnect' } },
+    { event: 'mutation', data: { path: '/api/v1/kb/external' } },
+  ])
+
+  // 401 auth rejection must stop retrying immediately
+  let authCalls = 0
+  const stopAuth = startHttpSseLoop(
+    'http://127.0.0.1:1/api/v1/events?token=bad',
+    {},
+    () => {},
+    {
+      baseReconnectMs: 15,
+      maxReconnectMs: 30,
+      fetchImpl: (async () => {
+        authCalls += 1
+        return new Response('Unauthorized', { status: 401 })
+      }) as typeof fetch,
+    },
+  )
+  await new Promise((r) => setTimeout(r, 80))
+  stopAuth()
+  assert.equal(authCalls, 1, '401 response must not trigger reconnect loop')
 })

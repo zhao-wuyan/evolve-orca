@@ -88,6 +88,7 @@ async function api(method, path, options = {}) {
   }
   if (method === 'POST') {
     state.lastLocalMutationAt = Date.now();
+    state.lastLocalMutationPath = path;
   }
   return res.data;
 }

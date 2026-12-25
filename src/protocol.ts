@@ -403,6 +403,19 @@ export interface FocusTerminalResponse {
   error?: string
 }
 
+export interface SendAgentMessageInput {
+  scope: TerminalScope
+  sessionId: string
+  text: string
+  now?: boolean
+}
+
+export interface SendAgentMessageResponse {
+  accepted: boolean
+  requestId?: string
+  error?: string
+}
+
 export type TranslateTextInput =
   | { targetLang: string; text: string; title?: string; terminal?: never }
   | { targetLang: 'zh-CN' | 'en'; terminal: {
@@ -605,6 +618,7 @@ declare module 'orca' {
     'panel.launchOrcaAgent': { input: LaunchOrcaAgentInput; output: LaunchOrcaAgentResponse }
     'panel.listWorkspaceTerminals': { input?: { force?: boolean; scope?: TerminalScope }; output: WorkspaceTerminalsResponse | PanelTransfer }
     'panel.readAgentConversation': { input: { scope: TerminalScope; sessionId: string }; output: AgentConversationResponse }
+    'panel.sendAgentMessage': { input: SendAgentMessageInput; output: SendAgentMessageResponse }
     'panel.readRichAsset': { input: ReadRichAssetInput; output: ReadRichAssetResponse }
     'panel.listAgySessions': {
       input: { scope: TerminalScope; selected?: string }

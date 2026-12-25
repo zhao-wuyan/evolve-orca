@@ -1205,3 +1205,182 @@ test('terminal panel keeps sibling order, unread state and drafts independent ac
   assert.equal(api.get().drafts.size, 0)
   assert.equal(pending.size, 0)
 })
+
+test('Orca chat sessions appear in workspace terminal list, read history, and accept panel.sendAgentMessage with strict scope and kind validation', () => isolated(async (dir, project) => {
+  const sentLog = join(dir, 'sent.json')
+  const cli = join(dir, 'orca-chat.cjs')
+  writeFileSync(cli, `
+    const fs = require('node:fs');
+    const args = process.argv.slice(2);
+    const [cmd, op] = args;
+    const readFlag = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : ''; };
+    let result;
+    if (cmd === 'terminal' && op === 'list') {
+      result = { terminals: [{ handle: 'term_1', tabId: 'tab-t', leafId: 'leaf-t', title: 'codex', connected: true }] };
+    } else if (cmd === 'agent' && op === 'list') {
+      result = {
+        agents: [
+          { orcaSessionId: 'term-sess-1', kind: 'terminal', agent: 'codex', state: 'done', paneKey: 'tab-t:leaf-t', title: 'CLI Terminal', updatedAt: 1000 },
+          { orcaSessionId: 'sleeping-term-1', kind: 'terminal', agent: 'claude', state: 'done', paneKey: 'tab-sleep:leaf-sleep', title: 'Sleeping Terminal', updatedAt: 1100 },
+          { orcaSessionId: 'chat-sess-1', kind: 'chat', agent: 'antigravity', state: 'done', paneKey: 'structured-agent-session-chat-sess-1:leaf-c', title: 'Chat Session', lastAssistantMessage: 'Latest chat reply', updatedAt: 1200 },
+        ],
+      };
+    } else if (cmd === 'agent' && op === 'read') {
+      const id = args.find((a) => a.startsWith('orca_session_id:')) || '';
+      if (id === 'orca_session_id:chat-sess-1') {
+        result = {
+          orcaSessionId: 'chat-sess-1',
+          kind: 'chat',
+          entries: [
+            { kind: 'message', role: 'user', text: 'hidden user prompt' },
+            { kind: 'message', role: 'assistant', text: 'Chat reply one' },
+            ...Array.from({ length: 25 }, () => ({ kind: 'tool', name: 'read_file', state: 'completed' })),
+            { kind: 'message', role: 'assistant', text: 'Chat reply two' },
+          ],
+        };
+      }
+    } else if (cmd === 'agent' && op === 'send') {
+      const id = readFlag('--id');
+      const text = readFlag('--text');
+      const now = args.includes('--now');
+      fs.writeFileSync(${JSON.stringify(sentLog)}, JSON.stringify({ id, text, now }));
+      result = { accepted: true, requestId: 'req-chat-42' };
+    }
+    if (result) console.log(JSON.stringify({ ok: true, result }));
+    else { console.log(JSON.stringify({ ok: false, error: { code: 'not_found', message: 'not found' } })); process.exit(1); }
+  `)
+  process.env.ORCA_CLI_COMMAND = `"${process.execPath}" "${cli}"`
+  const scope = { workspaceId: 'ws-chat', path: project }
+  const host = mockHost({
+    settings: { evolveBin: process.env.ORCA_CLI_COMMAND },
+    results: {
+      'workspace.readContext': { workspaceId: scope.workspaceId, branch: 'main', displayName: 'chat-proj', terminals: [] },
+      'workspace.list': {
+        workspaces: [{ id: scope.workspaceId, kind: 'worktree', name: 'chat-proj', path: project, branch: 'main', hostId: 'local' }],
+        truncated: false,
+      },
+    },
+  })
+  const worker = await mountWorker(main, { host })
+  try {
+    await worker.emit('agent.status.changed', {
+      workspaceId: scope.workspaceId,
+      paneKey: 'structured-agent-session-chat-sess-1:leaf-c',
+      state: 'working',
+      receivedAt: Date.now(),
+    })
+    const list = await worker.request('panel.listWorkspaceTerminals', { scope, force: true })
+    assert.ok(!('transfer' in list))
+    assert.equal(list.available, true)
+    assert.deepEqual(
+      list.terminals.map((t) => ({ handle: t.terminalHandle, kind: t.agentKind, id: t.orcaSessionId, state: t.state })),
+      [
+        { handle: '', kind: 'chat', id: 'chat-sess-1', state: 'working' },
+        { handle: 'term_1', kind: 'terminal', id: 'term-sess-1', state: 'done' },
+      ],
+      'chat sessions should be included with live status while sleeping terminals stay excluded',
+    )
+
+    const history = await worker.request('panel.readAgentConversation', { scope, sessionId: 'chat-sess-1' })
+    assert.equal(history.available, true)
+    assert.deepEqual(history.entries.map((e) => e.text), ['Chat reply one', 'Chat reply two'])
+
+    // Valid chat send
+    const ok = await worker.request('panel.sendAgentMessage', { scope, sessionId: 'chat-sess-1', text: '--hello chat' })
+    assert.deepEqual(ok, { accepted: true, requestId: 'req-chat-42' })
+    assert.deepEqual(JSON.parse(readFileSync(sentLog, 'utf8')), {
+      id: 'orca_session_id:chat-sess-1',
+      text: '--hello chat',
+      now: false,
+    })
+
+    // Refuses terminal session, wrong workspace, and empty text
+    assert.equal((await worker.request('panel.sendAgentMessage', { scope, sessionId: 'term-sess-1', text: 'hi' })).accepted, false)
+    assert.equal((await worker.request('panel.sendAgentMessage', { scope: { ...scope, workspaceId: 'other' }, sessionId: 'chat-sess-1', text: 'hi' })).accepted, false)
+    assert.equal((await worker.request('panel.sendAgentMessage', { scope, sessionId: 'chat-sess-1', text: '   ' })).accepted, false)
+  } finally {
+    await worker.deactivate()
+  }
+}))
+
+test('terminal panel renders Orca chat rows without terminal focus button, avoids AGY hook fallback, and sends replies via panel.sendAgentMessage', async () => {
+  const js = terminalPanelSource()
+  const sentCalls: Array<Record<string, unknown>> = []
+  const chatTerm = {
+    terminalHandle: '',
+    paneKey: 'structured-agent-session-chat-1:leaf-1',
+    title: 'Orca Antigravity Chat',
+    agent: 'antigravity',
+    agentKind: 'chat',
+    state: 'done',
+    orcaSessionId: 'chat-1',
+    lastAssistantMessage: 'Hello from chat',
+    updatedAt: 100000,
+    connected: true,
+  }
+  const api = runInNewContext(`(() => {
+    ${js}
+    const getCurrentWsId = () => 'ws', getCurrentWsPath = () => 'project';
+    const $ = id => id === 'terminal-monitor' ? {} : id === 'term-draft' ? draftEl : null;
+    const tr = (_, en) => en, escapeHtml = String, shortLabel = (s) => s, SESSIONS_CHEVRON_SVG = '';
+    updateTerminalCard = () => terminalRows(terminalMonitor);
+    const m = terminalMonitor;
+    m.listAt = Date.now();
+    terminalRows(m);
+    const row = Array.from(m.rows.values())[0];
+    return {
+      m,
+      row,
+      actions: terminalActions(row),
+      meta: terminalMetadata(row),
+      composer: terminalComposer(row),
+      selectTerminal,
+      sendTerminalMessage,
+    };
+  })()`, {
+    draftEl: { value: 'follow up' },
+    state: {
+      tab: 'sessions',
+      sessionTier: 'terminals',
+      status: { state: 'connected' },
+      workspacePending: false,
+      workspaceTerminalsAvailable: true,
+      workspaceTerminals: [chatTerm],
+    },
+    document: { hidden: false },
+    Date,
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    window: {
+      orca: {
+        plugin: {
+          async request(name: string, input: Record<string, unknown>) {
+            if (name === 'panel.sendAgentMessage') {
+              sentCalls.push(input)
+              return { accepted: true, requestId: 'req-1' }
+            }
+            if (name === 'panel.readAgentConversation') {
+              return { available: true, sessionId: 'chat-1', entries: [{ role: 'assistant', text: 'Hello from chat' }] }
+            }
+            return { available: true, terminals: [chatTerm] }
+          },
+        },
+      },
+    },
+  })
+
+  assert.equal(api.row.agyFallback, false, 'chat antigravity session must not trigger CLI AGY hook fallback')
+  assert.equal(api.row.piFallback, false)
+  assert.match(api.meta, /Chat/)
+  assert.equal(api.actions.includes('data-focus-terminal'), false, 'chat row must not render focus-terminal button')
+  assert.equal(api.actions.includes('data-term-reply'), true, 'chat row should expose reply button')
+  assert.match(api.composer, /data-term-send/)
+
+  api.selectTerminal(api.row)
+  api.m.drafts.set(api.row.key, 'follow up')
+  await api.sendTerminalMessage(api.row)
+  assert.equal(sentCalls.length, 1)
+  assert.deepEqual(JSON.parse(JSON.stringify(sentCalls[0])), { scope: { workspaceId: 'ws', path: 'project' }, sessionId: 'chat-1', text: 'follow up' })
+  assert.equal(api.m.drafts.has(api.row.key), false, 'draft should clear after accepted chat send')
+  assert.match(api.m.deliveries.get(api.row.key).message, /Sent to Orca chat/)
+})

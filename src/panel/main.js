@@ -421,6 +421,8 @@ let refreshSeq = 0;
 let prefetchGen = 0;
 let prefetchTimer = null;
 let sseMutationTimer = null;
+let sseFlushTimer = null;
+let ssePendingHasExternal = false;
 let persistSnapshotTimer = null;
 let refreshFeedbackTimer = null;
 let wsSwitchFallbackTimer = null;
@@ -939,52 +941,75 @@ function renderWorkspaceSkeleton(body, mode) {
   </div>`;
 }
 
+function scheduleFlushPendingSseRefresh(deferCheck = false) {
+  if (!state.sseRefreshPending || sseFlushTimer || state.workspacePending) return;
+  if (!state.status || state.status.state !== 'connected') return;
+  if (!deferCheck && isInteractiveFormActive()) return;
+  sseFlushTimer = setTimeout(() => {
+    sseFlushTimer = null;
+    if (!state.sseRefreshPending || state.workspacePending) return;
+    if (!state.status || state.status.state !== 'connected') return;
+    if (isInteractiveFormActive()) return;
+    state.sseRefreshPending = false;
+    ssePendingHasExternal = false;
+    if (sseMutationTimer) {
+      clearTimeout(sseMutationTimer);
+      sseMutationTimer = null;
+    }
+    void refreshAll(false, { bypassCache: true });
+  }, 0);
+}
+
 function renderBody() {
   const body = $('body');
   if (!terminalViewVisible()) stopTerminalMonitor();
-  if (state.switchingWorkspace && !state.data[state.tab]) {
-    renderWorkspaceSkeleton(body, 'switch');
-    return;
-  }
-  if (!state.status) {
-    if (state.data[state.tab]) {
-      const d = state.data[state.tab];
-      const counts = state.overview && state.overview.counts;
-      if (state.tab === 'triage') { renderTriageTab(body, d, counts); return; }
-      if (state.tab === 'kb') { renderKbTab(body, d, counts); return; }
-      if (state.tab === 'telemetry') { renderTelemetryTab(body, d, counts); return; }
-      if (state.tab === 'sessions') { renderSessionsTab(body, d, counts); return; }
-      if (state.tab === 'codegraph') { renderCodeGraphTab(body, d, counts); return; }
-      if (state.tab === 'doctor') { renderDoctorTab(body, d, counts); return; }
+  try {
+    if (state.switchingWorkspace && !state.data[state.tab]) {
+      renderWorkspaceSkeleton(body, 'switch');
+      return;
     }
-    renderWorkspaceSkeleton(body, 'connect');
-    return;
-  }
-  if (state.status.state !== 'connected') {
-    renderDisconnected();
-    return;
-  }
-  if (state.error) {
-    body.innerHTML = `<div class="card">
+    if (!state.status) {
+      if (state.data[state.tab]) {
+        const d = state.data[state.tab];
+        const counts = state.overview && state.overview.counts;
+        if (state.tab === 'triage') { renderTriageTab(body, d, counts); return; }
+        if (state.tab === 'kb') { renderKbTab(body, d, counts); return; }
+        if (state.tab === 'telemetry') { renderTelemetryTab(body, d, counts); return; }
+        if (state.tab === 'sessions') { renderSessionsTab(body, d, counts); return; }
+        if (state.tab === 'codegraph') { renderCodeGraphTab(body, d, counts); return; }
+        if (state.tab === 'doctor') { renderDoctorTab(body, d, counts); return; }
+      }
+      renderWorkspaceSkeleton(body, 'connect');
+      return;
+    }
+    if (state.status.state !== 'connected') {
+      renderDisconnected();
+      return;
+    }
+    if (state.error) {
+      body.innerHTML = `<div class="card">
       <div class="card-title">${tr('加载失败', 'Load Failed')}</div>
       <div class="muted">${escapeHtml(state.error)}</div>
     </div>`;
-    return;
-  }
-  if (!state.data[state.tab] && (state.loading || state.tabDirty[state.tab])) {
-    renderWorkspaceSkeleton(body, 'tab');
-    return;
-  }
+      return;
+    }
+    if (!state.data[state.tab] && (state.loading || state.tabDirty[state.tab])) {
+      renderWorkspaceSkeleton(body, 'tab');
+      return;
+    }
 
-  const d = state.data[state.tab];
-  const counts = state.overview && state.overview.counts;
+    const d = state.data[state.tab];
+    const counts = state.overview && state.overview.counts;
 
-  if (state.tab === 'triage') { renderTriageTab(body, d, counts); return; }
-  if (state.tab === 'kb') { renderKbTab(body, d, counts); return; }
-  if (state.tab === 'telemetry') { renderTelemetryTab(body, d, counts); return; }
-  if (state.tab === 'sessions') { renderSessionsTab(body, d, counts); return; }
-  if (state.tab === 'codegraph') { renderCodeGraphTab(body, d, counts); return; }
-  if (state.tab === 'doctor') { renderDoctorTab(body, d, counts); return; }
+    if (state.tab === 'triage') { renderTriageTab(body, d, counts); return; }
+    if (state.tab === 'kb') { renderKbTab(body, d, counts); return; }
+    if (state.tab === 'telemetry') { renderTelemetryTab(body, d, counts); return; }
+    if (state.tab === 'sessions') { renderSessionsTab(body, d, counts); return; }
+    if (state.tab === 'codegraph') { renderCodeGraphTab(body, d, counts); return; }
+    if (state.tab === 'doctor') { renderDoctorTab(body, d, counts); return; }
+  } finally {
+    scheduleFlushPendingSseRefresh();
+  }
 }
 
 let kbTopicsLoadingScope = '';
@@ -1027,8 +1052,9 @@ async function loadActiveTab(opts = {}) {
   const reqWs = getCurrentWsPath();
   const reqWsId = getCurrentWsId();
   const force = Boolean(opts && opts.force);
+  const bypassCache = Boolean(force || (opts && opts.bypassCache));
   const seq = ++tabLoadSeq;
-  const reqExtra = force ? { bypassCache: true } : {};
+  const reqExtra = bypassCache ? { bypassCache: true } : {};
 
   state.error = null;
   if (!state.data[reqTab]) {
@@ -1242,9 +1268,13 @@ async function loadActiveTab(opts = {}) {
         ? hostFilterRes.value
         : null;
       if (state.wfDetail && state.wfDetail.id && typeof loadWorkflowDetail === 'function') {
-        void loadWorkflowDetail(state.wfDetail.id, { silent: true, forceProgress: force });
+        void loadWorkflowDetail(state.wfDetail.id, {
+          silent: true,
+          bypassCache: bypassCache || Boolean(state.tabDirty.sessions),
+          forceProgress: force,
+        });
       } else if (state.wfDetail && state.wfDetail.data && typeof loadWorkflowExecutionProgress === 'function') {
-        void loadWorkflowExecutionProgress(state.wfDetail.data, force);
+        void loadWorkflowExecutionProgress(state.wfDetail.data, force || bypassCache);
       }
     } else if (reqTab === 'codegraph') {
       const canOverview = isFeatureSupported('codeOverview');
@@ -1377,9 +1407,10 @@ async function refreshAll(force = false, opts = {}) {
     }
     void loadActivityTasks();
 
-    const overviewPromise = bootstrapFresh.overviewFresh
+    const bypassCache = Boolean(force || (opts && opts.bypassCache));
+    const overviewPromise = (!bypassCache && bootstrapFresh.overviewFresh)
       ? Promise.resolve()
-      : api('GET', '/api/v1/overview', force ? { bypassCache: true } : {})
+      : api('GET', '/api/v1/overview', bypassCache ? { bypassCache: true } : {})
           .then((ov) => {
             if (myRefreshSeq !== refreshSeq || getCurrentWsPath() !== wsPath) return;
             if (
@@ -1409,8 +1440,8 @@ async function refreshAll(force = false, opts = {}) {
             }
           });
 
-    if (bootstrapFresh.activeTabFresh && state.tab === 'sessions' && state.sessionTier === 'host') void loadWorkspaceTerminals();
-    if (!bootstrapFresh.activeTabFresh) await loadActiveTab({ force });
+    if (!bypassCache && bootstrapFresh.activeTabFresh && state.tab === 'sessions' && state.sessionTier === 'host') void loadWorkspaceTerminals();
+    if (bypassCache || !bootstrapFresh.activeTabFresh) await loadActiveTab({ force, bypassCache });
     if (myRefreshSeq !== refreshSeq || getCurrentWsPath() !== wsPath) return;
     // Do not keep the switch spinner up while only badge counts are pending.
     if (state.switchingWorkspace) {
@@ -1821,6 +1852,11 @@ function beginWorkspaceSwitch(nextWs, opts = {}) {
     clearTimeout(sseMutationTimer);
     sseMutationTimer = null;
   }
+  if (sseFlushTimer) {
+    clearTimeout(sseFlushTimer);
+    sseFlushTimer = null;
+  }
+  ssePendingHasExternal = false;
   const prevPath = getCurrentWsPath();
   const prevId = getCurrentWsId();
   if (prevPath) saveWorkspaceToMemory(prevPath, prevId);
@@ -2001,6 +2037,17 @@ window.orca.plugin.on('panel.event', (payload) => {
     }
     return;
   }
+  const mutData = payload && payload.data && typeof payload.data === 'object' ? payload.data : null;
+  const mutPath = mutData && typeof mutData.path === 'string' ? mutData.path : '';
+  const mutSource = mutData && typeof mutData.source === 'string' ? mutData.source : '';
+  if (
+    mutSource === 'fs-watch'
+    || mutSource === 'sse-reconnect'
+    || !mutPath
+    || mutPath !== state.lastLocalMutationPath
+  ) {
+    ssePendingHasExternal = true;
+  }
   markDirtyForMutation(payload && payload.data);
   if (isInteractiveFormActive()) {
     state.sseRefreshPending = true;
@@ -2010,16 +2057,23 @@ window.orca.plugin.on('panel.event', (payload) => {
   if (sseMutationTimer) clearTimeout(sseMutationTimer);
   sseMutationTimer = setTimeout(() => {
     sseMutationTimer = null;
+    const hasExternal = ssePendingHasExternal;
+    ssePendingHasExternal = false;
     if (isInteractiveFormActive()) {
       state.sseRefreshPending = true;
       return;
     }
     const now = Date.now();
-    if (now - state.lastLocalMutationAt < 1200 && state.lastRefreshFinishedAt >= state.lastLocalMutationAt) {
+    if (!hasExternal && now - state.lastLocalMutationAt < 1200 && state.lastRefreshFinishedAt >= state.lastLocalMutationAt) {
       return;
     }
-    void refreshAll(false);
+    void refreshAll(false, { bypassCache: true });
   }, 350);
+});
+document.addEventListener('focusout', () => {
+  if (state.sseRefreshPending) {
+    scheduleFlushPendingSseRefresh(true);
+  }
 });
 window.orca.plugin.on('panel.command', (payload) => {
   const cmd = payload && payload.command;

@@ -114,6 +114,13 @@ const CLI_FEATURE_SPECS = [
     requirement: ['需 CLI v0.12+（events 能力）', 'Requires CLI v0.12+ (events capability)'],
     check: () => hasBackendCapability('events') || getBackendApiVersion() >= 1,
   },
+  {
+    id: 'externalMutationEvents',
+    label: ['外部 CLI / 工作流变更实时推送', 'External CLI & Workflow Change Push'],
+    desc: ['监听外部 CLI 对工作流、会话、知识库与代码图的磁盘写入，并通过 SSE 自动刷新面板。', 'Watches external CLI writes to workflow, session, KB, and CodeGraph files and pushes SSE refresh events.'],
+    requirement: ['需 Panel 能力 external-mutation-events（PR #21）', 'Requires panel capability external-mutation-events (PR #21)'],
+    check: () => hasBackendCapability('external-mutation-events'),
+  },
 ];
 
 const CLI_FEATURE_MAP = Object.fromEntries(CLI_FEATURE_SPECS.map((spec) => [spec.id, spec]));

@@ -432,6 +432,6 @@ function closeCommandBar() {
   $('cmd-backdrop').hidden = true;
   if (state.sseRefreshPending && !isInteractiveFormActive()) {
     state.sseRefreshPending = false;
-    void refreshAll();
+    void refreshAll(false, { bypassCache: true });
   }
 }

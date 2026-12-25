@@ -12,6 +12,22 @@ function newTerminalMonitor() {
 }
 let terminalMonitor = newTerminalMonitor();
 
+function terminalSortKey(term) {
+  return term?.terminalHandle || (term?.orcaSessionId ? `chat:${term.orcaSessionId}` : term?.paneKey || '');
+}
+
+function isChatRow(row) {
+  return Boolean(!row?.omp && !row?.agy && row?.term?.agentKind === 'chat' && row?.term?.orcaSessionId);
+}
+
+function chatWritable(row) {
+  return Boolean(isChatRow(row) && state.workspaceTerminalsAvailable && !state.workspacePending);
+}
+
+function rowWritable(row) {
+  return Boolean(ompWritable(row?.omp) || chatWritable(row));
+}
+
 function terminalScope() {
   return { workspaceId: getCurrentWsId(), path: getCurrentWsPath() };
 }
@@ -108,8 +124,8 @@ async function loadWorkspaceTerminals(force = false) {
     if (!res?.available) throw new Error(res?.reason || tr('终端列表暂不可用。', 'Terminals are unavailable.'));
     // Preserve the order of existing rows while someone is reading or typing.
     if (m.selected) {
-      const order = new Map(state.workspaceTerminals.map((term, i) => [term.terminalHandle, i]));
-      res.terminals.sort((a, b) => (order.get(a.terminalHandle) ?? order.size) - (order.get(b.terminalHandle) ?? order.size));
+      const order = new Map(state.workspaceTerminals.map((term, i) => [terminalSortKey(term), i]));
+      res.terminals.sort((a, b) => (order.get(terminalSortKey(a)) ?? order.size) - (order.get(terminalSortKey(b)) ?? order.size));
     }
     // A live event can arrive while the slower CLI snapshot is in flight.
     const liveByPane = new Map(state.workspaceTerminals.filter(t => t.paneKey).map(t => [t.paneKey, t]));
@@ -344,11 +360,12 @@ function terminalRows(m) {
   const top = [];
   function makeRow(omp, term, agy) {
     const session = omp || agy;
-    const key = omp ? bridgeKey(omp) : agy?.sessionId || JSON.stringify([term.terminalHandle, term.orcaSessionId]);
+    const isChat = Boolean(!session && term?.agentKind === 'chat');
+    const key = omp ? bridgeKey(omp) : agy?.sessionId || JSON.stringify([terminalSortKey(term), term?.orcaSessionId]);
     const last = session?.messages.findLast(msg => msg.role === 'assistant' && (msg.text || msg.images?.length));
     const output = session?.messages.findLast(msg => msg.role !== 'user' && (msg.text || msg.images?.length));
-    const piFallback = !session && /^pi$/i.test(term.agent);
-    const agyFallback = !session && term.orcaSessionId && (piFallback || AGY_AGENT.test(term.agent));
+    const piFallback = !session && !isChat && /^pi$/i.test(term.agent);
+    const agyFallback = !session && !isChat && term.orcaSessionId && (piFallback || AGY_AGENT.test(term.agent));
     let observed;
     if (agyFallback) {
       observed = m.agyReplies.get(key);
@@ -390,9 +407,9 @@ function terminalRows(m) {
     if (s.kind === 'main' && s.terminalHandle && !agyRoots.has(s.terminalHandle)) agyRoots.set(s.terminalHandle, s);
   }
   for (const term of state.workspaceTerminals) {
-    const candidate = roots.get(term.terminalHandle);
+    const candidate = term.terminalHandle ? roots.get(term.terminalHandle) : null;
     const main = candidate && (!term.agent || (candidate.provider === 'pi' ? /^pi$/i : /^(omp|oh-my-pi)$/i).test(term.agent)) ? candidate : null;
-    const agy = !main && (!term.agent || AGY_AGENT.test(term.agent))
+    const agy = !main && term.terminalHandle && (!term.agent || AGY_AGENT.test(term.agent))
       ? agyRoots.get(term.terminalHandle) : null;
     const row = makeRow(main, term, agy);
     const old = (agy || main?.provider === 'pi') && m.rows.get(m.selected);
@@ -525,7 +542,7 @@ function terminalIcon(name) {
 function terminalIdentity(row) {
   if (row.shell) return 'shell';
   const name = row.term?.agent || '';
-  if (row.omp?.provider === 'pi' || row.piFallback) return 'pi';
+  if (row.omp?.provider === 'pi' || row.piFallback || /^pi$/i.test(name)) return 'pi';
   if (row.omp || /^(omp|oh-my-pi)$/i.test(name)) return 'omp';
   if (row.agy || AGY_AGENT.test(name)) return 'agy';
   if (/review|audit|scout|inspect|审查/i.test(name)) return 'reviewer';
@@ -553,6 +570,7 @@ function terminalMetadata({ term, omp, agy, shell }) {
   const meta = omp ? [provider + ' ' + (omp.kind === 'sub' ? tr('子代理', 'Subagent') : tr('主会话', 'main')),
     omp.kind === 'sub' && omp.agentName !== omp.agentId && omp.agentId, omp.currentTool]
     : agy ? [agy.kind === 'sub' ? tr('AGY 子代理', 'AGY subagent') : agy.kind === 'main' ? tr('AGY 主会话', 'AGY main') : 'AGY', agy.currentTool]
+    : term?.agentKind === 'chat' ? [term.agent || 'Orca', tr('聊天', 'Chat'), shortLabel(term.orcaSessionId, 16)]
     : [term.agent || 'Shell', !shell && shortLabel(term.orcaSessionId || term.terminalHandle, 16)];
   const info = escapeHtml(meta.filter(Boolean).join(' · '));
   return `<span data-tip="${info}">${info}</span>`;
@@ -595,9 +613,13 @@ function ompWritable(omp) {
   return omp?.canSend && omp.state !== 'parked' && install?.installed && !install.needsUpdate && !install.error && !m.bridgeError;
 }
 
-function terminalComposer({ key, omp }) {
-  if (!omp) return '';
-  const target = [omp.agentName, omp.agentId !== omp.agentName && omp.agentId, shortLabel(omp.sessionId, 12)].filter(Boolean).join(' · ');
+function terminalComposer(row) {
+  const { key, omp } = row;
+  const chat = isChatRow(row);
+  if (!omp && !chat) return '';
+  const target = omp
+    ? [omp.agentName, omp.agentId !== omp.agentName && omp.agentId, shortLabel(omp.sessionId, 12)].filter(Boolean).join(' · ')
+    : [row.term.title || row.term.agent || 'Orca', tr('聊天', 'Chat'), shortLabel(row.term.orcaSessionId, 12)].filter(Boolean).join(' · ');
   const draft = terminalMonitor.drafts.get(key) || '';
   return `<div class="term-composer">
     <div class="term-input">
@@ -1020,12 +1042,18 @@ function updateTerminalLog(log, row) {
         ? tr('等待 AGY Hook 连接。请在项目根目录重启 AGY，用 /hooks 检查监控。', 'Waiting for the AGY hook. Restart AGY in the project root and check /hooks.')
         : tr('仅显示面板已收到的回复。启用 AGY 只读监控可查看最近对话和子代理。', 'Only observed replies are shown. Enable AGY monitoring for recent messages and subagents.'))
     : conversation?.loading ? tr('正在读取最近消息…', 'Loading recent messages…')
-    : conversation?.failed === 'agent_no_transcript' ? (row.reply
-      ? tr('Orca 仅提供最近一条回复。可跳到终端查看完整对话。', 'Orca only provides the last reply. Focus the terminal for the full conversation.')
-      : tr('Orca 未提供此会话的对话记录。请跳到终端查看消息。', 'Orca has no transcript for this session. Focus the terminal to read messages.'))
+    : conversation?.failed === 'agent_no_transcript' ? (isChatRow(row)
+      ? (row.reply
+        ? tr('Orca 仅提供最近一条回复。可切到对应聊天标签页查看完整对话。', 'Orca only provides the last reply. Open the chat tab for the full conversation.')
+        : tr('Orca 暂无此聊天的可读记录。请切到对应聊天标签页查看。', 'Orca has no transcript for this chat yet. Open the chat tab to read messages.'))
+      : (row.reply
+        ? tr('Orca 仅提供最近一条回复。可跳到终端查看完整对话。', 'Orca only provides the last reply. Focus the terminal for the full conversation.')
+        : tr('Orca 未提供此会话的对话记录。请跳到终端查看消息。', 'Orca has no transcript for this session. Focus the terminal to read messages.')))
     : conversation?.failed === 'transcript_timeout' ? tr('Orca 读取对话超时。请刷新重试。', 'Orca timed out reading the transcript. Refresh to retry.')
     : conversation?.failed === 'session_changed' ? tr('会话已变更，请刷新终端列表。', 'Session changed. Refresh the terminal list.')
-    : conversation?.failed ? tr('暂时无法读取对话，请刷新或跳到终端查看。', 'Could not read the transcript. Refresh or focus the terminal.')
+    : conversation?.failed ? (isChatRow(row)
+      ? tr('暂时无法读取聊天记录，请刷新或切到对应聊天标签页查看。', 'Could not read chat history. Refresh or open the chat tab.')
+      : tr('暂时无法读取对话，请刷新或跳到终端查看。', 'Could not read the transcript. Refresh or focus the terminal.'))
     : !visible ? tr('暂无消息', 'No messages yet') : '';
   if (note.textContent !== hint) note.textContent = hint;
   updateTerminalReadingBar(log, prefs, stats);
@@ -1040,7 +1068,7 @@ function terminalActions(row) {
   while (owner.parent && !owner.term) owner = owner.parent;
   const handle = owner.term?.terminalHandle;
   return `${handle && (row.term || row.attention) ? `<button class="term-action" type="button" data-focus-terminal="${escapeHtml(handle)}" aria-label="${focus}" data-tip="${focus}">${terminalIcon('focus')}</button>` : ''}
-    ${ompWritable(row.omp) ? `<button class="term-action" type="button" data-term-reply aria-label="${reply}" data-tip="${reply}">${terminalIcon('reply')}${row.attention ? `<span>${reply}</span>` : ''}</button>` : ''}`;
+    ${rowWritable(row) ? `<button class="term-action" type="button" data-term-reply aria-label="${reply}" data-tip="${reply}">${terminalIcon('reply')}${row.attention ? `<span>${reply}</span>` : ''}</button>` : ''}`;
 }
 
 function terminalEntry(row) {
@@ -1115,8 +1143,9 @@ function renderTerminalCard() {
 function updateTerminalComposer(node, row) {
   const m = terminalMonitor;
   const delivery = m.deliveries.get(row.key);
-  const writable = ompWritable(row.omp);
+  const writable = rowWritable(row);
   const composer = node.querySelector('.term-composer');
+  if (!composer) return;
   const field = composer.querySelector('textarea');
   const send = composer.querySelector('[data-term-send]');
   const hint = composer.querySelector('[role="status"]');
@@ -1124,13 +1153,19 @@ function updateTerminalComposer(node, row) {
   field.closest('.term-input').hidden = !writable && !field.value;
   send.disabled = field.readOnly || !field.value.trim();
   let message = delivery?.message || '';
-  if (!writable && !delivery) message = row.omp.provider === 'pi'
-    ? row.omp.kind === 'sub' ? tr('子代理只读。请在 Pi 终端管理任务。', 'Read-only child. Manage this task in Pi.')
-      : tr('连接不可用，请在 Pi 中执行 /reload。', 'Connection unavailable. Run /reload in Pi.')
-    : row.omp.state === 'parked'
-    ? tr('会话已暂停，请先在 OMP 的 Agent Hub 恢复。', 'Resume this session in OMP Agent Hub to reply.')
-    : row.omp.state === 'waiting' ? tr('请在 OMP 终端中完成当前交互。', 'Complete the current prompt in the OMP terminal.')
-    : tr('当前只读。请检查扩展设置及 OMP 版本。', 'Read only. Check extension settings and the OMP version.');
+  if (!writable && !delivery) {
+    if (isChatRow(row)) {
+      message = tr('聊天连接暂不可用，请刷新重试。', 'Chat is temporarily unavailable. Refresh to retry.');
+    } else if (row.omp) {
+      message = row.omp.provider === 'pi'
+        ? row.omp.kind === 'sub' ? tr('子代理只读。请在 Pi 终端管理任务。', 'Read-only child. Manage this task in Pi.')
+          : tr('连接不可用，请在 Pi 中执行 /reload。', 'Connection unavailable. Run /reload in Pi.')
+        : row.omp.state === 'parked'
+        ? tr('会话已暂停，请先在 OMP 的 Agent Hub 恢复。', 'Resume this session in OMP Agent Hub to reply.')
+        : row.omp.state === 'waiting' ? tr('请在 OMP 终端中完成当前交互。', 'Complete the current prompt in the OMP terminal.')
+        : tr('当前只读。请检查扩展设置及 OMP 版本。', 'Read only. Check extension settings and the OMP version.');
+    }
+  }
   hint.classList.toggle('term-warning', Boolean(delivery?.warning));
   if (hint.textContent !== message) hint.textContent = message;
 }
@@ -1243,7 +1278,7 @@ function updateTerminalCard() {
     }
     if (row.agy || row.omp) patchTerminalPart(el.querySelector('.term-family'), terminalFamily(row));
     updateTerminalLog(el.querySelector('.term-log'), row);
-    if (row.omp) updateTerminalComposer(el, row);
+    if (row.omp || isChatRow(row)) updateTerminalComposer(el, row);
   }
   if (!focused && m.listScroll !== undefined) {
     body.scrollTop = m.listScroll;
@@ -1264,7 +1299,43 @@ function selectTerminal(row) {
 async function sendTerminalMessage(row) {
   const m = terminalMonitor;
   const text = m.drafts.get(row.key)?.trim();
-  if (!text || !ompWritable(row.omp) || m.selected !== row.key || m.deliveries.get(row.key)?.busy) return;
+  if (!text || m.selected !== row.key || m.deliveries.get(row.key)?.busy) return;
+  if (isChatRow(row)) {
+    if (!chatWritable(row)) return;
+    const delivery = { busy: true, message: tr('正在发送…', 'Sending…') };
+    m.deliveries.set(row.key, delivery);
+    updateTerminalCard();
+    try {
+      const result = await window.orca.plugin.request('panel.sendAgentMessage', {
+        scope: terminalScope(),
+        sessionId: row.term.orcaSessionId,
+        text,
+      }, { timeoutMs: 15000 });
+      if (m !== terminalMonitor || m.deliveries.get(row.key) !== delivery) return;
+      delivery.busy = false;
+      if (result?.accepted) {
+        m.drafts.delete(row.key);
+        if (m.selected === row.key && $('term-draft')) $('term-draft').value = '';
+        delivery.message = row.status === 'running'
+          ? tr('已排队发送到 Orca 聊天', 'Queued for Orca chat')
+          : tr('已发送到 Orca 聊天', 'Sent to Orca chat');
+        setTimeout(() => {
+          if (m === terminalMonitor && terminalViewVisible()) void loadWorkspaceTerminals(true);
+        }, 600);
+      } else {
+        delivery.warning = true;
+        delivery.message = tr('发送失败，请刷新并重试。', 'Not sent. Refresh and retry.') + (result?.error ? ` ${result.error}` : '');
+      }
+    } catch {
+      if (m !== terminalMonitor || m.deliveries.get(row.key) !== delivery) return;
+      delivery.busy = false;
+      delivery.warning = true;
+      delivery.message = tr('未确认送达。请先检查聊天窗口，避免重复发送。', 'Delivery unconfirmed. Check the chat tab before sending again.');
+    }
+    if (m === terminalMonitor) updateTerminalCard();
+    return;
+  }
+  if (!ompWritable(row.omp)) return;
   const input = { scope: terminalScope(), ...ompTarget(row.omp) };
   const delivery = { busy: true, message: tr('正在发送…', 'Sending…') };
   m.deliveries.set(row.key, delivery);

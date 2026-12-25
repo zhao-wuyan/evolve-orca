@@ -834,7 +834,7 @@ export function buildTerminalBridgeModuleSource(): string {
     `return {data:Buffer.concat([enc.update(JSON.stringify(reply)),enc.final(),enc.getAuthTag()]).toString('base64')};`,
     `}`,
     `const ALLOWED_CLI=new Set(['kb','skill','search','code','history','session']);`,
-    `let evolveUrl='',evolvePort=0,evolveRoot=cfg.root,evolveChild=null,relaySrv=null,sseAbort=null,frameEvents=false,pinnedIp=null,authFails=0;`,
+    `let evolveUrl='',evolvePort=0,evolveRoot=cfg.root,evolveChild=null,relaySrv=null,sseAbort=null,sseRetryTimer=null,sseConnectedOnce=false,sseSeq=0,frameEvents=false,pinnedIp=null,authFails=0;`,
     `function emit(p,id,obj){`,
     `if(cfg.background&&!process.connected)return;`,
     `const b=Buffer.from(JSON.stringify(obj),'utf8').toString('base64');`,
@@ -930,17 +930,30 @@ export function buildTerminalBridgeModuleSource(): string {
     `const raw=await res.text();let data=null;if(raw){try{data=JSON.parse(raw);}catch{data={raw};}}`,
     `return{status:res.status,data};`,
     `}`,
-    `async function startSse(){`,
-    `if(sseAbort)return;const ac=new AbortController();sseAbort=ac;`,
+    `async function startSse(attempt=0){`,
+    `if(sseAbort||closing||!frameEvents||!evolveUrl)return;if(sseRetryTimer){clearTimeout(sseRetryTimer);sseRetryTimer=null;}`,
+    `const ac=new AbortController();sseAbort=ac;let authRejected=false;`,
     `try{`,
     `const res=await fetch(evolveUrl+'/api/v1/events?token='+encodeURIComponent(panelToken),{signal:ac.signal});`,
-    `if(!res.ok||!res.body)return;const rd=res.body.getReader(),dec=new TextDecoder();let buf='',ev='message',dl=[],seq=0;`,
-    `const flush=()=>{if(!dl.length)return;const raw=dl.join('\\n');dl=[];if(frameEvents&&(ev==='agent'||ev==='mutation')){let p=raw;try{p=JSON.parse(raw);}catch{}emit('EVE','e'+(++seq),{event:ev,data:p});}ev='message';};`,
+    `if(res.status===401||res.status===403){authRejected=true;return;}`,
+    `if(!res.ok||!res.body)return;`,
+    `const reconnected=sseConnectedOnce;sseConnectedOnce=true;attempt=0;`,
+    `if(reconnected&&frameEvents&&!ac.signal.aborted){emit('EVE','e'+(++sseSeq),{event:'mutation',data:{source:'sse-reconnect'}});}`,
+    `const rd=res.body.getReader(),dec=new TextDecoder();let buf='',ev='message',dl=[];`,
+    `const flush=()=>{if(!dl.length)return;const raw=dl.join('\\n');dl=[];if(frameEvents&&(ev==='agent'||ev==='mutation')){let p=raw;try{p=JSON.parse(raw);}catch{}emit('EVE','e'+(++sseSeq),{event:ev,data:p});}ev='message';};`,
     `while(!ac.signal.aborted){const{value,done}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let i;while((i=buf.indexOf('\\n'))!==-1){const l=buf.slice(0,i).replace(/\\r$/,'');buf=buf.slice(i+1);if(!l)flush();else if(l.startsWith('event:'))ev=l.slice(6).trim();else if(l.startsWith('data:'))dl.push(l.slice(5).trim());}}`,
-    `}catch{}finally{if(sseAbort===ac)sseAbort=null;}`,
+    `}catch{}finally{`,
+    `if(sseAbort===ac)sseAbort=null;`,
+    `if(!authRejected&&!closing&&!ac.signal.aborted&&frameEvents&&evolveUrl&&(!evolveChild||evolveChild.exitCode===null)){`,
+    `const delay=Math.min(1000*Math.pow(2,Math.min(attempt,4)),15000);`,
+    `sseRetryTimer=setTimeout(()=>{sseRetryTimer=null;if(!closing&&frameEvents&&!sseAbort)void startSse(attempt+1);},delay);`,
+    `if(typeof sseRetryTimer.unref==='function')sseRetryTimer.unref();`,
+    `}`,
+    `}`,
     `}`,
     `function shutdown(){`,
     `if(closing)return;closing=true;clearTimeout(idleTimer);`,
+    `if(sseRetryTimer){clearTimeout(sseRetryTimer);sseRetryTimer=null;}`,
     `try{sseAbort&&sseAbort.abort();}catch{}try{relaySrv&&relaySrv.close();}catch{}`,
     `if(evolveChild&&evolveChild.pid&&evolveChild.exitCode===null){`,
     `if(process.platform==='win32'){`,
@@ -1029,7 +1042,7 @@ export function buildTerminalBridgeModuleSource(): string {
     `else if(q.type==='writePreview')emit('EVR',id,{ok:true,result:writePreview(q)});`,
     `else if(q.type==='readFile')emit('EVR',id,{ok:true,result:readFileSafe(q)});`,
     `else if(q.type==='integration')emit('EVR',id,{ok:true,result:integration(q.root,q.request)});`,
-    `else if(q.type==='enableEvents'){frameEvents=Boolean(q.enabled);if(frameEvents)void startSse();emit('EVR',id,{ok:true});}`,
+    `else if(q.type==='enableEvents'){frameEvents=Boolean(q.enabled);if(frameEvents){void startSse();}else{if(sseRetryTimer){clearTimeout(sseRetryTimer);sseRetryTimer=null;}try{sseAbort&&sseAbort.abort();}catch{}}emit('EVR',id,{ok:true});}`,
     `else if(q.type==='shutdown'){emit('EVR',id,{ok:true});shutdown();}`,
     `else emit('EVR',id,{ok:false,error:'Unknown type'});`,
     `}catch(e){emit('EVR',id,{ok:false,error:String(e&&e.message||e)});}`,
@@ -1227,55 +1240,113 @@ async function waitForHealth(
   throw new Error(lastErr)
 }
 
-function startHttpSseLoop(
+export function startHttpSseLoop(
   url: string,
   headers: Record<string, string>,
   onEvent: (event: 'agent' | 'mutation', data: unknown) => void,
+  opts?: {
+    baseReconnectMs?: number
+    maxReconnectMs?: number
+    fetchImpl?: typeof fetch
+  },
 ): () => void {
   const controller = new AbortController()
+  const baseMs = Math.max(10, opts?.baseReconnectMs ?? 1_000)
+  const maxMs = Math.max(baseMs, opts?.maxReconnectMs ?? 15_000)
+  const fetchFn = opts?.fetchImpl ?? fetch
+  let retryTimer: ReturnType<typeof setTimeout> | null = null
+
+  const waitRetry = (delayMs: number): Promise<boolean> => {
+    if (controller.signal.aborted) return Promise.resolve(false)
+    return new Promise<boolean>((resolveWait) => {
+      const onAbort = () => {
+        if (retryTimer) {
+          clearTimeout(retryTimer)
+          retryTimer = null
+        }
+        resolveWait(false)
+      }
+      retryTimer = setTimeout(() => {
+        retryTimer = null
+        controller.signal.removeEventListener('abort', onAbort)
+        resolveWait(!controller.signal.aborted)
+      }, delayMs)
+      if (typeof (retryTimer as NodeJS.Timeout).unref === 'function') {
+        ;(retryTimer as NodeJS.Timeout).unref()
+      }
+      controller.signal.addEventListener('abort', onAbort, { once: true })
+    })
+  }
+
   void (async () => {
-    try {
-      const res = await fetch(url, { headers, signal: controller.signal })
-      if (!res.ok || !res.body) return
-      const reader = res.body.getReader()
-      const decoder = new TextDecoder()
-      let buffer = ''
-      let eventName = 'message'
-      let dataLines: string[] = []
-      const flush = () => {
-        if (!dataLines.length) return
-        const raw = dataLines.join('\n')
-        dataLines = []
-        if (eventName === 'agent' || eventName === 'mutation') {
-          let parsed: unknown = raw
-          try {
-            parsed = JSON.parse(raw)
-          } catch {
-            // keep text
+    let attempt = 0
+    let everConnected = false
+    while (!controller.signal.aborted) {
+      let authRejected = false
+      try {
+        const res = await fetchFn(url, { headers, signal: controller.signal })
+        if (res.status === 401 || res.status === 403) {
+          authRejected = true
+        } else if (res.ok && res.body) {
+          const isReconnect = everConnected
+          everConnected = true
+          attempt = 0
+          if (isReconnect && !controller.signal.aborted) {
+            onEvent('mutation', { source: 'sse-reconnect' })
           }
-          onEvent(eventName, parsed)
+          const reader = res.body.getReader()
+          const decoder = new TextDecoder()
+          let buffer = ''
+          let eventName = 'message'
+          let dataLines: string[] = []
+          const flush = () => {
+            if (!dataLines.length) return
+            const raw = dataLines.join('\n')
+            dataLines = []
+            if (eventName === 'agent' || eventName === 'mutation') {
+              let parsed: unknown = raw
+              try {
+                parsed = JSON.parse(raw)
+              } catch {
+                // keep text
+              }
+              onEvent(eventName, parsed)
+            }
+            eventName = 'message'
+          }
+          while (!controller.signal.aborted) {
+            const { value, done } = await reader.read()
+            if (done) break
+            buffer += decoder.decode(value, { stream: true })
+            let idx = buffer.indexOf('\n')
+            while (idx !== -1) {
+              const line = buffer.slice(0, idx).replace(/\r$/, '')
+              buffer = buffer.slice(idx + 1)
+              if (!line) flush()
+              else if (line.startsWith('event:')) eventName = line.slice(6).trim()
+              else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim())
+              idx = buffer.indexOf('\n')
+            }
+          }
         }
-        eventName = 'message'
+      } catch {
+        // Expected on abort, transient drop, or backend close
       }
-      while (!controller.signal.aborted) {
-        const { value, done } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true })
-        let idx = buffer.indexOf('\n')
-        while (idx !== -1) {
-          const line = buffer.slice(0, idx).replace(/\r$/, '')
-          buffer = buffer.slice(idx + 1)
-          if (!line) flush()
-          else if (line.startsWith('event:')) eventName = line.slice(6).trim()
-          else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim())
-          idx = buffer.indexOf('\n')
-        }
-      }
-    } catch {
-      // Expected on abort or backend close
+      if (authRejected || controller.signal.aborted) break
+      const delayMs = Math.min(baseMs * 2 ** Math.min(attempt, 5), maxMs)
+      attempt += 1
+      const shouldRetry = await waitRetry(delayMs)
+      if (!shouldRetry) break
     }
   })()
-  return () => controller.abort()
+
+  return () => {
+    if (retryTimer) {
+      clearTimeout(retryTimer)
+      retryTimer = null
+    }
+    controller.abort()
+  }
 }
 
 function runRemoteNodeScriptViaSpawn(
