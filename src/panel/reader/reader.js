@@ -109,7 +109,12 @@ function snapshotCurrentEntry() {
 function sendPreviewHeartbeat() {
   if (!readerState.previewPath || readerCleanupSent) return;
   if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') return;
-  void window.orca.plugin.request('panel.previewHeartbeat', { path: readerState.previewPath }, { timeoutMs: 5000 }).catch(() => {});
+  const wsPath = (readerState.mediaScope && readerState.mediaScope.path) || '';
+  void window.orca.plugin.request(
+    'panel.previewHeartbeat',
+    { path: readerState.previewPath, ...(wsPath ? { workspacePath: wsPath } : {}) },
+    { timeoutMs: 5000 },
+  ).catch(() => {});
 }
 
 function startPreviewHeartbeat(previewPath) {
@@ -131,7 +136,12 @@ function triggerPreviewCleanup() {
   }
   if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') return;
   try {
-    void window.orca.plugin.request('panel.cleanupPreview', { path: readerState.previewPath }, { timeoutMs: 3000 }).catch(() => {});
+    const wsPath = (readerState.mediaScope && readerState.mediaScope.path) || '';
+    void window.orca.plugin.request(
+      'panel.cleanupPreview',
+      { path: readerState.previewPath, ...(wsPath ? { workspacePath: wsPath } : {}) },
+      { timeoutMs: 3000 },
+    ).catch(() => {});
   } catch {}
 }
 
@@ -606,7 +616,13 @@ function bindReaderEvents() {
     sourceBtn.addEventListener('click', () => {
       if (!readerState.sourcePath) return;
       if (window.orca && window.orca.plugin && typeof window.orca.plugin.request === 'function') {
-        void window.orca.plugin.request('panel.openFile', { path: readerState.sourcePath }).catch(() => {});
+        const wsId = (readerState.mediaScope && readerState.mediaScope.workspaceId) || '';
+        const wsPath = (readerState.mediaScope && readerState.mediaScope.path) || '';
+        void window.orca.plugin.request('panel.openFile', {
+          path: readerState.sourcePath,
+          ...(wsId ? { workspaceId: wsId } : {}),
+          ...(wsPath ? { workspacePath: wsPath } : {}),
+        }).catch(() => {});
       }
     });
   }
@@ -615,9 +631,13 @@ function bindReaderEvents() {
     locateBtn.addEventListener('click', () => {
       if (!readerState.kbId) return;
       if (window.orca && window.orca.plugin && typeof window.orca.plugin.request === 'function') {
+        const wsId = (readerState.mediaScope && readerState.mediaScope.workspaceId) || '';
+        const wsPath = (readerState.mediaScope && readerState.mediaScope.path) || '';
         void window.orca.plugin.request('panel.focusKb', {
           id: readerState.kbId,
           scope: readerState.kbScope || 'local',
+          ...(wsId ? { workspaceId: wsId } : {}),
+          ...(wsPath ? { workspacePath: wsPath } : {}),
         }).catch(() => {});
       }
     });
@@ -656,9 +676,13 @@ function bindReaderEvents() {
           }
         }
         if (window.orca && window.orca.plugin && typeof window.orca.plugin.request === 'function') {
+          const wsId = (readerState.mediaScope && readerState.mediaScope.workspaceId) || '';
+          const wsPath = (readerState.mediaScope && readerState.mediaScope.path) || '';
           void window.orca.plugin.request('panel.openFile', {
             path: target,
             basePath: readerState.sourcePath || '',
+            ...(wsId ? { workspaceId: wsId } : {}),
+            ...(wsPath ? { workspacePath: wsPath } : {}),
           }).then((res) => {
             if (res && !res.opened && res.reason) {
               readerState.translateError = res.reason;

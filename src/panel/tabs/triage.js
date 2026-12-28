@@ -31,6 +31,26 @@ function buildConflictCandidateLookup(harvestCandidates) {
   };
 }
 
+function applyConflictKbItemDetail(cache, id, detail) {
+  const rec = (detail && detail.record) || detail || null;
+  if (rec && typeof rec === 'object') {
+    cache[id] = {
+      status: 'ok',
+      id: rec.id || id,
+      rawId: rec.rawId || id,
+      title: String(rec.title || '').trim(),
+      content: String(rec.content || rec.snippet || '').trim(),
+      kind: rec.kind || rec.storageKind || '',
+      scope: rec.scope || 'project',
+    };
+  } else {
+    cache[id] = {
+      status: 'err',
+      error: tr('未找到条目内容', 'Entry content not found'),
+    };
+  }
+}
+
 function ensureConflictKbItemsLoaded(rawIds, force) {
   const cache = state.conflictItemCache;
   const uniqueIds = [];
@@ -52,45 +72,75 @@ function ensureConflictKbItemsLoaded(rawIds, force) {
     cache[id] = { status: 'loading' };
   }
   void (async () => {
-    const concurrency = 4;
-    let cursor = 0;
-    const workers = Array.from({ length: Math.min(concurrency, uniqueIds.length) }, async () => {
-      while (cursor < uniqueIds.length) {
+    const canBatch =
+      uniqueIds.length > 1
+      && typeof requestPanelData === 'function'
+      && typeof window !== 'undefined'
+      && window.orca
+      && window.orca.plugin
+      && typeof window.orca.plugin.request === 'function';
+    let remainingIds = uniqueIds;
+    if (canBatch) {
+      const nextRemaining = [];
+      for (let i = 0; i < uniqueIds.length; i += 40) {
         if (isStale()) return;
-        const id = uniqueIds[cursor++];
+        const batchIds = uniqueIds.slice(i, i + 40);
         try {
-          const detail = await api('GET', '/api/v1/kb/item', {
-            bypassCache: force,
-            query: { id, resolved: true, includeMembers: false },
-          });
+          const batchRes = await requestPanelData('panel.kbItemsBatch', {
+            ids: batchIds,
+            ...(force ? { bypassCache: true } : {}),
+          }, { timeoutMs: 35_000 });
           if (isStale()) return;
-          const rec = (detail && detail.record) || detail || null;
-          if (rec && typeof rec === 'object') {
-            cache[id] = {
-              status: 'ok',
-              id: rec.id || id,
-              rawId: rec.rawId || id,
-              title: String(rec.title || '').trim(),
-              content: String(rec.content || rec.snippet || '').trim(),
-              kind: rec.kind || rec.storageKind || '',
-              scope: rec.scope || 'project',
-            };
-          } else {
-            cache[id] = {
-              status: 'err',
-              error: tr('未找到条目内容', 'Entry content not found'),
-            };
+          const itemsMap = batchRes && typeof batchRes === 'object' && batchRes.items && typeof batchRes.items === 'object'
+            ? batchRes.items
+            : null;
+          if (!itemsMap) {
+            nextRemaining.push(...batchIds);
+            continue;
           }
-        } catch (err) {
+          for (const id of batchIds) {
+            const entry = itemsMap[id];
+            if (entry && entry.ok) {
+              applyConflictKbItemDetail(cache, id, entry.data);
+            } else {
+              cache[id] = {
+                status: 'err',
+                error: (entry && entry.error) || tr('未找到条目内容', 'Entry content not found'),
+              };
+            }
+          }
+        } catch {
           if (isStale()) return;
-          cache[id] = {
-            status: 'err',
-            error: err instanceof Error ? err.message : String(err),
-          };
+          nextRemaining.push(...batchIds);
         }
       }
-    });
-    await Promise.allSettled(workers);
+      remainingIds = nextRemaining;
+    }
+    if (remainingIds.length > 0) {
+      const concurrency = 2;
+      let cursor = 0;
+      const workers = Array.from({ length: Math.min(concurrency, remainingIds.length) }, async () => {
+        while (cursor < remainingIds.length) {
+          if (isStale()) return;
+          const id = remainingIds[cursor++];
+          try {
+            const detail = await api('GET', '/api/v1/kb/item', {
+              bypassCache: force,
+              query: { id, resolved: true, includeMembers: false },
+            });
+            if (isStale()) return;
+            applyConflictKbItemDetail(cache, id, detail);
+          } catch (err) {
+            if (isStale()) return;
+            cache[id] = {
+              status: 'err',
+              error: err instanceof Error ? err.message : String(err),
+            };
+          }
+        }
+      });
+      await Promise.allSettled(workers);
+    }
     if (isStale()) return;
     if (state.tab !== 'triage') return;
     const ae = document.activeElement;
@@ -784,10 +834,33 @@ function buildTriageConflictsSection(addTriageSection, ctx) {
   } = ctx;
   if (!showConflicts || !conflicts.length) return;
   const candidateLookup = allCandidateLookup;
-    ensureConflictKbItemsLoaded(
-      conflicts.flatMap((c) => [c.right_id, c.left_id]),
-      false,
-    );
+  const conflictsSectionCollapsed = Boolean(
+    state.triageLayout && state.triageLayout.conflicts && state.triageLayout.conflicts.collapsed,
+  );
+  if (!conflictsSectionCollapsed) {
+    // Only preload target group titles (up to 40 unique right_ids -> 1 single panel.kbItemsBatch RPC)
+    // plus the currently inspected conflict's left/right entries; avoid N+1 blasting all left_ids.
+    const idsToLoad = [];
+    const openConflictId = state.triageOpen && state.triageOpen.conflictId;
+    if (openConflictId) {
+      const openItem = conflicts.find((c) => (c.conflict_id || c.id) === openConflictId);
+      if (openItem) {
+        if (openItem.right_id) idsToLoad.push(openItem.right_id);
+        if (openItem.left_id) idsToLoad.push(openItem.left_id);
+      }
+    }
+    const seenRight = new Set(idsToLoad);
+    for (const c of conflicts) {
+      const rid = c && c.right_id ? String(c.right_id).trim() : '';
+      if (!rid || rid.startsWith('candidate:') || seenRight.has(rid)) continue;
+      seenRight.add(rid);
+      idsToLoad.push(rid);
+      if (idsToLoad.length >= 40) break;
+    }
+    if (idsToLoad.length) {
+      ensureConflictKbItemsLoaded(idsToLoad, false);
+    }
+  }
 
     const cv = state.conflictView;
     const conflictTotal = conflicts.length;

@@ -109,6 +109,14 @@ function formatWorkspaceHeaderMeta(st) {
   if (path) {
     tipLines.push(`${tr('路径', 'Path')}: ${path}`);
   }
+  if (state.panelBinding && state.panelBinding.mode === 'window') {
+    const winLabel = state.panelBinding.windowTitle || (state.panelBinding.windowKey ? state.panelBinding.windowKey.slice(0, 8) : '');
+    tipLines.push(tr(`面板绑定: 跟随拆分窗口${winLabel ? ` (${winLabel})` : ''}`, `Panel binding: Split window${winLabel ? ` (${winLabel})` : ''}`));
+  } else if (state.panelBinding && state.panelBinding.mode === 'workspace') {
+    tipLines.push(tr('面板绑定: 已固定到当前工作区', 'Panel binding: Pinned to workspace'));
+  } else if (state.windowCount > 1) {
+    tipLines.push(tr('面板绑定: 跟随主窗口（点击切换拆分窗口或固定工作区）', 'Panel binding: Main window (click to bind split window or pin workspace)'));
+  }
   if (state.switchingWorkspace) {
     tipLines.push(tr('状态: 正在切换工作区…', 'Status: Switching workspace…'));
   } else if (st && st.state === 'connected') {
@@ -128,6 +136,187 @@ function formatWorkspaceHeaderMeta(st) {
     remotePill,
     tooltip: tipLines.join('\n'),
   };
+}
+
+function applyPanelBindingMeta(payload) {
+  if (payload && typeof payload === 'object') {
+    if (typeof payload.windowCount === 'number' && Number.isFinite(payload.windowCount)) {
+      state.windowCount = payload.windowCount;
+    }
+    if (payload.binding && typeof payload.binding === 'object' && payload.binding.mode) {
+      state.panelBinding = {
+        mode: payload.binding.mode,
+        windowKey: payload.binding.windowKey || null,
+        windowTitle: payload.binding.windowTitle || null,
+        workspaceId: payload.binding.workspaceId || null,
+        workspaceLabel: payload.binding.workspaceLabel || null,
+        autoBound: Boolean(payload.binding.autoBound),
+      };
+      return;
+    }
+  }
+  if (!state.panelBinding || state.panelBinding.mode === 'pending') {
+    state.panelBinding = {
+      mode: 'main',
+      windowKey: null,
+      windowTitle: null,
+      workspaceId: null,
+      workspaceLabel: null,
+      autoBound: false,
+    };
+  }
+}
+
+function getPanelVisibilityFlags() {
+  const visible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
+  let focused;
+  try {
+    if (typeof document !== 'undefined' && typeof document.hasFocus === 'function') {
+      focused = Boolean(document.hasFocus());
+    }
+  } catch {}
+  return { visible, focused };
+}
+
+function closeBindingMenu() {
+  if (!state.bindingMenu || !state.bindingMenu.open) return;
+  state.bindingMenu.open = false;
+  const menuEl = $('ws-bind-menu');
+  if (menuEl) menuEl.hidden = true;
+  const triggerEl = $('ws-meta');
+  if (triggerEl && typeof triggerEl.setAttribute === 'function') {
+    triggerEl.setAttribute('aria-expanded', 'false');
+  }
+}
+
+function renderBindingMenu() {
+  const menuEl = $('ws-bind-menu');
+  if (!menuEl) return;
+  if (!state.bindingMenu || !state.bindingMenu.open) {
+    menuEl.hidden = true;
+    return;
+  }
+  menuEl.hidden = false;
+  const bm = state.bindingMenu;
+  if (bm.loading) {
+    menuEl.innerHTML = `<div class="ws-bind-empty">${escapeHtml(tr('正在读取窗口与工作区列表…', 'Loading windows & workspaces…'))}</div>`;
+    return;
+  }
+  if (bm.error) {
+    menuEl.innerHTML = `<div class="ws-bind-empty">${escapeHtml(bm.error)}</div>`;
+    return;
+  }
+  const cur = state.panelBinding || { mode: 'main' };
+  const rows = [];
+  const mainActive = cur.mode === 'main' || cur.mode === 'pending';
+  rows.push(`<div class="ws-bind-section">${escapeHtml(tr('窗口跟随', 'Window Tracking'))}</div>`);
+  rows.push(`<button type="button" class="ws-bind-item ${mainActive ? 'active' : ''}" data-bind-mode="main">
+    <span class="ws-bind-item-main">
+      <span class="ws-bind-item-title">${escapeHtml(tr('跟随主窗口', 'Follow main window'))}</span>
+      <span class="ws-bind-item-sub">${escapeHtml(tr('默认行为，随主窗口工作区切换', 'Default: follows main Orca window'))}</span>
+    </span>
+    ${mainActive ? '<span class="ws-bind-check">✓</span>' : ''}
+  </button>`);
+
+  const secondaryWindows = (Array.isArray(bm.windows) ? bm.windows : []).filter((w) => w && w.windowKey && w.windowKey !== 'main');
+  if (secondaryWindows.length > 0) {
+    for (const win of secondaryWindows) {
+      const isAct = cur.mode === 'window' && cur.windowKey === win.windowKey;
+      const primaryTitle = win.workspaceLabel
+        ? `${win.workspaceLabel}`
+        : (win.title || win.windowKey.slice(0, 8));
+      const subParts = [];
+      if (win.title && win.title !== primaryTitle) subParts.push(win.title);
+      if (win.focused) subParts.push(tr('当前聚焦', 'Focused'));
+      if (!subParts.length) subParts.push(tr('拆分窗口', 'Split window'));
+      rows.push(`<button type="button" class="ws-bind-item ${isAct ? 'active' : ''}" data-bind-mode="window" data-bind-window="${escapeHtml(win.windowKey)}">
+        <span class="ws-bind-item-main">
+          <span class="ws-bind-item-title">${escapeHtml(tr('跟随窗口 · ', 'Window · ') + primaryTitle)}</span>
+          <span class="ws-bind-item-sub">${escapeHtml(subParts.join(' · '))}</span>
+        </span>
+        ${isAct ? '<span class="ws-bind-check">✓</span>' : ''}
+      </button>`);
+    }
+  } else if (bm.multiWindowSupported) {
+    rows.push(`<div class="ws-bind-empty">${escapeHtml(tr('当前未检测到其他拆分窗口', 'No other split windows detected'))}</div>`);
+  }
+
+  const workspaces = Array.isArray(bm.workspaces) ? bm.workspaces : [];
+  if (workspaces.length > 0) {
+    rows.push('<div class="ws-bind-divider"></div>');
+    rows.push(`<div class="ws-bind-section">${escapeHtml(tr('固定到工作区（不随任何窗口切换）', 'Pin to workspace (manual)'))}</div>`);
+    for (const ws of workspaces.slice(0, 30)) {
+      const isAct = cur.mode === 'workspace' && cur.workspaceId === ws.workspaceId;
+      const primary = ws.project || ws.name || extractWsPathBasename(ws.path) || ws.workspaceId;
+      const subParts = [];
+      if (ws.name && ws.name !== primary && ws.name !== ws.branch) subParts.push(ws.name);
+      if (ws.branch && ws.branch !== primary) subParts.push(ws.branch);
+      if (ws.hostId && ws.hostId !== 'local') subParts.push(ws.hostId);
+      rows.push(`<button type="button" class="ws-bind-item ${isAct ? 'active' : ''}" data-bind-mode="workspace" data-bind-workspace="${escapeHtml(ws.workspaceId)}">
+        <span class="ws-bind-item-main">
+          <span class="ws-bind-item-title">${escapeHtml(primary)}</span>
+          ${subParts.length ? `<span class="ws-bind-item-sub">${escapeHtml(subParts.join(' · '))}</span>` : ''}
+        </span>
+        ${isAct ? '<span class="ws-bind-check">✓</span>' : ''}
+      </button>`);
+    }
+  }
+
+  menuEl.innerHTML = rows.join('');
+  menuEl.querySelectorAll('[data-bind-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.bindMode;
+      const windowKey = btn.dataset.bindWindow || null;
+      const workspaceId = btn.dataset.bindWorkspace || null;
+      void selectPanelBinding({ mode, ...(windowKey ? { windowKey } : {}), ...(workspaceId ? { workspaceId } : {}) });
+    });
+  });
+}
+
+async function openBindingMenu() {
+  if (!state.bindingMenu) return;
+  if (state.bindingMenu.open) {
+    closeBindingMenu();
+    return;
+  }
+  state.bindingMenu.open = true;
+  state.bindingMenu.loading = true;
+  state.bindingMenu.error = null;
+  const triggerEl = $('ws-meta');
+  if (triggerEl && typeof triggerEl.setAttribute === 'function') {
+    triggerEl.setAttribute('aria-expanded', 'true');
+  }
+  renderBindingMenu();
+  try {
+    const res = await window.orca.plugin.request('panel.getWindowBinding', { force: true });
+    if (!state.bindingMenu.open) return;
+    if (res && res.binding) applyPanelBindingMeta({ binding: res.binding, windowCount: Array.isArray(res.windows) ? res.windows.length : state.windowCount });
+    state.bindingMenu.loading = false;
+    state.bindingMenu.multiWindowSupported = Boolean(res && res.multiWindowSupported);
+    state.bindingMenu.windows = Array.isArray(res && res.windows) ? res.windows : [];
+    state.bindingMenu.workspaces = Array.isArray(res && res.workspaces) ? res.workspaces : [];
+    renderHeader();
+    renderBindingMenu();
+  } catch (err) {
+    if (!state.bindingMenu.open) return;
+    state.bindingMenu.loading = false;
+    state.bindingMenu.error = err instanceof Error ? err.message : String(err);
+    renderBindingMenu();
+  }
+}
+
+async function selectPanelBinding(input) {
+  closeBindingMenu();
+  try {
+    const nextStatus = await window.orca.plugin.request('panel.setWindowBinding', input);
+    if (nextStatus) {
+      applyPanelBindingMeta(nextStatus);
+      renderHeader();
+    }
+  } catch (err) {
+    state.notice = err instanceof Error ? err.message : String(err);
+    renderBody();
+  }
 }
 
 function renderHeader() {
@@ -175,6 +364,31 @@ function renderHeader() {
       rem.textContent = '';
       rem.hidden = true;
     }
+  }
+  const bindBadge = $('ws-bind-badge');
+  const bindCaret = $('ws-bind-caret');
+  const bindMode = (state.panelBinding && state.panelBinding.mode) || 'main';
+  if (bindBadge) {
+    if (bindMode === 'window') {
+      bindBadge.textContent = tr('窗口', 'Win');
+      bindBadge.className = 'pill ws-bind-badge is-window';
+      bindBadge.hidden = false;
+    } else if (bindMode === 'workspace') {
+      bindBadge.textContent = tr('固定', 'Pin');
+      bindBadge.className = 'pill ws-bind-badge is-pinned';
+      bindBadge.hidden = false;
+    } else if (state.windowCount > 1) {
+      bindBadge.textContent = tr('主窗口', 'Main');
+      bindBadge.className = 'pill ws-bind-badge is-main';
+      bindBadge.hidden = false;
+    } else {
+      bindBadge.textContent = '';
+      bindBadge.className = 'pill ws-bind-badge';
+      bindBadge.hidden = true;
+    }
+  }
+  if (bindCaret) {
+    bindCaret.hidden = !(state.windowCount > 1 || bindMode === 'window' || bindMode === 'workspace');
   }
   const wsMetaEl = $('ws-meta');
   if (wsMetaEl) {
@@ -776,19 +990,30 @@ function schedulePersistSnapshot() {
   if (persistSnapshotTimer) clearTimeout(persistSnapshotTimer);
   persistSnapshotTimer = setTimeout(() => {
     persistSnapshotTimer = null;
-    try {
-      if (!window.orca || !window.orca.storage || typeof window.orca.storage.set !== 'function') return;
-      const curPath = getCurrentWsPath();
-      if (!curPath) return;
-      const next = { ...(persistedSnapshots || {}) };
-      next[curPath] = buildPersistableSnapshot();
-      const entries = Object.entries(next)
-        .filter(([, v]) => v && typeof v.savedAt === 'number' && Date.now() - v.savedAt <= SNAPSHOT_TTL_MS)
-        .sort((a, b) => (b[1].savedAt || 0) - (a[1].savedAt || 0))
-        .slice(0, MAX_STORED_WORKSPACES);
-      persistedSnapshots = Object.fromEntries(entries);
-      void window.orca.storage.set(SNAPSHOT_STORAGE_KEY, persistedSnapshots).catch(() => {});
-    } catch {}
+    void (async () => {
+      try {
+        if (!window.orca || !window.orca.storage || typeof window.orca.storage.set !== 'function') return;
+        const curPath = getCurrentWsPath();
+        if (!curPath) return;
+        let latestStored = persistedSnapshots || {};
+        if (typeof window.orca.storage.get === 'function') {
+          try {
+            const fresh = await window.orca.storage.get(SNAPSHOT_STORAGE_KEY);
+            if (fresh && typeof fresh === 'object' && !Array.isArray(fresh)) {
+              latestStored = fresh;
+            }
+          } catch {}
+        }
+        const next = { ...latestStored, ...(persistedSnapshots || {}) };
+        next[curPath] = buildPersistableSnapshot();
+        const entries = Object.entries(next)
+          .filter(([, v]) => v && typeof v.savedAt === 'number' && Date.now() - v.savedAt <= SNAPSHOT_TTL_MS)
+          .sort((a, b) => (b[1].savedAt || 0) - (a[1].savedAt || 0))
+          .slice(0, MAX_STORED_WORKSPACES);
+        persistedSnapshots = Object.fromEntries(entries);
+        await window.orca.storage.set(SNAPSHOT_STORAGE_KEY, persistedSnapshots);
+      } catch {}
+    })();
   }, 800);
 }
 
@@ -803,11 +1028,15 @@ function cancelIdlePrefetch() {
 function scheduleIdlePrefetch(wsPath) {
   if (!wsPath || !state.status || state.status.state !== 'connected') return;
   cancelIdlePrefetch();
+  // In multi-window mode, keep inactive tabs strictly lazy-loaded on click to preserve
+  // Orca's shared per-plugin panel request rate limit (120 req / 10s across all windows).
+  if (state.windowCount > 1) return;
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
   const gen = prefetchGen;
   prefetchTimer = setTimeout(() => {
     prefetchTimer = null;
     void runIdlePrefetch(wsPath, gen);
-  }, 180);
+  }, 600);
 }
 
 async function prefetchOneTab(tabId, wsPath, gen) {
@@ -1345,14 +1574,22 @@ async function refreshAll(force = false, opts = {}) {
       let boot;
       let nextStatus = opts.status;
       if (!nextStatus) {
+        const vis = getPanelVisibilityFlags();
         try {
-          boot = await window.orca.plugin.request('panel.bootstrap', { tab: state.tab });
+          boot = await callPluginRequestWithRetry('panel.bootstrap', {
+            tab: state.tab,
+            visible: vis.visible,
+            ...(typeof vis.focused === 'boolean' ? { focused: vis.focused } : {}),
+          });
         } catch {
           // Older workers only expose panel.status.
         }
         if (myRefreshSeq !== refreshSeq) return;
         try {
-          nextStatus = boot?.status || await window.orca.plugin.request('panel.status');
+          nextStatus = boot?.status || await callPluginRequestWithRetry('panel.status', {
+            visible: vis.visible,
+            ...(typeof vis.focused === 'boolean' ? { focused: vis.focused } : {}),
+          });
         } catch (err) {
           if (myRefreshSeq !== refreshSeq) return;
           state.error = err instanceof Error ? err.message : String(err);
@@ -1373,6 +1610,7 @@ async function refreshAll(force = false, opts = {}) {
       state.workspacePending = false;
       state.error = null;
       state.status = nextStatus;
+      applyPanelBindingMeta(nextStatus);
       if (boot?.status) bootstrapFresh = applyBootstrapSnapshot(boot, force);
     }
     const wsPath = (state.status && state.status.workspace && state.status.workspace.path) || '';
@@ -1716,6 +1954,8 @@ document.addEventListener('keydown', (e) => {
     closeActivityDrawer();
   } else if (e.key === 'Escape' && state.cmdBar.open) {
     closeCommandBar();
+  } else if (e.key === 'Escape' && state.bindingMenu && state.bindingMenu.open) {
+    closeBindingMenu();
   } else if (e.key === 'Escape' && state.kbTopicDropdownOpen) {
     state.kbTopicDropdownOpen = false;
     state.kbTopicFilter = '';
@@ -1724,7 +1964,27 @@ document.addEventListener('keydown', (e) => {
     closeAllSkillActionMenus(null);
   }
 });
+const wsMetaTrigger = $('ws-meta');
+if (wsMetaTrigger) {
+  wsMetaTrigger.addEventListener('click', (e) => {
+    e.stopPropagation();
+    void openBindingMenu();
+  });
+  wsMetaTrigger.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      void openBindingMenu();
+    }
+  });
+}
 document.addEventListener('click', (e) => {
+  if (state.bindingMenu && state.bindingMenu.open) {
+    const bindMenu = $('ws-bind-menu');
+    const bindBtn = $('ws-meta');
+    const inMenu = bindMenu && typeof bindMenu.contains === 'function' && e.target && bindMenu.contains(e.target);
+    const inBtn = bindBtn && typeof bindBtn.contains === 'function' && e.target && bindBtn.contains(e.target);
+    if (!inMenu && !inBtn) closeBindingMenu();
+  }
   if (typeof document.querySelectorAll === 'function') {
     const insideSkillMenu = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-skill-menu]') : null;
     if (!insideSkillMenu) closeAllSkillActionMenus(null);
@@ -1926,7 +2186,22 @@ window.orca.plugin.on('backend.status', (next) => {
     }
     return;
   }
+  const prevConnected = Boolean(state.status && state.status.state === 'connected');
+  const prevWsId = getCurrentWsId();
+  const prevWsPath = getCurrentWsPath();
+  const prevHostId = (state.status && state.status.workspace && state.status.workspace.hostId) || 'local';
+  const nextWsObj = next && next.workspace;
+  const isBindingOnlyConnectedUpdate = Boolean(
+    prevConnected
+    && next && next.state === 'connected'
+    && !state.switchingWorkspace
+    && nextWsObj
+    && nextWsObj.workspaceId && nextWsObj.workspaceId === prevWsId
+    && nextWsObj.path && normalizeWsPathForCompare(nextWsObj.path) === normalizeWsPathForCompare(prevWsPath)
+    && ((nextWsObj.hostId || 'local') === prevHostId)
+  );
   state.status = next;
+  applyPanelBindingMeta(next);
   if (next && next.workspace) {
     if (next.workspace.workspaceId) activeWsId = next.workspace.workspaceId;
     if (next.workspace.path) activeWsPath = next.workspace.path;
@@ -1940,13 +2215,19 @@ window.orca.plugin.on('backend.status', (next) => {
     state.loading = false;
   }
   renderHeader();
-  renderBody();
+  if (!isBindingOnlyConnectedUpdate) {
+    renderBody();
+  }
 });
 
 if (window.orca && typeof window.orca.on === 'function') {
   try {
     window.orca.on('workspace.changed', (payload) => {
       if (state.autoFollowWorkspace === false) return;
+      // Gate direct host workspace.changed broadcast (Q3 Option A):
+      // Only main-bound panels accept optimistic main-window host events;
+      // pending / split-window / pinned panels wait for targeted Worker events.
+      if (!state.panelBinding || state.panelBinding.mode !== 'main') return;
       const ctx = payload && typeof payload === 'object' ? payload.context : null;
       const nextId = ctx && typeof ctx.workspaceId === 'string' ? ctx.workspaceId : '';
       const curId = getCurrentWsId();
@@ -1978,17 +2259,90 @@ if (window.orca && typeof window.orca.on === 'function') {
 }
 
 window.orca.plugin.on('workspace.agent', onTerminalAgentStatus);
+let lastVisibilityReportAt = 0;
+let pointerVisibilityTimer = null;
+function reportPanelVisibilityToWorker(opts = {}) {
+  if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') return;
+  const now = Date.now();
+  const minInterval = typeof opts.throttleMs === 'number'
+    ? opts.throttleMs
+    : (opts.throttle ? 1200 : 0);
+  if (minInterval > 0 && now - lastVisibilityReportAt < minInterval) return;
+  lastVisibilityReportAt = now;
+  const vis = getPanelVisibilityFlags();
+  const payload = {
+    visible: typeof opts.visible === 'boolean' ? opts.visible : vis.visible,
+    ...(typeof opts.focused === 'boolean' ? { focused: opts.focused } : (typeof vis.focused === 'boolean' ? { focused: vis.focused } : {})),
+    ...(opts.userAction ? { userAction: true } : {}),
+  };
+  void window.orca.plugin.request('panel.reportVisibility', payload, { timeoutMs: 5000 }).then((res) => {
+    if (res && typeof res === 'object') {
+      applyPanelBindingMeta(res);
+      renderHeader();
+    }
+  }).catch(() => {});
+}
 document.addEventListener('visibilitychange', () => {
   if (terminalViewVisible()) startTerminalMonitor();
   else stopTerminalMonitor();
+  reportPanelVisibilityToWorker({ visible: document.visibilityState !== 'hidden' });
 });
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('pagehide', () => {
+    if (pointerVisibilityTimer) {
+      clearTimeout(pointerVisibilityTimer);
+      pointerVisibilityTimer = null;
+    }
+    reportPanelVisibilityToWorker({ visible: false });
+  });
+  window.addEventListener('focus', () => {
+    const mode = state.panelBinding && state.panelBinding.mode;
+    if (mode === 'window' || mode === 'main') {
+      const throttleMs = (mode === 'window' || state.windowCount > 1) ? 1000 : 5000;
+      reportPanelVisibilityToWorker({ visible: true, focused: true, userAction: true, throttleMs });
+    }
+  });
+}
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('pointerdown', () => {
+    const mode = state.panelBinding && state.panelBinding.mode;
+    if (mode !== 'window' && mode !== 'main') return;
+    if (pointerVisibilityTimer) clearTimeout(pointerVisibilityTimer);
+    // Wait briefly so Electron finishes updating OS window focus before querying `orca window list`.
+    pointerVisibilityTimer = setTimeout(() => {
+      pointerVisibilityTimer = null;
+      const throttleMs = (mode === 'window' || state.windowCount > 1) ? 1000 : 5000;
+      reportPanelVisibilityToWorker({ visible: true, focused: true, userAction: true, throttleMs });
+    }, 70);
+  }, { capture: true, passive: true });
+}
 window.orca.plugin.on('workspace.switched', (nextWs) => {
   clearWsSwitchFallbackTimer();
+  applyPanelBindingMeta(nextWs);
   const nextId = (nextWs && nextWs.workspaceId) || '';
   const nextPath = (nextWs && nextWs.path) || '';
   if (nextId && nextPath) {
     workspaceIdToPath.set(nextId, nextPath);
     workspaceMetaCache.set(nextId, { ...nextWs });
+  }
+  const curHostId = (state.status && state.status.workspace && state.status.workspace.hostId) || 'local';
+  const nextHostId = (nextWs && nextWs.hostId) || 'local';
+  const sameConnectedWorkspace = Boolean(
+    !state.workspacePending
+    && !state.switchingWorkspace
+    && state.status && state.status.state === 'connected'
+    && nextWs && !nextWs.remoteReason
+    && nextId && nextId === getCurrentWsId()
+    && nextPath && normalizeWsPathForCompare(nextPath) === normalizeWsPathForCompare(getCurrentWsPath())
+    && nextHostId === curHostId
+  );
+  if (sameConnectedWorkspace) {
+    state.status = {
+      ...state.status,
+      workspace: { ...state.status.workspace, ...nextWs },
+    };
+    renderHeader();
+    return;
   }
   const alreadyPrepared = Boolean(state.switchingWorkspace && nextId && activeWsId === nextId
     && (!activeWsPath || normalizeWsPathForCompare(activeWsPath) === normalizeWsPathForCompare(nextPath))

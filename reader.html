@@ -100,7 +100,121 @@ align-items: center;
 gap: 6px;
 min-width: 0;
 flex: 1;
-cursor: default;
+cursor: pointer;
+padding: 2px 5px;
+margin: -2px -5px;
+border-radius: var(--r-ctrl);
+transition: background 120ms ease;
+}
+.ws-meta:hover {
+background: color-mix(in srgb, var(--muted) 72%, transparent);
+}
+.ws-meta:focus-visible {
+outline: 2px solid var(--ring);
+outline-offset: 1px;
+}
+.ws-bind-badge {
+color: color-mix(in srgb, var(--primary) 88%, var(--fg) 12%);
+background: color-mix(in srgb, var(--primary) 12%, var(--muted) 88%);
+border: 1px solid color-mix(in srgb, var(--primary) 26%, var(--border) 74%);
+font-family: var(--font-sans);
+font-weight: 500;
+font-size: 10px;
+padding: 1px 5px;
+}
+.ws-bind-badge.is-main {
+color: var(--muted-fg);
+background: var(--muted);
+border-color: var(--border);
+}
+.ws-bind-caret {
+color: var(--muted-fg);
+font-size: 10px;
+line-height: 1;
+flex-shrink: 0;
+margin-left: -2px;
+}
+.ws-bind-menu {
+position: absolute;
+top: calc(100% + 4px);
+left: 10px;
+right: 10px;
+max-width: 340px;
+max-height: min(360px, 70vh);
+overflow-y: auto;
+z-index: 60;
+background: var(--surface-float);
+color: var(--popover-fg);
+border: 1px solid var(--border-float);
+border-radius: var(--r-panel);
+box-shadow: 0 12px 30px rgba(0, 0, 0, 0.32);
+padding: 6px;
+}
+.ws-bind-section {
+padding: 4px 6px 2px;
+font-size: 10.5px;
+font-weight: 600;
+color: var(--muted-fg);
+letter-spacing: 0.02em;
+}
+.ws-bind-divider {
+height: 1px;
+background: var(--border);
+margin: 5px 2px;
+}
+.ws-bind-item {
+width: 100%;
+appearance: none;
+border: 0;
+background: transparent;
+color: var(--popover-fg);
+text-align: left;
+font: inherit;
+font-size: 11.5px;
+padding: 6px 8px;
+border-radius: var(--r-ctrl);
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 8px;
+cursor: pointer;
+}
+.ws-bind-item:hover {
+background: var(--accent);
+}
+.ws-bind-item.active {
+background: color-mix(in srgb, var(--primary) 14%, var(--accent) 86%);
+font-weight: 600;
+}
+.ws-bind-item-main {
+min-width: 0;
+display: flex;
+flex-direction: column;
+gap: 1px;
+}
+.ws-bind-item-title {
+overflow: hidden;
+text-overflow: ellipsis;
+white-space: nowrap;
+}
+.ws-bind-item-sub {
+font-size: 10.5px;
+color: var(--muted-fg);
+overflow: hidden;
+text-overflow: ellipsis;
+white-space: nowrap;
+font-family: var(--font-mono);
+}
+.ws-bind-check {
+flex-shrink: 0;
+font-size: 11px;
+color: var(--ok);
+}
+.ws-bind-empty {
+padding: 8px;
+font-size: 11px;
+color: var(--muted-fg);
+text-align: center;
 }
 .topbar-actions {
 display: flex;
@@ -4918,13 +5032,32 @@ const LONG_API_PATHS = new Set([
 '/api/v1/sessions/managed/turn',
 '/api/v1/code/rebuild',
 ]);
+function isPanelRateLimitError(err) {
+if (!err) return false;
+if (typeof err === 'object' && err.code === 'rate_limited') return true;
+const msg = err instanceof Error ? err.message : String(err);
+return /too many panel requests|rate_limited/i.test(msg);
+}
+async function callPluginRequestWithRetry(name, payload, options) {
+const maxRetries = 2;
+for (let attempt = 0; ; attempt += 1) {
+try {
+return await window.orca.plugin.request(name, payload, options);
+} catch (err) {
+if (attempt >= maxRetries || !isPanelRateLimitError(err)) throw err;
+const baseDelay = attempt === 0 ? 900 : 1800;
+const jitter = Math.floor(Math.random() * 250);
+await new Promise((r) => setTimeout(r, baseDelay + jitter));
+}
+}
+}
 async function requestPanelData(name, payload, options) {
-const reply = await window.orca.plugin.request(name, payload, options);
+const reply = await callPluginRequestWithRetry(name, payload, options);
 if (!reply || !reply.transfer) return reply;
 const parts = [reply.json];
 let offset = reply.json.length;
 while (offset < reply.length) {
-const part = await window.orca.plugin.request('panel.readChunk', { transfer: reply.transfer, offset });
+const part = await callPluginRequestWithRetry('panel.readChunk', { transfer: reply.transfer, offset });
 if (part.offset !== offset || !part.json || offset + part.json.length > reply.length) {
 throw new Error(tr('响应分块不完整，请刷新', 'Incomplete response. Please refresh.'));
 }
@@ -6740,7 +6873,12 @@ translations: readerState.translations,
 function sendPreviewHeartbeat() {
 if (!readerState.previewPath || readerCleanupSent) return;
 if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') return;
-void window.orca.plugin.request('panel.previewHeartbeat', { path: readerState.previewPath }, { timeoutMs: 5000 }).catch(() => {});
+const wsPath = (readerState.mediaScope && readerState.mediaScope.path) || '';
+void window.orca.plugin.request(
+'panel.previewHeartbeat',
+{ path: readerState.previewPath, ...(wsPath ? { workspacePath: wsPath } : {}) },
+{ timeoutMs: 5000 },
+).catch(() => {});
 }
 function startPreviewHeartbeat(previewPath) {
 const clean = String(previewPath || '').trim();
@@ -6760,7 +6898,12 @@ readerHeartbeatTimer = null;
 }
 if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') return;
 try {
-void window.orca.plugin.request('panel.cleanupPreview', { path: readerState.previewPath }, { timeoutMs: 3000 }).catch(() => {});
+const wsPath = (readerState.mediaScope && readerState.mediaScope.path) || '';
+void window.orca.plugin.request(
+'panel.cleanupPreview',
+{ path: readerState.previewPath, ...(wsPath ? { workspacePath: wsPath } : {}) },
+{ timeoutMs: 3000 },
+).catch(() => {});
 } catch {}
 }
 function applyEntryToReader(entry, opts = {}) {
@@ -7225,7 +7368,13 @@ if (sourceBtn) {
 sourceBtn.addEventListener('click', () => {
 if (!readerState.sourcePath) return;
 if (window.orca && window.orca.plugin && typeof window.orca.plugin.request === 'function') {
-void window.orca.plugin.request('panel.openFile', { path: readerState.sourcePath }).catch(() => {});
+const wsId = (readerState.mediaScope && readerState.mediaScope.workspaceId) || '';
+const wsPath = (readerState.mediaScope && readerState.mediaScope.path) || '';
+void window.orca.plugin.request('panel.openFile', {
+path: readerState.sourcePath,
+...(wsId ? { workspaceId: wsId } : {}),
+...(wsPath ? { workspacePath: wsPath } : {}),
+}).catch(() => {});
 }
 });
 }
@@ -7234,9 +7383,13 @@ if (locateBtn) {
 locateBtn.addEventListener('click', () => {
 if (!readerState.kbId) return;
 if (window.orca && window.orca.plugin && typeof window.orca.plugin.request === 'function') {
+const wsId = (readerState.mediaScope && readerState.mediaScope.workspaceId) || '';
+const wsPath = (readerState.mediaScope && readerState.mediaScope.path) || '';
 void window.orca.plugin.request('panel.focusKb', {
 id: readerState.kbId,
 scope: readerState.kbScope || 'local',
+...(wsId ? { workspaceId: wsId } : {}),
+...(wsPath ? { workspacePath: wsPath } : {}),
 }).catch(() => {});
 }
 });
@@ -7275,9 +7428,13 @@ return;
 }
 }
 if (window.orca && window.orca.plugin && typeof window.orca.plugin.request === 'function') {
+const wsId = (readerState.mediaScope && readerState.mediaScope.workspaceId) || '';
+const wsPath = (readerState.mediaScope && readerState.mediaScope.path) || '';
 void window.orca.plugin.request('panel.openFile', {
 path: target,
 basePath: readerState.sourcePath || '',
+...(wsId ? { workspaceId: wsId } : {}),
+...(wsPath ? { workspacePath: wsPath } : {}),
 }).then((res) => {
 if (res && !res.opened && res.reason) {
 readerState.translateError = res.reason;

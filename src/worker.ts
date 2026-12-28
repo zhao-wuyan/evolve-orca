@@ -28,6 +28,8 @@ import type {
   OrcaAgentsListResponse,
   OrcaInstalledAgent,
   PanelActionResult,
+  PanelBindingOptionsResponse,
+  PanelBindingState,
   PanelBootstrapFreshFlags,
   PanelBootstrapPayload,
   PanelBootstrapSnapshot,
@@ -35,14 +37,17 @@ import type {
   PanelProxyRequest,
   PanelTransfer,
   PanelTasksSnapshot,
+  PanelWorkspaceOption,
   ReadRichAssetResponse,
   RemoteIntegrationRequest,
+  ReportPanelVisibilityResponse,
   AgyInstall,
   ReadRunFileInput,
   ReadRunFileResponse,
   RemoteTransportKind,
   SendAgentMessageInput,
   SendAgentMessageResponse,
+  SetPanelBindingInput,
   TaskResultSummary,
   TaskSnapshot,
   TranslateTextInput,
@@ -80,6 +85,16 @@ import {
   type OrcaRemoteWorktreeRow,
   type RemoteBackendClient,
 } from './remote-transport'
+import {
+  buildOrcaWindowOptions,
+  formatWorkspaceRowDisplayLabel,
+  matchWindowWorkspaceRow,
+  normalizePathForWindowMatch,
+  PanelBindingManager,
+  parseOrcaWindowListOutput,
+  parseWindowWorkspaceKey,
+  type OrcaWindowSnapshot,
+} from './window-binding'
 
 const PANEL_TOKEN_ENV = 'EVOLVE_PANEL_TOKEN'
 const STARTUP_TIMEOUT_MS = 15_000
@@ -309,8 +324,11 @@ export function resolveBackgroundStepTimeoutMs(root: string | null | undefined, 
 }
 
 function getTasksSnapshot(root: string | null | undefined): PanelTasksSnapshot {
+  const filteredTasks = root
+    ? trackedTasks.filter((t) => !t.cwd || sameWorkspaceRoot(t.cwd, root))
+    : trackedTasks
   return {
-    tasks: trackedTasks.map((t) => ({ ...t, logs: [...t.logs] })),
+    tasks: filteredTasks.map((t) => ({ ...t, logs: [...t.logs] })),
     externalLocks: inspectExternalWorkerLocks(root),
     modelContext: readActiveModelSummary(root),
   }
@@ -350,9 +368,10 @@ function recordTaskStart(init: Omit<TaskSnapshot, 'id' | 'status' | 'startedAt' 
 
 function emitTaskSnapshot(orca: OrcaWorkerApi, root?: string | null): void {
   try {
-    orca.panels.post('panel.event', {
+    const targetRoot = root ?? activeWorkspace.path
+    postToRootPanels(orca, targetRoot, 'panel.event', {
       event: 'task',
-      data: getTasksSnapshot(root ?? activeWorkspace.path),
+      data: getTasksSnapshot(targetRoot),
     })
   } catch {
     // ignore panel post failures during shutdown
@@ -589,12 +608,23 @@ function readBootstrapEntry(backend: RunningBackend, pathAndQs: string, now: num
   return { data: entry.response.data, fresh }
 }
 
+function isSamePanelWorkspace(
+  a: WorkspaceSnapshot | null | undefined,
+  b: WorkspaceSnapshot | null | undefined,
+): boolean {
+  if (!a || !b) return false
+  if ((a.remoteReason ?? null) !== (b.remoteReason ?? null)) return false
+  if (a.workspaceId !== b.workspaceId) return false
+  if (!sameWorkspaceRoot(a.path, b.path)) return false
+  return computeBackendHostKey(a) === computeBackendHostKey(b)
+}
+
 // Keep the cold start independent of other tabs. An oversized cache entry stays in
 // the GET cache for the chunk-aware panel.request, never marked fresh here.
-function collectWorkspaceBootstrap(backend: RunningBackend, tab = 'triage') {
+function collectWorkspaceBootstrap(backend: RunningBackend, tab = 'triage', targetWs: WorkspaceSnapshot = activeWorkspace) {
   const snapshot: PanelBootstrapSnapshot = {}
   const fresh: PanelBootstrapFreshFlags = {}
-  if (!isWorkspaceBackendAligned(backend, activeWorkspace)) {
+  if (!isWorkspaceBackendAligned(backend, targetWs)) {
     return { snapshot, fresh }
   }
   const now = Date.now()
@@ -755,7 +785,8 @@ async function syncStatusBar(
   overviewData?: { counts?: TriageCountsSnapshot } | null,
 ): Promise<StatusBarPayload> {
   let counts = overviewData?.counts ?? null
-  const connected = isWorkspaceBackendAligned(activeBackend, activeWorkspace)
+  const mainBackend = getAlignedBackendForWorkspace(activeWorkspace)
+  const connected = Boolean(mainBackend)
   if (!connected) {
     counts = null
   }
@@ -766,9 +797,9 @@ async function syncStatusBar(
       statusBarFallbackTimer = null
     }
   }
-  if (connected && !counts && activeBackend) {
+  if (connected && !counts && mainBackend) {
     try {
-      const res = await fetchBackendGet(activeBackend, '/api/v1/overview', '', 5_000, false)
+      const res = await fetchBackendGet(mainBackend, '/api/v1/overview', '', 5_000, false)
       if (res.status >= 200 && res.status < 300 && res.data && typeof res.data === 'object') {
         counts = (res.data as { counts?: TriageCountsSnapshot }).counts ?? null
         lastOverviewSyncedAt = Date.now()
@@ -794,6 +825,7 @@ interface RunningBackend {
   remote?: RemoteBackendClient | null
   transport: RemoteTransportKind
   hostKey: string
+  poolKey: string
   url: string | null
   token: string
   root: string
@@ -804,6 +836,9 @@ interface RunningBackend {
   sseReconnectTimer?: ReturnType<typeof setTimeout> | null
   stopEventStream?: (() => void) | null
   idleTimer?: ReturnType<typeof setTimeout> | null
+  pendingRoot?: string | null
+  selectPromise?: Promise<void> | null
+  remoteMutex?: Promise<void>
   lastUsedAt: number
   aliveCheckedAt?: number
   aliveProbe?: Promise<boolean>
@@ -895,14 +930,130 @@ export interface CachedRemoteWorkspaceEntry {
 let activeBackend: RunningBackend | null = null
 const backendPool = new Map<string, RunningBackend>()
 const startPromisesByHost = new Map<string, Promise<RunningBackend>>()
-let pendingBackendRoot: string | null = null
-let workspaceSelectPromise: Promise<void> | null = null
 let activeWorkspace: WorkspaceSnapshot = emptyWorkspace()
 let activationEpoch = 0
 let remoteTransportPrefsCache: Record<string, PersistedRemoteTransportPref> | null = null
 let remoteWorkspaceIndexCache: Record<string, CachedRemoteWorkspaceEntry> | null = null
 const hostFailureCache = new Map<string, CachedHostFailure>()
 let persistedHostFailuresLoad: Promise<void> | undefined
+
+const panelBindings = new PanelBindingManager()
+const WINDOW_LIST_CACHE_TTL_MS = 1_500
+const WINDOW_POLL_INTERVAL_MS = 2_500
+let lastKnownWindows: OrcaWindowSnapshot[] = []
+let lastKnownWindowsAt = 0
+let windowListInFlight: Promise<OrcaWindowSnapshot[] | null> | null = null
+let windowPollTimer: ReturnType<typeof setInterval> | null = null
+let windowPollInFlight = false
+let orcaWindowListOverride: ((force: boolean, signal?: AbortSignal) => Promise<OrcaWindowSnapshot[] | null>) | null = null
+
+export function setOrcaWindowListProviderForTest(
+  provider: ((force: boolean, signal?: AbortSignal) => Promise<OrcaWindowSnapshot[] | null>) | null,
+): void {
+  orcaWindowListOverride = provider
+  lastKnownWindows = []
+  lastKnownWindowsAt = 0
+  windowListInFlight = null
+}
+
+function getKnownWindowCount(): number {
+  return lastKnownWindows.length
+}
+
+function postToPanels(
+  orca: OrcaWorkerApi,
+  panelIds: readonly string[],
+  event: 'backend.status' | 'panel.event' | 'workspace.switched' | 'workspace.agent' | 'panel.command',
+  payload: unknown,
+): void {
+  for (const id of panelIds) {
+    try {
+      ;(orca.panels.post as (e: string, p: unknown, o?: { panel?: string }) => void)(event, payload, { panel: id })
+    } catch {
+      // ignore panel post failures for closed frames
+    }
+  }
+}
+
+function postToMainPanels(
+  orca: OrcaWorkerApi,
+  event: 'backend.status' | 'panel.event' | 'workspace.switched' | 'workspace.agent' | 'panel.command',
+  payload: unknown,
+): void {
+  if (panelBindings.listPanels().length === 0) {
+    try {
+      ;(orca.panels.post as (e: string, p: unknown) => void)(event, payload)
+    } catch {
+      // ignore
+    }
+    return
+  }
+  const mainIds = panelBindings.getActivePanelIdsForMode('main')
+  postToPanels(orca, mainIds, event, payload)
+}
+
+function postToRootPanels(
+  orca: OrcaWorkerApi,
+  root: string | null | undefined,
+  event: 'backend.status' | 'panel.event' | 'workspace.switched' | 'workspace.agent' | 'panel.command',
+  payload: unknown,
+): void {
+  if (panelBindings.listPanels().length === 0) {
+    try {
+      ;(orca.panels.post as (e: string, p: unknown) => void)(event, payload)
+    } catch {
+      // ignore
+    }
+    return
+  }
+  const targetIds = panelBindings.getPanelIdsMatchingWorkspaceRoot(root, activeWorkspace, sameWorkspaceRoot)
+  postToPanels(orca, targetIds, event, payload)
+}
+
+function getAlignedBackendForWorkspace(ws: WorkspaceSnapshot, explicitRoot?: string): RunningBackend | null {
+  const poolKey = computeBackendPoolKey(ws, explicitRoot)
+  const pooled = backendPool.get(poolKey)
+  if (isWorkspaceBackendAligned(pooled, ws, explicitRoot)) return pooled
+  if (isWorkspaceBackendAligned(activeBackend, ws, explicitRoot)) return activeBackend
+  return null
+}
+
+function isBackendActivelyReferenced(backend: RunningBackend): boolean {
+  if (backend.stopped) return false
+  if (panelBindings.listPanels().length === 0) {
+    return activeBackend === backend
+  }
+  if (backend.remote) {
+    // Remote backend is referenced if any visible panel uses this hostKey
+    const now = Date.now()
+    for (const rec of panelBindings.listPanels()) {
+      if (!rec.visible && now - rec.lastSeenAt > 2 * 60_000) continue
+      const ws = rec.binding.mode === 'main' ? activeWorkspace : rec.workspace
+      if (ws && computeBackendHostKey(ws) === backend.hostKey) return true
+    }
+    return false
+  }
+  return panelBindings.isWorkspaceRootActivelyReferenced(backend.root, activeWorkspace, sameWorkspaceRoot)
+}
+
+function withRemoteBackendLock<T>(backend: RunningBackend, fn: () => Promise<T>): Promise<T> {
+  if (!backend.remote) return fn()
+  const prev = backend.remoteMutex ?? Promise.resolve()
+  let release!: () => void
+  const next = new Promise<void>((resolveLock) => {
+    release = resolveLock
+  })
+  backend.remoteMutex = prev.then(() => next, () => next)
+  return prev
+    .catch(() => undefined)
+    .then(async () => {
+      try {
+        return await fn()
+      } finally {
+        release()
+      }
+    })
+}
 
 function emptyWorkspace(): WorkspaceSnapshot {
   return {
@@ -954,9 +1105,15 @@ export function effectiveBackendTargetRoot(ws: Pick<WorkspaceSnapshot, 'path' | 
   return ws.path
 }
 
-function isWorkspaceBackendAligned(backend: RunningBackend | null | undefined, ws: WorkspaceSnapshot): backend is RunningBackend {
+function isWorkspaceBackendAligned(
+  backend: RunningBackend | null | undefined,
+  ws: WorkspaceSnapshot,
+  explicitRoot?: string,
+): backend is RunningBackend {
   if (!isBackendAlive(backend)) return false
-  const expectedRoot = effectiveBackendTargetRoot(ws)
+  const expectedRoot = explicitRoot
+    ? (ws.hostKind === 'wsl' ? (parseWslUncPath(explicitRoot)?.linuxPath ?? explicitRoot) : explicitRoot)
+    : effectiveBackendTargetRoot(ws)
   if (!expectedRoot) return false
   return backend.hostKey === computeBackendHostKey(ws) && sameWorkspaceRoot(backend.root, expectedRoot)
 }
@@ -992,6 +1149,14 @@ function computeBackendHostKey(ws: WorkspaceSnapshot): string {
     return `remote:${ws.hostId}`
   }
   return 'local'
+}
+
+function computeBackendPoolKey(ws: WorkspaceSnapshot, explicitRoot?: string): string {
+  const hostKey = computeBackendHostKey(ws)
+  if (hostKey !== 'local') return hostKey
+  const root = explicitRoot ?? ws.path
+  const norm = normalizePathForWindowMatch(root)
+  return norm ? `local:${norm}` : 'local'
 }
 
 function remoteEnvCliArgs(ws: Pick<WorkspaceSnapshot, 'environmentId'> | null | undefined): string[] {
@@ -2325,6 +2490,524 @@ async function getFocusedWorkspace(orca: OrcaWorkerApi, force = false): Promise<
   return next
 }
 
+async function listOrcaWindows(
+  _orca: OrcaWorkerApi,
+  force = false,
+  signal?: AbortSignal,
+): Promise<OrcaWindowSnapshot[] | null> {
+  if (orcaWindowListOverride) {
+    const res = await orcaWindowListOverride(force, signal)
+    if (res) {
+      lastKnownWindows = res
+      lastKnownWindowsAt = Date.now()
+    }
+    return res
+  }
+  if (process.env.NODE_TEST_CONTEXT) {
+    return null
+  }
+  if (!force && lastKnownWindowsAt > 0 && Date.now() - lastKnownWindowsAt < WINDOW_LIST_CACHE_TTL_MS) {
+    return lastKnownWindows
+  }
+  if (!force && windowListInFlight) {
+    return raceWithAbortSignal(windowListInFlight, signal)
+  }
+  const flight = (async (): Promise<OrcaWindowSnapshot[] | null> => {
+    try {
+      const run = await runLocalOrcaCli(['window', 'list', '--json'], 4_000)
+      if (run.exitCode !== 0) return null
+      const parsed = parseOrcaWindowListOutput(run.stdout)
+      if (!parsed) return null
+      lastKnownWindows = parsed
+      lastKnownWindowsAt = Date.now()
+      return parsed
+    } catch {
+      return null
+    }
+  })()
+  windowListInFlight = flight
+  const clearFlight = () => {
+    if (windowListInFlight === flight) windowListInFlight = null
+  }
+  void flight.then(clearFlight, clearFlight)
+  return raceWithAbortSignal(flight, signal)
+}
+
+async function resolveWorkspaceSnapshotForRow(
+  orca: OrcaWorkerApi,
+  matched: WorkspaceRow,
+  projects?: Array<{ id: string; name: string }>,
+): Promise<WorkspaceSnapshot> {
+  let projectNameFromList: string | null = null
+  if (!matched.project?.trim() && matched.projectId) {
+    if (projects) {
+      const found = projects.find((p) => p.id === matched.projectId)
+      if (found?.name?.trim()) projectNameFromList = found.name.trim()
+    } else if (orca.host.has('project.list')) {
+      try {
+        const projectsRes = await orca.host.call('project.list', {})
+        const foundProject = projectsRes.projects.find((p) => p.id === matched.projectId)
+        if (foundProject?.name?.trim()) projectNameFromList = foundProject.name.trim()
+      } catch {
+        // Older hosts or restricted capabilities may not expose project.list
+      }
+    }
+  }
+  const syntheticContext: NonNullable<WorkspaceContextInput> = {
+    workspaceId: matched.id,
+    branch: matched.branch ?? '',
+    displayName: matched.name,
+    terminals: [],
+  }
+  const resolved = await resolveRemoteMetadataForWorkspace(orca, {
+    hostId: matched.hostId ?? null,
+    wsPath: matched.path ?? null,
+    context: syntheticContext,
+    matched,
+  })
+  const project = resolveWorkspaceProjectName({
+    kind: resolved.wsKind,
+    project: matched.project ?? null,
+    projectId: resolved.projectId,
+    projectNameFromList,
+    name: resolved.wsName,
+    branch: resolved.wsBranch,
+    path: resolved.wsPath,
+  })
+  return {
+    workspaceId: matched.id,
+    kind: resolved.wsKind,
+    project,
+    name: resolved.wsName,
+    branch: resolved.wsBranch,
+    path: resolved.wsPath,
+    hostId: resolved.hostId,
+    hostKind: resolved.hostKind,
+    hostName: resolved.hostName,
+    environmentId: resolved.environmentId,
+    remoteEndpointHost: resolved.remoteEndpointHost,
+    remoteReason: resolved.remoteReason,
+  }
+}
+
+async function resolveWorkspaceForWindowSnapshot(
+  orca: OrcaWorkerApi,
+  win: OrcaWindowSnapshot,
+  workspacesCache?: readonly WorkspaceRow[],
+): Promise<WorkspaceSnapshot> {
+  if (!win.workspaceKey) {
+    return emptyWorkspace()
+  }
+  let workspaces: readonly WorkspaceRow[] = workspacesCache ?? []
+  if (!workspacesCache) {
+    try {
+      const listed = await orca.host.call('workspace.list', {})
+      workspaces = listed.workspaces
+    } catch {
+      workspaces = []
+    }
+  }
+  const matched = matchWindowWorkspaceRow(workspaces, win.workspaceKey, win.hostId)
+  if (matched) {
+    return resolveWorkspaceSnapshotForRow(orca, matched)
+  }
+  // Never fall back to fuzzy repo UUID match (Q6). If workspaceKey carries a verified local path,
+  // build a minimal snapshot; otherwise report workspace unavailable.
+  const parsed = parseWindowWorkspaceKey(win.workspaceKey)
+  if (parsed?.kind === 'worktree' && parsed.path && (!win.hostId || win.hostId === 'local') && existsSync(parsed.path)) {
+    const base = extractPathBasename(parsed.path)
+    return {
+      workspaceId: win.workspaceKey,
+      kind: 'worktree',
+      project: base,
+      name: base,
+      branch: null,
+      path: parsed.path,
+      hostId: 'local',
+      hostKind: 'local',
+      hostName: null,
+      environmentId: null,
+      remoteEndpointHost: null,
+      remoteReason: null,
+    }
+  }
+  return {
+    ...emptyWorkspace(),
+    workspaceId: win.workspaceKey,
+    remoteReason: 'Could not match the workspace active in the bound window.',
+  }
+}
+
+async function resolvePanelWorkspace(
+  orca: OrcaWorkerApi,
+  panelId?: string,
+  opts?: {
+    force?: boolean
+    visible?: boolean
+    focused?: boolean
+    userAction?: boolean
+    skipAutoClaim?: boolean
+    surface?: 'panel' | 'editor'
+  },
+): Promise<{
+  workspace: WorkspaceSnapshot
+  binding: PanelBindingState
+  windowCount: number
+  autoClaimed: boolean
+}> {
+  if (!panelId) {
+    const ws = await getFocusedWorkspace(orca, Boolean(opts?.force))
+    return {
+      workspace: ws,
+      binding: { mode: 'main' },
+      windowCount: getKnownWindowCount(),
+      autoClaimed: false,
+    }
+  }
+  const isNewPanel = !panelBindings.getPanel(panelId)
+  const rec = panelBindings.ensurePanel(panelId, Date.now(), opts?.surface)
+  if (typeof opts?.visible === 'boolean') {
+    rec.visible = opts.visible
+  }
+  let autoClaimed = false
+  let windows: OrcaWindowSnapshot[] | null = null
+  const shouldProbeWindows =
+    rec.binding.mode === 'window' ||
+    isNewPanel ||
+    (!opts?.skipAutoClaim &&
+      rec.surface === 'panel' &&
+      !rec.explicit &&
+      rec.binding.mode === 'main' &&
+      rec.visible &&
+      (!rec.confirmedMain || opts?.focused === true || opts?.userAction === true))
+
+  if (shouldProbeWindows) {
+    windows = await listOrcaWindows(orca, Boolean(opts?.force || isNewPanel || rec.binding.mode === 'window'))
+  }
+  let cachedListedWorkspaces: readonly WorkspaceRow[] | undefined
+  const getListedWorkspaces = async (): Promise<readonly WorkspaceRow[]> => {
+    if (cachedListedWorkspaces) return cachedListedWorkspaces
+    try {
+      const listed = await orca.host.call('workspace.list', {})
+      cachedListedWorkspaces = listed.workspaces
+    } catch {
+      cachedListedWorkspaces = []
+    }
+    return cachedListedWorkspaces
+  }
+  if (windows && !opts?.skipAutoClaim && rec.surface === 'panel' && !rec.explicit && rec.binding.mode === 'main') {
+    const focusedWin = windows.find((w) => w.focused && w.live && w.windowKey !== 'main')
+    let canClaimFocused = true
+    if (focusedWin && focusedWin.workspaceKey) {
+      const listed = await getListedWorkspaces()
+      canClaimFocused = Boolean(matchWindowWorkspaceRow(listed, focusedWin.workspaceKey, focusedWin.hostId))
+    }
+    if (canClaimFocused) {
+      const claim = panelBindings.tryAutoClaim(panelId, windows, {
+        visible: opts?.visible,
+        focused: opts?.focused,
+        userAction: opts?.userAction,
+        surface: opts?.surface,
+      })
+      autoClaimed = claim.claimed
+      if (claim.claimed) {
+        orca.log(`Panel ${panelId} auto-bound to window ${claim.binding.windowKey} (${claim.binding.windowTitle || 'split'})`)
+      }
+    }
+  }
+  if (windows && windows.length > 1 && !opts?.skipAutoClaim) {
+    const deduced = panelBindings.reconcilePigeonholeClaims(windows)
+    if (deduced.length > 0) {
+      const myEpoch = activationEpoch
+      const listed = await getListedWorkspaces()
+      for (const item of deduced) {
+        orca.log(`Panel ${item.panelId} auto-bound (deduced) to window ${item.window.windowKey} (${item.window.title || 'split'})`)
+        if (item.panelId === panelId) {
+          autoClaimed = true
+          continue
+        }
+        const prevOtherWs = panelBindings.getPanel(item.panelId)?.workspace ?? activeWorkspace
+        const deducedWs = await resolveWorkspaceForWindowSnapshot(orca, item.window, listed)
+        panelBindings.setPanelWorkspace(item.panelId, deducedWs)
+        if (isSamePanelWorkspace(prevOtherWs, deducedWs)) {
+          const existingBackend = getAlignedBackendForWorkspace(deducedWs)
+          if (existingBackend) {
+            postToPanels(
+              orca,
+              [item.panelId],
+              'backend.status',
+              buildStatus('connected', null, {
+                workspace: deducedWs,
+                backend: existingBackend,
+                binding: item.binding,
+                windowCount: windows.length,
+              }),
+            )
+          }
+          continue
+        }
+        clearPanelTransfersForOwner(item.panelId)
+        postToPanels(orca, [item.panelId], 'workspace.switched', {
+          ...deducedWs,
+          binding: item.binding,
+          windowCount: windows.length,
+        })
+        const precheck = getWorkspacePrecheckIssue(deducedWs)
+        if (deducedWs.remoteReason || !deducedWs.path || precheck) {
+          postToPanels(
+            orca,
+            [item.panelId],
+            'backend.status',
+            buildStatus('disconnected', precheck?.reason ?? deducedWs.remoteReason, {
+              errorCode: precheck?.errorCode,
+              workspace: deducedWs,
+              backend: null,
+              binding: item.binding,
+              windowCount: windows.length,
+            }),
+          )
+        } else {
+          void ensureBackend(orca, deducedWs.path, { workspace: deducedWs })
+            .then((backend) => {
+              if (myEpoch !== activationEpoch) return
+              const latestRec = panelBindings.getPanel(item.panelId)
+              if (!latestRec?.workspace || !sameWorkspaceRoot(latestRec.workspace.path, deducedWs.path)) return
+              postToPanels(
+                orca,
+                [item.panelId],
+                'backend.status',
+                buildStatus('connected', null, {
+                  workspace: deducedWs,
+                  backend,
+                  binding: latestRec.binding,
+                  windowCount: getKnownWindowCount(),
+                }),
+              )
+            })
+            .catch((err) => {
+              if (myEpoch !== activationEpoch) return
+              const latestRec = panelBindings.getPanel(item.panelId)
+              if (!latestRec?.workspace || !sameWorkspaceRoot(latestRec.workspace.path, deducedWs.path)) return
+              postToPanels(
+                orca,
+                [item.panelId],
+                'backend.status',
+                buildErrorStatus(err, isRemoteWorkspace(deducedWs), {
+                  workspace: deducedWs,
+                  backend: null,
+                  binding: latestRec.binding,
+                  windowCount: getKnownWindowCount(),
+                }),
+              )
+            })
+        }
+      }
+    }
+  }
+
+  let binding = panelBindings.getBinding(panelId)
+  let ws: WorkspaceSnapshot
+  if (binding.mode === 'window' && binding.windowKey) {
+    const winList = windows ?? (await listOrcaWindows(orca, Boolean(opts?.force)))
+    const win = winList?.find((w) => w.windowKey === binding.windowKey && w.live) ?? null
+    if (!win) {
+      // Bound split window closed -> gracefully fall back to main window
+      panelBindings.setBinding(panelId, { mode: 'main' })
+      const updatedRec = panelBindings.getPanel(panelId)
+      if (updatedRec) updatedRec.explicit = false
+      binding = panelBindings.getBinding(panelId)
+      ws = await getFocusedWorkspace(orca, Boolean(opts?.force))
+    } else {
+      if (win.title && win.title !== binding.windowTitle) {
+        const curRec = panelBindings.getPanel(panelId)
+        if (curRec) curRec.binding = { ...curRec.binding, windowTitle: win.title }
+        binding = panelBindings.getBinding(panelId)
+      }
+      const curRec = panelBindings.getPanel(panelId)
+      if (curRec) {
+        curRec.lastWindowWorkspaceKey = win.workspaceKey
+        curRec.lastWindowHostId = win.hostId
+      }
+      ws = await resolveWorkspaceForWindowSnapshot(orca, win)
+    }
+  } else if (binding.mode === 'workspace' && binding.workspaceId) {
+    try {
+      const listed = await orca.host.call('workspace.list', {})
+      const matched = listed.workspaces.find((w) => w.id === binding.workspaceId)
+      if (matched) {
+        ws = await resolveWorkspaceSnapshotForRow(orca, matched)
+      } else {
+        ws = {
+          ...emptyWorkspace(),
+          workspaceId: binding.workspaceId,
+          remoteReason: 'Pinned workspace is no longer available in Orca.',
+        }
+      }
+    } catch {
+      ws = {
+        ...emptyWorkspace(),
+        workspaceId: binding.workspaceId,
+        remoteReason: 'Failed to read pinned workspace from Orca.',
+      }
+    }
+  } else {
+    ws = await getFocusedWorkspace(orca, Boolean(opts?.force))
+  }
+
+  panelBindings.setPanelWorkspace(panelId, ws)
+  syncWindowPollTimer(orca)
+  return {
+    workspace: ws,
+    binding,
+    windowCount: windows ? windows.length : getKnownWindowCount(),
+    autoClaimed,
+  }
+}
+
+function stopWindowPollTimer(): void {
+  if (windowPollTimer) {
+    clearInterval(windowPollTimer)
+    windowPollTimer = null
+  }
+}
+
+function syncWindowPollTimer(orca: OrcaWorkerApi): void {
+  if (panelBindings.hasActiveWindowWatchers()) {
+    if (!windowPollTimer) {
+      const myEpoch = activationEpoch
+      windowPollTimer = setInterval(() => {
+        if (myEpoch !== activationEpoch) {
+          stopWindowPollTimer()
+          return
+        }
+        if (!panelBindings.hasActiveWindowWatchers()) {
+          stopWindowPollTimer()
+          reconcileIdleBackends((msg) => orca.log(msg))
+          return
+        }
+        void pollBoundWindows(orca, myEpoch)
+      }, WINDOW_POLL_INTERVAL_MS)
+      if (typeof windowPollTimer.unref === 'function') {
+        windowPollTimer.unref()
+      }
+    }
+  } else {
+    stopWindowPollTimer()
+  }
+}
+
+async function pollBoundWindows(orca: OrcaWorkerApi, expectedEpoch = activationEpoch): Promise<void> {
+  if (windowPollInFlight || expectedEpoch !== activationEpoch) return
+  windowPollInFlight = true
+  try {
+    const windows = await listOrcaWindows(orca, true)
+    if (!windows || expectedEpoch !== activationEpoch) return
+    const autoFollow = await orca.settings.get('autoFollowWorkspace').catch(() => true)
+    const { fallbackPanels, changedWindowPanels } = panelBindings.reconcileWithWindows(windows)
+    const winCount = windows.length
+    let listedWorkspaces: readonly WorkspaceRow[] | undefined
+
+    for (const panelId of fallbackPanels) {
+      if (expectedEpoch !== activationEpoch) return
+      const mainWs = await getFocusedWorkspace(orca, false)
+      panelBindings.setPanelWorkspace(panelId, mainWs)
+      const binding = panelBindings.getBinding(panelId)
+      const mainBackend = getAlignedBackendForWorkspace(mainWs)
+      postToPanels(orca, [panelId], 'workspace.switched', { ...mainWs, binding, windowCount: winCount })
+      postToPanels(
+        orca,
+        [panelId],
+        'backend.status',
+        buildStatus(mainBackend ? 'connected' : 'disconnected', mainWs.remoteReason, {
+          workspace: mainWs,
+          backend: mainBackend,
+          binding,
+          windowCount: winCount,
+        }),
+      )
+    }
+
+    if (autoFollow !== false && changedWindowPanels.length > 0) {
+      try {
+        const listed = await orca.host.call('workspace.list', {})
+        listedWorkspaces = listed.workspaces
+      } catch {
+        listedWorkspaces = []
+      }
+      for (const { panelId, window: win } of changedWindowPanels) {
+        if (expectedEpoch !== activationEpoch) return
+        const rec = panelBindings.getPanel(panelId)
+        const prevWs = rec?.workspace ?? null
+        const nextWs = await resolveWorkspaceForWindowSnapshot(orca, win, listedWorkspaces)
+        const binding = panelBindings.getBinding(panelId)
+        panelBindings.setPanelWorkspace(panelId, nextWs)
+        const changed =
+          !prevWs ||
+          nextWs.workspaceId !== prevWs.workspaceId ||
+          nextWs.path !== prevWs.path ||
+          computeBackendHostKey(nextWs) !== computeBackendHostKey(prevWs)
+        if (!changed) continue
+        clearPanelTransfersForOwner(panelId)
+        postToPanels(orca, [panelId], 'workspace.switched', { ...nextWs, binding, windowCount: winCount })
+        const precheck = getWorkspacePrecheckIssue(nextWs)
+        if (nextWs.remoteReason || !nextWs.path || precheck) {
+          postToPanels(
+            orca,
+            [panelId],
+            'backend.status',
+            buildStatus('disconnected', precheck?.reason ?? nextWs.remoteReason, {
+              errorCode: precheck?.errorCode,
+              workspace: nextWs,
+              backend: null,
+              binding,
+              windowCount: winCount,
+            }),
+          )
+        } else {
+          void ensureBackend(orca, nextWs.path, { workspace: nextWs })
+            .then((backend) => {
+              if (expectedEpoch !== activationEpoch) return
+              const latestRec = panelBindings.getPanel(panelId)
+              if (!latestRec?.workspace || !sameWorkspaceRoot(latestRec.workspace.path, nextWs.path)) return
+              postToPanels(
+                orca,
+                [panelId],
+                'backend.status',
+                buildStatus('connected', null, {
+                  workspace: nextWs,
+                  backend,
+                  binding: latestRec.binding,
+                  windowCount: getKnownWindowCount(),
+                }),
+              )
+            })
+            .catch((err) => {
+              if (expectedEpoch !== activationEpoch) return
+              const latestRec = panelBindings.getPanel(panelId)
+              if (!latestRec?.workspace || !sameWorkspaceRoot(latestRec.workspace.path, nextWs.path)) return
+              postToPanels(
+                orca,
+                [panelId],
+                'backend.status',
+                buildErrorStatus(err, isRemoteWorkspace(nextWs), {
+                  workspace: nextWs,
+                  backend: null,
+                  binding: latestRec.binding,
+                  windowCount: getKnownWindowCount(),
+                }),
+              )
+            })
+        }
+      }
+    }
+
+    reconcileIdleBackends((msg) => orca.log(msg))
+    syncWindowPollTimer(orca)
+  } finally {
+    windowPollInFlight = false
+  }
+}
+
 function pauseBackendEvents(backend: RunningBackend | null | undefined): void {
   if (!backend) return
   if (backend.sseReconnectTimer) {
@@ -2350,14 +3033,14 @@ function clearBackendIdleTimer(backend: RunningBackend | null | undefined): void
 async function stopSingleBackend(backend: RunningBackend | null | undefined): Promise<void> {
   if (!backend) return
   clearBackendIdleTimer(backend)
-  if (backendPool.get(backend.hostKey) === backend) {
-    backendPool.delete(backend.hostKey)
+  if (backendPool.get(backend.poolKey) === backend) {
+    backendPool.delete(backend.poolKey)
   }
   if (activeBackend === backend) {
     activeBackend = null
-    pendingBackendRoot = null
-    workspaceSelectPromise = null
   }
+  backend.pendingRoot = null
+  backend.selectPromise = null
   backend.stopped = true
   invalidateHttpGetCache(backend.root, true, true)
   pauseBackendEvents(backend)
@@ -2371,11 +3054,11 @@ async function stopSingleBackend(backend: RunningBackend | null | undefined): Pr
 
 function armBackendIdleTimer(backend: RunningBackend, log?: (msg: string) => void): void {
   clearBackendIdleTimer(backend)
-  if (backend.stopped || activeBackend === backend) return
+  if (backend.stopped || isBackendActivelyReferenced(backend)) return
   const timer = setTimeout(() => {
     backend.idleTimer = null
-    if (activeBackend === backend || backend.stopped) return
-    log?.(`Reaping idle Evolve backend for ${backend.hostKey} after ${Math.round(BACKEND_POOL_IDLE_TTL_MS / 60_000)}m`)
+    if (isBackendActivelyReferenced(backend) || backend.stopped) return
+    log?.(`Reaping idle Evolve backend for ${backend.poolKey} after ${Math.round(BACKEND_POOL_IDLE_TTL_MS / 60_000)}m`)
     void stopSingleBackend(backend)
   }, BACKEND_POOL_IDLE_TTL_MS)
   if (typeof (timer as NodeJS.Timeout).unref === 'function') {
@@ -2384,14 +3067,44 @@ function armBackendIdleTimer(backend: RunningBackend, log?: (msg: string) => voi
   backend.idleTimer = timer
 }
 
+function parkBackend(backend: RunningBackend | null | undefined, log?: (msg: string) => void): void {
+  if (!backend) return
+  if (isBackendActivelyReferenced(backend)) return
+  pauseBackendEvents(backend)
+  if (!isBackendAlive(backend)) {
+    if (backendPool.get(backend.poolKey) === backend) backendPool.delete(backend.poolKey)
+    return
+  }
+  backend.lastUsedAt = Date.now()
+  backendPool.set(backend.poolKey, backend)
+  armBackendIdleTimer(backend, log)
+  evictExcessPooledBackends(log)
+}
+
+function reconcileIdleBackends(log?: (msg: string) => void): void {
+  for (const backend of Array.from(backendPool.values())) {
+    if (!isBackendAlive(backend)) {
+      if (backendPool.get(backend.poolKey) === backend) backendPool.delete(backend.poolKey)
+      continue
+    }
+    if (!isBackendActivelyReferenced(backend)) {
+      if (!backend.idleTimer) {
+        parkBackend(backend, log)
+      }
+    } else {
+      clearBackendIdleTimer(backend)
+    }
+  }
+}
+
 function evictExcessPooledBackends(log?: (msg: string) => void): void {
   if (backendPool.size <= BACKEND_POOL_MAX_ENTRIES) return
   const victims = Array.from(backendPool.values())
-    .filter((b) => b !== activeBackend)
+    .filter((b) => !isBackendActivelyReferenced(b) && b !== activeBackend)
     .sort((a, b) => a.lastUsedAt - b.lastUsedAt)
   while (backendPool.size > BACKEND_POOL_MAX_ENTRIES && victims.length > 0) {
     const victim = victims.shift()!
-    log?.(`Evicting least-recently-used Evolve backend for ${victim.hostKey}`)
+    log?.(`Evicting least-recently-used Evolve backend for ${victim.poolKey}`)
     void stopSingleBackend(victim)
   }
 }
@@ -2400,45 +3113,58 @@ function parkActiveBackend(log?: (msg: string) => void): void {
   const prev = activeBackend
   if (!prev) return
   activeBackend = null
-  pendingBackendRoot = null
-  workspaceSelectPromise = null
+  // If another secondary panel is still using this exact backend, keep its SSE & lifecycle alive.
+  if (isBackendActivelyReferenced(prev)) return
   pauseBackendEvents(prev)
   if (!isBackendAlive(prev)) {
-    if (backendPool.get(prev.hostKey) === prev) backendPool.delete(prev.hostKey)
+    if (backendPool.get(prev.poolKey) === prev) backendPool.delete(prev.poolKey)
     return
   }
   prev.lastUsedAt = Date.now()
-  backendPool.set(prev.hostKey, prev)
+  backendPool.set(prev.poolKey, prev)
   armBackendIdleTimer(prev, log)
   evictExcessPooledBackends(log)
 }
 
-async function stopBackend(targetHostKey?: string): Promise<void> {
-  if (targetHostKey) {
-    startPromisesByHost.delete(targetHostKey)
-    const targets = new Set<RunningBackend>()
-    if (activeBackend?.hostKey === targetHostKey) targets.add(activeBackend)
-    const pooled = backendPool.get(targetHostKey)
-    if (pooled) targets.add(pooled)
-    if (activeBackend?.hostKey === targetHostKey) {
-      clearStatusBarTimers()
-      cleanupAllPreviewLeases()
+async function stopBackend(targetKey?: string): Promise<void> {
+  if (targetKey) {
+    const pendingStarts: Promise<RunningBackend>[] = []
+    for (const [key, p] of Array.from(startPromisesByHost.entries())) {
+      if (key === targetKey || (targetKey === 'local' && key.startsWith('local:'))) {
+        startPromisesByHost.delete(key)
+        pendingStarts.push(p)
+      }
     }
-    await Promise.allSettled(Array.from(targets, (b) => stopSingleBackend(b)))
+    const targets = new Set<RunningBackend>()
+    if (activeBackend && (activeBackend.poolKey === targetKey || activeBackend.hostKey === targetKey)) {
+      targets.add(activeBackend)
+    }
+    for (const b of backendPool.values()) {
+      if (b.poolKey === targetKey || b.hostKey === targetKey) targets.add(b)
+    }
+    if (activeBackend && targets.has(activeBackend)) {
+      clearStatusBarTimers()
+    }
+    await Promise.allSettled([
+      ...Array.from(targets, (b) => stopSingleBackend(b)),
+      ...pendingStarts.map((p) => p.then((b) => stopSingleBackend(b)).catch(() => undefined)),
+    ])
     return
   }
   const all = new Set<RunningBackend>()
   if (activeBackend) all.add(activeBackend)
   for (const b of backendPool.values()) all.add(b)
+  const pendingStarts = Array.from(startPromisesByHost.values())
   activeBackend = null
   backendPool.clear()
   startPromisesByHost.clear()
-  pendingBackendRoot = null
-  workspaceSelectPromise = null
   clearStatusBarTimers()
   cleanupAllPreviewLeases()
   inFlightHttpGets.clear()
-  await Promise.allSettled(Array.from(all, (b) => stopSingleBackend(b)))
+  await Promise.allSettled([
+    ...Array.from(all, (b) => stopSingleBackend(b)),
+    ...pendingStarts.map((p) => p.then((b) => stopSingleBackend(b)).catch(() => undefined)),
+  ])
 }
 
 function buildStatus(
@@ -2449,15 +3175,25 @@ function buildStatus(
     errorCached?: boolean
     errorCachedAt?: number | null
     remoteBin?: string | null
+    workspace?: WorkspaceSnapshot
+    backend?: RunningBackend | null
+    binding?: PanelBindingState
+    windowCount?: number
   },
 ): BackendStatus {
+  const ws = extra?.workspace ?? activeWorkspace
+  const backend = extra && 'backend' in extra
+    ? extra.backend
+    : (getAlignedBackendForWorkspace(ws) ?? (ws === activeWorkspace ? activeBackend : null))
   return {
     state,
-    version: activeBackend?.version ?? null,
-    apiVersion: activeBackend?.apiVersion ?? null,
-    capabilities: activeBackend?.capabilities ?? [],
-    transport: activeBackend?.transport ?? null,
-    workspace: activeWorkspace,
+    version: backend?.version ?? null,
+    apiVersion: backend?.apiVersion ?? null,
+    capabilities: backend?.capabilities ?? [],
+    transport: backend?.transport ?? null,
+    workspace: ws,
+    ...(extra?.binding ? { binding: extra.binding } : {}),
+    ...(typeof extra?.windowCount === 'number' ? { windowCount: extra.windowCount } : {}),
     error,
     ...(extra?.errorCode ? { errorCode: extra.errorCode } : {}),
     ...(extra?.errorCached ? { errorCached: true } : {}),
@@ -2466,9 +3202,19 @@ function buildStatus(
   }
 }
 
-function buildErrorStatus(err: unknown, isRemote: boolean): BackendStatus {
+function buildErrorStatus(
+  err: unknown,
+  isRemote: boolean,
+  extra?: {
+    workspace?: WorkspaceSnapshot
+    backend?: RunningBackend | null
+    binding?: PanelBindingState
+    windowCount?: number
+  },
+): BackendStatus {
   if (err instanceof CachedHostFailureError) {
     return buildStatus('error', err.message, {
+      ...extra,
       errorCode: err.code,
       errorCached: true,
       errorCachedAt: err.failedAt,
@@ -2478,10 +3224,12 @@ function buildErrorStatus(err: unknown, isRemote: boolean): BackendStatus {
   const classified = classifyBackendError(err, { isRemote })
   if (classified.code === 'workspace_uninitialized') {
     return buildStatus('disconnected', classified.message, {
+      ...extra,
       errorCode: classified.code,
     })
   }
   return buildStatus('error', classified.message, {
+    ...extra,
     errorCode: classified.code,
     errorCached: false,
     remoteBin: classified.bin ?? null,
@@ -2515,14 +3263,16 @@ async function waitForSseRetry(
 
 async function subscribeSse(orca: OrcaWorkerApi, backend: RunningBackend): Promise<void> {
   pauseBackendEvents(backend)
-  if (backend.stopped || activeBackend !== backend) return
+  if (backend.stopped || !isBackendAlive(backend)) return
   if (backend.remote) {
     backend.stopEventStream = backend.remote.startEventStream((eventName, parsed) => {
-      if (activeBackend !== backend || backend.stopped) return
-      orca.panels.post('panel.event', { event: eventName, data: parsed })
+      if (backend.stopped || !isBackendAlive(backend)) return
+      postToRootPanels(orca, backend.root, 'panel.event', { event: eventName, data: parsed })
       if (eventName === 'mutation') {
         invalidateHttpGetCache(backend.root)
-        scheduleStatusBarSync(orca, STATUS_BAR_DEBOUNCE_MS)
+        if (sameWorkspaceRoot(backend.root, effectiveBackendTargetRoot(activeWorkspace))) {
+          scheduleStatusBarSync(orca, STATUS_BAR_DEBOUNCE_MS)
+        }
       }
     })
     return
@@ -2531,9 +3281,9 @@ async function subscribeSse(orca: OrcaWorkerApi, backend: RunningBackend): Promi
   backend.sseAbort = controller
   const canKeepAlive = () =>
     !controller.signal.aborted &&
-    activeBackend === backend &&
     !backend.stopped &&
-    isBackendAlive(backend)
+    isBackendAlive(backend) &&
+    (isBackendActivelyReferenced(backend) || activeBackend === backend)
 
   let attempt = 0
   let everConnected = false
@@ -2552,11 +3302,13 @@ async function subscribeSse(orca: OrcaWorkerApi, backend: RunningBackend): Promi
         attempt = 0
         if (isReconnect && canKeepAlive()) {
           invalidateHttpGetCache(backend.root)
-          orca.panels.post('panel.event', {
+          postToRootPanels(orca, backend.root, 'panel.event', {
             event: 'mutation',
             data: { source: 'sse-reconnect' },
           })
-          scheduleStatusBarSync(orca, STATUS_BAR_DEBOUNCE_MS)
+          if (sameWorkspaceRoot(backend.root, activeWorkspace.path)) {
+            scheduleStatusBarSync(orca, STATUS_BAR_DEBOUNCE_MS)
+          }
         }
         const reader = res.body.getReader()
         const decoder = new TextDecoder()
@@ -2568,7 +3320,7 @@ async function subscribeSse(orca: OrcaWorkerApi, backend: RunningBackend): Promi
           if (dataLines.length === 0) return
           const raw = dataLines.join('\n')
           dataLines = []
-          if (activeBackend !== backend || backend.stopped) {
+          if (backend.stopped || !isBackendAlive(backend)) {
             eventName = 'message'
             return
           }
@@ -2579,10 +3331,12 @@ async function subscribeSse(orca: OrcaWorkerApi, backend: RunningBackend): Promi
             } catch {
               // keep raw text
             }
-            orca.panels.post('panel.event', { event: eventName, data: parsed })
+            postToRootPanels(orca, backend.root, 'panel.event', { event: eventName, data: parsed })
             if (eventName === 'mutation') {
               invalidateHttpGetCache(backend.root)
-              scheduleStatusBarSync(orca, STATUS_BAR_DEBOUNCE_MS)
+              if (sameWorkspaceRoot(backend.root, activeWorkspace.path)) {
+                scheduleStatusBarSync(orca, STATUS_BAR_DEBOUNCE_MS)
+              }
             }
           }
           eventName = 'message'
@@ -2785,6 +3539,7 @@ async function spawnRemoteBackend(
     remote: remoteClient,
     transport: remoteClient.transport,
     hostKey,
+    poolKey: hostKey,
     url: remoteClient.url,
     token: remoteClient.token,
     root: remoteClient.root,
@@ -2794,6 +3549,8 @@ async function spawnRemoteBackend(
     sseAbort: null,
     stopEventStream: null,
     idleTimer: null,
+    pendingRoot: null,
+    selectPromise: null,
     lastUsedAt: Date.now(),
     stopped: false,
   }
@@ -2801,27 +3558,54 @@ async function spawnRemoteBackend(
   remoteClient.onUnexpectedExit((reason) => {
     clearBackendIdleTimer(backend)
     backend.stopped = true
-    if (backendPool.get(backend.hostKey) === backend) {
-      backendPool.delete(backend.hostKey)
+    if (backendPool.get(backend.poolKey) === backend) {
+      backendPool.delete(backend.poolKey)
     }
     pauseBackendEvents(backend)
     invalidateHttpGetCache(backend.root, true, true)
+    const wasMain = activeBackend === backend || computeBackendHostKey(activeWorkspace) === backend.hostKey
     if (activeBackend === backend) {
       activeBackend = null
-      orca.panels.post('backend.status', buildStatus('disconnected', reason))
-      void syncStatusBar(orca, null)
+    }
+    if (panelBindings.listPanels().length === 0) {
+      if (wasMain) {
+        orca.panels.post('backend.status', buildStatus('disconnected', reason, { backend: null }))
+        void syncStatusBar(orca, null)
+      }
+    } else {
+      for (const rec of panelBindings.listPanels()) {
+        const panelWs = rec.binding.mode === 'main' ? activeWorkspace : rec.workspace
+        if (panelWs && computeBackendHostKey(panelWs) === backend.hostKey) {
+          postToPanels(
+            orca,
+            [rec.panelId],
+            'backend.status',
+            buildStatus('disconnected', reason, {
+              workspace: panelWs,
+              backend: null,
+              binding: rec.binding,
+              windowCount: getKnownWindowCount(),
+            }),
+          )
+        }
+      }
+      if (wasMain) {
+        void syncStatusBar(orca, null)
+      }
     }
   })
 
-  backendPool.set(hostKey, backend)
-  const stillFocused = computeBackendHostKey(activeWorkspace) === hostKey
-  if (stillFocused) {
+  backendPool.set(backend.poolKey, backend)
+  const matchesMain = computeBackendHostKey(activeWorkspace) === hostKey
+  if (matchesMain) {
     if (activeBackend && activeBackend !== backend) {
       parkActiveBackend((msg) => orca.log(msg))
     }
     activeBackend = backend
-    void subscribeSse(orca, backend)
     scheduleStatusBarSync(orca, STATUS_BAR_FALLBACK_DELAY_MS, Date.now())
+  }
+  if (matchesMain || isBackendActivelyReferenced(backend)) {
+    void subscribeSse(orca, backend)
   } else {
     armBackendIdleTimer(backend, (msg) => orca.log(msg))
   }
@@ -2833,6 +3617,7 @@ async function spawnRemoteBackend(
 }
 
 async function spawnBackend(orca: OrcaWorkerApi, ws: WorkspaceSnapshot, root: string): Promise<RunningBackend> {
+  const spawnEpoch = activationEpoch
   if (isRemoteWorkspace(ws)) {
     return spawnRemoteBackend(orca, ws, root)
   }
@@ -2934,11 +3719,13 @@ async function spawnBackend(orca: OrcaWorkerApi, ws: WorkspaceSnapshot, root: st
     throw err
   }
 
+  const poolKey = computeBackendPoolKey(ws, startup.root)
   const backend: RunningBackend = {
     child,
     remote: null,
     transport: 'local',
     hostKey: 'local',
+    poolKey,
     url: startup.url,
     token,
     root: startup.root,
@@ -2948,6 +3735,8 @@ async function spawnBackend(orca: OrcaWorkerApi, ws: WorkspaceSnapshot, root: st
     sseAbort: null,
     stopEventStream: null,
     idleTimer: null,
+    pendingRoot: null,
+    selectPromise: null,
     lastUsedAt: Date.now(),
     stopped: false,
   }
@@ -2955,25 +3744,58 @@ async function spawnBackend(orca: OrcaWorkerApi, ws: WorkspaceSnapshot, root: st
   child.once('exit', () => {
     clearBackendIdleTimer(backend)
     backend.stopped = true
-    if (backendPool.get(backend.hostKey) === backend) {
-      backendPool.delete(backend.hostKey)
+    if (backendPool.get(backend.poolKey) === backend) {
+      backendPool.delete(backend.poolKey)
     }
+    pauseBackendEvents(backend)
+    const wasMain = activeBackend === backend || sameWorkspaceRoot(backend.root, activeWorkspace.path)
     if (activeBackend === backend) {
       activeBackend = null
-      orca.panels.post('backend.status', buildStatus('disconnected', 'Evolve backend process exited.'))
-      void syncStatusBar(orca, null)
+    }
+    if (panelBindings.listPanels().length === 0) {
+      if (wasMain) {
+        orca.panels.post('backend.status', buildStatus('disconnected', 'Evolve backend process exited.', { backend: null }))
+        void syncStatusBar(orca, null)
+      }
+    } else {
+      for (const rec of panelBindings.listPanels()) {
+        const panelWs = rec.binding.mode === 'main' ? activeWorkspace : rec.workspace
+        if (panelWs?.path && sameWorkspaceRoot(panelWs.path, backend.root)) {
+          postToPanels(
+            orca,
+            [rec.panelId],
+            'backend.status',
+            buildStatus('disconnected', 'Evolve backend process exited.', {
+              workspace: panelWs,
+              backend: null,
+              binding: rec.binding,
+              windowCount: getKnownWindowCount(),
+            }),
+          )
+        }
+      }
+      if (wasMain) {
+        void syncStatusBar(orca, null)
+      }
     }
   })
 
-  backendPool.set('local', backend)
+  if (spawnEpoch !== activationEpoch) {
+    await terminateChildTreeAsync(child)
+    throw new Error('Plugin deactivated while starting backend')
+  }
+  backendPool.set(backend.poolKey, backend)
   void clearHostFailure(orca, 'local')
-  if (computeBackendHostKey(activeWorkspace) === 'local') {
+  const matchesMain = computeBackendPoolKey(activeWorkspace) === backend.poolKey
+  if (matchesMain) {
     if (activeBackend && activeBackend !== backend) {
       parkActiveBackend((msg) => orca.log(msg))
     }
     activeBackend = backend
-    void subscribeSse(orca, backend)
     scheduleStatusBarSync(orca, STATUS_BAR_FALLBACK_DELAY_MS, Date.now())
+  }
+  if (matchesMain || isBackendActivelyReferenced(backend)) {
+    void subscribeSse(orca, backend)
   } else {
     armBackendIdleTimer(backend, (msg) => orca.log(msg))
   }
@@ -2990,16 +3812,16 @@ async function syncBackendRoot(
   const effectiveTarget = backend.transport === 'wsl'
     ? (parseWslUncPath(targetRoot)?.linuxPath ?? targetRoot)
     : targetRoot
-  if (sameWorkspaceRoot(backend.root, effectiveTarget) && !workspaceSelectPromise && !pendingBackendRoot) {
+  if (sameWorkspaceRoot(backend.root, effectiveTarget) && !backend.selectPromise && !backend.pendingRoot) {
     return
   }
-  pendingBackendRoot = effectiveTarget
-  if (!workspaceSelectPromise) {
-    workspaceSelectPromise = (async () => {
-      while (pendingBackendRoot && activeBackend === backend && isBackendAlive(backend)) {
-        const desiredRoot = pendingBackendRoot
+  backend.pendingRoot = effectiveTarget
+  if (!backend.selectPromise) {
+    backend.selectPromise = (async () => {
+      while (backend.pendingRoot && isBackendAlive(backend)) {
+        const desiredRoot = backend.pendingRoot
         if (sameWorkspaceRoot(backend.root, desiredRoot)) {
-          if (pendingBackendRoot === desiredRoot) pendingBackendRoot = null
+          if (backend.pendingRoot === desiredRoot) backend.pendingRoot = null
           break
         }
         const prevRoot = backend.root
@@ -3008,8 +3830,8 @@ async function syncBackendRoot(
           try {
             await backend.remote.selectWorkspace(desiredRoot)
           } catch (err) {
-            if (pendingBackendRoot !== desiredRoot) continue
-            pendingBackendRoot = null
+            if (backend.pendingRoot && backend.pendingRoot !== desiredRoot) continue
+            backend.pendingRoot = null
             throw err
           }
         } else {
@@ -3041,36 +3863,36 @@ async function syncBackendRoot(
                   unreachableLocal = true
                   log?.(`Local Evolve backend unreachable during workspaces/select (${retryErr instanceof Error ? retryErr.message : String(retryErr)}); recycling backend`)
                 } else {
-                  if (pendingBackendRoot !== desiredRoot) continue
-                  pendingBackendRoot = null
+                  if (backend.pendingRoot && backend.pendingRoot !== desiredRoot) continue
+                  backend.pendingRoot = null
                   throw retryErr
                 }
               }
             } else {
-              if (pendingBackendRoot !== desiredRoot) continue
-              pendingBackendRoot = null
+              if (backend.pendingRoot && backend.pendingRoot !== desiredRoot) continue
+              backend.pendingRoot = null
               throw err
             }
           }
         }
         if (unreachableLocal) {
-          if (pendingBackendRoot === desiredRoot) pendingBackendRoot = null
+          if (backend.pendingRoot === desiredRoot) backend.pendingRoot = null
           await stopSingleBackend(backend)
           break
         }
-        if (activeBackend !== backend || !isBackendAlive(backend)) break
+        if (!isBackendAlive(backend)) break
         backend.root = desiredRoot
         invalidateHttpGetCache(prevRoot)
-        if (pendingBackendRoot === desiredRoot) {
-          pendingBackendRoot = null
+        if (backend.pendingRoot === desiredRoot) {
+          backend.pendingRoot = null
           break
         }
       }
     })().finally(() => {
-      workspaceSelectPromise = null
+      backend.selectPromise = null
     })
   }
-  await workspaceSelectPromise
+  await backend.selectPromise
 }
 
 async function alignBackendRoot(
@@ -3078,11 +3900,12 @@ async function alignBackendRoot(
   targetRoot: string,
   explicitRoot: string | undefined,
   orca: OrcaWorkerApi,
+  targetWs: WorkspaceSnapshot = activeWorkspace,
 ): Promise<RunningBackend | null> {
   const effectiveTarget = backend.transport === 'wsl'
     ? (parseWslUncPath(targetRoot)?.linuxPath ?? targetRoot)
     : targetRoot
-  if (!sameWorkspaceRoot(backend.root, effectiveTarget) || workspaceSelectPromise || pendingBackendRoot) {
+  if (!sameWorkspaceRoot(backend.root, effectiveTarget) || backend.selectPromise || backend.pendingRoot) {
     try {
       await syncBackendRoot(backend, targetRoot, (msg) => orca.log(msg))
     } catch (err) {
@@ -3092,16 +3915,18 @@ async function alignBackendRoot(
       throw err
     }
   }
-  if (!isBackendAlive(backend) || activeBackend !== backend) {
+  if (!isBackendAlive(backend)) {
     return null
   }
-  const currentTarget = effectiveBackendTargetRoot(activeWorkspace)
+  const currentTarget = targetWs === activeWorkspace
+    ? effectiveBackendTargetRoot(activeWorkspace)
+    : effectiveBackendTargetRoot(targetWs)
   if (explicitRoot && currentTarget && !sameWorkspaceRoot(effectiveTarget, currentTarget)) {
     throw new Error('Workspace changed')
   }
   const expectedTarget = explicitRoot ? effectiveTarget : currentTarget
   if (!expectedTarget || !sameWorkspaceRoot(backend.root, expectedTarget)) {
-    parkActiveBackend((msg) => orca.log(msg))
+    if (activeBackend === backend) parkActiveBackend((msg) => orca.log(msg))
     throw new Error('Workspace changed')
   }
   return backend
@@ -3110,72 +3935,122 @@ async function alignBackendRoot(
 async function ensureBackend(
   orca: OrcaWorkerApi,
   explicitRoot?: string,
-  options?: { recordFailure?: boolean },
+  options?: { recordFailure?: boolean; workspace?: WorkspaceSnapshot },
 ): Promise<RunningBackend> {
-  const targetRoot = explicitRoot ?? activeWorkspace.path
+  const callEpoch = activationEpoch
+  const isCustomWs = Boolean(options?.workspace)
+  const targetWs = options?.workspace ?? activeWorkspace
+  const targetRoot = explicitRoot ?? targetWs.path
   if (!targetRoot) {
-    throw new Error(activeWorkspace.remoteReason ?? 'No active local Orca workspace detected.')
+    throw new Error(targetWs.remoteReason ?? 'No active local Orca workspace detected.')
   }
-  const precheck = getWorkspacePrecheckIssue(activeWorkspace)
-  if (precheck && (!explicitRoot || sameWorkspaceRoot(explicitRoot, activeWorkspace.path))) {
-    parkActiveBackend((msg) => orca.log(msg))
+  const precheck = getWorkspacePrecheckIssue(targetWs)
+  if (precheck && (!explicitRoot || sameWorkspaceRoot(explicitRoot, targetWs.path))) {
+    if (!isCustomWs) parkActiveBackend((msg) => orca.log(msg))
     throw new RemoteBackendError(precheck.errorCode, precheck.reason)
   }
-  const snapshotWs = { ...activeWorkspace }
+  const snapshotWs = { ...targetWs }
   const desiredHostKey = computeBackendHostKey(snapshotWs)
+  const desiredPoolKey = computeBackendPoolKey(snapshotWs, targetRoot)
+  const isMainTarget = !isCustomWs || computeBackendPoolKey(activeWorkspace) === desiredPoolKey
 
-  const candidate = activeBackend
-  if (isBackendAlive(candidate) && candidate.hostKey === desiredHostKey && candidate.remote) {
-    if (!(await probeBackend(candidate)) && !candidate.stopped) await stopSingleBackend(candidate)
-    if (computeBackendHostKey(activeWorkspace) !== desiredHostKey) throw new Error('Workspace changed')
-  }
-
-  if (isBackendAlive(activeBackend)) {
-    if (activeBackend.hostKey === desiredHostKey) {
-      activeBackend.lastUsedAt = Date.now()
-      clearBackendIdleTimer(activeBackend)
-      const aligned = await alignBackendRoot(activeBackend, targetRoot, explicitRoot, orca)
-      if (aligned) {
-        return aligned
-      }
-    } else {
-      // Park previous host backend in the keep-alive pool instead of killing it
-      parkActiveBackend((msg) => orca.log(msg))
-    }
-  } else if (activeBackend) {
-    activeBackend = null
-  }
-
-  // Instant reuse if the target host already has a live pooled backend
-  const pooled = backendPool.get(desiredHostKey)
+  // Check if target poolKey already has a live backend
+  const pooled = backendPool.get(desiredPoolKey)
   if (isBackendAlive(pooled) && pooled.remote) {
     if (!(await probeBackend(pooled)) && !pooled.stopped) await stopSingleBackend(pooled)
-    if (computeBackendHostKey(activeWorkspace) !== desiredHostKey) throw new Error('Workspace changed')
+    if (callEpoch !== activationEpoch) throw new Error('Plugin deactivated while starting backend')
+    if (!isCustomWs && computeBackendHostKey(activeWorkspace) !== desiredHostKey) throw new Error('Workspace changed')
   }
   if (isBackendAlive(pooled)) {
     clearBackendIdleTimer(pooled)
     pooled.lastUsedAt = Date.now()
-    activeBackend = pooled
-    pendingBackendRoot = null
-    workspaceSelectPromise = null
-    const aligned = await alignBackendRoot(pooled, targetRoot, explicitRoot, orca)
-    if (aligned && activeBackend === pooled) {
-      void subscribeSse(orca, pooled)
-      scheduleStatusBarSync(orca, STATUS_BAR_FALLBACK_DELAY_MS, Date.now())
-      return pooled
+    if (isMainTarget && activeBackend !== pooled) {
+      if (activeBackend && !isBackendActivelyReferenced(activeBackend)) {
+        parkActiveBackend((msg) => orca.log(msg))
+      }
+      activeBackend = pooled
+    }
+    const aligned = pooled.remote
+      ? await withRemoteBackendLock(pooled, () => alignBackendRoot(pooled, targetRoot, explicitRoot, orca, targetWs))
+      : await alignBackendRoot(pooled, targetRoot, explicitRoot, orca, targetWs)
+    if (callEpoch !== activationEpoch) throw new Error('Plugin deactivated while starting backend')
+    if (aligned) {
+      if (!aligned.sseAbort && !aligned.stopEventStream) {
+        void subscribeSse(orca, aligned)
+      }
+      if (isMainTarget) {
+        scheduleStatusBarSync(orca, STATUS_BAR_FALLBACK_DELAY_MS, Date.now())
+      }
+      return aligned
     }
   }
-  if (pooled && !isBackendAlive(pooled) && backendPool.get(desiredHostKey) === pooled) {
-    backendPool.delete(desiredHostKey)
+  if (pooled && !isBackendAlive(pooled) && backendPool.get(desiredPoolKey) === pooled) {
+    backendPool.delete(desiredPoolKey)
   }
 
+  // Single-window local pool reuse:
+  // Only the main panel reuses an idle unreferenced local backend via workspaces/select,
+  // and never steals a backend that already has a select in flight or is used by another panel.
+  // Secondary split-window / pinned panels always spawn their own isolated local:<root> backend (Q1).
+  if (desiredHostKey === 'local' && isMainTarget) {
+    const canReuseLocal = (b: RunningBackend | null | undefined): b is RunningBackend => {
+      if (!isBackendAlive(b) || b.hostKey !== 'local' || b.poolKey === desiredPoolKey) return false
+      if (b.selectPromise || b.pendingRoot) {
+        // Allow coalescing rapid main-window switches only when targeting the same activeBackend
+        if (b !== activeBackend) return false
+      }
+      const usedBySecondary = panelBindings.listPanels().some((rec) => {
+        if (rec.binding.mode === 'main') return false
+        if (!rec.visible && Date.now() - rec.lastSeenAt > 2 * 60_000) return false
+        return Boolean(rec.workspace?.path && sameWorkspaceRoot(rec.workspace.path, b.root))
+      })
+      return !usedBySecondary
+    }
+    const reusable = canReuseLocal(activeBackend)
+      ? activeBackend
+      : Array.from(backendPool.values()).find(canReuseLocal) ?? null
+    if (reusable) {
+      clearBackendIdleTimer(reusable)
+      reusable.lastUsedAt = Date.now()
+      activeBackend = reusable
+      const prevPoolKey = reusable.poolKey
+      if (prevPoolKey !== desiredPoolKey) {
+        if (backendPool.get(prevPoolKey) === reusable) backendPool.delete(prevPoolKey)
+        reusable.poolKey = desiredPoolKey
+        backendPool.set(desiredPoolKey, reusable)
+      }
+      let aligned: RunningBackend | null
+      try {
+        aligned = await alignBackendRoot(reusable, targetRoot, explicitRoot, orca, targetWs)
+      } catch (err) {
+        const realKey = `local:${normalizePathForWindowMatch(reusable.root)}`
+        if (reusable.poolKey !== realKey) {
+          if (backendPool.get(reusable.poolKey) === reusable) backendPool.delete(reusable.poolKey)
+          reusable.poolKey = realKey
+          if (isBackendAlive(reusable)) backendPool.set(realKey, reusable)
+        }
+        throw err
+      }
+      if (callEpoch !== activationEpoch) throw new Error('Plugin deactivated while starting backend')
+      if (aligned) {
+        if (!reusable.sseAbort && !reusable.stopEventStream) {
+          void subscribeSse(orca, reusable)
+        }
+        scheduleStatusBarSync(orca, STATUS_BAR_FALLBACK_DELAY_MS, Date.now())
+        return aligned
+      }
+    }
+  }
+
+  if (callEpoch !== activationEpoch) throw new Error('Plugin deactivated while starting backend')
   const remoteWs = isRemoteWorkspace(snapshotWs)
   const cachedFailure = await getCachedHostFailure(orca, desiredHostKey, remoteWs)
+  if (callEpoch !== activationEpoch) throw new Error('Plugin deactivated while starting backend')
   if (cachedFailure) {
     throw new CachedHostFailureError(cachedFailure)
   }
 
-  let hostStart = startPromisesByHost.get(desiredHostKey)
+  let hostStart = startPromisesByHost.get(desiredPoolKey)
   if (!hostStart) {
     const startEpoch = activationEpoch
     hostStart = spawnBackend(orca, snapshotWs, targetRoot)
@@ -3201,24 +4076,31 @@ async function ensureBackend(
         throw err
       })
       .finally(() => {
-        if (startPromisesByHost.get(desiredHostKey) === hostStart) {
-          startPromisesByHost.delete(desiredHostKey)
+        if (startPromisesByHost.get(desiredPoolKey) === hostStart) {
+          startPromisesByHost.delete(desiredPoolKey)
         }
       })
-    startPromisesByHost.set(desiredHostKey, hostStart)
+    startPromisesByHost.set(desiredPoolKey, hostStart)
   }
   const backend = await hostStart
-  const latestRoot = explicitRoot ?? activeWorkspace.path ?? targetRoot
-  const latestHostKey = computeBackendHostKey(activeWorkspace)
+  const latestWs = isCustomWs ? targetWs : activeWorkspace
+  const latestRoot = explicitRoot ?? latestWs.path ?? targetRoot
+  const latestHostKey = computeBackendHostKey(latestWs)
   if (isBackendAlive(backend) && backend.hostKey === latestHostKey) {
-    if (activeBackend !== backend) {
-      if (activeBackend) parkActiveBackend((msg) => orca.log(msg))
+    if (isMainTarget && activeBackend !== backend) {
+      if (activeBackend && !isBackendActivelyReferenced(activeBackend)) {
+        parkActiveBackend((msg) => orca.log(msg))
+      }
       clearBackendIdleTimer(backend)
       backend.lastUsedAt = Date.now()
       activeBackend = backend
+    }
+    if (!backend.sseAbort && !backend.stopEventStream) {
       void subscribeSse(orca, backend)
     }
-    const aligned = await alignBackendRoot(backend, latestRoot, explicitRoot, orca)
+    const aligned = backend.remote
+      ? await withRemoteBackendLock(backend, () => alignBackendRoot(backend, latestRoot, explicitRoot, orca, latestWs))
+      : await alignBackendRoot(backend, latestRoot, explicitRoot, orca, latestWs)
     if (!aligned) {
       throw new Error('Workspace changed')
     }
@@ -3341,11 +4223,13 @@ async function proxyHttpRequest(
   orca: OrcaWorkerApi,
   input: PanelProxyRequest,
   signal: AbortSignal,
+  targetWs?: WorkspaceSnapshot,
 ): Promise<{ status: number; data: unknown }> {
+  const ws = targetWs ?? activeWorkspace
   const path = validateApiPath(input.path)
   const method = input.method === 'POST' ? 'POST' : 'GET'
-  let backend = await ensureBackend(orca)
-  if (!isWorkspaceBackendAligned(backend, activeWorkspace)) {
+  let backend = await ensureBackend(orca, ws.path ?? undefined, targetWs ? { workspace: ws } : undefined)
+  if (!backend.remote && !isWorkspaceBackendAligned(backend, ws)) {
     throw new Error('Workspace changed')
   }
   const qs = buildQueryString(input.query)
@@ -3357,24 +4241,40 @@ async function proxyHttpRequest(
       ? LONG_REQUEST_TIMEOUT_MS
       : REQUEST_TIMEOUT_MS
 
+  const runOnAlignedBackend = async <T>(b: RunningBackend, fn: () => Promise<T>): Promise<T> => {
+    if (!b.remote) return fn()
+    return withRemoteBackendLock(b, async () => {
+      const targetRoot = effectiveBackendTargetRoot(ws)
+      if (targetRoot && !sameWorkspaceRoot(b.root, targetRoot)) {
+        await syncBackendRoot(b, ws.path!, (msg) => orca.log(msg))
+      }
+      if (!isWorkspaceBackendAligned(b, ws)) {
+        throw new Error('Workspace changed')
+      }
+      return fn()
+    })
+  }
+
   if (method === 'GET') {
     let result: { status: number; data: unknown }
     try {
-      result = await fetchBackendGet(
-        backend,
-        path,
-        qs,
-        timeoutMs,
-        Boolean(input.bypassCache),
-        signal,
-        input.query,
+      result = await runOnAlignedBackend(backend, () =>
+        fetchBackendGet(
+          backend,
+          path,
+          qs,
+          timeoutMs,
+          Boolean(input.bypassCache),
+          signal,
+          input.query,
+        ),
       )
     } catch (err) {
       if (!backend.remote && !signal.aborted && isTransientFetchNetworkError(err)) {
         orca.log(`Local Evolve GET ${path} failed (${err instanceof Error ? err.message : String(err)}); restarting backend and retrying once`)
         await stopSingleBackend(backend)
-        backend = await ensureBackend(orca)
-        if (!isWorkspaceBackendAligned(backend, activeWorkspace)) {
+        backend = await ensureBackend(orca, ws.path ?? undefined, targetWs ? { workspace: ws } : undefined)
+        if (!isWorkspaceBackendAligned(backend, ws)) {
           throw new Error('Workspace changed')
         }
         result = await fetchBackendGet(
@@ -3394,7 +4294,12 @@ async function proxyHttpRequest(
       if (input.query && (input.query.syncLint === true || input.query.syncLint === 'true')) {
         invalidateHttpGetCache(backend.root)
       }
-      if (path === '/api/v1/overview' && result.data && typeof result.data === 'object') {
+      if (
+        path === '/api/v1/overview' &&
+        result.data &&
+        typeof result.data === 'object' &&
+        sameWorkspaceRoot(backend.root, effectiveBackendTargetRoot(activeWorkspace))
+      ) {
         void syncStatusBar(orca, result.data as { counts?: TriageCountsSnapshot })
       }
     }
@@ -3404,6 +4309,7 @@ async function proxyHttpRequest(
   const isTrackedHttp = TRACKED_HTTP_PATHS.has(path)
   const cancelController = isTrackedHttp ? new AbortController() : null
   let httpTask: TaskSnapshot | null = null
+  const taskRoot = ws.path ?? backend.root
   if (isTrackedHttp) {
     const bodyObj = input.body && typeof input.body === 'object' ? input.body : {}
     const ctxParts = [
@@ -3416,14 +4322,14 @@ async function proxyHttpRequest(
       kind: 'http',
       action: path.replace(/^\/api\/v1\//, ''),
       command: `${method} ${path}`,
-      cwd: backend.root,
+      cwd: taskRoot,
       ...(ctxParts.length ? { context: ctxParts.join(' · ') } : {}),
       cancellable: true,
     })
     runningTaskCancels.set(httpTask.id, () => {
       cancelController?.abort()
     })
-    emitTaskSnapshot(orca, backend.root)
+    emitTaskSnapshot(orca, taskRoot)
   }
 
   const signals: AbortSignal[] = [signal, AbortSignal.timeout(timeoutMs)]
@@ -3434,14 +4340,16 @@ async function proxyHttpRequest(
   let raw = ''
   try {
     if (backend.remote) {
-      const remoteRes = await backend.remote.request({
-        method,
-        path,
-        queryString: qs,
-        body: input.body ?? {},
-        signal: AbortSignal.any(signals),
-        timeoutMs,
-      })
+      const remoteRes = await runOnAlignedBackend(backend, () =>
+        backend.remote!.request({
+          method,
+          path,
+          queryString: qs,
+          body: input.body ?? {},
+          signal: AbortSignal.any(signals),
+          timeoutMs,
+        }),
+      )
       status = remoteRes.status
       data = remoteRes.data
       raw = data ? JSON.stringify(data) : ''
@@ -3474,7 +4382,7 @@ async function proxyHttpRequest(
       httpTask.cancellable = false
       httpTask.error = wasCancelled ? 'Cancelled by user' : (err instanceof Error ? err.message : String(err))
       appendTaskLog(httpTask, '[err] ', httpTask.error)
-      emitTaskSnapshot(orca, backend.root)
+      emitTaskSnapshot(orca, taskRoot)
     }
     throw err
   }
@@ -3491,7 +4399,7 @@ async function proxyHttpRequest(
     } else if (raw) {
       appendTaskLog(httpTask, '', raw.slice(0, 320))
     }
-    emitTaskSnapshot(orca, backend.root)
+    emitTaskSnapshot(orca, taskRoot)
   }
   if (ok) {
     invalidateHttpGetCache(backend.root)
@@ -3912,28 +4820,30 @@ async function runEvolveCliAction(
     maxTotalTimeoutMs?: number
     preCreatedTask?: TaskSnapshot
     dedupKey?: string
+    workspace?: WorkspaceSnapshot
   },
 ): Promise<PanelActionResult> {
-  if (!activeWorkspace.path) {
-    await getFocusedWorkspace(orca, true)
+  let ws = options?.workspace ?? activeWorkspace
+  if (!options?.workspace && !ws.path) {
+    ws = await getFocusedWorkspace(orca, true)
   }
-  const root = activeWorkspace.path
-  if (!root || activeWorkspace.remoteReason) {
-    throw new Error(activeWorkspace.remoteReason ?? 'No active local Orca workspace detected.')
+  const root = ws.path
+  if (!root || ws.remoteReason) {
+    throw new Error(ws.remoteReason ?? 'No active local Orca workspace detected.')
   }
-  const precheck = getWorkspacePrecheckIssue(activeWorkspace)
+  const precheck = getWorkspacePrecheckIssue(ws)
   if (precheck) {
     throw new RemoteBackendError(precheck.errorCode, precheck.reason)
   }
-  const remoteMode = isRemoteWorkspace(activeWorkspace)
-  const effectiveRoot = activeWorkspace.hostKind === 'wsl'
+  const remoteMode = isRemoteWorkspace(ws)
+  const effectiveRoot = ws.hostKind === 'wsl'
     ? (parseWslUncPath(root)?.linuxPath ?? root)
     : root
   const cliArgs = buildCliActionArgs(input, effectiveRoot)
   const effectiveTimeoutMs = options?.timeoutMs ?? ACTION_TIMEOUT_MS
   const cacheable = CACHEABLE_CLI_ACTIONS.has(input.action)
   const force = Boolean('force' in input && input.force)
-  const cacheKey = cacheable ? cacheKeyForAction(`${computeBackendHostKey(activeWorkspace)}|${effectiveRoot}`, input) : ''
+  const cacheKey = cacheable ? cacheKeyForAction(`${computeBackendHostKey(ws)}|${effectiveRoot}`, input) : ''
   const fingerprint = cacheable && !remoteMode ? computeActionFingerprint(root, input) : null
 
   if (cacheable && !force && fingerprint) {
@@ -3997,7 +4907,7 @@ async function runEvolveCliAction(
     }
   }
 
-  const remoteBackend = remoteMode ? await ensureBackend(orca) : null
+  const remoteBackend = remoteMode ? await ensureBackend(orca, root, options?.workspace ? { workspace: ws } : undefined) : null
   const execPromise = remoteBackend?.remote
     ? remoteBackend.remote.runCli({
         args: cliArgs,
@@ -4122,8 +5032,10 @@ async function runEvolveCliAction(
   if (result.ok && MUTATING_CLI_ACTIONS.has(input.action)) {
     if (input.action === 'kb-config') clearTerminalTranslationScope()
     invalidateHttpGetCache(root)
-    orca.panels.post('panel.event', { event: 'mutation', data: { action: input.action } })
-    scheduleStatusBarSync(orca, STATUS_BAR_DEBOUNCE_MS)
+    postToRootPanels(orca, root, 'panel.event', { event: 'mutation', data: { action: input.action } })
+    if (sameWorkspaceRoot(root, activeWorkspace.path)) {
+      scheduleStatusBarSync(orca, STATUS_BAR_DEBOUNCE_MS)
+    }
   }
   return result
 }
@@ -4136,6 +5048,7 @@ async function runSerialHarvestPending(
   dedupKey: string,
   perSessionTimeoutMs = BACKGROUND_ACTION_TIMEOUT_MS,
   harvestOverrides?: { timeoutMs?: number; batchCompare?: boolean },
+  targetWs?: WorkspaceSnapshot,
 ): Promise<void> {
   const rawBin = await orca.settings.get('evolveBin')
   const { command, prefixArgs, extraEnv } = resolveDirectCommandSpec(typeof rawBin === 'string' ? rawBin : '')
@@ -4171,11 +5084,12 @@ async function runSerialHarvestPending(
     }
   }
 
-  const remoteMode = isRemoteWorkspace(activeWorkspace)
-  const effectiveRoot = activeWorkspace.hostKind === 'wsl'
+  const ws = targetWs ?? activeWorkspace
+  const remoteMode = isRemoteWorkspace(ws)
+  const effectiveRoot = ws.hostKind === 'wsl'
     ? (parseWslUncPath(root)?.linuxPath ?? root)
     : root
-  const remoteBackend = remoteMode ? await ensureBackend(orca) : null
+  const remoteBackend = remoteMode ? await ensureBackend(orca, root, targetWs ? { workspace: ws } : undefined) : null
 
   let pendingSessions: string[] = []
   try {
@@ -4228,6 +5142,7 @@ async function runSerialHarvestPending(
           resetTimeoutOnOutput: true,
           preCreatedTask: cliTask,
           dedupKey,
+          workspace: ws,
         },
       )
     } catch {
@@ -4317,8 +5232,8 @@ async function runSerialHarvestPending(
         appendTaskLog(cliTask, '[cancelled] ', cliTask.error)
         emitTaskSnapshot(orca, root)
         if (succeeded > 0) {
-          orca.panels.post('panel.event', { event: 'mutation', data: { action: 'harvest-pending' } })
-          void syncStatusBar(orca)
+          postToRootPanels(orca, root, 'panel.event', { event: 'mutation', data: { action: 'harvest-pending' } })
+          if (sameWorkspaceRoot(root, activeWorkspace.path)) void syncStatusBar(orca)
         }
         return
       }
@@ -4363,23 +5278,27 @@ async function runSerialHarvestPending(
   emitTaskSnapshot(orca, root)
   if (succeeded > 0) {
     invalidateHttpGetCache(root)
-    orca.panels.post('panel.event', { event: 'mutation', data: { action: 'harvest-pending' } })
-    scheduleStatusBarSync(orca, STATUS_BAR_DEBOUNCE_MS)
+    postToRootPanels(orca, root, 'panel.event', { event: 'mutation', data: { action: 'harvest-pending' } })
+    if (sameWorkspaceRoot(root, activeWorkspace.path)) {
+      scheduleStatusBarSync(orca, STATUS_BAR_DEBOUNCE_MS)
+    }
   }
 }
 
 async function startBackgroundCliAction(
   orca: OrcaWorkerApi,
   input: PanelCliAction,
+  targetWs?: WorkspaceSnapshot,
 ): Promise<{ taskId: string; started: boolean }> {
-  if (!activeWorkspace.path) {
-    await getFocusedWorkspace(orca, true)
+  let ws = targetWs ?? activeWorkspace
+  if (!targetWs && !ws.path) {
+    ws = await getFocusedWorkspace(orca, true)
   }
-  const root = activeWorkspace.path
-  if (!root || activeWorkspace.remoteReason) {
-    throw new Error(activeWorkspace.remoteReason ?? 'No active local Orca workspace detected.')
+  const root = ws.path
+  if (!root || ws.remoteReason) {
+    throw new Error(ws.remoteReason ?? 'No active local Orca workspace detected.')
   }
-  const precheck = getWorkspacePrecheckIssue(activeWorkspace)
+  const precheck = getWorkspacePrecheckIssue(ws)
   if (precheck) {
     throw new RemoteBackendError(precheck.errorCode, precheck.reason)
   }
@@ -4417,7 +5336,7 @@ async function startBackgroundCliAction(
       ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
       ...(input.batchCompare !== undefined ? { batchCompare: input.batchCompare } : {}),
     }
-    void runSerialHarvestPending(orca, root, cliTask, controller, dedupKey, stepTimeoutMs, harvestOverrides).catch((err) => {
+    void runSerialHarvestPending(orca, root, cliTask, controller, dedupKey, stepTimeoutMs, harvestOverrides, ws).catch((err) => {
       if (runningActionTaskIds.get(dedupKey) === cliTask.id) {
         runningActionTaskIds.delete(dedupKey)
       }
@@ -4436,6 +5355,7 @@ async function startBackgroundCliAction(
     resetTimeoutOnOutput: true,
     preCreatedTask: cliTask,
     dedupKey,
+    workspace: ws,
   }).catch(() => {
     // Error details are recorded onto cliTask and streamed via emitTaskSnapshot
     if (runningActionTaskIds.get(dedupKey) === cliTask.id) {
@@ -4466,18 +5386,43 @@ function clearPanelTransfers() {
   for (const id of panelTransfers.keys()) dropTransfer(id)
 }
 
+function clearPanelTransfersForOwner(owner: string) {
+  for (const [id, item] of Array.from(panelTransfers.entries())) {
+    if (item.owner === owner) dropTransfer(id)
+  }
+}
+
+function clearPanelTransfersForMainPanels() {
+  if (panelBindings.listPanels().length === 0) {
+    clearPanelTransfers()
+    return
+  }
+  const mainSet = new Set(panelBindings.getActivePanelIdsForMode('main'))
+  for (const [id, item] of Array.from(panelTransfers.entries())) {
+    if (mainSet.has(item.owner)) dropTransfer(id)
+  }
+}
+
+function currentPanelWorkspaceSnapshot(panelId?: string): WorkspaceSnapshot {
+  if (!panelId) return activeWorkspace
+  const rec = panelBindings.getPanel(panelId)
+  if (!rec || rec.binding.mode === 'main') return activeWorkspace
+  return rec.workspace ?? emptyWorkspace()
+}
+
 function panelPiece(json: string, offset: number): string {
   let end = Math.min(json.length, offset + PANEL_CHUNK_UNITS)
   if (end < json.length && /[\ud800-\udbff]/.test(json[end - 1])) end--
   return json.slice(offset, end)
 }
 
-async function panelReply<T>(owner: string, result: Promise<T> | T): Promise<T | PanelTransfer> {
-  const workspace = terminalCacheKey(activeWorkspace)
+async function panelReply<T>(owner: string, result: Promise<T> | T, targetWs?: WorkspaceSnapshot): Promise<T | PanelTransfer> {
+  const workspace = terminalCacheKey(targetWs ?? currentPanelWorkspaceSnapshot(owner))
   const value = await result
   const json = JSON.stringify(value)
   if (Buffer.byteLength(json) <= PANEL_INLINE_BYTES) return value
-  if (workspace !== terminalCacheKey(activeWorkspace)) throw new Error('Workspace changed during transfer')
+  const latestWs = targetWs ? currentPanelWorkspaceSnapshot(owner) : currentPanelWorkspaceSnapshot(owner)
+  if (workspace !== terminalCacheKey(latestWs)) throw new Error('Workspace changed during transfer')
   let units = json.length
   for (const item of panelTransfers.values()) units += item.json.length
   if (units > 32 * 1024 * 1024 || panelTransfers.size >= 12) throw new Error('Panel transfer capacity exceeded')
@@ -4497,42 +5442,271 @@ export function matchesRemoteProjectRoot(remote: Pick<RemoteBackendClient, 'root
   return windows && sameWorkspaceRoot(remote.root, root)
 }
 
-async function runProjectTool(orca: OrcaWorkerApi, ws: WorkspaceSnapshot & { path: string }, request: RemoteIntegrationRequest) {
+async function runProjectTool(
+  orca: OrcaWorkerApi,
+  ws: WorkspaceSnapshot & { path: string },
+  request: RemoteIntegrationRequest,
+  panelId?: string,
+) {
   if (!isRemoteWorkspace(ws)) return projectIntegration(ws.path, request)
   const key = terminalCacheKey(ws)
-  const backend = await ensureBackend(orca, ws.path)
-  const root = backend.transport === 'wsl' ? parseWslUncPath(ws.path)?.linuxPath : ws.path
-  if (!backend.remote || backend.stopped || activeBackend !== backend || pendingWorkspaceFocus
-    || terminalCacheKey(activeWorkspace) !== key || backend.hostKey !== computeBackendHostKey(ws)
-    || !root || !matchesRemoteProjectRoot(backend.remote, root)) throw new Error('Workspace changed or unavailable. Select the project again.')
-  return backend.remote.remoteIntegration(request)
+  const isMainPanel = !panelId || panelBindings.getBinding(panelId).mode === 'main'
+  const backend = await ensureBackend(orca, ws.path, { workspace: ws })
+  return withRemoteBackendLock(backend, async () => {
+    const root = backend.transport === 'wsl' ? parseWslUncPath(ws.path)?.linuxPath : ws.path
+    if (root && !sameWorkspaceRoot(backend.root, root)) {
+      await syncBackendRoot(backend, ws.path, (msg) => orca.log(msg))
+    }
+    const latestWs = isMainPanel ? activeWorkspace : currentPanelWorkspaceSnapshot(panelId)
+    if (!backend.remote || backend.stopped || (isMainPanel && pendingWorkspaceFocus)
+      || terminalCacheKey(latestWs) !== key || backend.hostKey !== computeBackendHostKey(ws)
+      || !root || !matchesRemoteProjectRoot(backend.remote, root)) {
+      throw new Error('Workspace changed or unavailable. Select the project again.')
+    }
+    return backend.remote.remoteIntegration(request)
+  })
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
   const myEpoch = ++activationEpoch
   pendingWorkspaceFocus = undefined
   clearTerminalTranslationScope()
+  panelBindings.clear()
+  stopWindowPollTimer()
+  lastKnownWindows = []
+  lastKnownWindowsAt = 0
+  windowListInFlight = null
   activeWorkspace = emptyWorkspace()
   workspaceResolvedAt = 0
-  orca.panels.handle('panel.status', async () => {
-    const ws = await getFocusedWorkspace(orca, !activeBackend)
+
+  orca.panels.handle('panel.getWindowBinding', async (input, ctx): Promise<PanelBindingOptionsResponse> => {
+    const panelId = ctx?.panel?.id
+    const rec = panelId ? panelBindings.ensurePanel(panelId) : null
+    const windows = await listOrcaWindows(orca, Boolean(input?.force))
+    let workspaces: WorkspaceRow[] = []
+    try {
+      const listed = await orca.host.call('workspace.list', {})
+      workspaces = listed.workspaces
+    } catch {
+      workspaces = []
+    }
+    const windowOptions = windows ? buildOrcaWindowOptions(windows, workspaces) : []
+    const workspaceOptions: PanelWorkspaceOption[] = workspaces.map((ws) => ({
+      workspaceId: ws.id,
+      name: ws.name,
+      project: ws.project ?? null,
+      branch: ws.branch ?? null,
+      path: ws.path,
+      hostId: ws.hostId ?? null,
+      kind: ws.kind ?? null,
+    }))
+    return {
+      binding: rec ? { ...rec.binding } : { mode: 'main' },
+      multiWindowSupported: Boolean(windows),
+      windows: windowOptions,
+      workspaces: workspaceOptions,
+    }
+  })
+
+  orca.panels.handle('panel.setWindowBinding', async (input: SetPanelBindingInput, ctx): Promise<BackendStatus> => {
+    const panelId = ctx?.panel?.id ?? 'default'
+    let windowTitle: string | null = null
+    let workspaceLabel: string | null = null
+    let windows: OrcaWindowSnapshot[] | null = null
+    if (input?.mode === 'window' && input.windowKey && input.windowKey !== 'main') {
+      windows = await listOrcaWindows(orca, true)
+      const matchedWin = windows?.find((w) => w.windowKey === input.windowKey && w.live)
+      windowTitle = matchedWin?.title ?? null
+    } else if (input?.mode === 'workspace' && input.workspaceId) {
+      try {
+        const listed = await orca.host.call('workspace.list', {})
+        const matched = listed.workspaces.find((w) => w.id === input.workspaceId)
+        workspaceLabel = formatWorkspaceRowDisplayLabel(matched, input.workspaceId)
+      } catch {
+        workspaceLabel = null
+      }
+    }
+    const prevRecBeforeBind = panelBindings.getPanel(panelId)
+    const prevWsBeforeBind =
+      prevRecBeforeBind?.workspace ??
+      ((!prevRecBeforeBind || prevRecBeforeBind.binding.mode === 'main') ? activeWorkspace : null)
+    panelBindings.setBinding(panelId, input, { windowTitle, workspaceLabel })
+    orca.log(
+      `Panel ${panelId} manually bound to ${input?.mode ?? 'main'}${input?.windowKey ? `:${input.windowKey}` : input?.workspaceId ? `:${input.workspaceId}` : ''}`,
+    )
+    const resolved = await resolvePanelWorkspace(orca, panelId, { force: true, skipAutoClaim: true })
+    const ws = resolved.workspace
+    const binding = resolved.binding
+    const windowCount = windows ? windows.length : resolved.windowCount
+    const sameWs = isSamePanelWorkspace(prevWsBeforeBind, ws)
+    if (!sameWs) {
+      clearPanelTransfersForOwner(panelId)
+    }
+    reconcileIdleBackends((msg) => orca.log(msg))
+
+    const precheck = getWorkspacePrecheckIssue(ws)
+    let status: BackendStatus
+    if (ws.remoteReason || !ws.path || precheck) {
+      status = buildStatus('disconnected', precheck?.reason ?? ws.remoteReason, {
+        errorCode: precheck?.errorCode,
+        workspace: ws,
+        backend: null,
+        binding,
+        windowCount,
+      })
+    } else {
+      try {
+        const backend = await ensureBackend(orca, ws.path, { workspace: ws })
+        status = buildStatus('connected', null, {
+          workspace: ws,
+          backend,
+          binding,
+          windowCount,
+        })
+      } catch (error) {
+        status = buildErrorStatus(error, isRemoteWorkspace(ws), {
+          workspace: ws,
+          backend: null,
+          binding,
+          windowCount,
+        })
+      }
+    }
+    if (!sameWs) {
+      postToPanels(orca, [panelId], 'workspace.switched', { ...ws, binding, windowCount })
+    }
+    postToPanels(orca, [panelId], 'backend.status', status)
+    return status
+  })
+
+  orca.panels.handle('panel.reportVisibility', async (input, ctx): Promise<ReportPanelVisibilityResponse> => {
+    const panelId = ctx?.panel?.id ?? 'default'
+    const surface = ctx?.panel?.surface === 'editor' ? 'editor' : 'panel'
+    const visible = Boolean(input?.visible)
+    const prevRec = panelBindings.getPanel(panelId)
+    const prevMode = prevRec?.binding.mode ?? 'main'
+    const prevWs = prevRec?.workspace ?? (prevMode === 'main' ? activeWorkspace : null)
+    panelBindings.ensurePanel(panelId, Date.now(), surface)
+    panelBindings.reportVisibility(panelId, visible)
+
+    let switched = false
+    let binding = panelBindings.getBinding(panelId)
+    let windowCount = getKnownWindowCount()
+
+    if (visible) {
+      const resolved = await resolvePanelWorkspace(orca, panelId, {
+        visible: true,
+        focused: input?.focused,
+        userAction: input?.userAction,
+        force: prevMode === 'window' || Boolean(input?.userAction),
+        surface,
+      })
+      binding = resolved.binding
+      windowCount = resolved.windowCount
+      const nextWs = resolved.workspace
+      const wsActuallyChanged = !isSamePanelWorkspace(prevWs, nextWs)
+      const bindingChanged = resolved.autoClaimed || binding.mode !== prevMode
+      if (wsActuallyChanged && (bindingChanged || binding.mode !== 'main')) {
+        switched = true
+        clearPanelTransfersForOwner(panelId)
+        postToPanels(orca, [panelId], 'workspace.switched', { ...nextWs, binding, windowCount })
+        const precheck = getWorkspacePrecheckIssue(nextWs)
+        if (nextWs.remoteReason || !nextWs.path || precheck) {
+          postToPanels(
+            orca,
+            [panelId],
+            'backend.status',
+            buildStatus('disconnected', precheck?.reason ?? nextWs.remoteReason, {
+              errorCode: precheck?.errorCode,
+              workspace: nextWs,
+              backend: null,
+              binding,
+              windowCount,
+            }),
+          )
+        } else {
+          void ensureBackend(orca, nextWs.path, { workspace: nextWs })
+            .then((backend) => {
+              if (myEpoch !== activationEpoch) return
+              postToPanels(
+                orca,
+                [panelId],
+                'backend.status',
+                buildStatus('connected', null, {
+                  workspace: nextWs,
+                  backend,
+                  binding,
+                  windowCount: getKnownWindowCount(),
+                }),
+              )
+            })
+            .catch((err) => {
+              if (myEpoch !== activationEpoch) return
+              postToPanels(
+                orca,
+                [panelId],
+                'backend.status',
+                buildErrorStatus(err, isRemoteWorkspace(nextWs), {
+                  workspace: nextWs,
+                  backend: null,
+                  binding,
+                  windowCount: getKnownWindowCount(),
+                }),
+              )
+            })
+        }
+      }
+    } else {
+      syncWindowPollTimer(orca)
+      reconcileIdleBackends((msg) => orca.log(msg))
+    }
+
+    return { binding, switched, windowCount }
+  })
+
+  orca.panels.handle('panel.status', async (input, ctx) => {
+    const panelId = ctx?.panel?.id
+    const surface = ctx?.panel?.surface === 'editor' ? 'editor' : 'panel'
+    const resolved = await resolvePanelWorkspace(orca, panelId, {
+      force: !activeBackend,
+      visible: input?.visible,
+      focused: input?.focused,
+      surface,
+    })
+    const { workspace: ws, binding, windowCount } = resolved
+    const isMain = binding.mode === 'main'
     if (ws.remoteReason || !ws.path) {
-      parkActiveBackend((msg) => orca.log(msg))
-      void syncStatusBar(orca, null)
-      return buildStatus('disconnected', ws.remoteReason)
+      if (isMain) {
+        parkActiveBackend((msg) => orca.log(msg))
+        void syncStatusBar(orca, null)
+      }
+      return buildStatus('disconnected', ws.remoteReason, { workspace: ws, backend: null, binding, windowCount })
     }
     const precheck = getWorkspacePrecheckIssue(ws)
     if (precheck) {
-      parkActiveBackend((msg) => orca.log(msg))
-      void syncStatusBar(orca, null)
-      return buildStatus('disconnected', precheck.reason, { errorCode: precheck.errorCode })
+      if (isMain) {
+        parkActiveBackend((msg) => orca.log(msg))
+        void syncStatusBar(orca, null)
+      }
+      return buildStatus('disconnected', precheck.reason, {
+        errorCode: precheck.errorCode,
+        workspace: ws,
+        backend: null,
+        binding,
+        windowCount,
+      })
     }
     try {
-      await ensureBackend(orca)
-      return buildStatus('connected')
+      const backend = await ensureBackend(orca, isMain ? undefined : ws.path, isMain ? undefined : { workspace: ws })
+      return buildStatus('connected', null, { workspace: ws, backend, binding, windowCount })
     } catch (error) {
-      const status = buildErrorStatus(error, isRemoteWorkspace(ws))
-      if (status.state !== 'connected') {
+      const status = buildErrorStatus(error, isRemoteWorkspace(ws), {
+        workspace: ws,
+        backend: null,
+        binding,
+        windowCount,
+      })
+      if (isMain && status.state !== 'connected') {
         void syncStatusBar(orca, null)
       }
       if (status.state === 'error' && !status.errorCached) {
@@ -4542,38 +5716,62 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   })
 
-  orca.panels.handle('panel.bootstrap', async (input): Promise<PanelBootstrapPayload> => {
-    const ws = await getFocusedWorkspace(orca, !activeBackend)
+  orca.panels.handle('panel.bootstrap', async (input, ctx): Promise<PanelBootstrapPayload> => {
+    const panelId = ctx?.panel?.id
+    const surface = ctx?.panel?.surface === 'editor' ? 'editor' : 'panel'
+    const resolved = await resolvePanelWorkspace(orca, panelId, {
+      force: !activeBackend,
+      visible: input?.visible,
+      focused: input?.focused,
+      surface,
+    })
+    const { workspace: ws, binding, windowCount } = resolved
+    const isMain = binding.mode === 'main'
     if (ws.remoteReason || !ws.path) {
-      parkActiveBackend((msg) => orca.log(msg))
-      void syncStatusBar(orca, null)
+      if (isMain) {
+        parkActiveBackend((msg) => orca.log(msg))
+        void syncStatusBar(orca, null)
+      }
       return {
-        status: buildStatus('disconnected', ws.remoteReason),
+        status: buildStatus('disconnected', ws.remoteReason, { workspace: ws, backend: null, binding, windowCount }),
         snapshot: {},
         fresh: {},
       }
     }
     const precheck = getWorkspacePrecheckIssue(ws)
     if (precheck) {
-      parkActiveBackend((msg) => orca.log(msg))
-      void syncStatusBar(orca, null)
+      if (isMain) {
+        parkActiveBackend((msg) => orca.log(msg))
+        void syncStatusBar(orca, null)
+      }
       return {
-        status: buildStatus('disconnected', precheck.reason, { errorCode: precheck.errorCode }),
+        status: buildStatus('disconnected', precheck.reason, {
+          errorCode: precheck.errorCode,
+          workspace: ws,
+          backend: null,
+          binding,
+          windowCount,
+        }),
         snapshot: {},
         fresh: {},
       }
     }
     try {
-      const backend = await ensureBackend(orca)
-      const { snapshot, fresh } = collectWorkspaceBootstrap(backend, input?.tab)
+      const backend = await ensureBackend(orca, isMain ? undefined : ws.path, isMain ? undefined : { workspace: ws })
+      const { snapshot, fresh } = collectWorkspaceBootstrap(backend, input?.tab, ws)
       return {
-        status: buildStatus('connected'),
+        status: buildStatus('connected', null, { workspace: ws, backend, binding, windowCount }),
         snapshot,
         fresh,
       }
     } catch (error) {
-      const status = buildErrorStatus(error, isRemoteWorkspace(ws))
-      if (status.state !== 'connected') {
+      const status = buildErrorStatus(error, isRemoteWorkspace(ws), {
+        workspace: ws,
+        backend: null,
+        binding,
+        windowCount,
+      })
+      if (isMain && status.state !== 'connected') {
         void syncStatusBar(orca, null)
       }
       if (status.state === 'error' && !status.errorCached) {
@@ -4587,9 +5785,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   })
 
-  orca.panels.handle('panel.reconnect', async (input) => {
-    const prevHostKey = computeBackendHostKey(activeWorkspace)
-    const prevWsId = activeWorkspace.workspaceId
+  orca.panels.handle('panel.reconnect', async (input, ctx) => {
+    const panelId = ctx?.panel?.id
+    const prevWs = currentPanelWorkspaceSnapshot(panelId)
+    const prevHostKey = computeBackendHostKey(prevWs)
+    const prevPoolKey = computeBackendPoolKey(prevWs)
+    const prevWsId = prevWs.workspaceId
     resolvedCommandCache.clear()
     orcaEnvsCache = null
     orcaEnvsInFlight = null
@@ -4600,52 +5801,78 @@ export default function activate(orca: OrcaWorkerApi): void {
     await clearHostFailure(orca, prevHostKey)
     await clearRemoteTransportPref(orca, prevHostKey)
     await evictRemoteWorkspaceIndexEntry(orca, prevWsId)
-    await stopBackend(prevHostKey)
-    await getFocusedWorkspace(orca, true)
-    const nextHostKey = computeBackendHostKey(activeWorkspace)
-    if (nextHostKey !== prevHostKey) {
+    await stopBackend(prevPoolKey)
+    const resolved = await resolvePanelWorkspace(orca, panelId, { force: true, skipAutoClaim: true })
+    const ws = resolved.workspace
+    const binding = resolved.binding
+    const windowCount = resolved.windowCount
+    const isMain = binding.mode === 'main'
+    const nextHostKey = computeBackendHostKey(ws)
+    const nextPoolKey = computeBackendPoolKey(ws)
+    if (nextHostKey !== prevHostKey || nextPoolKey !== prevPoolKey) {
       await clearHostFailure(orca, nextHostKey)
       await clearRemoteTransportPref(orca, nextHostKey)
-      await stopBackend(nextHostKey)
+      await stopBackend(nextPoolKey)
     }
-    const root = input?.root ?? activeWorkspace.path ?? undefined
-    if (activeWorkspace.remoteReason && !input?.root) {
-      void syncStatusBar(orca, null)
-      return buildStatus('disconnected', activeWorkspace.remoteReason)
+    const root = input?.root ?? ws.path ?? undefined
+    if (ws.remoteReason && !input?.root) {
+      if (isMain) void syncStatusBar(orca, null)
+      return buildStatus('disconnected', ws.remoteReason, { workspace: ws, backend: null, binding, windowCount })
     }
     if (!root) {
-      void syncStatusBar(orca, null)
-      return buildStatus('disconnected', 'No active local Orca workspace detected.')
+      if (isMain) void syncStatusBar(orca, null)
+      return buildStatus('disconnected', 'No active local Orca workspace detected.', {
+        workspace: ws,
+        backend: null,
+        binding,
+        windowCount,
+      })
     }
-    const precheck = !input?.root ? getWorkspacePrecheckIssue(activeWorkspace) : null
+    const precheck = !input?.root ? getWorkspacePrecheckIssue(ws) : null
     if (precheck) {
-      void syncStatusBar(orca, null)
-      const status = buildStatus('disconnected', precheck.reason, { errorCode: precheck.errorCode })
-      orca.panels.post('backend.status', status)
+      if (isMain) void syncStatusBar(orca, null)
+      const status = buildStatus('disconnected', precheck.reason, {
+        errorCode: precheck.errorCode,
+        workspace: ws,
+        backend: null,
+        binding,
+        windowCount,
+      })
+      if (panelId) postToPanels(orca, [panelId], 'backend.status', status)
+      else postToMainPanels(orca, 'backend.status', status)
       return status
     }
     try {
-      await ensureBackend(orca, root)
-      const status = buildStatus('connected')
-      orca.panels.post('backend.status', status)
+      const backend = await ensureBackend(orca, root, isMain ? undefined : { workspace: ws })
+      const status = buildStatus('connected', null, { workspace: ws, backend, binding, windowCount })
+      if (panelId) postToPanels(orca, [panelId], 'backend.status', status)
+      else postToMainPanels(orca, 'backend.status', status)
       return status
     } catch (error) {
-      const status = buildErrorStatus(error, isRemoteWorkspace(activeWorkspace))
-      if (status.state !== 'connected') {
+      const status = buildErrorStatus(error, isRemoteWorkspace(ws), {
+        workspace: ws,
+        backend: null,
+        binding,
+        windowCount,
+      })
+      if (isMain && status.state !== 'connected') {
         void syncStatusBar(orca, null)
       }
       if (status.state === 'error') {
         orca.log(`panel.reconnect failed (${status.errorCode ?? 'unknown'}): ${status.error}`)
       }
-      orca.panels.post('backend.status', status)
+      if (panelId) postToPanels(orca, [panelId], 'backend.status', status)
+      else postToMainPanels(orca, 'backend.status', status)
       return status
     }
   })
 
-  orca.panels.handle('panel.readChunk', (input, { panel }) => {
+  orca.panels.handle('panel.readChunk', (input, ctx) => {
+    const panelId = ctx?.panel?.id ?? ''
     const { transfer, offset } = input
     const item = panelTransfers.get(transfer)
-    if (!item || item.owner !== panel.id || item.workspace !== terminalCacheKey(activeWorkspace) || offset !== item.offset) {
+    const curWs = currentPanelWorkspaceSnapshot(panelId || undefined)
+    if (!item || item.owner !== panelId || item.workspace !== terminalCacheKey(curWs) || offset !== item.offset) {
       throw new Error('Panel transfer expired or changed')
     }
     const json = panelPiece(item.json, offset)
@@ -4654,26 +5881,108 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { json, offset }
   })
 
-  orca.panels.handle('panel.request', async (input, { signal, panel }) => {
-    if (!activeWorkspace.path) {
-      await getFocusedWorkspace(orca, true)
+  orca.panels.handle('panel.request', async (input, ctx) => {
+    const panelId = ctx?.panel?.id
+    const signal = ctx?.signal ?? new AbortController().signal
+    let ws = currentPanelWorkspaceSnapshot(panelId)
+    if (!ws.path) {
+      ws = (await resolvePanelWorkspace(orca, panelId, { force: true, skipAutoClaim: true })).workspace
     }
-    return panelReply(panel.id, proxyHttpRequest(orca, input, signal))
+    const isMain = !panelId || panelBindings.getBinding(panelId).mode === 'main'
+    return panelReply(panelId ?? 'default', proxyHttpRequest(orca, input, signal, isMain ? undefined : ws), ws)
   })
 
-  orca.panels.handle('panel.runAction', async (input, { signal, panel }) => {
-    return panelReply(panel.id, runEvolveCliAction(orca, input, signal))
-  })
-
-  orca.panels.handle('panel.startAction', async (input) => {
-    return startBackgroundCliAction(orca, input)
-  })
-
-  orca.panels.handle('panel.tasks', async () => {
-    if (!activeWorkspace.path) {
-      await getFocusedWorkspace(orca, true)
+  orca.panels.handle('panel.kbItemsBatch', async (input, ctx) => {
+    const panelId = ctx?.panel?.id
+    const signal = ctx?.signal ?? new AbortController().signal
+    let ws = currentPanelWorkspaceSnapshot(panelId)
+    if (!ws.path) {
+      ws = (await resolvePanelWorkspace(orca, panelId, { force: true, skipAutoClaim: true })).workspace
     }
-    return getTasksSnapshot(activeWorkspace.path)
+    const isMain = !panelId || panelBindings.getBinding(panelId).mode === 'main'
+    const rawIds = Array.isArray(input?.ids) ? input.ids : []
+    const uniqueIds: string[] = []
+    const seen = new Set<string>()
+    for (const raw of rawIds) {
+      const id = String(raw || '').trim()
+      if (!id || seen.has(id)) continue
+      seen.add(id)
+      uniqueIds.push(id)
+      if (uniqueIds.length >= 40) break
+    }
+    const bypassCache = input?.bypassCache === true
+    const run = async () => {
+      const items: Record<string, { ok: boolean; status: number; data?: unknown; error?: string }> = {}
+      if (!uniqueIds.length) return { items }
+      const concurrency = Math.min(4, uniqueIds.length)
+      let cursor = 0
+      const workers = Array.from({ length: concurrency }, async () => {
+        while (cursor < uniqueIds.length && !signal.aborted) {
+          const id = uniqueIds[cursor++]!
+          try {
+            const res = await proxyHttpRequest(
+              orca,
+              {
+                method: 'GET',
+                path: '/api/v1/kb/item',
+                query: { id, resolved: true, includeMembers: false },
+                ...(bypassCache ? { bypassCache: true } : {}),
+              },
+              signal,
+              isMain ? undefined : ws,
+            )
+            if (res.status >= 200 && res.status < 300) {
+              items[id] = { ok: true, status: res.status, data: res.data }
+            } else {
+              const errMsg =
+                res.data && typeof res.data === 'object' && 'error' in res.data
+                  ? String((res.data as { error?: unknown }).error ?? `HTTP ${res.status}`)
+                  : `HTTP ${res.status}`
+              items[id] = { ok: false, status: res.status, error: errMsg }
+            }
+          } catch (err) {
+            items[id] = {
+              ok: false,
+              status: 500,
+              error: err instanceof Error ? err.message : String(err),
+            }
+          }
+        }
+      })
+      await Promise.allSettled(workers)
+      return { items }
+    }
+    return panelReply(panelId ?? 'default', run(), ws)
+  })
+
+  orca.panels.handle('panel.runAction', async (input, ctx) => {
+    const panelId = ctx?.panel?.id
+    const signal = ctx?.signal ?? new AbortController().signal
+    let ws = currentPanelWorkspaceSnapshot(panelId)
+    if (!ws.path) {
+      ws = (await resolvePanelWorkspace(orca, panelId, { force: true, skipAutoClaim: true })).workspace
+    }
+    const isMain = !panelId || panelBindings.getBinding(panelId).mode === 'main'
+    return panelReply(panelId ?? 'default', runEvolveCliAction(orca, input, signal, isMain ? undefined : { workspace: ws }), ws)
+  })
+
+  orca.panels.handle('panel.startAction', async (input, ctx) => {
+    const panelId = ctx?.panel?.id
+    let ws = currentPanelWorkspaceSnapshot(panelId)
+    if (!ws.path) {
+      ws = (await resolvePanelWorkspace(orca, panelId, { force: true, skipAutoClaim: true })).workspace
+    }
+    const isMain = !panelId || panelBindings.getBinding(panelId).mode === 'main'
+    return startBackgroundCliAction(orca, input, isMain ? undefined : ws)
+  })
+
+  orca.panels.handle('panel.tasks', async (_input, ctx) => {
+    const panelId = ctx?.panel?.id
+    let ws = currentPanelWorkspaceSnapshot(panelId)
+    if (!ws.path) {
+      ws = (await resolvePanelWorkspace(orca, panelId, { force: true, skipAutoClaim: true })).workspace
+    }
+    return getTasksSnapshot(ws.path)
   })
 
   orca.panels.handle('panel.cancelTask', async ({ taskId }) => {
@@ -4683,20 +5992,41 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { cancelled: true }
   })
 
-  orca.panels.handle('panel.clearTasks', async () => {
+  orca.panels.handle('panel.clearTasks', async (_input, ctx) => {
+    const panelId = ctx?.panel?.id
+    const ws = currentPanelWorkspaceSnapshot(panelId)
     for (let i = trackedTasks.length - 1; i >= 0; i -= 1) {
-      if (trackedTasks[i].status !== 'running') {
+      if (trackedTasks[i].status !== 'running' && (!ws.path || !trackedTasks[i].cwd || sameWorkspaceRoot(trackedTasks[i].cwd, ws.path))) {
         trackedTasks.splice(i, 1)
       }
     }
-    emitTaskSnapshot(orca, activeWorkspace.path)
+    emitTaskSnapshot(orca, ws.path)
     return { ok: true as const }
   })
 
-  orca.panels.handle('panel.openFile', async ({ path, workspaceId, basePath }) => {
+  orca.panels.handle('panel.openFile', async ({ path, workspaceId, workspacePath, basePath }, ctx) => {
+    const panelId = ctx?.panel?.id
     const locale = await getWorkerLocale(orca)
     const isZh = locale === 'zh-CN'
-    const targetWorkspaceId = workspaceId ?? activeWorkspace.workspaceId
+    let ws = currentPanelWorkspaceSnapshot(panelId)
+    if (workspacePath && (!ws.path || !sameWorkspaceRoot(ws.path, workspacePath))) {
+      try {
+        const listed = await orca.host.call('workspace.list', {})
+        const matched = listed.workspaces.find((w) => sameWorkspaceRoot(w.path, workspacePath))
+        if (matched) ws = await resolveWorkspaceSnapshotForRow(orca, matched)
+      } catch {
+        // fall back
+      }
+    } else if (workspaceId && ws.workspaceId && workspaceId !== ws.workspaceId) {
+      try {
+        const listed = await orca.host.call('workspace.list', {})
+        const matched = listed.workspaces.find((w) => w.id === workspaceId)
+        if (matched) ws = await resolveWorkspaceSnapshotForRow(orca, matched)
+      } catch {
+        // fall back to current panel workspace
+      }
+    }
+    const targetWorkspaceId = workspaceId ?? ws.workspaceId
     if (!targetWorkspaceId) {
       return { opened: false, reason: isZh ? '当前未检测到关联的工作区。' : 'No linked workspace detected.' }
     }
@@ -4704,9 +6034,9 @@ export default function activate(orca: OrcaWorkerApi): void {
       return { opened: false, reason: isZh ? '桌面端 Orca 才支持直接打开编辑器标签页。' : 'Opening editor tabs is supported in Orca Desktop only.' }
     }
     let resolvedPath = String(path ?? '').trim()
-    if (isRemoteWorkspace(activeWorkspace)) {
+    if (isRemoteWorkspace(ws)) {
       resolvedPath = resolvedPath.replace(/\\/g, '/').replace(/^file:\/\//i, '').split(/[?#]/)[0] ?? ''
-      const wsRootNorm = (activeWorkspace.path ?? '').replace(/\\/g, '/').replace(/\/+$/, '')
+      const wsRootNorm = (ws.path ?? '').replace(/\\/g, '/').replace(/\/+$/, '')
       if (wsRootNorm && resolvedPath.startsWith(`${wsRootNorm}/`)) {
         resolvedPath = resolvedPath.slice(wsRootNorm.length + 1)
       }
@@ -4714,7 +6044,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         return { opened: false, reason: isZh ? '文件路径无效。' : 'Invalid file path.' }
       }
     } else {
-      const normalized = normalizeOpenFilePath(path, activeWorkspace.path, { basePath })
+      const normalized = normalizeOpenFilePath(path, ws.path, { basePath })
       if (!normalized.ok) {
         return {
           opened: false,
@@ -4729,7 +6059,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     } catch {
       // Try Orca CLI fallback for remote paired servers
     }
-    if (activeWorkspace.environmentId && activeWorkspace.path) {
+    if (ws.environmentId && ws.path) {
       try {
         const run = await runLocalOrcaCli(
           [
@@ -4737,9 +6067,9 @@ export default function activate(orca: OrcaWorkerApi): void {
             'open',
             resolvedPath,
             '--worktree',
-            `path:${activeWorkspace.path}`,
+            `path:${ws.path}`,
             '--environment',
-            activeWorkspace.environmentId,
+            ws.environmentId,
             '--focus',
             '--json',
           ],
@@ -4758,10 +6088,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   })
 
-  orca.panels.handle('panel.openMarkdownPreview', async (input): Promise<OpenMarkdownPreviewResponse> => {
+  orca.panels.handle('panel.openMarkdownPreview', async (input, ctx): Promise<OpenMarkdownPreviewResponse> => {
+    const panelId = ctx?.panel?.id
     const locale = await getWorkerLocale(orca)
     const isZh = locale === 'zh-CN'
-    const workspace = await getFocusedWorkspace(orca)
+    const { workspace } = await resolvePanelWorkspace(orca, panelId, { skipAutoClaim: true })
     const targetWorkspaceId = workspace.workspaceId
     const targetWorkspacePath = workspace.path
     const remoteMode = isRemoteWorkspace(workspace)
@@ -4792,14 +6123,17 @@ export default function activate(orca: OrcaWorkerApi): void {
       const fileName = `${slug}.evolve-md`
       const relPath = `.evolve/.preview/${fileName}`
       if (remoteMode) {
-        const backend = await ensureBackend(orca)
+        const backend = await ensureBackend(orca, targetWorkspacePath, { workspace })
         if (!backend.remote) {
           return { opened: false, fallback: true, reason: 'Remote backend unavailable.' }
         }
         const effectiveRoot = workspace.hostKind === 'wsl'
           ? (parseWslUncPath(targetWorkspacePath)?.linuxPath ?? targetWorkspacePath)
           : targetWorkspacePath
-        const content = buildPreviewDocumentContent({ ...input, sourcePath: '' }, relPath)
+        const content = buildPreviewDocumentContent({ ...input, sourcePath: '' }, relPath, {
+          workspaceId: targetWorkspaceId,
+          path: targetWorkspacePath,
+        })
         const written = await backend.remote.writePreview({ root: effectiveRoot, fileName, content })
         if (!written.ok) {
           return { opened: false, fallback: true, reason: written.error || 'Failed to write remote preview.' }
@@ -4857,9 +6191,15 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   })
 
-  orca.panels.handle('panel.previewHeartbeat', async (input) => {
+  orca.panels.handle('panel.previewHeartbeat', async (input, ctx) => {
+    const panelId = ctx?.panel?.id
     const relPath = typeof input?.path === 'string' ? input.path.trim() : ''
-    const wsRoot = activeWorkspace.path
+    const explicitRoot = typeof input?.workspacePath === 'string' ? input.workspacePath.trim() : ''
+    const wsRoot =
+      explicitRoot ||
+      findPreviewLeaseWorkspaceRoot(relPath) ||
+      currentPanelWorkspaceSnapshot(panelId).path ||
+      activeWorkspace.path
     if (!relPath || !wsRoot) return { ok: false }
     const absPath = resolveSafePreviewFilePath(wsRoot, relPath)
     if (!absPath) return { ok: false }
@@ -4867,9 +6207,15 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { ok: true }
   })
 
-  orca.panels.handle('panel.cleanupPreview', async (input) => {
+  orca.panels.handle('panel.cleanupPreview', async (input, ctx) => {
+    const panelId = ctx?.panel?.id
     const relPath = typeof input?.path === 'string' ? input.path.trim() : ''
-    const wsRoot = activeWorkspace.path
+    const explicitRoot = typeof input?.workspacePath === 'string' ? input.workspacePath.trim() : ''
+    const wsRoot =
+      explicitRoot ||
+      findPreviewLeaseWorkspaceRoot(relPath) ||
+      currentPanelWorkspaceSnapshot(panelId).path ||
+      activeWorkspace.path
     if (!relPath || !wsRoot) return { removed: false }
     const removed = await cleanupPreviewLease(wsRoot, relPath)
     return { removed }
@@ -4878,36 +6224,57 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('panel.focusKb', async (input) => {
     const id = typeof input?.id === 'string' ? input.id.trim() : ''
     if (!id) return { ok: false }
-    orca.panels.post('panel.command', {
-      command: 'open-kb',
+    const payload = {
+      command: 'open-kb' as const,
       id,
       ...(typeof input?.scope === 'string' && input.scope ? { scope: input.scope } : {}),
-    })
+    }
+    let targets: string[] = []
+    if (typeof input?.workspaceId === 'string' && input.workspaceId.trim()) {
+      targets = panelBindings.getPanelIdsMatchingWorkspaceId(input.workspaceId.trim(), activeWorkspace)
+    }
+    if (targets.length === 0 && typeof input?.workspacePath === 'string' && input.workspacePath.trim()) {
+      targets = panelBindings.getPanelIdsMatchingWorkspaceRoot(input.workspacePath.trim(), activeWorkspace, sameWorkspaceRoot)
+    }
+    if (targets.length > 0) {
+      postToPanels(orca, targets, 'panel.command', payload)
+    } else {
+      postToMainPanels(orca, 'panel.command', payload)
+    }
     return { ok: true }
   })
 
-  orca.panels.handle('panel.listOrcaAgents', async (input, { signal }) => {
-    return listOrcaInstalledAgents(orca, Boolean(input?.force), signal)
+  orca.panels.handle('panel.listOrcaAgents', async (input, ctx) => {
+    return listOrcaInstalledAgents(orca, Boolean(input?.force), ctx?.signal ?? new AbortController().signal)
   })
 
-  orca.panels.handle('panel.listOrcaAgentModels', async (input, { signal }) => {
-    return listOrcaAgentModels(orca, input.agent, Boolean(input.force), signal)
+  orca.panels.handle('panel.listOrcaAgentModels', async (input, ctx) => {
+    return listOrcaAgentModels(orca, input.agent, Boolean(input.force), ctx?.signal ?? new AbortController().signal)
   })
 
-  orca.panels.handle('panel.launchOrcaAgent', async (input, { signal }) => {
-    return launchOrcaAgent(orca, input, signal)
+  orca.panels.handle('panel.launchOrcaAgent', async (input, ctx) => {
+    const panelId = ctx?.panel?.id
+    const { workspace } = await resolvePanelWorkspace(orca, panelId, { skipAutoClaim: true })
+    return launchOrcaAgent(orca, input, ctx?.signal ?? new AbortController().signal, workspace)
   })
 
-  orca.panels.handle('panel.listWorkspaceTerminals', async (input, { signal, panel }) => {
-    return panelReply(panel.id, listWorkspaceTerminals(orca, Boolean(input?.force), signal, input?.scope))
+  orca.panels.handle('panel.listWorkspaceTerminals', async (input, ctx) => {
+    const panelId = ctx?.panel?.id
+    const { workspace } = await resolvePanelWorkspace(orca, panelId, { skipAutoClaim: true })
+    return panelReply(
+      panelId ?? 'default',
+      listWorkspaceTerminals(orca, Boolean(input?.force), ctx?.signal ?? new AbortController().signal, input?.scope, workspace),
+      workspace,
+    )
   })
 
-  orca.panels.handle('panel.focusTerminal', async (input, { signal }) => {
-    return focusWorkspaceTerminal(orca, input?.terminalHandle, signal)
+  orca.panels.handle('panel.focusTerminal', async (input, ctx) => {
+    return focusWorkspaceTerminal(orca, input?.terminalHandle, ctx?.signal ?? new AbortController().signal)
   })
 
-  orca.panels.handle('panel.readAgentConversation', async (input, { signal }) => {
-    const ws = await getFocusedWorkspace(orca)
+  orca.panels.handle('panel.readAgentConversation', async (input, ctx) => {
+    const panelId = ctx?.panel?.id
+    const { workspace: ws } = await resolvePanelWorkspace(orca, panelId, { skipAutoClaim: true })
     const sessionId = typeof input?.sessionId === 'string' ? input.sessionId : ''
     const listed = orcaTerminalsCache.get(terminalCacheKey(ws))
     if (!matchesTerminalScope(ws, input?.scope) || !/^[a-z0-9][a-z0-9_-]{0,127}$/i.test(sessionId)
@@ -4915,11 +6282,12 @@ export default function activate(orca: OrcaWorkerApi): void {
       || !listed.response.terminals.some((row) => row.orcaSessionId === sessionId)) {
       return { available: false, sessionId, entries: [], reason: 'session_changed' }
     }
-    return readAgentConversation(ws, sessionId, signal)
+    return readAgentConversation(ws, sessionId, ctx?.signal ?? new AbortController().signal)
   })
 
-  orca.panels.handle('panel.sendAgentMessage', async (input, { signal }) => {
-    const ws = await getFocusedWorkspace(orca)
+  orca.panels.handle('panel.sendAgentMessage', async (input, ctx) => {
+    const panelId = ctx?.panel?.id
+    const { workspace: ws } = await resolvePanelWorkspace(orca, panelId, { skipAutoClaim: true })
     const sessionId = typeof input?.sessionId === 'string' ? input.sessionId.trim() : ''
     const text = typeof input?.text === 'string' ? input.text.trim() : ''
     if (!text) return { accepted: false, error: 'Message text is empty.' }
@@ -4930,28 +6298,48 @@ export default function activate(orca: OrcaWorkerApi): void {
       || !listed.response.terminals.some((row) => row.orcaSessionId === sessionId && row.agentKind === 'chat')) {
       return { accepted: false, error: 'Chat session changed or unavailable. Refresh the list and retry.' }
     }
-    return sendAgentChatMessage(ws, sessionId, text, Boolean(input?.now), signal)
+    return sendAgentChatMessage(ws, sessionId, text, Boolean(input?.now), ctx?.signal ?? new AbortController().signal)
   })
 
-  orca.panels.handle('panel.readRichAsset', async (input): Promise<ReadRichAssetResponse> => {
+  orca.panels.handle('panel.readRichAsset', async (input, ctx): Promise<ReadRichAssetResponse> => {
+    const panelId = ctx?.panel?.id
     const scope = input?.scope
     const source = input?.source
     if (!scope?.workspaceId || !scope.path || !source) return { ok: false, reason: 'unavailable' }
-    // Sensitive file reads must use the live host focus, not a TTL cache or
-    // the workspace pinned to a disconnected backend. Never discover remote hosts.
+    // Security gate (Q8 Option A):
+    // - main mode: strict live workspace.readContext check
+    // - window mode: strict live `orca window list` + `workspace.list` check for the bound windowKey
+    // - workspace (manual pin) mode: conservatively refuse sensitive local file reads
+    const binding = panelId ? panelBindings.getBinding(panelId) : { mode: 'main' as const }
+    if (binding.mode === 'workspace') {
+      return { ok: false, reason: 'unavailable' }
+    }
     try {
-      const context = await orca.host.call('workspace.readContext', {})
-      if (!context?.workspaceId || context.workspaceId !== scope.workspaceId) return { ok: false, reason: 'unavailable' }
       const { workspaces } = await orca.host.call('workspace.list', {})
-      const local = matchFocusedWorkspaceRow(workspaces, context.workspaceId)
-      if (!local || local.path !== scope.path
-        || extractRemoteEnvIdFromContext({ workspaceId: context.workspaceId, hostId: local.hostId, terminals: context.terminals }) && !isRemoteWorkspace(local)) {
+      let local: WorkspaceRow | undefined
+      let contextTerminals: Array<{ id?: string; title?: string }> | undefined
+      if (binding.mode === 'window' && binding.windowKey) {
+        const windows = await listOrcaWindows(orca, true)
+        const win = windows?.find((w) => w.windowKey === binding.windowKey && w.live)
+        if (!win?.workspaceKey) return { ok: false, reason: 'unavailable' }
+        local = matchWindowWorkspaceRow(workspaces, win.workspaceKey, win.hostId)
+        if (!local || local.id !== scope.workspaceId || !sameWorkspaceRoot(local.path, scope.path)) {
+          return { ok: false, reason: 'unavailable' }
+        }
+      } else {
+        const context = await orca.host.call('workspace.readContext', {})
+        if (!context?.workspaceId || context.workspaceId !== scope.workspaceId) return { ok: false, reason: 'unavailable' }
+        contextTerminals = context.terminals
+        local = matchFocusedWorkspaceRow(workspaces, context.workspaceId)
+        if (!local || local.path !== scope.path) return { ok: false, reason: 'unavailable' }
+      }
+      if (extractRemoteEnvIdFromContext({ workspaceId: local.id, hostId: local.hostId, terminals: contextTerminals }) && !isRemoteWorkspace(local)) {
         return { ok: false, reason: 'unavailable' }
       }
       if (source.kind === 'omp') {
-        const ws = await getFocusedWorkspace(orca, true)
+        const { workspace: ws } = await resolvePanelWorkspace(orca, panelId, { force: true, skipAutoClaim: true })
         if (!matchesTerminalScope(ws, scope) || (isRemoteWorkspace(local) && !isRemoteWorkspace(ws))) return { ok: false, reason: 'unavailable' }
-        const result = await runProjectTool(orca, ws, { action: 'asset', input })
+        const result = await runProjectTool(orca, ws, { action: 'asset', input }, panelId)
         return 'ok' in result ? result : { ok: false, reason: 'unavailable' }
       }
       if (!isRemoteWorkspace(local) && source.kind === 'file') return readWorkspaceRichAsset(local.path, source, input)
@@ -4961,10 +6349,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   })
 
-  orca.panels.handle('panel.listAgySessions', async (input, { panel }) => {
-    const ws = await getFocusedWorkspace(orca)
+  orca.panels.handle('panel.listAgySessions', async (input, ctx) => {
+    const panelId = ctx?.panel?.id
+    const { workspace: ws } = await resolvePanelWorkspace(orca, panelId, { skipAutoClaim: true })
     if (!matchesTerminalScope(ws, input?.scope)) return { sessions: [] }
-    const result = await runProjectTool(orca, ws, { action: 'sessions', target: 'agy', selected: input.selected })
+    const result = await runProjectTool(orca, ws, { action: 'sessions', target: 'agy', selected: input.selected }, panelId)
     if (!('sessions' in result) || 'supported' in result) throw new Error('Invalid AGY response')
     const { sessions, install } = result
     const key = terminalCacheKey(ws)
@@ -4972,23 +6361,25 @@ export default function activate(orca: OrcaWorkerApi): void {
       agyTranslationSessions.delete(agyTranslationSessions.keys().next().value!)
     }
     agyTranslationSessions.set(key, { listedAt: Date.now(), sessionIds: new Set(sessions.map(row => row.sessionId)) })
-    return panelReply(panel.id, { install, sessions })
+    return panelReply(panelId ?? 'default', { install, sessions }, ws)
   })
 
-  orca.panels.handle('panel.configureAgyHooks', async (input) => {
-    const ws = await getFocusedWorkspace(orca, true)
+  orca.panels.handle('panel.configureAgyHooks', async (input, ctx) => {
+    const panelId = ctx?.panel?.id
+    const { workspace: ws } = await resolvePanelWorkspace(orca, panelId, { force: true, skipAutoClaim: true })
     if (!matchesTerminalScope(ws, input?.scope) || typeof input.enable !== 'boolean') {
       return { installed: false, error: 'workspace' as const }
     }
     agyTranslationSessions.delete(terminalCacheKey(ws))
-    const result = await runProjectTool(orca, ws, { action: input.enable ? 'install' : 'uninstall', target: 'agy' })
+    const result = await runProjectTool(orca, ws, { action: input.enable ? 'install' : 'uninstall', target: 'agy' }, panelId)
     return result as AgyInstall
   })
 
-  orca.panels.handle('panel.listOmpSessions', async (input, { panel }) => {
-    const ws = await getFocusedWorkspace(orca)
+  orca.panels.handle('panel.listOmpSessions', async (input, ctx) => {
+    const panelId = ctx?.panel?.id
+    const { workspace: ws } = await resolvePanelWorkspace(orca, panelId, { skipAutoClaim: true })
     if (!matchesTerminalScope(ws, input?.scope)) return { supported: false, reason: 'workspace' as const, sessions: [] }
-    const result = await runProjectTool(orca, ws, { action: 'sessions', target: 'omp', selected: input.selected })
+    const result = await runProjectTool(orca, ws, { action: 'sessions', target: 'omp', selected: input.selected }, panelId)
     if (!('supported' in result)) throw new Error('Invalid OMP response')
     const { sessions, install, piInstall } = result
     const key = terminalCacheKey(ws)
@@ -4996,42 +6387,45 @@ export default function activate(orca: OrcaWorkerApi): void {
       ompTranslationSessions.delete(ompTranslationSessions.keys().next().value!)
     }
     ompTranslationSessions.set(key, { listedAt: Date.now(), sessionIds: new Set(sessions.map(session => session.sessionId)) })
-    return panelReply(panel.id, { supported: true, install, piInstall, sessions })
+    return panelReply(panelId ?? 'default', { supported: true, install, piInstall, sessions }, ws)
   })
 
   for (const action of ['install', 'uninstall'] as const) {
-    orca.panels.handle(action === 'install' ? 'panel.installOmpBridge' : 'panel.uninstallOmpBridge', async (input) => {
-      const ws = await getFocusedWorkspace(orca, true)
+    orca.panels.handle(action === 'install' ? 'panel.installOmpBridge' : 'panel.uninstallOmpBridge', async (input, ctx) => {
+      const panelId = ctx?.panel?.id
+      const { workspace: ws } = await resolvePanelWorkspace(orca, panelId, { force: true, skipAutoClaim: true })
       const target = input?.provider ?? 'omp'
       if (!matchesTerminalScope(ws, input?.scope) || (target !== 'omp' && target !== 'pi')) {
         return { installed: false, error: 'Workspace changed or unavailable. Select the project again.' }
       }
-      const result = await runProjectTool(orca, ws, { action, target })
+      const result = await runProjectTool(orca, ws, { action, target }, panelId)
       if (!('installed' in result)) throw new Error('Invalid installation response')
       if (action === 'uninstall' && !result.error) ompTranslationSessions.delete(terminalCacheKey(ws))
       return result
     })
   }
 
-  orca.panels.handle('panel.queueOmpMessage', async (input) => {
-    const ws = await getFocusedWorkspace(orca, true)
+  orca.panels.handle('panel.queueOmpMessage', async (input, ctx) => {
+    const panelId = ctx?.panel?.id
+    const { workspace: ws } = await resolvePanelWorkspace(orca, panelId, { force: true, skipAutoClaim: true })
     if (!matchesTerminalScope(ws, input?.scope)) return { queued: false, error: 'Workspace changed or unavailable. Select the project again.' }
     const { scope, text, ...target } = input
-    const result = await runProjectTool(orca, ws, { action: 'queue', target, text })
+    const result = await runProjectTool(orca, ws, { action: 'queue', target, text }, panelId)
     if (!('queued' in result)) throw new Error('Invalid delivery response')
     return result
   })
 
-  orca.panels.handle('panel.getOmpMessageReceipt', async (input) => {
-    const ws = await getFocusedWorkspace(orca)
+  orca.panels.handle('panel.getOmpMessageReceipt', async (input, ctx) => {
+    const panelId = ctx?.panel?.id
+    const { workspace: ws } = await resolvePanelWorkspace(orca, panelId, { skipAutoClaim: true })
     if (!matchesTerminalScope(ws, input?.scope)) return { found: false }
     const { scope, requestId, ...target } = input
-    const result = await runProjectTool(orca, ws, { action: 'receipt', target, requestId })
+    const result = await runProjectTool(orca, ws, { action: 'receipt', target, requestId }, panelId)
     return 'found' in result ? result : { found: false }
   })
 
-  orca.panels.handle('panel.translateText', async (input, { signal }) => {
-    return translateTextWithEvolveLlm(orca, input, signal)
+  orca.panels.handle('panel.translateText', async (input, ctx) => {
+    return translateTextWithEvolveLlm(orca, input, ctx?.signal ?? new AbortController().signal, ctx?.panel?.id)
   })
 
   orca.panels.handle('panel.getAgentLaunchPref', async () => {
@@ -5042,12 +6436,16 @@ export default function activate(orca: OrcaWorkerApi): void {
     return writeAgentLaunchPrefToDisk(input)
   })
 
-  orca.panels.handle('panel.getWorkflowExecutionProgress', async (input, { signal, panel }) => {
-    return panelReply(panel.id, getWorkflowExecutionProgress(orca, input, signal))
+  orca.panels.handle('panel.getWorkflowExecutionProgress', async (input, ctx) => {
+    const panelId = ctx?.panel?.id
+    const { workspace: ws } = await resolvePanelWorkspace(orca, panelId, { skipAutoClaim: true })
+    return panelReply(panelId ?? 'default', getWorkflowExecutionProgress(orca, input, ctx?.signal, ws), ws)
   })
 
-  orca.panels.handle('panel.readRunFile', async (input, { signal, panel }) => {
-    return panelReply(panel.id, readRunFileHandler(orca, input, signal))
+  orca.panels.handle('panel.readRunFile', async (input, ctx) => {
+    const panelId = ctx?.panel?.id
+    const { workspace: ws } = await resolvePanelWorkspace(orca, panelId, { skipAutoClaim: true })
+    return panelReply(panelId ?? 'default', readRunFileHandler(orca, input, ctx?.signal, ws), ws)
   })
 
   orca.events.on('agent.status.changed', (payload) => {
@@ -5064,7 +6462,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     workspaceAgentStatusByPane.delete(key)
     workspaceAgentStatusByPane.set(key, event)
     if (workspaceAgentStatusByPane.size > 512) workspaceAgentStatusByPane.delete(workspaceAgentStatusByPane.keys().next().value!)
-    if (workspaceId === activeWorkspace.workspaceId) orca.panels.post('workspace.agent', event)
+    if (panelBindings.listPanels().length === 0) {
+      if (workspaceId === activeWorkspace.workspaceId) orca.panels.post('workspace.agent', event)
+    } else {
+      const targetPanels = panelBindings.getPanelIdsMatchingWorkspaceId(workspaceId, activeWorkspace)
+      if (targetPanels.length > 0) postToPanels(orca, targetPanels, 'workspace.agent', event)
+    }
   })
 
   let workspaceChangeSeq = 0
@@ -5086,7 +6489,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (seq !== workspaceChangeSeq || myEpoch !== activationEpoch) return
     const changed = next.workspaceId !== prev.workspaceId || next.path !== prev.path || computeBackendHostKey(next) !== computeBackendHostKey(prev)
     if (changed && !invalidatedTranslations) clearTerminalTranslationScope()
-    if (changed) clearPanelTransfers()
+    if (changed) clearPanelTransfersForMainPanels()
     const metaChanged =
       next.name !== prev.name ||
       next.branch !== prev.branch ||
@@ -5096,61 +6499,99 @@ export default function activate(orca: OrcaWorkerApi): void {
     workspaceFocusRevision++
     activeWorkspace = next
     workspaceResolvedAt = Date.now()
+    const mainBinding: PanelBindingState = { mode: 'main' }
+    const winCount = getKnownWindowCount()
     if (!changed) {
       if (metaChanged) {
-        const connected = isBackendAlive(activeBackend)
-        orca.panels.post('backend.status', buildStatus(connected ? 'connected' : 'disconnected', next.remoteReason))
+        const aligned = getAlignedBackendForWorkspace(next)
+        postToMainPanels(
+          orca,
+          'backend.status',
+          buildStatus(aligned ? 'connected' : 'disconnected', next.remoteReason, {
+            workspace: next,
+            backend: aligned,
+            binding: mainBinding,
+            windowCount: winCount,
+          }),
+        )
         scheduleStatusBarSync(orca, STATUS_BAR_DEBOUNCE_MS)
       }
       return
     }
-    // Notify the panel immediately so it can switch headers / skeleton / cached snapshot
-    // without blocking on backend `workspaces/select` or shutdown.
-    orca.panels.post('workspace.switched', next)
+    // Notify only main-bound panels immediately so secondary split windows stay isolated.
+    postToMainPanels(orca, 'workspace.switched', { ...next, binding: mainBinding, windowCount: winCount })
     const precheck = getWorkspacePrecheckIssue(next)
     if (next.remoteReason || !next.path || precheck) {
       parkActiveBackend((msg) => orca.log(msg))
-      orca.panels.post(
+      postToMainPanels(
+        orca,
         'backend.status',
-        buildStatus(
-          'disconnected',
-          precheck?.reason ?? next.remoteReason,
-          precheck ? { errorCode: precheck.errorCode } : undefined,
-        ),
+        buildStatus('disconnected', precheck?.reason ?? next.remoteReason, {
+          errorCode: precheck?.errorCode,
+          workspace: next,
+          backend: null,
+          binding: mainBinding,
+          windowCount: winCount,
+        }),
       )
       void syncStatusBar(orca, null)
     } else {
       const nextHostKey = computeBackendHostKey(next)
+      const nextPoolKey = computeBackendPoolKey(next)
       const nextIsRemote = isRemoteWorkspace(next)
       const cachedFail = await getCachedHostFailure(orca, nextHostKey, nextIsRemote)
       if (seq !== workspaceChangeSeq || myEpoch !== activationEpoch) return
-      if (cachedFail && !backendPool.has(nextHostKey)) {
+      if (cachedFail && !backendPool.has(nextPoolKey)) {
         parkActiveBackend((msg) => orca.log(msg))
-        orca.panels.post(
+        postToMainPanels(
+          orca,
           'backend.status',
           buildStatus('error', cachedFail.message, {
             errorCode: cachedFail.code,
             errorCached: true,
             errorCachedAt: cachedFail.failedAt,
             remoteBin: cachedFail.bin ?? null,
+            workspace: next,
+            backend: null,
+            binding: mainBinding,
+            windowCount: winCount,
           }),
         )
         void syncStatusBar(orca, null)
-      } else if (activeBackend || backendPool.has(nextHostKey)) {
-        void ensureBackend(orca, next.path).then(() => {
+      } else if (
+        activeBackend ||
+        backendPool.has(nextPoolKey) ||
+        (nextHostKey === 'local' && Array.from(backendPool.values()).some((b) => isBackendAlive(b) && b.hostKey === 'local'))
+      ) {
+        void ensureBackend(orca, next.path).then((backend) => {
           if (seq !== workspaceChangeSeq) return
-          if (!isWorkspaceBackendAligned(activeBackend, next)) return
-          orca.panels.post('backend.status', buildStatus('connected'))
+          if (!isWorkspaceBackendAligned(backend, next)) return
+          postToMainPanels(
+            orca,
+            'backend.status',
+            buildStatus('connected', null, {
+              workspace: next,
+              backend,
+              binding: mainBinding,
+              windowCount: getKnownWindowCount(),
+            }),
+          )
         }).catch((err) => {
           if (seq !== workspaceChangeSeq) return
-          const status = buildErrorStatus(err, nextIsRemote)
-          orca.panels.post('backend.status', status)
+          const status = buildErrorStatus(err, nextIsRemote, {
+            workspace: next,
+            backend: null,
+            binding: mainBinding,
+            windowCount: getKnownWindowCount(),
+          })
+          postToMainPanels(orca, 'backend.status', status)
           if (status.state !== 'connected') {
             void syncStatusBar(orca, null)
           }
         })
       }
     }
+    reconcileIdleBackends((msg) => orca.log(msg))
     scheduleStatusBarSync(orca, STATUS_BAR_FALLBACK_DELAY_MS, Date.now())
   })
 
@@ -5165,12 +6606,26 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     }
     const bar = await syncStatusBar(orca)
-    orca.panels.post('panel.command', { command: 'focus-triage' })
+    const windows = await listOrcaWindows(orca, false)
+    const focusedWinKey = windows?.find((w) => w.focused && w.live)?.windowKey ?? null
+    const targetPanel = panelBindings.pickCommandTargetPanel(focusedWinKey)
+    if (targetPanel) {
+      postToPanels(orca, [targetPanel], 'panel.command', { command: 'focus-triage' })
+    } else {
+      postToMainPanels(orca, 'panel.command', { command: 'focus-triage' })
+    }
     return bar.tooltip
   })
 
-  orca.commands.register('evolve.quickSearch', () => {
-    orca.panels.post('panel.command', { command: 'quick-search' })
+  orca.commands.register('evolve.quickSearch', async () => {
+    const windows = await listOrcaWindows(orca, false)
+    const focusedWinKey = windows?.find((w) => w.focused && w.live)?.windowKey ?? null
+    const targetPanel = panelBindings.pickCommandTargetPanel(focusedWinKey)
+    if (targetPanel) {
+      postToPanels(orca, [targetPanel], 'panel.command', { command: 'quick-search' })
+    } else {
+      postToMainPanels(orca, 'panel.command', { command: 'quick-search' })
+    }
     return 'Opened Evolve Studio quick search.'
   })
 
@@ -5212,6 +6667,11 @@ export async function deactivate(): Promise<void> {
   pendingWorkspaceFocus = undefined
   clearPanelTransfers()
   clearTerminalTranslationScope()
+  panelBindings.clear()
+  stopWindowPollTimer()
+  lastKnownWindows = []
+  lastKnownWindowsAt = 0
+  windowListInFlight = null
   for (const job of inFlightTranslations.values()) job.controller.abort()
   inFlightTranslations.clear()
   if (warmupTimer) {
@@ -5981,8 +7441,9 @@ async function launchOrcaAgent(
   orca: OrcaWorkerApi,
   input: LaunchOrcaAgentInput,
   signal: AbortSignal,
+  targetWs?: WorkspaceSnapshot,
 ): Promise<LaunchOrcaAgentResponse> {
-  const ws = await getFocusedWorkspace(orca, false)
+  const ws = targetWs ?? (await getFocusedWorkspace(orca, false))
   const root = ws.path
   if (!root || ws.remoteReason) {
     return {
@@ -6414,8 +7875,9 @@ async function listWorkspaceTerminals(
   force: boolean,
   signal: AbortSignal,
   scope?: TerminalScope,
+  targetWs?: WorkspaceSnapshot,
 ): Promise<WorkspaceTerminalsResponse> {
-  const ws = await getFocusedWorkspace(orca, false)
+  const ws = targetWs ?? (await getFocusedWorkspace(orca, false))
   const root = ws.path
   if (!root) return { available: false, terminals: [], reason: 'workspace_unavailable' }
   if (ws.remoteReason) return { available: false, terminals: [], reason: ws.remoteReason }
@@ -6839,6 +8301,7 @@ async function translateTextWithEvolveLlm(
   orca: OrcaWorkerApi,
   input: TranslateTextInput,
   signal: AbortSignal,
+  panelId?: string,
 ): Promise<TranslateTextResponse> {
   const rawLang = typeof input?.targetLang === 'string' ? input.targetLang.trim() : ''
   const targetLang = Object.prototype.hasOwnProperty.call(TRANSLATE_LANG_NAMES, rawLang) ? rawLang : 'zh-CN'
@@ -6864,19 +8327,36 @@ async function translateTextWithEvolveLlm(
   // Terminal titles are untrusted display metadata, not translation content.
   const title = !input?.terminal && typeof input?.title === 'string' ? input.title : ''
   try {
-    const context = terminal
-      ? await raceWithAbortSignal(orca.host.call('workspace.readContext', {}), signal)
-      : undefined
-    if (terminal && context?.workspaceId !== terminal.scope.workspaceId) return scopeChanged
-    const ws = await raceWithAbortSignal(terminal
-      ? resolveFocusedWorkspace(orca, context)
-      : getFocusedWorkspace(orca), signal)
+    const binding = panelId ? panelBindings.getBinding(panelId) : { mode: 'main' as const }
+    let ws: WorkspaceSnapshot
+    let liveContextTerminals: Array<{ id?: string; title?: string }> | undefined
+    if (terminal) {
+      if (binding.mode === 'workspace') {
+        return scopeChanged
+      }
+      if (binding.mode === 'window' && binding.windowKey) {
+        const windows = await raceWithAbortSignal(listOrcaWindows(orca, true, signal), signal)
+        const win = windows?.find((w) => w.windowKey === binding.windowKey && w.live)
+        if (!win?.workspaceKey) return scopeChanged
+        ws = await raceWithAbortSignal(resolveWorkspaceForWindowSnapshot(orca, win), signal)
+        if (ws.workspaceId !== terminal.scope.workspaceId) return scopeChanged
+      } else {
+        const context = await raceWithAbortSignal(orca.host.call('workspace.readContext', {}), signal)
+        if (context?.workspaceId !== terminal.scope.workspaceId) return scopeChanged
+        liveContextTerminals = context.terminals
+        ws = await raceWithAbortSignal(resolveFocusedWorkspace(orca, context), signal)
+      }
+    } else {
+      ws = panelId
+        ? (await raceWithAbortSignal(resolvePanelWorkspace(orca, panelId, { skipAutoClaim: true }), signal)).workspace
+        : await raceWithAbortSignal(getFocusedWorkspace(orca), signal)
+    }
     if (signal.aborted) return cancelled
     const workspaceKey = terminalCacheKey(ws)
     if (terminal) {
       if (!matchesTerminalScope(ws, terminal.scope)
         || (!isRemoteWorkspace(ws) && extractRemoteEnvIdFromContext({
-          workspaceId: ws.workspaceId, hostId: ws.hostId, terminals: context?.terminals,
+          workspaceId: ws.workspaceId, hostId: ws.hostId, terminals: liveContextTerminals,
         }))) return scopeChanged
       const now = Date.now()
       const omp = ompTranslationSessions.get(workspaceKey)
@@ -6898,7 +8378,7 @@ async function translateTextWithEvolveLlm(
       const hostKey = computeBackendHostKey(ws)
       const running = backendPool.get(hostKey)
       const backend = isBackendAlive(running) ? running
-        : scoped ? null : await raceWithAbortSignal(ensureBackend(orca, ws.path), signal)
+        : scoped ? null : await raceWithAbortSignal(ensureBackend(orca, ws.path, { workspace: ws }), signal)
       if (signal.aborted) return cancelled
       if (!backend?.remote || backend.hostKey !== hostKey) return fail('Workspace model configuration is unavailable.')
       cfg = await raceWithAbortSignal(readRemoteTranslationConfig(backend.remote, ws.path), signal)
@@ -7067,8 +8547,23 @@ const PREVIEW_LEASE_GRACE_MS = 45_000
 const PREVIEW_LEASE_TTL_MS = 35_000
 const PREVIEW_SWEEP_INTERVAL_MS = 20_000
 
-const activePreviewLeases = new Map<string, { absPath: string; expiresAt: number }>()
+const activePreviewLeases = new Map<string, { workspaceRoot: string; relPath: string; absPath: string; expiresAt: number }>()
 let previewSweepTimer: ReturnType<typeof setInterval> | null = null
+
+function findPreviewLeaseWorkspaceRoot(relPath: string): string | null {
+  const normRel = String(relPath || '').replace(/\\/g, '/').replace(/^\.\//, '')
+  if (!normRel) return null
+  let matchedRoot: string | null = null
+  for (const lease of activePreviewLeases.values()) {
+    if (lease.relPath === normRel) {
+      if (matchedRoot && !sameWorkspaceRoot(matchedRoot, lease.workspaceRoot)) {
+        return null
+      }
+      matchedRoot = lease.workspaceRoot
+    }
+  }
+  return matchedRoot
+}
 
 function isPreviewCacheRelativePath(relPath: string): boolean {
   const norm = String(relPath || '').replace(/\\/g, '/').replace(/^\.\//, '')
@@ -7216,8 +8711,9 @@ function ensurePreviewSweepTimer(): void {
 
 function registerPreviewLease(workspaceRoot: string, relPath: string, absPath: string, initial: boolean): void {
   const key = previewLeaseKey(workspaceRoot, relPath)
+  const normRel = String(relPath || '').replace(/\\/g, '/').replace(/^\.\//, '')
   const ttl = initial ? PREVIEW_LEASE_GRACE_MS : PREVIEW_LEASE_TTL_MS
-  activePreviewLeases.set(key, { absPath, expiresAt: Date.now() + ttl })
+  activePreviewLeases.set(key, { workspaceRoot, relPath: normRel, absPath, expiresAt: Date.now() + ttl })
   ensurePreviewSweepTimer()
 }
 
@@ -8777,8 +10273,9 @@ async function getWorkflowExecutionProgress(
   orca: OrcaWorkerApi,
   input: WorkflowExecutionProgressInput,
   signal?: AbortSignal,
+  targetWs?: WorkspaceSnapshot,
 ): Promise<WorkflowExecutionProgressResponse> {
-  const ws = await getFocusedWorkspace(orca)
+  const ws = targetWs ?? (await getFocusedWorkspace(orca))
   if (!ws.path || ws.remoteReason) {
     return {
       available: false,
@@ -8888,8 +10385,9 @@ async function readRunFileHandler(
   orca: OrcaWorkerApi,
   input: ReadRunFileInput,
   signal?: AbortSignal,
+  targetWs?: WorkspaceSnapshot,
 ): Promise<ReadRunFileResponse> {
-  const ws = await getFocusedWorkspace(orca)
+  const ws = targetWs ?? (await getFocusedWorkspace(orca))
   if (!ws.path || ws.remoteReason) {
     return { found: false, error: ws.remoteReason || 'Workspace unavailable' }
   }
@@ -8907,13 +10405,19 @@ async function readRunFileHandler(
       return { found: false, error: `Invalid run file path: ${rawRel}` }
     }
     try {
-      const backend = await ensureBackend(orca)
+      const backend = await ensureBackend(orca, ws.path, { workspace: ws })
       if (!backend.remote) return { found: false, error: 'Remote backend unavailable' }
       const filePath = `.evolve/runs/${sessionId}/${runId}/${rawRel}`
-      const remoteRes = await backend.remote.readFile({
-        root: backend.root,
-        relPath: filePath,
-        maxBytes: MAX_RUN_FILE_READ_BYTES,
+      const remoteRes = await withRemoteBackendLock(backend, async () => {
+        const expectedRoot = effectiveBackendTargetRoot(ws)
+        if (expectedRoot && !sameWorkspaceRoot(backend.root, expectedRoot)) {
+          await syncBackendRoot(backend, ws.path!, (msg) => orca.log(msg))
+        }
+        return backend.remote!.readFile({
+          root: backend.root,
+          relPath: filePath,
+          maxBytes: MAX_RUN_FILE_READ_BYTES,
+        })
       })
       if (!remoteRes.found) {
         return { found: false, error: remoteRes.error || `Run file not found: ${rawRel}` }

@@ -100,7 +100,121 @@ align-items: center;
 gap: 6px;
 min-width: 0;
 flex: 1;
-cursor: default;
+cursor: pointer;
+padding: 2px 5px;
+margin: -2px -5px;
+border-radius: var(--r-ctrl);
+transition: background 120ms ease;
+}
+.ws-meta:hover {
+background: color-mix(in srgb, var(--muted) 72%, transparent);
+}
+.ws-meta:focus-visible {
+outline: 2px solid var(--ring);
+outline-offset: 1px;
+}
+.ws-bind-badge {
+color: color-mix(in srgb, var(--primary) 88%, var(--fg) 12%);
+background: color-mix(in srgb, var(--primary) 12%, var(--muted) 88%);
+border: 1px solid color-mix(in srgb, var(--primary) 26%, var(--border) 74%);
+font-family: var(--font-sans);
+font-weight: 500;
+font-size: 10px;
+padding: 1px 5px;
+}
+.ws-bind-badge.is-main {
+color: var(--muted-fg);
+background: var(--muted);
+border-color: var(--border);
+}
+.ws-bind-caret {
+color: var(--muted-fg);
+font-size: 10px;
+line-height: 1;
+flex-shrink: 0;
+margin-left: -2px;
+}
+.ws-bind-menu {
+position: absolute;
+top: calc(100% + 4px);
+left: 10px;
+right: 10px;
+max-width: 340px;
+max-height: min(360px, 70vh);
+overflow-y: auto;
+z-index: 60;
+background: var(--surface-float);
+color: var(--popover-fg);
+border: 1px solid var(--border-float);
+border-radius: var(--r-panel);
+box-shadow: 0 12px 30px rgba(0, 0, 0, 0.32);
+padding: 6px;
+}
+.ws-bind-section {
+padding: 4px 6px 2px;
+font-size: 10.5px;
+font-weight: 600;
+color: var(--muted-fg);
+letter-spacing: 0.02em;
+}
+.ws-bind-divider {
+height: 1px;
+background: var(--border);
+margin: 5px 2px;
+}
+.ws-bind-item {
+width: 100%;
+appearance: none;
+border: 0;
+background: transparent;
+color: var(--popover-fg);
+text-align: left;
+font: inherit;
+font-size: 11.5px;
+padding: 6px 8px;
+border-radius: var(--r-ctrl);
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 8px;
+cursor: pointer;
+}
+.ws-bind-item:hover {
+background: var(--accent);
+}
+.ws-bind-item.active {
+background: color-mix(in srgb, var(--primary) 14%, var(--accent) 86%);
+font-weight: 600;
+}
+.ws-bind-item-main {
+min-width: 0;
+display: flex;
+flex-direction: column;
+gap: 1px;
+}
+.ws-bind-item-title {
+overflow: hidden;
+text-overflow: ellipsis;
+white-space: nowrap;
+}
+.ws-bind-item-sub {
+font-size: 10.5px;
+color: var(--muted-fg);
+overflow: hidden;
+text-overflow: ellipsis;
+white-space: nowrap;
+font-family: var(--font-mono);
+}
+.ws-bind-check {
+flex-shrink: 0;
+font-size: 11px;
+color: var(--ok);
+}
+.ws-bind-empty {
+padding: 8px;
+font-size: 11px;
+color: var(--muted-fg);
+text-align: center;
 }
 .topbar-actions {
 display: flex;
@@ -4652,13 +4766,16 @@ font: inherit; background: transparent; color: var(--fg); outline: none; border:
 <body>
   <div class="app">
     <header class="topbar">
-      <div id="ws-meta" class="ws-meta">
+      <div id="ws-meta" class="ws-meta" role="button" tabindex="0" aria-haspopup="menu" aria-expanded="false">
         <span id="status-dot" class="dot"></span>
         <span id="ws-name" class="ws-name">Evolve Studio</span>
         <span id="ws-worktree" class="ws-sub" hidden></span>
         <span id="ws-branch" class="pill ws-branch" hidden></span>
         <span id="ws-remote" class="pill ws-branch" hidden></span>
+        <span id="ws-bind-badge" class="pill ws-bind-badge" hidden></span>
+        <span id="ws-bind-caret" class="ws-bind-caret" aria-hidden="true" hidden>▾</span>
       </div>
+      <div id="ws-bind-menu" class="ws-bind-menu" role="menu" hidden></div>
       <div class="topbar-actions">
         <button id="btn-activity" class="btn sm activity-btn" type="button" data-tip="查看后台任务执行进度、命令上下文与实时输出日志">任务</button>
         <button id="btn-cmdk" class="btn sm" type="button" data-tip="跨源统一检索知识库、代码图谱与快捷 Skill（Cmd/Ctrl+K）"><span class="kb-shortcut-label">⌘K</span><span class="touch-search-label">搜索</span></button>
@@ -5255,6 +5372,9 @@ switchingWorkspace: false,
 workspacePending: false,
 switchingFromCache: false,
 autoFollowWorkspace: true,
+panelBinding: { mode: 'pending', windowKey: null, windowTitle: null, workspaceId: null, workspaceLabel: null, autoBound: false },
+windowCount: 0,
+bindingMenu: { open: false, loading: false, error: null, multiWindowSupported: false, windows: [], workspaces: [] },
 refreshing: false,
 refreshFeedback: '',
 error: null,
@@ -6049,13 +6169,32 @@ const LONG_API_PATHS = new Set([
 '/api/v1/sessions/managed/turn',
 '/api/v1/code/rebuild',
 ]);
+function isPanelRateLimitError(err) {
+if (!err) return false;
+if (typeof err === 'object' && err.code === 'rate_limited') return true;
+const msg = err instanceof Error ? err.message : String(err);
+return /too many panel requests|rate_limited/i.test(msg);
+}
+async function callPluginRequestWithRetry(name, payload, options) {
+const maxRetries = 2;
+for (let attempt = 0; ; attempt += 1) {
+try {
+return await window.orca.plugin.request(name, payload, options);
+} catch (err) {
+if (attempt >= maxRetries || !isPanelRateLimitError(err)) throw err;
+const baseDelay = attempt === 0 ? 900 : 1800;
+const jitter = Math.floor(Math.random() * 250);
+await new Promise((r) => setTimeout(r, baseDelay + jitter));
+}
+}
+}
 async function requestPanelData(name, payload, options) {
-const reply = await window.orca.plugin.request(name, payload, options);
+const reply = await callPluginRequestWithRetry(name, payload, options);
 if (!reply || !reply.transfer) return reply;
 const parts = [reply.json];
 let offset = reply.json.length;
 while (offset < reply.length) {
-const part = await window.orca.plugin.request('panel.readChunk', { transfer: reply.transfer, offset });
+const part = await callPluginRequestWithRetry('panel.readChunk', { transfer: reply.transfer, offset });
 if (part.offset !== offset || !part.json || offset + part.json.length > reply.length) {
 throw new Error(tr('响应分块不完整，请刷新', 'Incomplete response. Please refresh.'));
 }
@@ -11353,6 +11492,25 @@ return null;
 },
 };
 }
+function applyConflictKbItemDetail(cache, id, detail) {
+const rec = (detail && detail.record) || detail || null;
+if (rec && typeof rec === 'object') {
+cache[id] = {
+status: 'ok',
+id: rec.id || id,
+rawId: rec.rawId || id,
+title: String(rec.title || '').trim(),
+content: String(rec.content || rec.snippet || '').trim(),
+kind: rec.kind || rec.storageKind || '',
+scope: rec.scope || 'project',
+};
+} else {
+cache[id] = {
+status: 'err',
+error: tr('未找到条目内容', 'Entry content not found'),
+};
+}
+}
 function ensureConflictKbItemsLoaded(rawIds, force) {
 const cache = state.conflictItemCache;
 const uniqueIds = [];
@@ -11372,35 +11530,64 @@ for (const id of uniqueIds) {
 cache[id] = { status: 'loading' };
 }
 void (async () => {
-const concurrency = 4;
-let cursor = 0;
-const workers = Array.from({ length: Math.min(concurrency, uniqueIds.length) }, async () => {
-while (cursor < uniqueIds.length) {
+const canBatch =
+uniqueIds.length > 1
+&& typeof requestPanelData === 'function'
+&& typeof window !== 'undefined'
+&& window.orca
+&& window.orca.plugin
+&& typeof window.orca.plugin.request === 'function';
+let remainingIds = uniqueIds;
+if (canBatch) {
+const nextRemaining = [];
+for (let i = 0; i < uniqueIds.length; i += 40) {
 if (isStale()) return;
-const id = uniqueIds[cursor++];
+const batchIds = uniqueIds.slice(i, i + 40);
+try {
+const batchRes = await requestPanelData('panel.kbItemsBatch', {
+ids: batchIds,
+...(force ? { bypassCache: true } : {}),
+}, { timeoutMs: 35_000 });
+if (isStale()) return;
+const itemsMap = batchRes && typeof batchRes === 'object' && batchRes.items && typeof batchRes.items === 'object'
+? batchRes.items
+: null;
+if (!itemsMap) {
+nextRemaining.push(...batchIds);
+continue;
+}
+for (const id of batchIds) {
+const entry = itemsMap[id];
+if (entry && entry.ok) {
+applyConflictKbItemDetail(cache, id, entry.data);
+} else {
+cache[id] = {
+status: 'err',
+error: (entry && entry.error) || tr('未找到条目内容', 'Entry content not found'),
+};
+}
+}
+} catch {
+if (isStale()) return;
+nextRemaining.push(...batchIds);
+}
+}
+remainingIds = nextRemaining;
+}
+if (remainingIds.length > 0) {
+const concurrency = 2;
+let cursor = 0;
+const workers = Array.from({ length: Math.min(concurrency, remainingIds.length) }, async () => {
+while (cursor < remainingIds.length) {
+if (isStale()) return;
+const id = remainingIds[cursor++];
 try {
 const detail = await api('GET', '/api/v1/kb/item', {
 bypassCache: force,
 query: { id, resolved: true, includeMembers: false },
 });
 if (isStale()) return;
-const rec = (detail && detail.record) || detail || null;
-if (rec && typeof rec === 'object') {
-cache[id] = {
-status: 'ok',
-id: rec.id || id,
-rawId: rec.rawId || id,
-title: String(rec.title || '').trim(),
-content: String(rec.content || rec.snippet || '').trim(),
-kind: rec.kind || rec.storageKind || '',
-scope: rec.scope || 'project',
-};
-} else {
-cache[id] = {
-status: 'err',
-error: tr('未找到条目内容', 'Entry content not found'),
-};
-}
+applyConflictKbItemDetail(cache, id, detail);
 } catch (err) {
 if (isStale()) return;
 cache[id] = {
@@ -11411,6 +11598,7 @@ error: err instanceof Error ? err.message : String(err),
 }
 });
 await Promise.allSettled(workers);
+}
 if (isStale()) return;
 if (state.tab !== 'triage') return;
 const ae = document.activeElement;
@@ -12072,10 +12260,31 @@ tipJumpHost,
 } = ctx;
 if (!showConflicts || !conflicts.length) return;
 const candidateLookup = allCandidateLookup;
-ensureConflictKbItemsLoaded(
-conflicts.flatMap((c) => [c.right_id, c.left_id]),
-false,
+const conflictsSectionCollapsed = Boolean(
+state.triageLayout && state.triageLayout.conflicts && state.triageLayout.conflicts.collapsed,
 );
+if (!conflictsSectionCollapsed) {
+const idsToLoad = [];
+const openConflictId = state.triageOpen && state.triageOpen.conflictId;
+if (openConflictId) {
+const openItem = conflicts.find((c) => (c.conflict_id || c.id) === openConflictId);
+if (openItem) {
+if (openItem.right_id) idsToLoad.push(openItem.right_id);
+if (openItem.left_id) idsToLoad.push(openItem.left_id);
+}
+}
+const seenRight = new Set(idsToLoad);
+for (const c of conflicts) {
+const rid = c && c.right_id ? String(c.right_id).trim() : '';
+if (!rid || rid.startsWith('candidate:') || seenRight.has(rid)) continue;
+seenRight.add(rid);
+idsToLoad.push(rid);
+if (idsToLoad.length >= 40) break;
+}
+if (idsToLoad.length) {
+ensureConflictKbItemsLoaded(idsToLoad, false);
+}
+}
 const cv = state.conflictView;
 const conflictTotal = conflicts.length;
 const realConflictCount = conflicts.filter((c) => c.relation === 'conflict').length;
@@ -20862,6 +21071,14 @@ tipLines.push(`${tr('分支', 'Branch')}: ${branch}`);
 if (path) {
 tipLines.push(`${tr('路径', 'Path')}: ${path}`);
 }
+if (state.panelBinding && state.panelBinding.mode === 'window') {
+const winLabel = state.panelBinding.windowTitle || (state.panelBinding.windowKey ? state.panelBinding.windowKey.slice(0, 8) : '');
+tipLines.push(tr(`面板绑定: 跟随拆分窗口${winLabel ? ` (${winLabel})` : ''}`, `Panel binding: Split window${winLabel ? ` (${winLabel})` : ''}`));
+} else if (state.panelBinding && state.panelBinding.mode === 'workspace') {
+tipLines.push(tr('面板绑定: 已固定到当前工作区', 'Panel binding: Pinned to workspace'));
+} else if (state.windowCount > 1) {
+tipLines.push(tr('面板绑定: 跟随主窗口（点击切换拆分窗口或固定工作区）', 'Panel binding: Main window (click to bind split window or pin workspace)'));
+}
 if (state.switchingWorkspace) {
 tipLines.push(tr('状态: 正在切换工作区…', 'Status: Switching workspace…'));
 } else if (st && st.state === 'connected') {
@@ -20880,6 +21097,178 @@ branchPill,
 remotePill,
 tooltip: tipLines.join('\n'),
 };
+}
+function applyPanelBindingMeta(payload) {
+if (payload && typeof payload === 'object') {
+if (typeof payload.windowCount === 'number' && Number.isFinite(payload.windowCount)) {
+state.windowCount = payload.windowCount;
+}
+if (payload.binding && typeof payload.binding === 'object' && payload.binding.mode) {
+state.panelBinding = {
+mode: payload.binding.mode,
+windowKey: payload.binding.windowKey || null,
+windowTitle: payload.binding.windowTitle || null,
+workspaceId: payload.binding.workspaceId || null,
+workspaceLabel: payload.binding.workspaceLabel || null,
+autoBound: Boolean(payload.binding.autoBound),
+};
+return;
+}
+}
+if (!state.panelBinding || state.panelBinding.mode === 'pending') {
+state.panelBinding = {
+mode: 'main',
+windowKey: null,
+windowTitle: null,
+workspaceId: null,
+workspaceLabel: null,
+autoBound: false,
+};
+}
+}
+function getPanelVisibilityFlags() {
+const visible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
+let focused;
+try {
+if (typeof document !== 'undefined' && typeof document.hasFocus === 'function') {
+focused = Boolean(document.hasFocus());
+}
+} catch {}
+return { visible, focused };
+}
+function closeBindingMenu() {
+if (!state.bindingMenu || !state.bindingMenu.open) return;
+state.bindingMenu.open = false;
+const menuEl = $('ws-bind-menu');
+if (menuEl) menuEl.hidden = true;
+const triggerEl = $('ws-meta');
+if (triggerEl && typeof triggerEl.setAttribute === 'function') {
+triggerEl.setAttribute('aria-expanded', 'false');
+}
+}
+function renderBindingMenu() {
+const menuEl = $('ws-bind-menu');
+if (!menuEl) return;
+if (!state.bindingMenu || !state.bindingMenu.open) {
+menuEl.hidden = true;
+return;
+}
+menuEl.hidden = false;
+const bm = state.bindingMenu;
+if (bm.loading) {
+menuEl.innerHTML = `<div class="ws-bind-empty">${escapeHtml(tr('正在读取窗口与工作区列表…', 'Loading windows & workspaces…'))}</div>`;
+return;
+}
+if (bm.error) {
+menuEl.innerHTML = `<div class="ws-bind-empty">${escapeHtml(bm.error)}</div>`;
+return;
+}
+const cur = state.panelBinding || { mode: 'main' };
+const rows = [];
+const mainActive = cur.mode === 'main' || cur.mode === 'pending';
+rows.push(`<div class="ws-bind-section">${escapeHtml(tr('窗口跟随', 'Window Tracking'))}</div>`);
+rows.push(`<button type="button" class="ws-bind-item ${mainActive ? 'active' : ''}" data-bind-mode="main">
+    <span class="ws-bind-item-main">
+      <span class="ws-bind-item-title">${escapeHtml(tr('跟随主窗口', 'Follow main window'))}</span>
+      <span class="ws-bind-item-sub">${escapeHtml(tr('默认行为，随主窗口工作区切换', 'Default: follows main Orca window'))}</span>
+    </span>
+    ${mainActive ? '<span class="ws-bind-check">✓</span>' : ''}
+  </button>`);
+const secondaryWindows = (Array.isArray(bm.windows) ? bm.windows : []).filter((w) => w && w.windowKey && w.windowKey !== 'main');
+if (secondaryWindows.length > 0) {
+for (const win of secondaryWindows) {
+const isAct = cur.mode === 'window' && cur.windowKey === win.windowKey;
+const primaryTitle = win.workspaceLabel
+? `${win.workspaceLabel}`
+: (win.title || win.windowKey.slice(0, 8));
+const subParts = [];
+if (win.title && win.title !== primaryTitle) subParts.push(win.title);
+if (win.focused) subParts.push(tr('当前聚焦', 'Focused'));
+if (!subParts.length) subParts.push(tr('拆分窗口', 'Split window'));
+rows.push(`<button type="button" class="ws-bind-item ${isAct ? 'active' : ''}" data-bind-mode="window" data-bind-window="${escapeHtml(win.windowKey)}">
+        <span class="ws-bind-item-main">
+          <span class="ws-bind-item-title">${escapeHtml(tr('跟随窗口 · ', 'Window · ') + primaryTitle)}</span>
+          <span class="ws-bind-item-sub">${escapeHtml(subParts.join(' · '))}</span>
+        </span>
+        ${isAct ? '<span class="ws-bind-check">✓</span>' : ''}
+      </button>`);
+}
+} else if (bm.multiWindowSupported) {
+rows.push(`<div class="ws-bind-empty">${escapeHtml(tr('当前未检测到其他拆分窗口', 'No other split windows detected'))}</div>`);
+}
+const workspaces = Array.isArray(bm.workspaces) ? bm.workspaces : [];
+if (workspaces.length > 0) {
+rows.push('<div class="ws-bind-divider"></div>');
+rows.push(`<div class="ws-bind-section">${escapeHtml(tr('固定到工作区（不随任何窗口切换）', 'Pin to workspace (manual)'))}</div>`);
+for (const ws of workspaces.slice(0, 30)) {
+const isAct = cur.mode === 'workspace' && cur.workspaceId === ws.workspaceId;
+const primary = ws.project || ws.name || extractWsPathBasename(ws.path) || ws.workspaceId;
+const subParts = [];
+if (ws.name && ws.name !== primary && ws.name !== ws.branch) subParts.push(ws.name);
+if (ws.branch && ws.branch !== primary) subParts.push(ws.branch);
+if (ws.hostId && ws.hostId !== 'local') subParts.push(ws.hostId);
+rows.push(`<button type="button" class="ws-bind-item ${isAct ? 'active' : ''}" data-bind-mode="workspace" data-bind-workspace="${escapeHtml(ws.workspaceId)}">
+        <span class="ws-bind-item-main">
+          <span class="ws-bind-item-title">${escapeHtml(primary)}</span>
+          ${subParts.length ? `<span class="ws-bind-item-sub">${escapeHtml(subParts.join(' · '))}</span>` : ''}
+        </span>
+        ${isAct ? '<span class="ws-bind-check">✓</span>' : ''}
+      </button>`);
+}
+}
+menuEl.innerHTML = rows.join('');
+menuEl.querySelectorAll('[data-bind-mode]').forEach((btn) => {
+btn.addEventListener('click', () => {
+const mode = btn.dataset.bindMode;
+const windowKey = btn.dataset.bindWindow || null;
+const workspaceId = btn.dataset.bindWorkspace || null;
+void selectPanelBinding({ mode, ...(windowKey ? { windowKey } : {}), ...(workspaceId ? { workspaceId } : {}) });
+});
+});
+}
+async function openBindingMenu() {
+if (!state.bindingMenu) return;
+if (state.bindingMenu.open) {
+closeBindingMenu();
+return;
+}
+state.bindingMenu.open = true;
+state.bindingMenu.loading = true;
+state.bindingMenu.error = null;
+const triggerEl = $('ws-meta');
+if (triggerEl && typeof triggerEl.setAttribute === 'function') {
+triggerEl.setAttribute('aria-expanded', 'true');
+}
+renderBindingMenu();
+try {
+const res = await window.orca.plugin.request('panel.getWindowBinding', { force: true });
+if (!state.bindingMenu.open) return;
+if (res && res.binding) applyPanelBindingMeta({ binding: res.binding, windowCount: Array.isArray(res.windows) ? res.windows.length : state.windowCount });
+state.bindingMenu.loading = false;
+state.bindingMenu.multiWindowSupported = Boolean(res && res.multiWindowSupported);
+state.bindingMenu.windows = Array.isArray(res && res.windows) ? res.windows : [];
+state.bindingMenu.workspaces = Array.isArray(res && res.workspaces) ? res.workspaces : [];
+renderHeader();
+renderBindingMenu();
+} catch (err) {
+if (!state.bindingMenu.open) return;
+state.bindingMenu.loading = false;
+state.bindingMenu.error = err instanceof Error ? err.message : String(err);
+renderBindingMenu();
+}
+}
+async function selectPanelBinding(input) {
+closeBindingMenu();
+try {
+const nextStatus = await window.orca.plugin.request('panel.setWindowBinding', input);
+if (nextStatus) {
+applyPanelBindingMeta(nextStatus);
+renderHeader();
+}
+} catch (err) {
+state.notice = err instanceof Error ? err.message : String(err);
+renderBody();
+}
 }
 function renderHeader() {
 const st = state.status;
@@ -20926,6 +21315,31 @@ rem.hidden = false;
 rem.textContent = '';
 rem.hidden = true;
 }
+}
+const bindBadge = $('ws-bind-badge');
+const bindCaret = $('ws-bind-caret');
+const bindMode = (state.panelBinding && state.panelBinding.mode) || 'main';
+if (bindBadge) {
+if (bindMode === 'window') {
+bindBadge.textContent = tr('窗口', 'Win');
+bindBadge.className = 'pill ws-bind-badge is-window';
+bindBadge.hidden = false;
+} else if (bindMode === 'workspace') {
+bindBadge.textContent = tr('固定', 'Pin');
+bindBadge.className = 'pill ws-bind-badge is-pinned';
+bindBadge.hidden = false;
+} else if (state.windowCount > 1) {
+bindBadge.textContent = tr('主窗口', 'Main');
+bindBadge.className = 'pill ws-bind-badge is-main';
+bindBadge.hidden = false;
+} else {
+bindBadge.textContent = '';
+bindBadge.className = 'pill ws-bind-badge';
+bindBadge.hidden = true;
+}
+}
+if (bindCaret) {
+bindCaret.hidden = !(state.windowCount > 1 || bindMode === 'window' || bindMode === 'workspace');
 }
 const wsMetaEl = $('ws-meta');
 if (wsMetaEl) {
@@ -21501,19 +21915,30 @@ saveWorkspaceToMemory(wsPath, getCurrentWsId());
 if (persistSnapshotTimer) clearTimeout(persistSnapshotTimer);
 persistSnapshotTimer = setTimeout(() => {
 persistSnapshotTimer = null;
+void (async () => {
 try {
 if (!window.orca || !window.orca.storage || typeof window.orca.storage.set !== 'function') return;
 const curPath = getCurrentWsPath();
 if (!curPath) return;
-const next = { ...(persistedSnapshots || {}) };
+let latestStored = persistedSnapshots || {};
+if (typeof window.orca.storage.get === 'function') {
+try {
+const fresh = await window.orca.storage.get(SNAPSHOT_STORAGE_KEY);
+if (fresh && typeof fresh === 'object' && !Array.isArray(fresh)) {
+latestStored = fresh;
+}
+} catch {}
+}
+const next = { ...latestStored, ...(persistedSnapshots || {}) };
 next[curPath] = buildPersistableSnapshot();
 const entries = Object.entries(next)
 .filter(([, v]) => v && typeof v.savedAt === 'number' && Date.now() - v.savedAt <= SNAPSHOT_TTL_MS)
 .sort((a, b) => (b[1].savedAt || 0) - (a[1].savedAt || 0))
 .slice(0, MAX_STORED_WORKSPACES);
 persistedSnapshots = Object.fromEntries(entries);
-void window.orca.storage.set(SNAPSHOT_STORAGE_KEY, persistedSnapshots).catch(() => {});
+await window.orca.storage.set(SNAPSHOT_STORAGE_KEY, persistedSnapshots);
 } catch {}
+})();
 }, 800);
 }
 function cancelIdlePrefetch() {
@@ -21526,11 +21951,13 @@ prefetchTimer = null;
 function scheduleIdlePrefetch(wsPath) {
 if (!wsPath || !state.status || state.status.state !== 'connected') return;
 cancelIdlePrefetch();
+if (state.windowCount > 1) return;
+if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
 const gen = prefetchGen;
 prefetchTimer = setTimeout(() => {
 prefetchTimer = null;
 void runIdlePrefetch(wsPath, gen);
-}, 180);
+}, 600);
 }
 async function prefetchOneTab(tabId, wsPath, gen) {
 if (gen !== prefetchGen || getCurrentWsPath() !== wsPath) return;
@@ -22055,13 +22482,21 @@ if (opts.status || state.workspacePending || state.status?.state !== 'connected'
 let boot;
 let nextStatus = opts.status;
 if (!nextStatus) {
+const vis = getPanelVisibilityFlags();
 try {
-boot = await window.orca.plugin.request('panel.bootstrap', { tab: state.tab });
+boot = await callPluginRequestWithRetry('panel.bootstrap', {
+tab: state.tab,
+visible: vis.visible,
+...(typeof vis.focused === 'boolean' ? { focused: vis.focused } : {}),
+});
 } catch {
 }
 if (myRefreshSeq !== refreshSeq) return;
 try {
-nextStatus = boot?.status || await window.orca.plugin.request('panel.status');
+nextStatus = boot?.status || await callPluginRequestWithRetry('panel.status', {
+visible: vis.visible,
+...(typeof vis.focused === 'boolean' ? { focused: vis.focused } : {}),
+});
 } catch (err) {
 if (myRefreshSeq !== refreshSeq) return;
 state.error = err instanceof Error ? err.message : String(err);
@@ -22082,6 +22517,7 @@ clearWsSwitchFallbackTimer();
 state.workspacePending = false;
 state.error = null;
 state.status = nextStatus;
+applyPanelBindingMeta(nextStatus);
 if (boot?.status) bootstrapFresh = applyBootstrapSnapshot(boot, force);
 }
 const wsPath = (state.status && state.status.workspace && state.status.workspace.path) || '';
@@ -22417,6 +22853,8 @@ closeLaunchAgentModal();
 closeActivityDrawer();
 } else if (e.key === 'Escape' && state.cmdBar.open) {
 closeCommandBar();
+} else if (e.key === 'Escape' && state.bindingMenu && state.bindingMenu.open) {
+closeBindingMenu();
 } else if (e.key === 'Escape' && state.kbTopicDropdownOpen) {
 state.kbTopicDropdownOpen = false;
 state.kbTopicFilter = '';
@@ -22425,7 +22863,27 @@ renderBody();
 closeAllSkillActionMenus(null);
 }
 });
+const wsMetaTrigger = $('ws-meta');
+if (wsMetaTrigger) {
+wsMetaTrigger.addEventListener('click', (e) => {
+e.stopPropagation();
+void openBindingMenu();
+});
+wsMetaTrigger.addEventListener('keydown', (e) => {
+if (e.key === 'Enter' || e.key === ' ') {
+e.preventDefault();
+void openBindingMenu();
+}
+});
+}
 document.addEventListener('click', (e) => {
+if (state.bindingMenu && state.bindingMenu.open) {
+const bindMenu = $('ws-bind-menu');
+const bindBtn = $('ws-meta');
+const inMenu = bindMenu && typeof bindMenu.contains === 'function' && e.target && bindMenu.contains(e.target);
+const inBtn = bindBtn && typeof bindBtn.contains === 'function' && e.target && bindBtn.contains(e.target);
+if (!inMenu && !inBtn) closeBindingMenu();
+}
 if (typeof document.querySelectorAll === 'function') {
 const insideSkillMenu = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-skill-menu]') : null;
 if (!insideSkillMenu) closeAllSkillActionMenus(null);
@@ -22614,7 +23072,22 @@ void refreshAll(false, { status: next });
 }
 return;
 }
+const prevConnected = Boolean(state.status && state.status.state === 'connected');
+const prevWsId = getCurrentWsId();
+const prevWsPath = getCurrentWsPath();
+const prevHostId = (state.status && state.status.workspace && state.status.workspace.hostId) || 'local';
+const nextWsObj = next && next.workspace;
+const isBindingOnlyConnectedUpdate = Boolean(
+prevConnected
+&& next && next.state === 'connected'
+&& !state.switchingWorkspace
+&& nextWsObj
+&& nextWsObj.workspaceId && nextWsObj.workspaceId === prevWsId
+&& nextWsObj.path && normalizeWsPathForCompare(nextWsObj.path) === normalizeWsPathForCompare(prevWsPath)
+&& ((nextWsObj.hostId || 'local') === prevHostId)
+);
 state.status = next;
+applyPanelBindingMeta(next);
 if (next && next.workspace) {
 if (next.workspace.workspaceId) activeWsId = next.workspace.workspaceId;
 if (next.workspace.path) activeWsPath = next.workspace.path;
@@ -22628,12 +23101,15 @@ state.switchingFromCache = false;
 state.loading = false;
 }
 renderHeader();
+if (!isBindingOnlyConnectedUpdate) {
 renderBody();
+}
 });
 if (window.orca && typeof window.orca.on === 'function') {
 try {
 window.orca.on('workspace.changed', (payload) => {
 if (state.autoFollowWorkspace === false) return;
+if (!state.panelBinding || state.panelBinding.mode !== 'main') return;
 const ctx = payload && typeof payload === 'object' ? payload.context : null;
 const nextId = ctx && typeof ctx.workspaceId === 'string' ? ctx.workspaceId : '';
 const curId = getCurrentWsId();
@@ -22664,17 +23140,89 @@ beginWorkspaceSwitch(previewWs, { fromHostEvent: true });
 } catch {}
 }
 window.orca.plugin.on('workspace.agent', onTerminalAgentStatus);
+let lastVisibilityReportAt = 0;
+let pointerVisibilityTimer = null;
+function reportPanelVisibilityToWorker(opts = {}) {
+if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') return;
+const now = Date.now();
+const minInterval = typeof opts.throttleMs === 'number'
+? opts.throttleMs
+: (opts.throttle ? 1200 : 0);
+if (minInterval > 0 && now - lastVisibilityReportAt < minInterval) return;
+lastVisibilityReportAt = now;
+const vis = getPanelVisibilityFlags();
+const payload = {
+visible: typeof opts.visible === 'boolean' ? opts.visible : vis.visible,
+...(typeof opts.focused === 'boolean' ? { focused: opts.focused } : (typeof vis.focused === 'boolean' ? { focused: vis.focused } : {})),
+...(opts.userAction ? { userAction: true } : {}),
+};
+void window.orca.plugin.request('panel.reportVisibility', payload, { timeoutMs: 5000 }).then((res) => {
+if (res && typeof res === 'object') {
+applyPanelBindingMeta(res);
+renderHeader();
+}
+}).catch(() => {});
+}
 document.addEventListener('visibilitychange', () => {
 if (terminalViewVisible()) startTerminalMonitor();
 else stopTerminalMonitor();
+reportPanelVisibilityToWorker({ visible: document.visibilityState !== 'hidden' });
 });
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+window.addEventListener('pagehide', () => {
+if (pointerVisibilityTimer) {
+clearTimeout(pointerVisibilityTimer);
+pointerVisibilityTimer = null;
+}
+reportPanelVisibilityToWorker({ visible: false });
+});
+window.addEventListener('focus', () => {
+const mode = state.panelBinding && state.panelBinding.mode;
+if (mode === 'window' || mode === 'main') {
+const throttleMs = (mode === 'window' || state.windowCount > 1) ? 1000 : 5000;
+reportPanelVisibilityToWorker({ visible: true, focused: true, userAction: true, throttleMs });
+}
+});
+}
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+document.addEventListener('pointerdown', () => {
+const mode = state.panelBinding && state.panelBinding.mode;
+if (mode !== 'window' && mode !== 'main') return;
+if (pointerVisibilityTimer) clearTimeout(pointerVisibilityTimer);
+pointerVisibilityTimer = setTimeout(() => {
+pointerVisibilityTimer = null;
+const throttleMs = (mode === 'window' || state.windowCount > 1) ? 1000 : 5000;
+reportPanelVisibilityToWorker({ visible: true, focused: true, userAction: true, throttleMs });
+}, 70);
+}, { capture: true, passive: true });
+}
 window.orca.plugin.on('workspace.switched', (nextWs) => {
 clearWsSwitchFallbackTimer();
+applyPanelBindingMeta(nextWs);
 const nextId = (nextWs && nextWs.workspaceId) || '';
 const nextPath = (nextWs && nextWs.path) || '';
 if (nextId && nextPath) {
 workspaceIdToPath.set(nextId, nextPath);
 workspaceMetaCache.set(nextId, { ...nextWs });
+}
+const curHostId = (state.status && state.status.workspace && state.status.workspace.hostId) || 'local';
+const nextHostId = (nextWs && nextWs.hostId) || 'local';
+const sameConnectedWorkspace = Boolean(
+!state.workspacePending
+&& !state.switchingWorkspace
+&& state.status && state.status.state === 'connected'
+&& nextWs && !nextWs.remoteReason
+&& nextId && nextId === getCurrentWsId()
+&& nextPath && normalizeWsPathForCompare(nextPath) === normalizeWsPathForCompare(getCurrentWsPath())
+&& nextHostId === curHostId
+);
+if (sameConnectedWorkspace) {
+state.status = {
+...state.status,
+workspace: { ...state.status.workspace, ...nextWs },
+};
+renderHeader();
+return;
 }
 const alreadyPrepared = Boolean(state.switchingWorkspace && nextId && activeWsId === nextId
 && (!activeWsPath || normalizeWsPathForCompare(activeWsPath) === normalizeWsPathForCompare(nextPath))

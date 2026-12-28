@@ -43,13 +43,34 @@ const LONG_API_PATHS = new Set([
   '/api/v1/code/rebuild',
 ]);
 
+function isPanelRateLimitError(err) {
+  if (!err) return false;
+  if (typeof err === 'object' && err.code === 'rate_limited') return true;
+  const msg = err instanceof Error ? err.message : String(err);
+  return /too many panel requests|rate_limited/i.test(msg);
+}
+
+async function callPluginRequestWithRetry(name, payload, options) {
+  const maxRetries = 2;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await window.orca.plugin.request(name, payload, options);
+    } catch (err) {
+      if (attempt >= maxRetries || !isPanelRateLimitError(err)) throw err;
+      const baseDelay = attempt === 0 ? 900 : 1800;
+      const jitter = Math.floor(Math.random() * 250);
+      await new Promise((r) => setTimeout(r, baseDelay + jitter));
+    }
+  }
+}
+
 async function requestPanelData(name, payload, options) {
-  const reply = await window.orca.plugin.request(name, payload, options);
+  const reply = await callPluginRequestWithRetry(name, payload, options);
   if (!reply || !reply.transfer) return reply;
   const parts = [reply.json];
   let offset = reply.json.length;
   while (offset < reply.length) {
-    const part = await window.orca.plugin.request('panel.readChunk', { transfer: reply.transfer, offset });
+    const part = await callPluginRequestWithRetry('panel.readChunk', { transfer: reply.transfer, offset });
     if (part.offset !== offset || !part.json || offset + part.json.length > reply.length) {
       throw new Error(tr('响应分块不完整，请刷新', 'Incomplete response. Please refresh.'));
     }

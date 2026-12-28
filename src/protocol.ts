@@ -26,6 +26,64 @@ export interface WorkspaceSnapshot {
   remoteReason: string | null
 }
 
+export type PanelBindingMode = 'main' | 'window' | 'workspace'
+
+export interface PanelBindingState {
+  mode: PanelBindingMode
+  windowKey?: string | null
+  windowTitle?: string | null
+  workspaceId?: string | null
+  workspaceLabel?: string | null
+  autoBound?: boolean
+}
+
+export interface OrcaWindowOption {
+  windowKey: string
+  kind: string
+  title: string
+  focused: boolean
+  live: boolean
+  workspaceKey: string | null
+  hostId: string | null
+  workspaceId: string | null
+  workspaceLabel: string | null
+}
+
+export interface PanelWorkspaceOption {
+  workspaceId: string
+  name: string
+  project?: string | null
+  branch?: string | null
+  path: string
+  hostId?: string | null
+  kind?: 'worktree' | 'folder' | null
+}
+
+export interface PanelBindingOptionsResponse {
+  binding: PanelBindingState
+  multiWindowSupported: boolean
+  windows: OrcaWindowOption[]
+  workspaces: PanelWorkspaceOption[]
+}
+
+export interface SetPanelBindingInput {
+  mode: PanelBindingMode
+  windowKey?: string | null
+  workspaceId?: string | null
+}
+
+export interface ReportPanelVisibilityInput {
+  visible: boolean
+  focused?: boolean
+  userAction?: boolean
+}
+
+export interface ReportPanelVisibilityResponse {
+  binding: PanelBindingState
+  switched: boolean
+  windowCount: number
+}
+
 export interface BackendStatus {
   state: 'connected' | 'disconnected' | 'error'
   version: string | null
@@ -33,6 +91,8 @@ export interface BackendStatus {
   capabilities: string[]
   transport?: RemoteTransportKind | null
   workspace: WorkspaceSnapshot
+  binding?: PanelBindingState
+  windowCount?: number
   error: string | null
   errorCode?: BackendErrorCode | null
   errorCached?: boolean
@@ -468,6 +528,8 @@ export interface OpenMarkdownPreviewResponse {
 export interface FocusKbInput {
   id: string
   scope?: string
+  workspacePath?: string
+  workspaceId?: string
 }
 
 export interface ReadRunFileInput {
@@ -598,9 +660,16 @@ export interface WorkflowExecutionProgressResponse {
 
 declare module 'orca' {
   interface PluginRequests {
-    'panel.status': { output: BackendStatus }
-    'panel.bootstrap': { input?: { tab: string }; output: PanelBootstrapPayload }
+    'panel.status': { input?: { visible?: boolean; focused?: boolean }; output: BackendStatus }
+    'panel.bootstrap': { input?: { tab: string; visible?: boolean; focused?: boolean }; output: PanelBootstrapPayload }
+    'panel.getWindowBinding': { input?: { force?: boolean }; output: PanelBindingOptionsResponse }
+    'panel.setWindowBinding': { input: SetPanelBindingInput; output: BackendStatus }
+    'panel.reportVisibility': { input: ReportPanelVisibilityInput; output: ReportPanelVisibilityResponse }
     'panel.request': { input: PanelProxyRequest; output: PanelProxyResponse | PanelTransfer }
+    'panel.kbItemsBatch': {
+      input: { ids: string[]; bypassCache?: boolean }
+      output: { items: Record<string, { ok: boolean; status: number; data?: unknown; error?: string }> } | PanelTransfer
+    }
     'panel.readChunk': { input: { transfer: string; offset: number }; output: { json: string; offset: number } }
     'panel.runAction': { input: PanelCliAction; output: PanelActionResult | PanelTransfer }
     'panel.startAction': { input: PanelCliAction; output: { taskId: string; started: boolean } }
@@ -608,10 +677,10 @@ declare module 'orca' {
     'panel.cancelTask': { input: { taskId: string }; output: { cancelled: boolean } }
     'panel.clearTasks': { output: { ok: true } }
     'panel.reconnect': { input?: { root?: string }; output: BackendStatus }
-    'panel.openFile': { input: { path: string; workspaceId?: string; basePath?: string }; output: { opened: boolean; reason?: string } }
+    'panel.openFile': { input: { path: string; workspaceId?: string; workspacePath?: string; basePath?: string }; output: { opened: boolean; reason?: string } }
     'panel.openMarkdownPreview': { input: OpenMarkdownPreviewInput; output: OpenMarkdownPreviewResponse }
-    'panel.previewHeartbeat': { input: { path: string }; output: { ok: boolean } }
-    'panel.cleanupPreview': { input: { path: string }; output: { removed: boolean } }
+    'panel.previewHeartbeat': { input: { path: string; workspacePath?: string }; output: { ok: boolean } }
+    'panel.cleanupPreview': { input: { path: string; workspacePath?: string }; output: { removed: boolean } }
     'panel.focusKb': { input: FocusKbInput; output: { ok: boolean } }
     'panel.listOrcaAgents': { input?: { force?: boolean }; output: OrcaAgentsListResponse }
     'panel.listOrcaAgentModels': { input: { agent: string; force?: boolean }; output: OrcaAgentModelsResponse }
@@ -652,7 +721,7 @@ declare module 'orca' {
   interface PluginPanelEvents {
     'backend.status': BackendStatus
     'panel.event': { event: string; data: unknown }
-    'workspace.switched': WorkspaceSnapshot
+    'workspace.switched': WorkspaceSnapshot & { binding?: PanelBindingState; windowCount?: number }
     'workspace.agent': { workspaceId: string; paneKey: string; state: string; receivedAt: number }
     'panel.command': PanelCommandPayload
   }
