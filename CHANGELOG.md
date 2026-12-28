@@ -6,6 +6,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-28
+
+### 简体中文
+
+#### 新增
+- **Orca 拆分窗口独立跟随（真并行多面板）**：支持主窗口与拆分窗口各自独立跟随所属工作区，不影响其他全局插件且无需新增插件权限。Worker 侧为每个本地工作区维护独立活跃后端（同远端主机保持单桥接互斥串行），并通过严格路径匹配区分同仓库多 Worktree。
+- **窗口智能认领与顶栏一键改绑**：拆分窗口打开 Evolve Studio 时自动认领对应窗口（含双窗排除法推导与可见性上报、窗口关闭自动回落主窗口）；顶栏显式展示 `主窗口 ▾` / `窗口 ▾` / `固定 ▾` 绑定状态，点击即可切换跟随窗口或手动固定工作区。
+- **Orca 聊天会话集成与外部变更实时刷新**：在「会话 → 终端」面板展示 Orca 聊天会话，支持读取对话记录与发送消息；为后端 SSE 事件流增加断线自动重连，检测到外部 CLI 写入时自动绕过缓存刷新面板。
+
+#### 优化
+- **同工作区复用与零重载切换**：多窗口打开同一工作区时直接共用同一个后端进程、SSE 连接与 Worker `httpGetCache` 热缓存首屏直出；同工作区下自动认领或切换绑定模式仅更新顶栏徽标，不触发整页重载与闪烁。
+- **多面板资源隔离**：按面板/工作区隔离宿主 `workspace.changed` 门控、Markdown 预览文件租约与清理、后台任务列表、快捷命令路由（`Cmd/Ctrl+K` / 刷新）以及富媒体资产读取权限校验。
+- **限流治理与真按需加载**：新增 `panel.kbItemsBatch` 批量接口将「待处理」冲突条目 N+1 请求合并为单次面板 RPC，冲突区块折叠时不预加载；多窗口模式关闭后台全 Tab 预取改为点击按需加载，并对 `too many panel requests` 限流增加自动短退避重试。
+
+---
+
+### English
+
+#### Added
+- **Independent Split-Window Tracking (Parallel Multi-Panel)**: Main and detached Orca split windows now independently track their own workspaces without affecting other global plugins or requiring new plugin permissions. The worker runs isolated local backends per workspace root (with serialized single-bridge locking per remote host) and uses strict path-aware matching across sibling Git worktrees.
+- **Smart Auto-Claim & Topbar Binding Switcher**: Panels opened in detached split windows automatically claim their window (with two-window deduction, visibility reporting, and graceful fallback when a split window closes). The topbar displays `Main ▾` / `Win ▾` / `Pin ▾` badges to inspect or switch window tracking and pinned workspaces in one click.
+- **Orca Chat Sessions & Live External Refresh**: Displays Orca chat sessions in the Sessions → Terminals view with conversation reading and message sending; adds automatic SSE reconnection and cache-bypassing refreshes when external CLI writes occur.
+
+#### Changed
+- **Same-Workspace Reuse & Zero-Reload Rebinding**: Multiple windows viewing the same workspace share a single backend process, SSE stream, and warm worker `httpGetCache` bootstrap snapshot. Auto-claiming or changing binding mode onto the same workspace updates only the topbar badge without reloading or flashing the panel body.
+- **Per-Panel Isolation**: Scoped host `workspace.changed` gating, Markdown preview leases/cleanup, background task lists, command routing (`Cmd/Ctrl+K` / Refresh), and rich-asset security validation per panel and workspace.
+- **Rate-Limit Hardening & On-Demand Loading**: Added `panel.kbItemsBatch` to collapse conflict detail N+1 queries into a single panel RPC and skip preloading collapsed conflict sections; disabled eager background tab prefetching in multi-window mode and added automatic short-backoff retries for `too many panel requests`.
+
 ## [0.7.2] - 2026-12-15
 
 ### 简体中文
